@@ -33,6 +33,24 @@ public sealed class HatchRenderingRegressionTests
     }
 
     [Theory]
+    [InlineData(45, 2.0)]
+    [InlineData(135, 1.5)]
+    [Trait("Category", "WindowsIntegration")]
+    public void DashedDiagonalHatchUsesTheTileCacheAndMatchesTheLineDrawnFill(double angle, double zoom)
+    {
+        // A dashed 45-degree family whose spacing is its dash period times sqrt(2)/2 repeats every period * 0.707
+        // horizontally and every spacing vertically. A gap longer by a ten-thousandth breaks that period (so the
+        // fill takes the line path) without visibly moving any dash.
+        var spacing = 6 * Math.Sqrt(2) / 2;
+        var tiled = Render(Hatched(new(angle, default, new(0, spacing), [4, -2])), zoom, out var tiledStatistics);
+        var drawn = Render(Hatched(new(angle, default, new(0, spacing), [4, -2.0001])), zoom, out var drawnStatistics);
+
+        Assert.True(tiledStatistics.HatchTileCacheBytes > 0, "A dashed diagonal family with a lattice period must be tiled.");
+        Assert.Equal(0, drawnStatistics.HatchTileCacheBytes);
+        AssertSameLines(drawn, tiled);
+    }
+
+    [Theory]
     [InlineData(4.0)]
     [InlineData(0.5)]
     [Trait("Category", "WindowsIntegration")]

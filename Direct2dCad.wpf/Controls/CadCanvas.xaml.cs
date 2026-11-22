@@ -691,7 +691,12 @@ public partial class CadCanvas : IDisposable
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
         base.OnDpiChanged(oldDpi, newDpi);
+        if (_disposed) return;
+        // The surface is recreated at the new density with undefined content; like a resize, end any snapshot
+        // preview and draw a frame at once (the DIP size may be unchanged, so SizeChanged does not follow).
+        CancelPendingViewportInteraction();
         UpdateRenderSize();
+        DocumentViewModel?.RequestRender();
     }
 
     private void ApplyInteractionResult(CadCanvasInteractionResult result, RoutedEventArgs e)

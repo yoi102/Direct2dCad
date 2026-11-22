@@ -68,6 +68,11 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     // never evicts what preparation would immediately build again.
     private readonly HashSet<TileCoordinate> _currentViewTiles = [];
     private TileProfile? _currentViewProfile;
+    // The same for the current view's pixel-aligned profile (see TileProfileKey.CreateAligned).
+    private readonly HashSet<TileCoordinate> _currentAlignedTiles = [];
+    private TileProfile? _currentAlignedProfile;
+    // Aligned profiles belong to one view each; keep the current one and the one before it.
+    private const int MaximumAlignedProfiles = 2;
     private readonly HashSet<BlockId> _affectedBlocks = [];
     private readonly HashSet<BlockId> _visitedBlocks = [];
     private readonly Queue<BlockId> _pendingBlocks = [];
@@ -116,18 +121,49 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         if (!buildStep && !_profiles.ContainsKey(key))
             return true;
 
+        // First the zoom step's tiles (shared by every nearby zoom, so a gesture keeps reusing them), then,
+        // once those are complete, tiles on this view's own pixel grid: drawn back 1:1 instead of resampled.
+        if (PrepareProfile(context, document, viewport, options, key, includePrefetchRing: true,
+                drawScene, buildStep, _currentViewTiles, ref _currentViewProfile))
+            return true;
+
+        var alignedKey = TileProfileKey.CreateAligned(options, viewport, ImageSourceDirect2DResource.GetPixelScale(context));
+        if (alignedKey.Equals(key))
+        {
+            _currentAlignedProfile = null;
+            _currentAlignedTiles.Clear();
+            return false;
+        }
+        if (!buildStep && !_profiles.ContainsKey(alignedKey))
+            return true;
+        return PrepareProfile(context, document, viewport, options, alignedKey, includePrefetchRing: false,
+            drawScene, buildStep, _currentAlignedTiles, ref _currentAlignedProfile);
+    }
+
+    private bool PrepareProfile(
+        ID2D1DeviceContext context,
+        CadDocument document,
+        CadViewport viewport,
+        CadRenderOptions options,
+        TileProfileKey key,
+        bool includePrefetchRing,
+        Func<ID2D1DeviceContext, CadDocument, CadViewport, CadRenderOptions, bool> drawScene,
+        bool buildStep,
+        HashSet<TileCoordinate> currentTiles,
+        ref TileProfile? currentProfile)
+    {
         if (!_profiles.TryGetValue(key, out var profile))
         {
-            profile = new TileProfile(key, key.Zoom);
+            profile = new TileProfile(key);
             _profiles.Add(key, profile);
             TrimProfiles(key);
         }
 
         profile.LastUsed = ++_usageStamp;
-        FillVisibleTiles(viewport, profile.Zoom, _requiredTiles);
-        _currentViewProfile = profile;
-        _currentViewTiles.Clear();
-        _currentViewTiles.UnionWith(_requiredTiles);
+        FillVisibleTiles(viewport, profile.Zoom, profile.Origin, includePrefetchRing, _requiredTiles);
+        currentProfile = profile;
+        currentTiles.Clear();
+        currentTiles.UnionWith(_requiredTiles);
         // Frames advance the backoff too: once only suppressed tiles remain nothing schedules build
         // steps, and the retry must still come round as the user keeps working.
         profile.BeginBuildStep();
@@ -142,7 +178,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             var tile = BuildTile(
                 context,
                 document,
-                profile.Zoom,
+                profile,
                 tileKey,
                 options,
                 drawScene);
@@ -205,23 +241,39 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             return false;
 
         var key = TileProfileKey.Create(options, viewport.Zoom);
-        if (!TryResolveDrawableProfile(
+        TileProfile profile;
+        IReadOnlyList<TileCoordinate> requiredTiles;
+        IReadOnlyList<TileCoordinate> availableTiles;
+        if (TryResolveAlignedProfile(
+                key,
+                options,
+                viewport,
+                ImageSourceDirect2DResource.GetPixelScale(context),
+                options.DirtyWorldBounds,
+                out var aligned))
+        {
+            profile = aligned;
+            requiredTiles = _requiredTiles;
+            availableTiles = _availableTiles;
+        }
+        else if (!TryResolveDrawableProfile(
                 key,
                 viewport,
                 options.DirtyWorldBounds,
                 options.AllowApproximateTileScaleFallback,
-                out var profile,
-                out var requiredTiles,
-                out var availableTiles))
+                out profile,
+                out requiredTiles,
+                out availableTiles))
         {
             return false;
         }
 
-        PrepareExclusionRegions(viewport, options, excludedWorldBounds, highlightStrokeWidth);
-        if (ExclusionsCoverTooMuch(viewport, options.DirtyWorldBounds))
+        if (!PrepareExclusionRegions(viewport, options, excludedWorldBounds, highlightStrokeWidth) ||
+            ExclusionsCoverTooMuch(viewport, options.DirtyWorldBounds))
         {
             // Cutting most of the view out of its tiles and redrawing it tile by tile, entity by entity, costs
-            // more than drawing it without tiles (where chunks still replay): say a selected title-block frame.
+            // more than drawing it without tiles (where chunks still replay): say a selected title-block frame,
+            // or hundreds of small entities scattered over the view.
             _exclusionRegions.Clear();
             return false;
         }
@@ -231,7 +283,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         foreach (var tileKey in requiredTiles)
         {
             if (!profile.Tiles.ContainsKey(tileKey))
-                _missingWorldBounds.Add(ResolveWorldBounds(tileKey, profile.Zoom));
+                _missingWorldBounds.Add(ResolveWorldBounds(tileKey, profile.Zoom, profile.Origin));
         }
         missingWorldBounds = _missingWorldBounds;
         redrawWorldBounds = _redrawWorldBounds;
@@ -386,12 +438,13 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     private SceneTile? BuildTile(
         ID2D1DeviceContext context,
         CadDocument document,
-        double zoom,
+        TileProfile profile,
         TileCoordinate tileKey,
         CadRenderOptions sourceOptions,
         Func<ID2D1DeviceContext, CadDocument, CadViewport, CadRenderOptions, bool> drawScene)
     {
-        var worldBounds = ResolveWorldBounds(tileKey, zoom);
+        var zoom = profile.Zoom;
+        var worldBounds = ResolveWorldBounds(tileKey, zoom, profile.Origin);
         var tileViewport = CreateTileViewport(worldBounds, zoom);
         var options = CreateTileOptions(sourceOptions, worldBounds, zoom);
         // Tiles are laid out in DIPs; the bitmap holds the target's physical pixels for those DIPs and carries
@@ -471,12 +524,18 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         }
     }
 
+    // Tile (x, y) of a profile whose grid starts at origin covers [origin + (x, y) * size, origin + (x + 1, y + 1) * size].
+    // The helpers below work in grid space, the world shifted by -origin.
     private static void FillVisibleTiles(
         CadViewport viewport,
         double profileZoom,
+        CadVectorD origin,
+        bool includePrefetchRing,
         List<TileCoordinate> result)
     {
         var visible = viewport.VisibleWorldBounds;
+        if (!visible.IsEmpty)
+            visible = visible.Translate(-origin);
         FillTiles(visible, profileZoom, result);
         if (!visible.IsEmpty && profileZoom > double.Epsilon)
         {
@@ -493,7 +552,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             var minY = FloorToInt(visible.MinY / worldSize);
             var maxY = FloorToInt(Math.BitDecrement(visible.MaxY / worldSize));
             var prefetchedCount = ((double)maxX - minX + 3) * ((double)maxY - minY + 3);
-            if (prefetchedCount <= MaximumTilesPerProfile &&
+            if (includePrefetchRing && prefetchedCount <= MaximumTilesPerProfile &&
                 minX > int.MinValue && maxX < int.MaxValue &&
                 minY > int.MinValue && maxY < int.MaxValue)
             {
@@ -509,11 +568,14 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         CadViewport viewport,
         CadRectD? renderWorldBounds,
         double profileZoom,
+        CadVectorD origin,
         List<TileCoordinate> result)
     {
         var visible = viewport.VisibleWorldBounds;
         if (renderWorldBounds is { IsEmpty: false } dirty && !visible.IsEmpty)
             visible = visible.Intersection(dirty);
+        if (!visible.IsEmpty)
+            visible = visible.Translate(-origin);
         FillTiles(visible, profileZoom, result);
     }
 
@@ -575,11 +637,11 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         return deltaX * deltaX + deltaY * deltaY;
     }
 
-    private static CadRectD ResolveWorldBounds(TileCoordinate coordinate, double zoom)
+    private static CadRectD ResolveWorldBounds(TileCoordinate coordinate, double zoom, CadVectorD origin)
     {
         var worldSize = TilePixelSize / zoom;
-        var minX = coordinate.X * worldSize;
-        var minY = coordinate.Y * worldSize;
+        var minX = origin.X + coordinate.X * worldSize;
+        var minY = origin.Y + coordinate.Y * worldSize;
         return CadRectD.FromXYWH(minX, minY, worldSize, worldSize);
     }
 
@@ -803,6 +865,46 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         }
     }
 
+    /// <summary>
+    /// The current view's pixel-aligned profile, when it covers most of what this frame needs: its tiles draw
+    /// back 1:1, and the few it lacks (a strip a pan just exposed) are drawn directly, sharp too. Fills
+    /// <see cref="_requiredTiles"/> and <see cref="_availableTiles"/>. Otherwise the zoom step's tiles stand in,
+    /// resampled.
+    /// </summary>
+    private bool TryResolveAlignedProfile(
+        TileProfileKey stepKey,
+        CadRenderOptions options,
+        CadViewport viewport,
+        double pixelScale,
+        CadRectD? renderWorldBounds,
+        out TileProfile profile)
+    {
+        profile = null!;
+        var alignedKey = TileProfileKey.CreateAligned(options, viewport, pixelScale);
+        if (alignedKey.Equals(stepKey) ||
+            !_profiles.TryGetValue(alignedKey, out var aligned) ||
+            aligned.Tiles.Count == 0)
+            return false;
+
+        FillRenderTiles(viewport, renderWorldBounds, aligned.Zoom, aligned.Origin, _requiredTiles);
+        if (_requiredTiles.Count == 0)
+            return false;
+        _availableTiles.Clear();
+        foreach (var tileKey in _requiredTiles)
+        {
+            if (aligned.Tiles.ContainsKey(tileKey))
+                _availableTiles.Add(tileKey);
+        }
+        if (_availableTiles.Count < _requiredTiles.Count * MinimumAlignedCoverage)
+            return false;
+
+        profile = aligned;
+        return true;
+    }
+
+    // Below this share of the frame's tiles, drawing the rest directly costs more than resampled step tiles.
+    private const double MinimumAlignedCoverage = 0.5;
+
     private bool TryResolveDrawableProfile(
         TileProfileKey requestedKey,
         CadViewport viewport,
@@ -821,7 +923,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         var bestCoverage = 0.0;
         foreach (var candidate in _candidateProfiles)
         {
-            FillRenderTiles(viewport, renderWorldBounds, candidate.Zoom, _candidateRequiredTiles);
+            FillRenderTiles(viewport, renderWorldBounds, candidate.Zoom, candidate.Origin, _candidateRequiredTiles);
             _candidateAvailableTiles.Clear();
             foreach (var tileKey in _candidateRequiredTiles)
             {
@@ -932,7 +1034,10 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             foreach (var profile in _profiles.Values)
             foreach (var pair in profile.Tiles)
             {
-                if (!ReferenceEquals(profile, protectedProfile) || !_protectedTiles.Contains(pair.Key))
+                // The current view's tiles in both its profiles stay: the zoom step's stand in until the
+                // aligned ones are complete.
+                if ((!ReferenceEquals(profile, protectedProfile) || !_protectedTiles.Contains(pair.Key)) &&
+                    !IsCurrentViewTile(profile, pair.Key))
                     _evictionCandidates.Add((profile, pair.Key), pair.Value.LastUsed);
             }
 
@@ -955,7 +1060,8 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     /// furthest a stroke or highlight can paint, snapped outwards to whole pixels so tile pieces and
     /// redrawn regions meet exactly, and merged with overlapping regions so nothing is drawn twice.
     /// </summary>
-    private void PrepareExclusionRegions(
+    /// <returns>False when there are more than <see cref="MaximumExclusionRegions"/> separate regions.</returns>
+    private bool PrepareExclusionRegions(
         CadViewport viewport,
         CadRenderOptions options,
         IReadOnlyList<CadRectD>? excludedWorldBounds,
@@ -963,7 +1069,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     {
         _exclusionRegions.Clear();
         if (excludedWorldBounds is not { Count: > 0 })
-            return;
+            return true;
 
         var paddingPixels = ResolveMaximumPaintExtentPixels(
             options.KeepStrokeWidthScreenConstant,
@@ -996,8 +1102,15 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             }
             while (merged);
             _exclusionRegions.Add(region);
+            // Each region is merged against all others, cut from every tile it touches and redrawn with a
+            // query of its own: many scattered selections cost more than drawing the view without tiles.
+            if (_exclusionRegions.Count > MaximumExclusionRegions)
+                return false;
         }
+        return true;
     }
+
+    private const int MaximumExclusionRegions = 32;
 
     /// <summary>
     /// How far a highlight or preview stroke of <paramref name="strokeWidth"/> pixels can paint past the
@@ -1106,6 +1219,10 @@ internal sealed class Direct2DSceneTileCache : IDisposable
 
     internal void MarkFrameStart() => _frameStartStamp = _usageStamp;
 
+    private bool IsCurrentViewTile(TileProfile profile, TileCoordinate coordinate) =>
+        ReferenceEquals(profile, _currentViewProfile) && _currentViewTiles.Contains(coordinate) ||
+        ReferenceEquals(profile, _currentAlignedProfile) && _currentAlignedTiles.Contains(coordinate);
+
     /// <summary>
     /// Evicts least recently used tiles until <paramref name="bytesToFree"/> bytes are released. Unless
     /// <paramref name="includeCurrentView"/> is set, tiles drawn or built since the frame began and tiles
@@ -1124,7 +1241,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             {
                 if (includeCurrentView ||
                     pair.Value.LastUsed <= _frameStartStamp &&
-                    !(ReferenceEquals(profile, _currentViewProfile) && _currentViewTiles.Contains(pair.Key)))
+                    !IsCurrentViewTile(profile, pair.Key))
                     _evictionCandidates.Add((profile, pair.Key), pair.Value.LastUsed);
             }
 
@@ -1149,12 +1266,27 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     /// </summary>
     private void TrimProfiles(TileProfileKey currentKey)
     {
+        // An aligned profile serves one view; drop the oldest beyond the last few.
+        while (CountAlignedProfiles() > MaximumAlignedProfiles)
+        {
+            TileProfile? oldest = null;
+            foreach (var pair in _profiles)
+            {
+                if (pair.Key.IsAligned && !IsProtectedProfile(pair.Key, pair.Value, currentKey) &&
+                    (oldest is null || pair.Value.LastUsed < oldest.LastUsed))
+                    oldest = pair.Value;
+            }
+            if (oldest is null)
+                break;
+            RemoveProfile(oldest);
+        }
+
         while (_profiles.Count > MaximumProfiles)
         {
             TileProfile? victim = null;
             foreach (var pair in _profiles)
             {
-                if (pair.Key.Equals(currentKey))
+                if (IsProtectedProfile(pair.Key, pair.Value, currentKey))
                     continue;
                 if (victim is null ||
                     pair.Value.Tiles.Count < victim.Tiles.Count ||
@@ -1163,9 +1295,28 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             }
             if (victim is null)
                 break;
-            victim.Dispose();
-            _profiles.Remove(victim.Key);
+            RemoveProfile(victim);
         }
+    }
+
+    private bool IsProtectedProfile(TileProfileKey key, TileProfile profile, TileProfileKey currentKey) =>
+        key.Equals(currentKey) ||
+        ReferenceEquals(profile, _currentViewProfile) ||
+        ReferenceEquals(profile, _currentAlignedProfile);
+
+    private int CountAlignedProfiles()
+    {
+        var count = 0;
+        foreach (var key in _profiles.Keys)
+            if (key.IsAligned)
+                count++;
+        return count;
+    }
+
+    private void RemoveProfile(TileProfile profile)
+    {
+        profile.Dispose();
+        _profiles.Remove(profile.Key);
     }
 
     private void ClearProfiles()
@@ -1175,6 +1326,8 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         _profiles.Clear();
         _currentViewProfile = null;
         _currentViewTiles.Clear();
+        _currentAlignedProfile = null;
+        _currentAlignedTiles.Clear();
     }
 
     private static int FloorToInt(double value)
@@ -1215,6 +1368,9 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     private readonly record struct TileProfileKey(
         BlockId OwnerBlockId,
         long ZoomBits,
+        long GridOriginXBits,
+        long GridOriginYBits,
+        bool IsAligned,
         bool IsAntialiasingEnabled,
         bool IsTextAntialiasingEnabled,
         bool EnableGeometryRealizations,
@@ -1225,6 +1381,9 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         long EntityLineWeightWorldScaleBits)
     {
         public double Zoom => BitConverter.Int64BitsToDouble(ZoomBits);
+        public CadVectorD Origin => new(
+            BitConverter.Int64BitsToDouble(GridOriginXBits),
+            BitConverter.Int64BitsToDouble(GridOriginYBits));
 
         public static TileProfileKey Create(CadRenderOptions options, double zoom)
         {
@@ -1232,6 +1391,9 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             return new TileProfileKey(
                 options.ActiveOwnerBlockId,
                 BitConverter.DoubleToInt64Bits(quantizedZoom),
+                0,
+                0,
+                false,
                 options.IsAntialiasingEnabled,
                 options.IsTextAntialiasingEnabled,
                 options.EnableGeometryRealizations,
@@ -1242,6 +1404,43 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                 options.KeepStrokeWidthScreenConstant,
                 BitConverter.DoubleToInt64Bits(options.MinimumScreenStrokeWidth),
                 BitConverter.DoubleToInt64Bits(options.EntityLineWeightWorldScale));
+        }
+
+        /// <summary>
+        /// The profile whose tiles land on whole physical pixels in <paramref name="viewport"/>: its exact zoom, and a
+        /// grid shifted by the view's sub-pixel offset. A zoom step's tiles are resampled into most views (a wheel
+        /// notch is 1.1x, never a step, and anchoring at the cursor leaves a fractional offset), which smears
+        /// one-pixel lines over two dimmer ones. Equal to <see cref="Create"/> when that profile already aligns.
+        /// </summary>
+        public static TileProfileKey CreateAligned(CadRenderOptions options, CadViewport viewport, double pixelScale)
+        {
+            var stepKey = Create(options, viewport.Zoom);
+            var zoom = viewport.Zoom;
+            var pixelsPerUnit = zoom * pixelScale;
+            if (!(pixelsPerUnit > 0) || !double.IsFinite(pixelsPerUnit))
+                return stepKey;
+            // Tile corners sit at origin + k * size; on screen at (k * 512 + origin.X * zoom + offset.X) DIPs
+            // across and (offset.Y - (k + 1) * 512 - origin.Y * zoom) down (world Y points up).
+            var originX = -PixelPhase(viewport.Offset.X * pixelScale) / pixelsPerUnit;
+            var originY = PixelPhase(viewport.Offset.Y * pixelScale) / pixelsPerUnit;
+            if (zoom == stepKey.Zoom && originX == 0 && originY == 0)
+                return stepKey;
+            return stepKey with
+            {
+                ZoomBits = BitConverter.DoubleToInt64Bits(zoom),
+                GridOriginXBits = BitConverter.DoubleToInt64Bits(originX),
+                GridOriginYBits = BitConverter.DoubleToInt64Bits(originY),
+                IsAligned = true
+            };
+        }
+
+        // The fractional part of a pixel position, rounded to 1/256 pixel so a pan by whole pixels keeps the key.
+        private static double PixelPhase(double pixels)
+        {
+            if (!double.IsFinite(pixels))
+                return 0;
+            var phase = Math.Round((pixels - Math.Floor(pixels)) * 256.0) / 256.0;
+            return phase >= 1.0 ? 0 : phase;
         }
 
         public bool IsCompatibleWith(TileProfileKey other) =>
@@ -1259,7 +1458,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             double.IsFinite(value) && value > double.Epsilon ? value : 1.0;
     }
 
-    private sealed class TileProfile(TileProfileKey key, double zoom) : IDisposable
+    private sealed class TileProfile(TileProfileKey key) : IDisposable
     {
         private readonly HashSet<TileCoordinate> _invalidTiles = [];
         private readonly HashSet<CadRectD> _invalidBounds = [];
@@ -1267,7 +1466,8 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         private readonly CacheEvictionQueue<TileCoordinate> _evictionCandidates = new();
         private readonly HashSet<TileCoordinate> _protectedTiles = [];
         public TileProfileKey Key { get; } = key;
-        public double Zoom { get; } = zoom;
+        public double Zoom { get; } = key.Zoom;
+        public CadVectorD Origin { get; } = key.Origin;
         public Dictionary<TileCoordinate, SceneTile> Tiles { get; } = [];
         public Dictionary<TileCoordinate, FailedTile> FailedTiles { get; } = [];
         public long LastUsed { get; set; }
@@ -1374,11 +1574,13 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             var paintBounds = entityBounds.Inflate(
                 MaximumCachedStrokeExtentPixels /
                 Math.Max(Zoom, double.Epsilon));
+            // In grid space (see FillVisibleTiles); tile bounds stay in world space.
+            var gridBounds = paintBounds.Translate(-Origin);
             var worldSize = TilePixelSize / Zoom;
-            var minX = FloorToInt(Math.BitDecrement(paintBounds.MinX / worldSize));
-            var maxX = FloorToInt(paintBounds.MaxX / worldSize);
-            var minY = FloorToInt(Math.BitDecrement(paintBounds.MinY / worldSize));
-            var maxY = FloorToInt(paintBounds.MaxY / worldSize);
+            var minX = FloorToInt(Math.BitDecrement(gridBounds.MinX / worldSize));
+            var maxX = FloorToInt(gridBounds.MaxX / worldSize);
+            var minY = FloorToInt(Math.BitDecrement(gridBounds.MinY / worldSize));
+            var maxY = FloorToInt(gridBounds.MaxY / worldSize);
             var keyCount = ((double)maxX - minX + 1) * ((double)maxY - minY + 1);
             if (keyCount <= Tiles.Count + FailedTiles.Count)
             {
@@ -1396,7 +1598,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                     if (!_invalidTiles.Contains(pair.Key) && Intersects(pair.Value.WorldBounds, paintBounds))
                         _invalidTiles.Add(pair.Key);
                 foreach (var key in FailedTiles.Keys)
-                    if (!_invalidTiles.Contains(key) && Intersects(ResolveWorldBounds(key, Zoom), paintBounds))
+                    if (!_invalidTiles.Contains(key) && Intersects(ResolveWorldBounds(key, Zoom, Origin), paintBounds))
                         _invalidTiles.Add(key);
             }
             if (!_invalidationBatch)

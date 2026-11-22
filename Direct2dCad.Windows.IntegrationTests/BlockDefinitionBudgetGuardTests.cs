@@ -54,4 +54,76 @@ public sealed class BlockDefinitionBudgetGuardTests
         Assert.Equal(settled, records);
         Assert.True(cache.EstimatedBytes <= Direct2DBlockDefinitionCommandListCache.CacheBudgetBytes);
     }
+
+    [Fact]
+    public void DefinitionsEvictedAtAnotherZoomAreRecordedAgainOnReturn()
+    {
+        // Wheel zoom Z1 -> Z2 -> Z1: Z1's definitions were evicted while Z2 was prepared. Back at Z1 (once the
+        // backoff has passed) they must be recorded again rather than stay on the immediate path.
+        using var target = new ImageSourceDirect2DResource();
+        using var cache = new Direct2DBlockDefinitionCommandListCache(new Direct2DRenderStatisticsCollector())
+        {
+            BudgetEvictionRetryDelay = TimeSpan.Zero
+        };
+        var document = CadDocument.Create("Definition return");
+        BlockId[] definitions = [document.CreateBlockDefinition("A", default), document.CreateBlockDefinition("B", default)];
+        var records = 0;
+        ID2D1CommandList? Record(Direct2DBlockDefinitionCacheRequest request, out int recordedEntityCount)
+        {
+            records++;
+            recordedEntityCount = 48_000;
+            var commandList = target.Context!.CreateCommandList();
+            commandList.Close();
+            return commandList;
+        }
+        Direct2DBlockDefinitionCacheRequest[] Requests(double zoom) =>
+        [
+            .. definitions.Select(definition => new Direct2DBlockDefinitionCacheRequest(
+                new Direct2DBlockDefinitionCacheKey(definition, LayerId.Default, CadColor.White, 0,
+                    BitConverter.DoubleToInt64Bits(zoom), 0, 0, false, false, false, false, true, 0, 0),
+                default, zoom, 1, new HashSet<EntityId>()))
+        ];
+
+        cache.Prepare(Requests(1), buildStep: true, Record);
+        cache.Prepare(Requests(1.1), buildStep: true, Record);
+        var beforeReturn = records;
+        cache.Prepare(Requests(1), buildStep: true, Record);
+        Assert.True(records > beforeReturn);
+    }
+
+    [Fact]
+    public void RealizationEvictionKeepsTheCurrentZoomsDefinitions()
+    {
+        // Releasing a definition the view still uses only has it recorded again, with the realizations the
+        // budget just evicted. Other zooms' recordings are what the release is for.
+        using var target = new ImageSourceDirect2DResource();
+        using var cache = new Direct2DBlockDefinitionCommandListCache(new Direct2DRenderStatisticsCollector());
+        var document = CadDocument.Create("Definition release");
+        var definition = document.CreateBlockDefinition("A", default);
+        var child = new EntityId(42);
+        ID2D1CommandList? Record(Direct2DBlockDefinitionCacheRequest request, out int recordedEntityCount)
+        {
+            recordedEntityCount = 1;
+            var commandList = target.Context!.CreateCommandList();
+            commandList.Close();
+            return commandList;
+        }
+        Direct2DBlockDefinitionCacheRequest[] Requests(double zoom) =>
+        [
+            new(new Direct2DBlockDefinitionCacheKey(definition, LayerId.Default, CadColor.White, 0,
+                    BitConverter.DoubleToInt64Bits(zoom), 0, 0, false, false, true, false, true, 0, 0),
+                default, zoom, 1, new HashSet<EntityId> { child })
+        ];
+
+        cache.Prepare(Requests(1), buildStep: true, Record);
+        cache.MarkFrameStart();
+        var oneZoom = cache.EstimatedBytes;
+        cache.ReleaseRealizationUsers([child]);
+        Assert.Equal(oneZoom, cache.EstimatedBytes);
+
+        cache.Prepare(Requests(2), buildStep: true, Record);
+        cache.MarkFrameStart();
+        cache.ReleaseRealizationUsers([child]);
+        Assert.Equal(oneZoom, cache.EstimatedBytes);
+    }
 }

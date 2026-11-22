@@ -37,7 +37,50 @@ internal sealed class Direct2DBlockReferenceRenderer(
     private bool _requestsDirty = true;
 
     public long EstimatedCacheBytes => _definitionCache.EstimatedBytes;
-    internal void MarkFrameStart() => _definitionCache.MarkFrameStart();
+    internal void MarkFrameStart()
+    {
+        _definitionCache.MarkFrameStart();
+        _hiddenCheckedSet = null;
+    }
+
+    // HidesDefinitionContent is asked once per drawn reference; its answer is kept for the frame.
+    private IReadOnlySet<EntityId>? _hiddenCheckedSet;
+    private int _hiddenCheckedCount;
+    private CadDocument? _hiddenCheckedDocument;
+    private BlockId _hiddenCheckedOwner;
+    private bool _hiddenInsideDefinitions;
+
+    /// <summary>
+    /// True when an entity hidden this frame belongs to a block definition (content edited in place), so a
+    /// recording of that definition would show it. Hiding entities of the drawing itself, as dragging them
+    /// does, leaves every definition recording valid: a dragged block reference is simply not drawn.
+    /// </summary>
+    private bool HidesDefinitionContent(CadDocument document, CadRenderOptions options, bool reuseAnswer)
+    {
+        var hidden = options.HiddenEntityIds;
+        if (hidden.Count == 0)
+            return false;
+        if (reuseAnswer && ReferenceEquals(hidden, _hiddenCheckedSet) && hidden.Count == _hiddenCheckedCount &&
+            ReferenceEquals(document, _hiddenCheckedDocument) && options.ActiveOwnerBlockId.Equals(_hiddenCheckedOwner))
+            return _hiddenInsideDefinitions;
+
+        var inside = false;
+        foreach (var entityId in hidden)
+        {
+            if (document.TryGetEntity(entityId, out var entity) && entity is not null &&
+                !entity.OwnerBlockId.Equals(options.ActiveOwnerBlockId))
+            {
+                inside = true;
+                break;
+            }
+        }
+        _hiddenCheckedSet = hidden;
+        _hiddenCheckedCount = hidden.Count;
+        _hiddenCheckedDocument = document;
+        _hiddenCheckedOwner = options.ActiveOwnerBlockId;
+        _hiddenInsideDefinitions = inside;
+        return inside;
+    }
 
     /// <summary>Releases recorded definitions that drew any of <paramref name="entityIds"/>.</summary>
     internal void ReleaseRealizationUsers(IReadOnlyCollection<EntityId> entityIds) =>
@@ -56,7 +99,7 @@ internal sealed class Direct2DBlockReferenceRenderer(
     {
         // Definitions are recorded in their own coordinates and placed by a double-precision reference
         // transform, so a far view needs no gate; far content inside a definition is excluded per definition.
-        if (options.HiddenEntityIds.Count > 0)
+        if (HidesDefinitionContent(document, options, reuseAnswer: false))
             return false;
 
         var profileKey = Direct2DBlockCacheRequestProfileKey.Create(
@@ -244,7 +287,7 @@ internal sealed class Direct2DBlockReferenceRenderer(
             reference.ScaleY));
         try
         {
-            if (options.HiddenEntityIds.Count == 0 &&
+            if (!HidesDefinitionContent(document, options, reuseAnswer: true) &&
                 !resourceCache.RequiresPrecision(document, reference.DefinitionBlockId) &&
                 _definitionCache.TryDraw(
                     context,

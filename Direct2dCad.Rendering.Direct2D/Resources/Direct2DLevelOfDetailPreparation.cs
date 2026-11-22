@@ -117,7 +117,9 @@ internal sealed class Direct2DLevelOfDetailPreparation : IDisposable
                     if (IsWorthCaching(medium.Count, points.Length, item.Closed))
                         result.Medium = geometryFactory.CreatePolyline(factory, medium, item.Closed);
                     token.ThrowIfCancellationRequested();
-                    var low = CadPointLodSimplifier.Simplify(points, item.Closed, item.Extent / 256);
+                    // The coarse level starts from the medium one, which already dropped most points: its distance
+                    // from the source stays within the two tolerances together (1.25 x extent / 256).
+                    var low = CadPointLodSimplifier.Simplify(medium, item.Closed, item.Extent / 256);
                     if (IsWorthCaching(low.Count, Math.Min(medium.Count, points.Length), item.Closed))
                         result.Low = geometryFactory.CreatePolyline(factory, low, item.Closed);
                 }

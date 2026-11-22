@@ -133,6 +133,97 @@ public sealed class SelectionTileReuseIntegrationTests
         Assert.Equal(immediate.CaptureBackBufferPixels(), cached.CaptureBackBufferPixels());
     }
 
+    [Fact]
+    public void DraggingABlockReferenceKeepsTheOtherReferencesOnTheirDefinitionRecording()
+    {
+        // Dragging hides the dragged entity. Only hidden content inside a definition invalidates its recording;
+        // hiding a reference of the drawing used to switch every definition recording off, so each reference
+        // around the drag was expanded entity by entity every frame.
+        var (document, dragged) = CreateBlockScene(hideInsideDefinition: false);
+        using var cached = CreateHost(document, prepare: true);
+        using var immediate = CreateHost(document, prepare: false);
+        var hidden = new HashSet<EntityId> { dragged.Id };
+        var transient = new CadTransientScene();
+        transient.Replace([new CadTransientGroup(
+            [new CadTransientEntityReference(dragged.Id, CadVectorD.Zero, new(Highlight, StrokeWidth: 1))],
+            CadMatrixD.CreateTranslation(37, -21))]);
+        foreach (var host in new[] { cached, immediate })
+        {
+            host.SetRenderOptions(Options(hidden));
+            host.SetTransientScene(transient);
+        }
+
+        cached.Render(CadRenderInvalidation.Full);
+        immediate.Render(CadRenderInvalidation.Full);
+        Assert.True(cached.RenderStatistics.BlockDefinitionCommandListReplayCount > 0,
+            "The references around the drag were expanded instead of replayed.");
+        Assert.Equal(immediate.CaptureBackBufferPixels(), cached.CaptureBackBufferPixels());
+    }
+
+    [Fact]
+    public void HidingContentInsideADefinitionHidesItInEveryReference()
+    {
+        // Editing a definition's content in place hides entities owned by the definition: its recordings would
+        // still show them, so every reference must be drawn from the definition's entities.
+        var (document, hiddenChild) = CreateBlockScene(hideInsideDefinition: true);
+        using var cached = CreateHost(document, prepare: true);
+        using var immediate = CreateHost(document, prepare: false);
+        var hidden = new HashSet<EntityId> { hiddenChild.Id };
+        foreach (var host in new[] { cached, immediate })
+            host.SetRenderOptions(Options(hidden));
+
+        cached.Render(CadRenderInvalidation.Full);
+        immediate.Render(CadRenderInvalidation.Full);
+        Assert.Equal(immediate.CaptureBackBufferPixels(), cached.CaptureBackBufferPixels());
+    }
+
+    /// <summary>A grid of references to one small definition; returns the reference to drag or the child to hide.</summary>
+    private static (CadDocument Document, CadEntity Target) CreateBlockScene(bool hideInsideDefinition)
+    {
+        var document = CadDocument.Create("Block drag");
+        document.GetLayer(LayerId.Default).SetColor(CadColor.Red);
+        var definition = document.CreateBlockDefinition("Symbol", default);
+        var cross = document.AddLine(new(-4, -3), new(4, 3));
+        document.MoveEntityToBlock(cross.Id, definition);
+        var bar = document.AddLine(new(-4, 3), new(4, -3));
+        document.MoveEntityToBlock(bar.Id, definition);
+        CadEntity? target = hideInsideDefinition ? bar : null;
+        for (var i = 0; i < 1500; i++)
+        {
+            var reference = document.AddBlockReference(definition, new(i % 50 * 20 + 6.3, i / 50 * 20 + 6.7));
+            if (i == 50 * 19 + 25)
+                target ??= reference;
+        }
+        return (document, target!);
+    }
+
+    [Fact]
+    public void ManyScatteredSelectionsDrawTheViewWithoutCuttingTilesApart()
+    {
+        // Each separate selection region is merged against the others, cut out of every tile it touches and
+        // redrawn with its own query: with dozens of them that costs more than drawing the view directly.
+        var (document, _) = CreateScene();
+        using var cached = CreateHost(document, prepare: true);
+        using var immediate = CreateHost(document, prepare: false);
+        // Lines 100 units apart, so their padded regions stay separate, together well under half the view.
+        var lines = document.Entities.Values.OfType<CadLine>().OrderBy(line => line.Id.Value).Take(2_000).ToArray();
+        var selected = Enumerable.Range(0, 2_000)
+            .Where(i => i % 50 % 5 == 0 && i / 50 % 5 == 0)
+            .Take(40)
+            .Select(i => lines[i])
+            .ToArray();
+        var handles = new CadHandleScene();
+        handles.Replace(selected.Select(line => (CadHandleItem)new CadSelectionEntityReference(line.Id, line.Bounds,
+            CadVectorD.Zero, new(Highlight, CadColor.Transparent, Size: 0, StrokeWidth: 3))).ToArray());
+        cached.SetHandleScene(handles);
+        immediate.SetHandleScene(handles);
+
+        cached.Render(CadRenderInvalidation.Full);
+        immediate.Render(CadRenderInvalidation.Full);
+        Assert.Equal(0, cached.RenderStatistics.TileReplayCount);
+        Assert.Equal(immediate.CaptureBackBufferPixels(), cached.CaptureBackBufferPixels());
+    }
+
     private static void AssertSameFrame(Direct2DImageRenderHost cached, Direct2DImageRenderHost immediate)
     {
         cached.Render(CadRenderInvalidation.Full);

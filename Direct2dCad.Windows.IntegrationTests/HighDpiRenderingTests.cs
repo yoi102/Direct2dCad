@@ -80,6 +80,63 @@ public sealed class HighDpiRenderingTests
     }
 
     [Theory]
+    [InlineData(1.0)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    [Trait("Category", "WindowsIntegration")]
+    public void SettledViewsAreDrawnFromTilesOnTheirOwnPixelGrid(double scale)
+    {
+        // A wheel notch zooms 1.1x, never onto a tile zoom step, and zooming at the cursor leaves a fractional
+        // offset: the step's tiles are then resampled and every one-pixel line smears over two dimmer pixels.
+        // Once the view settles, tiles at its exact zoom and pixel phase must replace them.
+        var document = Lines(1400);
+        var viewport = new CadViewport();
+        viewport.SetSize(Width, Height);
+        viewport.SetView(1.1, new(80.3, 60.7));
+        byte[] Render(bool tiles, out CadRenderStatistics statistics)
+        {
+            using var host = Host(document, viewport, scale, antialiasing: true);
+            if (tiles)
+                Prepare(host);
+            host.Render(CadRenderInvalidation.Full);
+            statistics = host.RenderStatistics;
+            return host.CaptureBackBufferPixels();
+        }
+
+        var immediate = Render(tiles: false, out _);
+        var tiled = Render(tiles: true, out var tiledStatistics);
+        Assert.True(tiledStatistics.TileReplayCount > 0);
+        Assert.Equal(0, tiledStatistics.EntitySubmissionCount);
+        var different = CountDifferentPixels(immediate, tiled);
+        Assert.True(different <= immediate.Length / 4 / 500, $"{different} pixels differ at scale {scale}.");
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsIntegration")]
+    public void APanAfterTheViewSettledKeepsItsAlignedTilesAndDrawsTheExposedStripDirectly()
+    {
+        // A pan by whole pixels keeps the pixel phase, so the aligned tiles still fit; only the strip it exposes
+        // has none yet. Falling back to the zoom step's tiles would blur the whole view until those are built.
+        var document = Lines(3000, spread: 900);
+        var viewport = new CadViewport();
+        viewport.SetSize(Width, Height);
+        viewport.SetView(1.1, new(80.3, 60.7));
+        using var host = Host(document, viewport, 1.0, antialiasing: true);
+        Prepare(host);
+        // Into the next column of 512-pixel tiles: half the view keeps its aligned tiles, half has none yet.
+        viewport.SetView(1.1, new(80.3 - 500, 60.7));
+        host.Render(CadRenderInvalidation.Full);
+        var panned = host.CaptureBackBufferPixels();
+        Assert.True(host.RenderStatistics.TileReplayCount > 0);
+
+        using var immediate = Host(document, viewport, 1.0, antialiasing: true);
+        immediate.Render(CadRenderInvalidation.Full);
+        var expected = immediate.CaptureBackBufferPixels();
+        var different = CountDifferentPixels(expected, panned);
+        Assert.True(different <= expected.Length / 4 / 500, $"{different} pixels differ.");
+    }
+
+    [Theory]
     [InlineData(1.25)]
     [InlineData(1.5)]
     [Trait("Category", "WindowsIntegration")]
@@ -300,14 +357,14 @@ public sealed class HighDpiRenderingTests
         Assert.True(inkRatio is > 0.8 and < 1.25, $"Ink ratio {inkRatio:F3}.");
     }
 
-    private static CadDocument Lines(int count)
+    private static CadDocument Lines(int count, double spread = 150)
     {
         var document = CadDocument.Create("High DPI");
         document.GetLayer(LayerId.Default).SetColor(CadColor.White);
         var random = new Random(11);
         for (var i = 0; i < count; i++)
         {
-            var start = new CadPointD(random.NextDouble() * 150 - 75, random.NextDouble() * 110 - 55);
+            var start = new CadPointD(random.NextDouble() * spread - spread / 2, random.NextDouble() * spread * 110 / 150 - spread * 55 / 150);
             var angle = random.NextDouble() * Math.PI * 2;
             var length = 2 + random.NextDouble() * 18;
             document.AddLine(start, start + new CadVectorD(Math.Cos(angle), Math.Sin(angle)) * length);

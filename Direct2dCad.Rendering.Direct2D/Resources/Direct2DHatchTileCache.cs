@@ -339,9 +339,19 @@ internal sealed class Direct2DHatchTileCache : IDisposable
             }
             else
             {
-                // Dashed diagonal families need their dash phase to line up across the tile as well.
-                period = default;
-                return false;
+                // A dashed family repeats on the lattice spanned by one dash pattern along its lines and the
+                // offset to the next line. A tile needs a horizontal and a vertical vector of that lattice; the
+                // usual diagonal patterns (ANSI33, dashed 45-degree families) have short ones.
+                var along = direction * dashPeriod;
+                if (dashPeriod <= 1e-9 ||
+                    !TryFindAxisLatticeVector(along, offset, horizontal: true, out var latticeWidth) ||
+                    !TryFindAxisLatticeVector(along, offset, horizontal: false, out var latticeHeight) ||
+                    !TryMergePeriod(ref width, latticeWidth) ||
+                    !TryMergePeriod(ref height, latticeHeight))
+                {
+                    period = default;
+                    return false;
+                }
             }
         }
 
@@ -361,6 +371,35 @@ internal sealed class Direct2DHatchTileCache : IDisposable
         period = new Period(width, height);
         return true;
     }
+
+    /// <summary>
+    /// The shortest vector a * <paramref name="u"/> + b * <paramref name="v"/> (small integers a, b) along one axis,
+    /// its other component zero to within a millionth: a translation the pattern is invariant under.
+    /// </summary>
+    private static bool TryFindAxisLatticeVector(CadVectorD u, CadVectorD v, bool horizontal, out double length)
+    {
+        length = double.PositiveInfinity;
+        var uAcross = horizontal ? u.Y : u.X;
+        var vAcross = horizontal ? v.Y : v.X;
+        var uAlong = horizontal ? u.X : u.Y;
+        var vAlong = horizontal ? v.X : v.Y;
+        var scale = Math.Max(u.Length, v.Length);
+        if (Math.Abs(uAcross) <= 1e-12 * scale)
+            return false;
+        for (var b = 1; b <= MaximumPeriodMultiple; b++)
+        {
+            var a = Math.Round(-b * vAcross / uAcross);
+            if (Math.Abs(a) > MaximumLatticeMultiple ||
+                Math.Abs(a * uAcross + b * vAcross) > 1e-6 * scale * (Math.Abs(a) + b))
+                continue;
+            var candidate = Math.Abs(a * uAlong + b * vAlong);
+            if (candidate > 1e-9 && candidate < length)
+                length = candidate;
+        }
+        return double.IsFinite(length);
+    }
+
+    private const int MaximumLatticeMultiple = 64;
 
     private static bool TryMergePeriod(ref double current, double next)
     {

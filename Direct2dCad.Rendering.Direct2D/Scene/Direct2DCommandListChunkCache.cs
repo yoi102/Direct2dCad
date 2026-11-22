@@ -46,10 +46,14 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
     private CadDocument? _document;
     private long _usageStamp;
     private long _frameStartStamp;
-    // Views budget evictions were made in. Several layout viewports take turns preparing; each keeps its
-    // place here, so alternating between them does not count as moving.
-    private readonly List<CadRectD> _budgetEvictionViews = new(RecentBudgetEvictionViewCount);
-    private const int RecentBudgetEvictionViewCount = 4;
+    // The view the last preparation was for; a budget eviction remembers it.
+    private CadRectD _preparedView = CadRectD.Empty;
+    private bool _hasBudgetEvictions;
+    /// <summary>
+    /// How long a chunk evicted for the budget waits before it may be recorded again, doubling with each
+    /// eviction up to 32 times this. Tests set it to zero.
+    /// </summary>
+    internal TimeSpan BudgetEvictionRetryDelay { get; set; } = TimeSpan.FromSeconds(1);
     private long _estimatedBytes;
     private bool _disposed;
 
@@ -110,15 +114,8 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             return true;
 
         var key = RenderProfileKey.Create(options, viewport.Zoom);
-        if (!IsNearRecentBudgetEvictionView(viewport.VisibleWorldBounds))
-        {
-            // Budget evictions only stop rebuild loops within one view; once the view has moved on they may
-            // be recorded again instead of staying on the immediate path until the next edit. A pan of a few
-            // pixels is the same view: resetting on every pan frame recorded and evicted over and over.
-            foreach (var cachedProfile in _profiles.Values)
-                foreach (var chunk in cachedProfile.Chunks)
-                    chunk.AllowRebuildAfterBudgetEviction();
-        }
+        _preparedView = viewport.VisibleWorldBounds;
+        AllowDueBudgetRebuilds(_preparedView);
 
         if (!_profiles.TryGetValue(key, out var profile))
         {
@@ -418,24 +415,37 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
     /// True when <paramref name="view"/> mostly overlaps a view seen recently (which then becomes the most
     /// recent); otherwise remembers it, dropping the oldest, and returns false.
     /// </summary>
-    private bool IsNearRecentBudgetEvictionView(CadRectD view)
+    /// <summary>
+    /// A chunk evicted for the budget stays on the immediate path while the view it was evicted in is still
+    /// shown, or recording it would only evict another (the view needs more than the budget). Once the view
+    /// has moved on, and its backoff has passed, it may be recorded again: coming back to a view rebuilds it,
+    /// while layout viewports taking turns, each evicting the other's, settle as the backoff grows.
+    /// </summary>
+    private void AllowDueBudgetRebuilds(CadRectD view)
     {
-        for (var index = _budgetEvictionViews.Count - 1; index >= 0; index--)
+        if (!_hasBudgetEvictions)
+            return;
+        var now = Stopwatch.GetTimestamp();
+        var remaining = false;
+        foreach (var cachedProfile in _profiles.Values)
+        foreach (var chunk in cachedProfile.Chunks)
         {
-            var recent = _budgetEvictionViews[index];
-            var overlap = recent.Intersection(view);
-            var larger = Math.Max(recent.Width * recent.Height, view.Width * view.Height);
-            if (overlap.IsEmpty || !(larger > 0) || overlap.Width * overlap.Height < larger / 2)
+            if (!chunk.WasBudgetEvicted)
                 continue;
-            _budgetEvictionViews.RemoveAt(index);
-            _budgetEvictionViews.Add(recent);
-            return true;
+            if (now >= chunk.RebuildAllowedAt && !IsSameView(view, chunk.BudgetEvictionView))
+                chunk.AllowRebuildAfterBudgetEviction();
+            else
+                remaining = true;
         }
+        _hasBudgetEvictions = remaining;
+    }
 
-        if (_budgetEvictionViews.Count == RecentBudgetEvictionViewCount)
-            _budgetEvictionViews.RemoveAt(0);
-        _budgetEvictionViews.Add(view);
-        return false;
+    // Views overlapping by at least half the larger one count as the same view: a pan of a few pixels.
+    private static bool IsSameView(CadRectD first, CadRectD second)
+    {
+        var overlap = first.Intersection(second);
+        var larger = Math.Max(first.Width * first.Height, second.Width * second.Height);
+        return !overlap.IsEmpty && larger > 0 && overlap.Width * overlap.Height >= larger / 2;
     }
 
     public void InvalidateEntity(EntityId entityId)
@@ -458,8 +468,18 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
         ThrowIfDisposed();
         if (entityIds.Count == 0)
             return;
+        // The current view's profile is kept whole: when tiles serve the frame its chunks are not replayed,
+        // yet releasing them makes preparation record them again (with their realizations), which the
+        // budget evicts again. Eviction takes the oldest scales first, so other profiles are what it freed.
+        RenderProfile? currentProfile = null;
         foreach (var profile in _profiles.Values)
-            profile.ReleaseRealizationUsers(entityIds, _frameStartStamp);
+            if (currentProfile is null || profile.LastUsed > currentProfile.LastUsed)
+                currentProfile = profile;
+        foreach (var profile in _profiles.Values)
+        {
+            if (!ReferenceEquals(profile, currentProfile))
+                profile.ReleaseRealizationUsers(entityIds, _frameStartStamp);
+        }
     }
 
     public void Clear()
@@ -955,7 +975,8 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             while (overflow > 0 && _evictionCandidates.TryTake(out var chunk))
             {
                 overflow -= chunk.EstimatedBytes;
-                chunk.EvictForBudget();
+                chunk.EvictForBudget(_preparedView, BudgetEvictionRetryDelay);
+                _hasBudgetEvictions = true;
                 _statistics.RecordGpuCacheEviction();
             }
         }
@@ -1415,6 +1436,7 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             RecordedEntityCount = 0;
             BuildFailed = false;
             WasBudgetEvicted = false;
+            BudgetEvictionCount = 0;
             EstimatedBytes = 0;
             Bounds = CadRectD.Empty;
             foreach (var entity in Entities)
@@ -1434,7 +1456,7 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
 
         public void AllowRebuildAfterBudgetEviction() => WasBudgetEvicted = false;
 
-        public void EvictForBudget()
+        public void EvictForBudget(CadRectD view, TimeSpan retryDelay)
         {
             CommandList?.Dispose();
             CommandList = null;
@@ -1443,7 +1465,15 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             RecordedEntityCount = 0;
             EstimatedBytes = 0;
             WasBudgetEvicted = true;
+            BudgetEvictionView = view;
+            var backoff = retryDelay.Ticks * (1L << Math.Min(BudgetEvictionCount, 5));
+            RebuildAllowedAt = Stopwatch.GetTimestamp() + (long)(backoff * (double)Stopwatch.Frequency / TimeSpan.TicksPerSecond);
+            BudgetEvictionCount++;
         }
+
+        public CadRectD BudgetEvictionView { get; private set; } = CadRectD.Empty;
+        public long RebuildAllowedAt { get; private set; }
+        public int BudgetEvictionCount { get; private set; }
 
         public void Dispose()
         {

@@ -128,7 +128,7 @@ internal static class CadPointLodSimplifier
         int startIndex,
         int endIndex)
     {
-        var result = new List<CadPointD>();
+        var result = new List<CadPointD>((endIndex - startIndex + count) % count + 1);
         var index = startIndex;
         while (true)
         {

@@ -19,7 +19,12 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
 
     private readonly Dictionary<Direct2DBlockDefinitionCacheKey, Entry> _entries = [];
     private readonly HashSet<Direct2DBlockDefinitionCacheKey> _failedKeys = [];
-    private readonly HashSet<Direct2DBlockDefinitionCacheKey> _budgetEvictedKeys = [];
+    // Recordings evicted for the budget: the zoom they were evicted at, when they may be recorded again
+    // (the backoff doubles with each eviction) and whether that wait still applies.
+    private readonly Dictionary<Direct2DBlockDefinitionCacheKey, BudgetEviction> _budgetEvictions = [];
+    private readonly List<Direct2DBlockDefinitionCacheKey> _budgetEvictionScratch = [];
+    /// <summary>The first wait before a definition evicted for the budget may be recorded again; tests set it to zero.</summary>
+    internal TimeSpan BudgetEvictionRetryDelay { get; set; } = TimeSpan.FromSeconds(1);
     private readonly List<Direct2DBlockDefinitionCacheKey> _staleKeys = [];
     private long _usageStamp;
     private long _frameStartStamp;
@@ -50,13 +55,12 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
         }
         else
         {
-            // Budget evictions and failures only hold while their zoom is in use. Several layout viewports
-            // take turns preparing, each at its own zoom; forgetting their evictions at every turn recorded
-            // and evicted in turn without end. A zoom left behind may be retried.
+            // Failures, and evictions, of a zoom no longer in use are dropped (layout viewports take turns,
+            // each at its own zoom, so the last few count as in use).
             if (_recentViewZoomBits.Count == RecentViewZoomCount)
                 _recentViewZoomBits.RemoveAt(0);
             _recentViewZoomBits.Add(viewZoomBits);
-            _budgetEvictedKeys.RemoveWhere(key => !_recentViewZoomBits.Contains(key.ViewZoomBits));
+            RemoveBudgetEvictions(key => !_recentViewZoomBits.Contains(key.ViewZoomBits));
             _failedKeys.RemoveWhere(key => !_recentViewZoomBits.Contains(key.ViewZoomBits));
         }
 
@@ -68,7 +72,7 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
         {
             if (_entries.ContainsKey(request.Key) ||
                 _failedKeys.Contains(request.Key) ||
-                _budgetEvictedKeys.Contains(request.Key))
+                IsBudgetBlocked(request.Key))
                 continue;
 
             var commandList = record(request, out var recordedEntityCount);
@@ -142,7 +146,7 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
         if (_staleKeys.Count > 0)
         {
             _failedKeys.Clear();
-            _budgetEvictedKeys.Clear();
+            _budgetEvictions.Clear();
         }
     }
 
@@ -159,7 +163,10 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
         _staleKeys.Clear();
         foreach (var pair in _entries)
         {
-            if (!pair.Key.EnableGeometryRealizations || pair.Value.LastUsed > _frameStartStamp)
+            // The current zoom's definitions are kept whole, like the chunk cache's current profile: releasing
+            // what the view still uses only has it recorded and evicted again.
+            if (!pair.Key.EnableGeometryRealizations || pair.Value.LastUsed > _frameStartStamp ||
+                pair.Key.ViewZoomBits == _currentViewZoomBits)
                 continue;
             foreach (var entityId in entityIds)
             {
@@ -183,7 +190,7 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
             return;
 
         _failedKeys.RemoveWhere(key => definitionBlockIds.Contains(key.DefinitionBlockId));
-        _budgetEvictedKeys.RemoveWhere(key => definitionBlockIds.Contains(key.DefinitionBlockId));
+        RemoveBudgetEvictions(key => definitionBlockIds.Contains(key.DefinitionBlockId));
     }
 
     public void Clear()
@@ -193,7 +200,7 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
             entry.Dispose();
         _entries.Clear();
         _failedKeys.Clear();
-        _budgetEvictedKeys.Clear();
+        _budgetEvictions.Clear();
         _staleKeys.Clear();
         _estimatedBytes = 0;
         _currentViewZoomBits = null;
@@ -241,7 +248,7 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
         {
             if (!_entries.ContainsKey(request.Key) &&
                 !_failedKeys.Contains(request.Key) &&
-                !_budgetEvictedKeys.Contains(request.Key))
+                !IsBudgetBlocked(request.Key))
                 return true;
         }
 
@@ -293,9 +300,46 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
             _estimatedBytes -= entry.EstimatedBytes;
             entry.Dispose();
             if (budgetEviction)
-                _budgetEvictedKeys.Add(key);
+            {
+                var count = _budgetEvictions.TryGetValue(key, out var previous) ? previous.Count : 0;
+                var backoff = BudgetEvictionRetryDelay.Ticks * (1L << Math.Min(count, 5));
+                _budgetEvictions[key] = new BudgetEviction(
+                    _currentViewZoomBits ?? key.ViewZoomBits,
+                    Stopwatch.GetTimestamp() + (long)(backoff * (double)Stopwatch.Frequency / TimeSpan.TicksPerSecond),
+                    count + 1,
+                    Blocking: true);
+            }
         }
     }
+
+    /// <summary>
+    /// A definition evicted for the budget stays unrecorded while the zoom it was evicted at is prepared, or
+    /// recording it would only evict another. Once another zoom is prepared and the backoff has passed it may
+    /// be recorded again: returning to a zoom rebuilds, while layout viewports taking turns, each evicting
+    /// the other's, settle as the backoff grows.
+    /// </summary>
+    private bool IsBudgetBlocked(Direct2DBlockDefinitionCacheKey key)
+    {
+        if (!_budgetEvictions.TryGetValue(key, out var eviction) || !eviction.Blocking)
+            return false;
+        if (Stopwatch.GetTimestamp() < eviction.RebuildAllowedAt || _currentViewZoomBits == eviction.ViewZoomBits)
+            return true;
+        _budgetEvictions[key] = eviction with { Blocking = false };
+        return false;
+    }
+
+    private void RemoveBudgetEvictions(Func<Direct2DBlockDefinitionCacheKey, bool> predicate)
+    {
+        _budgetEvictionScratch.Clear();
+        foreach (var key in _budgetEvictions.Keys)
+            if (predicate(key))
+                _budgetEvictionScratch.Add(key);
+        foreach (var key in _budgetEvictionScratch)
+            _budgetEvictions.Remove(key);
+        _budgetEvictionScratch.Clear();
+    }
+
+    private readonly record struct BudgetEviction(long ViewZoomBits, long RebuildAllowedAt, int Count, bool Blocking);
 
     private static long EstimateCommandListBytes(int entityCount, int dependencyCount) =>
         4L * 1024 + entityCount * 256L + dependencyCount * 32L;

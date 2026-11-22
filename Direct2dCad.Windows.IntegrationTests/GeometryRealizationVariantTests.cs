@@ -126,6 +126,54 @@ public sealed class GeometryRealizationVariantTests
         Assert.Equal(0, host.RenderStatistics.CommandListBuildCount);
     }
 
+
+    [Fact]
+    public void EvictingRealizationsKeepsTheCurrentViewsChunksWhenTilesServeIt()
+    {
+        // When tiles serve the frame no chunk is replayed, so "drawn this frame" protects nothing. Releasing the
+        // current view's chunks then has preparation record them again, recreating the realizations the
+        // budget just evicted: with more than the budget in view, that repeats for as long as the view idles.
+        var document = CadDocument.Create("Realization eviction under tiles");
+        var random = new Random(9);
+        for (var i = 0; i < 1500; i++)
+        {
+            var start = new CadPointD(random.NextDouble() * 760 - 380, random.NextDouble() * 560 - 280);
+            document.AddPolyline(Enumerable.Range(0, 6)
+                .Select(j => start + new CadVectorD(j * 3, j % 2 * 2)).ToArray());
+        }
+        var viewport = new Direct2dCad.Rendering.CadViewport();
+        viewport.SetSize(800, 600);
+        viewport.SetView(1, new(400, 300));
+        using var host = new Direct2DImageRenderHost();
+        host.AttachImageSource(new FixedImageSource(800, 600));
+        host.SetSize(800, 600);
+        host.SetScene(document, viewport, prepareResourcesInBackground: false);
+        host.SetRenderOptions(new Direct2dCad.Rendering.CadRenderOptions
+        {
+            DrawGrid = false, DrawOrigin = false, DrawGripHandles = false, IsLevelOfDetailEnabled = false,
+            EnableGeometryRealizations = true, IsBackgroundChunkRecordingEnabled = false
+        });
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (host.PrepareRenderCacheStep())
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), "The caches did not become ready.");
+        host.Render(Direct2dCad.Rendering.CadRenderInvalidation.Full);
+        host.Render(Direct2dCad.Rendering.CadRenderInvalidation.Full);
+        Assert.True(host.RenderStatistics.TileReplayCount > 0);
+        Assert.Equal(0, host.RenderStatistics.CommandListReplayCount);
+
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var renderer = typeof(Direct2DImageRenderHost).GetField("_renderer", flags)!.GetValue(host)!;
+        var chunks = (Direct2DCommandListChunkCache)renderer.GetType().GetField("_commandListCache", flags)!.GetValue(renderer)!;
+        var recordedBytes = chunks.EstimatedBytes;
+        Assert.True(recordedBytes > 0);
+        var evicted = (List<EntityId>)renderer.GetType().GetField("_realizationEvictedEntityIds", flags)!.GetValue(renderer)!;
+        evicted.AddRange(document.Entities.Keys);
+        renderer.GetType().GetMethod("ReleaseRecordingsOfEvictedRealizations", flags)!.Invoke(renderer, null);
+        evicted.Clear();
+
+        Assert.Equal(recordedBytes, chunks.EstimatedBytes);
+        Assert.False(host.PrepareRenderCacheStep(), "The current view's chunks were released and queued again.");
+    }
     private sealed class FixedImageSource(int width, int height) : Direct2dCad.Rendering.ID3D11ImageSource
     {
         public int SurfaceWidth => width;

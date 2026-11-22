@@ -249,7 +249,9 @@ public sealed class Direct2DCacheUpdateTests
         }
         using var cache = new Direct2DCommandListChunkCache(fixture.Resources, order, fixture.Statistics)
         {
-            BudgetBytes = fullBytes / 3
+            BudgetBytes = fullBytes / 3,
+            // Only the view decides here; the backoff is covered below.
+            BudgetEvictionRetryDelay = TimeSpan.Zero
         };
         var viewport = Viewport();
         Prepare(cache, viewport);
@@ -267,6 +269,26 @@ public sealed class Direct2DCacheUpdateTests
         viewport.SetView(1, new CadPointD(500, 600));
         Prepare(cache, viewport);
         Assert.True(submissions > settled);
+
+        // Two layout viewports showing different parts take turns preparing, each evicting the other's chunks.
+        // With the backoff they settle instead of recording each other's chunks at every turn.
+        using var alternating = new Direct2DCommandListChunkCache(fixture.Resources, order, fixture.Statistics)
+        {
+            BudgetBytes = fullBytes / 3
+        };
+        var left = Viewport();
+        var right = Viewport();
+        right.SetView(1, new CadPointD(500 - 1200, 600));
+        Prepare(alternating, left);
+        Prepare(alternating, right);
+        Prepare(alternating, left);
+        var turns = submissions;
+        for (var turn = 0; turn < 4; turn++)
+        {
+            Prepare(alternating, right);
+            Prepare(alternating, left);
+        }
+        Assert.Equal(turns, submissions);
     }
 
     private static CadViewport Viewport()
