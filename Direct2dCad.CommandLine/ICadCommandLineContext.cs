@@ -91,7 +91,6 @@ public sealed record CadCommandLineRenderStatistics(
     double OlePreparationMilliseconds,
     double SurfaceDrawMilliseconds,
     int ParallelFrameCount,
-    string? ParallelMode,
     int ParallelWorkerCount,
     int ParallelEntityCount,
     double ParallelRenderMilliseconds,

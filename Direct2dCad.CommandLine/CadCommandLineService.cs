@@ -247,7 +247,6 @@ public sealed class CadCommandLineService : ICadCommandLineService
             $"Timing I/O: OLE prepare {statistics.OlePreparationMilliseconds:F2} ms | " +
             $"surface draw {statistics.SurfaceDrawMilliseconds:F2} ms",
             $"Parallel rendering: frames {statistics.ParallelFrameCount} | " +
-            $"mode {statistics.ParallelMode ?? "inactive"} | " +
             $"workers {statistics.ParallelWorkerCount} | " +
             $"entities {statistics.ParallelEntityCount} | " +
             $"render {statistics.ParallelRenderMilliseconds:F2} ms | " +

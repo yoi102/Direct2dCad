@@ -1,10 +1,6 @@
-using System.Runtime.InteropServices;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Data.Entities;
-using Vortice.DCommon;
 using Vortice.Direct2D1;
-using Vortice.Mathematics;
-using DXGIFormat = Vortice.DXGI.Format;
 
 namespace Direct2dCad.Rendering.Direct2D.Resources;
 
@@ -40,9 +36,9 @@ internal sealed class Direct2DImageBitmapResourceCache : IDisposable
         var key = new ImageBitmapKey(image.Id, image.PixelMemory);
         if (!_entries.TryGetValue(key, out var entry))
         {
-            entry = new Entry(
-                CreateBitmap(_deviceContext, image),
-                checked((long)image.Stride * image.PixelHeight));
+            var bitmap = CreateBitmap(_deviceContext, image);
+            var size = bitmap.PixelSize;
+            entry = new Entry(bitmap, checked((long)size.Width * size.Height * 4));
             _entries.Add(key, entry);
             _estimatedBytes += entry.EstimatedBytes;
         }
@@ -70,34 +66,8 @@ internal sealed class Direct2DImageBitmapResourceCache : IDisposable
         _disposed = true;
     }
 
-    private static ID2D1Bitmap CreateBitmap(ID2D1DeviceContext context, CadImage image)
-    {
-        var pixels = image.PixelMemory;
-        if (!MemoryMarshal.TryGetArray(pixels, out var segment) || segment.Array is null)
-            throw new InvalidOperationException("Image pixel memory must be array-backed.");
-
-        var handle = GCHandle.Alloc(segment.Array, GCHandleType.Pinned);
-        try
-        {
-            return context.CreateBitmap(
-                new SizeI(image.PixelWidth, image.PixelHeight),
-                IntPtr.Add(handle.AddrOfPinnedObject(), segment.Offset),
-                (uint)image.Stride,
-                new BitmapProperties1
-                {
-                    PixelFormat = new PixelFormat(
-                        DXGIFormat.B8G8R8A8_UNorm,
-                        Vortice.DCommon.AlphaMode.Premultiplied),
-                    DpiX = 96.0f,
-                    DpiY = 96.0f,
-                    BitmapOptions = BitmapOptions.None
-                });
-        }
-        finally
-        {
-            handle.Free();
-        }
-    }
+    private static ID2D1Bitmap CreateBitmap(ID2D1DeviceContext context, CadImage image) =>
+        Direct2DBitmapUpload.Create(context, image.PixelMemory, image.PixelWidth, image.PixelHeight, image.Stride);
 
     private void Release(ImageBitmapKey key)
     {

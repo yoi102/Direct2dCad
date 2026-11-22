@@ -90,8 +90,63 @@ internal static class Direct2DTextServices
         if (bottom - top < minHeight)
             bottom = top + minHeight;
 
-        localBounds = CadRectD.FromLTRB(left, top, right, bottom);
+        localBounds = ApplyWidthAndShear(
+            CadRectD.FromLTRB(left, top, right, bottom),
+            ResolveWidthAndShear(document, textStyleId));
         return !localBounds.IsEmpty;
+    }
+
+    /// <summary>
+    /// The text style's width factor and oblique angle, as the horizontal scale and slant (tangent of the angle)
+    /// applied to text-space offsets from the insertion point: x' = width * x + shear * y. Measuring and
+    /// drawing both apply them, so the bounds hold what is drawn.
+    /// </summary>
+    internal static (double WidthFactor, double Shear) ResolveWidthAndShear(CadDocument document, StyleId? textStyleId) =>
+        ResolveTextStyle(document, textStyleId) is { } style
+            ? CreateWidthAndShear(style.WidthFactor, style.ObliqueAngle)
+            : (1.0, 0.0);
+
+    internal static (double WidthFactor, double Shear) ResolveWidthAndShear(
+        CadDocument document,
+        StyleId? textStyleId,
+        CadTransientTextFormat? format) =>
+        format is not null
+            ? CreateWidthAndShear(format.WidthFactor, format.ObliqueAngleRadians)
+            : ResolveWidthAndShear(document, textStyleId);
+
+    private static (double WidthFactor, double Shear) CreateWidthAndShear(double widthFactor, double obliqueAngle) =>
+        (double.IsFinite(widthFactor) && widthFactor > 0 ? widthFactor : 1.0,
+         // Kept short of a right angle, where the slant would be unbounded.
+         double.IsFinite(obliqueAngle) ? Math.Tan(Math.Clamp(obliqueAngle, -MaximumOblique, MaximumOblique)) : 0.0);
+
+    private const double MaximumOblique = 85.0 * Math.PI / 180.0;
+
+    internal static bool IsIdentity((double WidthFactor, double Shear) widthAndShear) =>
+        widthAndShear.WidthFactor == 1.0 && widthAndShear.Shear == 0.0;
+
+    /// <summary>The bounds of <paramref name="bounds"/> (offsets from the insertion point) once scaled and slanted.</summary>
+    internal static CadRectD ApplyWidthAndShear(CadRectD bounds, (double WidthFactor, double Shear) widthAndShear)
+    {
+        if (bounds.IsEmpty || IsIdentity(widthAndShear))
+            return bounds;
+
+        var (width, shear) = widthAndShear;
+        var left = Math.Min(width * bounds.MinX + shear * bounds.MinY, width * bounds.MinX + shear * bounds.MaxY);
+        var right = Math.Max(width * bounds.MaxX + shear * bounds.MinY, width * bounds.MaxX + shear * bounds.MaxY);
+        return CadRectD.FromLTRB(left, bounds.MinY, right, bounds.MaxY);
+    }
+
+    /// <summary>Scales and slants text space about <paramref name="origin"/>, the insertion point.</summary>
+    internal static System.Numerics.Matrix3x2 CreateWidthAndShearTransform(
+        CadPointD origin,
+        (double WidthFactor, double Shear) widthAndShear)
+    {
+        var (width, shear) = widthAndShear;
+        var x = (float)origin.X;
+        var y = (float)origin.Y;
+        return System.Numerics.Matrix3x2.CreateTranslation(-x, -y) *
+               new System.Numerics.Matrix3x2((float)width, 0f, (float)shear, 1f, 0f, 0f) *
+               System.Numerics.Matrix3x2.CreateTranslation(x, y);
     }
 
     internal static Direct2DTextFormatKey CreateTextFormatKey(

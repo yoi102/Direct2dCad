@@ -25,9 +25,7 @@ internal static class CadApplicationSettingsTools
                         ["is_antialiasing_enabled"] = Boolean(), ["is_text_antialiasing_enabled"] = Boolean(),
                         ["graphics_device_mode"] = new { type = "string", @enum = new[] { "Automatic", "Hardware", "Warp" } },
                         ["show_frames_per_second"] = Boolean(), ["is_zoom_snapshot_preview_enabled"] = Boolean(),
-                        ["is_level_of_detail_enabled"] = Boolean(), ["allow_approximate_tile_scale_fallback"] = Boolean(),
-                        ["is_background_chunk_recording_enabled"] = Boolean(), ["is_parallel_rendering_enabled"] = Boolean(),
-                        ["parallel_rendering_mode"] = new { type = "string", @enum = new[] { "MultipleDevices", "SharedDeviceContexts" } },
+                        ["is_level_of_detail_enabled"] = Boolean(), ["is_parallel_rendering_enabled"] = Boolean(),
                         ["parallel_rendering_worker_count"] = new { type = "integer", minimum = 2, maximum = 4 }
                     }),
                     ["interaction"] = InteractionSchema(),

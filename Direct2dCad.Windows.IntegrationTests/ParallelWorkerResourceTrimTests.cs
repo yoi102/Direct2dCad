@@ -7,10 +7,8 @@ namespace Direct2dCad.Windows.IntegrationTests;
 
 public sealed class ParallelWorkerResourceTrimTests
 {
-    [Theory]
-    [InlineData(CadParallelRenderingMode.SharedDeviceContexts)]
-    [InlineData(CadParallelRenderingMode.MultipleDevices)]
-    public void WorkersReleaseResourcesForPartsOfTheDrawingTheyNoLongerDraw(CadParallelRenderingMode mode)
+    [Fact]
+    public void WorkersReleaseResourcesForPartsOfTheDrawingTheyNoLongerDraw()
     {
         // Each worker keeps the resources of the entities it draws. Without trimming, moving around a large
         // drawing slowly gives every worker its own copy of the whole document's geometry.
@@ -28,7 +26,7 @@ public sealed class ParallelWorkerResourceTrimTests
         host.SetRenderOptions(new CadRenderOptions
         {
             DrawGrid = false, DrawOrigin = false, DrawGripHandles = false,
-            IsParallelRenderingEnabled = true, ParallelRenderingMode = mode,
+            IsParallelRenderingEnabled = true,
             ParallelRenderingWorkerCount = 2, ParallelRenderingEntityThreshold = 2
         });
 

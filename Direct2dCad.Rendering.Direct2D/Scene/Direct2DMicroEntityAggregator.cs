@@ -1,8 +1,13 @@
+using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 
 namespace Direct2dCad.Rendering.Direct2D.Scene;
 
+/// <summary>
+/// Draws one sub-pixel entity per 2-pixel screen cell: the topmost, so a region redrawn on its own picks the
+/// same ones as the frame around it.
+/// </summary>
 internal sealed class Direct2DMicroEntityAggregator
 {
     private const int MinimumCandidateCount = 1024;
@@ -20,6 +25,66 @@ internal sealed class Direct2DMicroEntityAggregator
         out int candidateCount,
         out int submittedCount)
     {
+        Classify(visibleEntities, renderPacket, viewport, options, out candidateCount);
+        _result.Clear();
+        if (_result.Capacity < _ordered.Count)
+            _result.Capacity = _ordered.Count;
+        foreach (var item in _ordered)
+        {
+            if (IsRepresentedByAnother(item))
+                continue;
+
+            _result.Add(item.Visible);
+        }
+
+        submittedCount = _topmostByCell.Count;
+        _ordered.Clear();
+        return _result;
+    }
+
+    /// <summary>
+    /// Adds to <paramref name="suppressed"/> the sub-pixel entities among <paramref name="visibleEntities"/> that
+    /// another one in their cell represents, for drawing paths that walk the entities themselves.
+    /// </summary>
+    public void CollectSuppressed(
+        IEnumerable<Direct2DVisibleEntity> visibleEntities,
+        Direct2DOwnerRenderPacket renderPacket,
+        CadViewport viewport,
+        CadRenderOptions options,
+        HashSet<EntityId> suppressed,
+        out int candidateCount,
+        out int submittedCount)
+    {
+        Classify(visibleEntities, renderPacket, viewport, options, out candidateCount);
+        foreach (var item in _ordered)
+        {
+            if (IsRepresentedByAnother(item))
+                suppressed.Add(item.Visible.Entity.Id);
+        }
+
+        submittedCount = _topmostByCell.Count;
+        _ordered.Clear();
+    }
+
+    /// <summary>
+    /// Whether the document is large enough for aggregation to pay. Callers decide whether the frame aggregates:
+    /// a region redrawn on its own must follow the frame it is part of.
+    /// </summary>
+    public static bool ShouldAggregate(
+        Direct2DOwnerRenderPacket renderPacket,
+        CadRenderOptions options)
+    {
+        return options.IsLevelOfDetailEnabled &&
+               renderPacket.Entries.Count >= MinimumCandidateCount;
+    }
+
+    private void Classify(
+        IEnumerable<Direct2DVisibleEntity> visibleEntities,
+        Direct2DOwnerRenderPacket renderPacket,
+        CadViewport viewport,
+        CadRenderOptions options,
+        out int candidateCount)
+    {
         ArgumentNullException.ThrowIfNull(visibleEntities);
         ArgumentNullException.ThrowIfNull(renderPacket);
         ArgumentNullException.ThrowIfNull(viewport);
@@ -27,7 +92,6 @@ internal sealed class Direct2DMicroEntityAggregator
 
         _topmostByCell.Clear();
         _ordered.Clear();
-        _result.Clear();
         candidateCount = 0;
 
         var screenScale =
@@ -51,36 +115,17 @@ internal sealed class Direct2DMicroEntityAggregator
             var cellKey = ((long)cellX << 32) | (uint)cellY;
             var ranked = new RankedVisibleEntity(rank, visible, cellKey);
             _ordered.Add(ranked);
-            _topmostByCell[cellKey] = ranked;
+            // The topmost by draw order, whatever order the entities came in.
+            if (!_topmostByCell.TryGetValue(cellKey, out var current) || current.Rank <= rank)
+                _topmostByCell[cellKey] = ranked;
         }
-
-        if (_result.Capacity < _ordered.Count)
-            _result.Capacity = _ordered.Count;
-        foreach (var item in _ordered)
-        {
-            if (item.CellKey is { } cellKey &&
-                (!_topmostByCell.TryGetValue(cellKey, out var representative) ||
-                 representative.Rank != item.Rank ||
-                 representative.Visible.Entity.Id != item.Visible.Entity.Id))
-            {
-                continue;
-            }
-
-            _result.Add(item.Visible);
-        }
-
-        submittedCount = _topmostByCell.Count;
-        return _result;
     }
 
-    public static bool ShouldAggregate(
-        Direct2DOwnerRenderPacket renderPacket,
-        CadRenderOptions options)
-    {
-        return options.IsLevelOfDetailEnabled &&
-               options.DirtyWorldBounds is null or { IsEmpty: true } &&
-               renderPacket.Entries.Count >= MinimumCandidateCount;
-    }
+    private bool IsRepresentedByAnother(RankedVisibleEntity item) =>
+        item.CellKey is { } cellKey &&
+        (!_topmostByCell.TryGetValue(cellKey, out var representative) ||
+         representative.Rank != item.Rank ||
+         representative.Visible.Entity.Id != item.Visible.Entity.Id);
 
     private static bool IsMicroEntity(
         Direct2DVisibleEntity visible,

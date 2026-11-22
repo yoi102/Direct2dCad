@@ -26,7 +26,6 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     private readonly CadRenderResourceBudget.DocumentLease _resourceDocument;
     private readonly Direct2DSceneRender _renderer;
     private readonly Direct2DMultiDeviceSceneRenderer _multiDeviceRenderer;
-    private readonly Direct2DSharedDeviceSceneRenderer _sharedDeviceRenderer;
     private static readonly TimeSpan DeviceRecoveryRetryInterval = TimeSpan.FromMilliseconds(250);
     private long _lastDeviceRecoveryAttempt;
     private readonly Direct2DDirtyRegionPlanner _dirtyRegionPlanner = new();
@@ -69,7 +68,6 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         {
             _renderer = new Direct2DSceneRender(_resourceDocument);
             _multiDeviceRenderer = new Direct2DMultiDeviceSceneRenderer(_resourceDocument);
-            _sharedDeviceRenderer = new Direct2DSharedDeviceSceneRenderer(_resourceDocument);
             _resourceDocument.BudgetChanged += OnResourceBudgetChanged;
             _target = new ImageSourceDirect2DResource(
                 endDrawOverride,
@@ -78,7 +76,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         catch
         {
             _resourceDocument.BudgetChanged -= OnResourceBudgetChanged;
-            try { _sharedDeviceRenderer?.Dispose(); _multiDeviceRenderer?.Dispose(); _renderer?.Dispose(); }
+            try { _multiDeviceRenderer?.Dispose(); _renderer?.Dispose(); }
             finally { _resourceDocument.Dispose(); }
             throw;
         }
@@ -260,7 +258,6 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         _baseSceneDirty |= changes.DocumentChanged;
         if (changes.DocumentChanged)
         {
-            _sharedDeviceRenderer.ApplyChanges(document, changes);
             _multiDeviceRenderer.ApplyChanges(document, changes);
         }
         _renderer.ApplyChanges(document, changes);
@@ -312,8 +309,6 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         var nextOptions = renderOptions ?? new CadRenderOptions();
         if (_renderOptions.IsParallelRenderingEnabled !=
                 nextOptions.IsParallelRenderingEnabled ||
-            _renderOptions.ParallelRenderingMode !=
-                nextOptions.ParallelRenderingMode ||
             _renderOptions.ParallelRenderingWorkerCount !=
                 nextOptions.ParallelRenderingWorkerCount)
         {
@@ -725,7 +720,6 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         finally
         {
             _renderer.EnforceResourceBudget();
-            _sharedDeviceRenderer.EnforceResourceBudget();
             _multiDeviceRenderer.EnforceResourceBudget();
         }
     }
@@ -1014,7 +1008,8 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
                     .TotalMilliseconds
             };
             _frameRateTracker.Record(frameStartTimestamp, effectiveInvalidation.IsFull);
-            if (renderCacheBuildPending)
+            // OLE bitmaps the frame could not build are built by the next preparation step.
+            if (renderCacheBuildPending || _renderer.HasDeferredOleTiles)
                 RenderCacheBuildRequested?.Invoke(this, EventArgs.Empty);
         }
         catch (Direct2DDeviceResourcesRecreatedException) when (retryAfterDeviceResourceRecreation)
@@ -1225,11 +1220,8 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             IsTextAntialiasingEnabled = _renderOptions.IsTextAntialiasingEnabled,
             IsLevelOfDetailEnabled = _renderOptions.IsLevelOfDetailEnabled,
             AllowApproximateTileScaleFallback = _renderOptions.AllowApproximateTileScaleFallback,
-            IsBackgroundChunkRecordingEnabled =
-                _renderOptions.IsBackgroundChunkRecordingEnabled,
             IsParallelRenderingEnabled =
                 _renderOptions.IsParallelRenderingEnabled,
-            ParallelRenderingMode = _renderOptions.ParallelRenderingMode,
             ParallelRenderingWorkerCount =
                 _renderOptions.ParallelRenderingWorkerCount,
             ParallelRenderingEntityThreshold =
@@ -1276,47 +1268,23 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             _renderOptions);
         Direct2DParallelFrameMetrics metrics;
         bool rendered;
-        if (_renderOptions.ParallelRenderingMode ==
-            CadParallelRenderingMode.SharedDeviceContexts)
-        {
-            _multiDeviceRenderer.Reset();
-            rendered = _sharedDeviceRenderer.TryDraw(
-                d3dDevice,
-                d2dFactory,
-                d2dDevice,
-                context,
-                dwriteFactory,
-                document,
-                viewport,
-                _renderOptions,
-                visibleEntities,
-                _target.Width,
-                _target.Height,
-                () => _renderer.RenderBackground(document, viewport, _renderOptions),
-                out metrics);
-        }
-        else
-        {
-            _sharedDeviceRenderer.Reset();
-            rendered = _multiDeviceRenderer.TryDraw(
-                d3dDevice,
-                context,
-                dwriteFactory,
-                document,
-                viewport,
-                _renderOptions,
-                visibleEntities,
-                _target.Width,
-                _target.Height,
-                () => _renderer.RenderBackground(document, viewport, _renderOptions),
-                out var multiDeviceFrameLease,
-                out metrics);
-            frameLease = multiDeviceFrameLease;
-        }
+        rendered = _multiDeviceRenderer.TryDraw(
+            d3dDevice,
+            context,
+            dwriteFactory,
+            document,
+            viewport,
+            _renderOptions,
+            visibleEntities,
+            _target.Width,
+            _target.Height,
+            () => _renderer.RenderBackground(document, viewport, _renderOptions),
+            out var multiDeviceFrameLease,
+            out metrics);
+        frameLease = multiDeviceFrameLease;
         if (rendered)
         {
             _renderer.RecordParallelFrame(
-                metrics.Mode,
                 metrics.WorkerCount,
                 metrics.EntityCount,
                 metrics.ElapsedMilliseconds,
@@ -1500,21 +1468,16 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     private void BeforeDeviceResourcesReleased()
     {
         ResetParallelRenderers();
-        _renderer.SuspendBackgroundChunkRecording();
     }
 
     private void ResetParallelRenderers()
     {
         _multiDeviceRenderer.Reset();
-        _sharedDeviceRenderer.Reset();
     }
 
-    internal object? ParallelPoolIdentity => _renderOptions.ParallelRenderingMode ==
-        CadParallelRenderingMode.SharedDeviceContexts
-        ? _sharedDeviceRenderer.PoolIdentity : _multiDeviceRenderer.PoolIdentity;
+    internal object? ParallelPoolIdentity => _multiDeviceRenderer.PoolIdentity;
 
-    internal int ParallelPreparedResourceCount => _sharedDeviceRenderer.PreparedEntityResourceCount +
-        _multiDeviceRenderer.PreparedEntityResourceCount;
+    internal int ParallelPreparedResourceCount => _multiDeviceRenderer.PreparedEntityResourceCount;
 
     public void Dispose()
     {
@@ -1525,7 +1488,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         try
         {
             Direct2DResourceCleanup.Run(ReleaseClearBrush, EndViewportInteraction,
-                _multiDeviceRenderer.Dispose, _sharedDeviceRenderer.Dispose, _renderer.Dispose,
+                _multiDeviceRenderer.Dispose, _renderer.Dispose,
                 _target.Dispose, _resourceDocument.Dispose);
         }
         finally

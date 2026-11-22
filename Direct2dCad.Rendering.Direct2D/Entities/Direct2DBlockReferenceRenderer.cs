@@ -26,14 +26,18 @@ internal sealed class Direct2DBlockReferenceRenderer(
     private readonly HashSet<BlockId> _recordVisitedBlocks = [];
     private readonly List<BlockVisibilityBuffers> _visibilityBuffers = [];
     private readonly Direct2DBlockDefinitionCommandListCache _definitionCache = new(statistics);
-    private readonly List<Direct2DBlockDefinitionCacheRequest> _cacheRequests = [];
+    // Request plans for the last few view profiles. A layout prepares each of its model viewports in turn, at
+    // their own scales; with a single plan every viewport's preparation replaced the previous one's, so
+    // preparation never finished and the host kept preparing and refreshing for as long as the layout showed.
+    private const int MaximumPreparedPlans = 4;
+    private readonly Dictionary<Direct2DBlockCacheRequestProfileKey, PreparedPlan> _preparedPlans = [];
+    private List<Direct2DBlockDefinitionCacheRequest> _currentRequests = [];
+    private long _planUseStamp;
     private readonly Dictionary<BlockId, bool> _definitionCacheability = [];
     private readonly Dictionary<BlockId, IReadOnlySet<EntityId>> _definitionDependencies = [];
     private readonly HashSet<BlockId> _staleDefinitionIds = [];
     private Direct2DBlockCacheRequestPlanner? _requestPlanBuilder;
     private CadDocument? _preparedDocument;
-    private Direct2DBlockCacheRequestProfileKey _preparedProfileKey;
-    private bool _hasPreparedProfile;
     private bool _requestsDirty = true;
 
     public long EstimatedCacheBytes => _definitionCache.EstimatedBytes;
@@ -85,6 +89,8 @@ internal sealed class Direct2DBlockReferenceRenderer(
     /// <summary>Releases recorded definitions that drew any of <paramref name="entityIds"/>.</summary>
     internal void ReleaseRealizationUsers(IReadOnlyCollection<EntityId> entityIds) =>
         _definitionCache.ReleaseRealizationUsers(entityIds);
+    internal void CollectRealizationHolders(HashSet<EntityId> entityIds) =>
+        _definitionCache.CollectRealizationHolders(entityIds);
     internal long TrimLeastRecentlyUsed(long bytesToFree, bool includeCurrentView) =>
         _definitionCache.TrimLeastRecentlyUsed(bytesToFree, includeCurrentView);
     public static long CacheBudgetBytes => Direct2DBlockDefinitionCommandListCache.CacheBudgetBytes;
@@ -127,7 +133,7 @@ internal sealed class Direct2DBlockReferenceRenderer(
                 request,
                 out recordedEntityCount);
 
-        return _definitionCache.Prepare(_cacheRequests, buildStep, Record);
+        return _definitionCache.Prepare(_currentRequests, buildStep, Record);
     }
 
     public void ApplyChanges(CadDocument document, CadDocumentChangeSet changes)
@@ -176,13 +182,13 @@ internal sealed class Direct2DBlockReferenceRenderer(
     public void ClearCache()
     {
         _definitionCache.Clear();
-        _cacheRequests.Clear();
+        _preparedPlans.Clear();
+        _currentRequests = [];
         _definitionCacheability.Clear();
         _definitionDependencies.Clear();
         _staleDefinitionIds.Clear();
         _requestPlanBuilder = null;
         _preparedDocument = null;
-        _hasPreparedProfile = false;
         _requestsDirty = true;
     }
 
@@ -487,12 +493,20 @@ internal sealed class Direct2DBlockReferenceRenderer(
         Direct2DBlockCacheRequestProfileKey profileKey,
         bool buildStep)
     {
-        var needsBuild = _requestsDirty ||
-                         !_hasPreparedProfile ||
-                         !ReferenceEquals(_preparedDocument, document) ||
-                         !_preparedProfileKey.Equals(profileKey);
-        if (!needsBuild)
+        if (_requestsDirty || !ReferenceEquals(_preparedDocument, document))
+        {
+            _preparedPlans.Clear();
+            _currentRequests = [];
+            _preparedDocument = document;
+            _requestsDirty = false;
+        }
+
+        if (_preparedPlans.TryGetValue(profileKey, out var prepared))
+        {
+            prepared.LastUsed = ++_planUseStamp;
+            _currentRequests = prepared.Requests;
             return false;
+        }
 
         if (_requestPlanBuilder is null ||
             !_requestPlanBuilder.Matches(document, profileKey, orderedEntities))
@@ -520,14 +534,19 @@ internal sealed class Direct2DBlockReferenceRenderer(
         if (!_requestPlanBuilder.BuildStep())
             return true;
 
-        _cacheRequests.Clear();
-        _cacheRequests.AddRange(_requestPlanBuilder.Requests);
+        if (_preparedPlans.Count >= MaximumPreparedPlans)
+            _preparedPlans.Remove(_preparedPlans.MinBy(static pair => pair.Value.LastUsed).Key);
+        prepared = new PreparedPlan([.. _requestPlanBuilder.Requests]) { LastUsed = ++_planUseStamp };
+        _preparedPlans.Add(profileKey, prepared);
+        _currentRequests = prepared.Requests;
         _requestPlanBuilder = null;
-        _preparedDocument = document;
-        _preparedProfileKey = profileKey;
-        _hasPreparedProfile = true;
-        _requestsDirty = false;
         return false;
+    }
+
+    private sealed class PreparedPlan(List<Direct2DBlockDefinitionCacheRequest> requests)
+    {
+        public List<Direct2DBlockDefinitionCacheRequest> Requests { get; } = requests;
+        public long LastUsed { get; set; }
     }
 
     private void MarkRequestPlanDirty()

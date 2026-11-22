@@ -93,7 +93,7 @@ public sealed class GeometryRealizationVariantTests
         host.SetRenderOptions(new Direct2dCad.Rendering.CadRenderOptions
         {
             DrawGrid = false, DrawOrigin = false, DrawGripHandles = false, IsLevelOfDetailEnabled = false,
-            EnableGeometryRealizations = true, IsBackgroundChunkRecordingEnabled = false
+            EnableGeometryRealizations = true
         });
         var watch = System.Diagnostics.Stopwatch.StartNew();
         while (host.PrepareRenderCacheStep())
@@ -151,7 +151,7 @@ public sealed class GeometryRealizationVariantTests
         host.SetRenderOptions(new Direct2dCad.Rendering.CadRenderOptions
         {
             DrawGrid = false, DrawOrigin = false, DrawGripHandles = false, IsLevelOfDetailEnabled = false,
-            EnableGeometryRealizations = true, IsBackgroundChunkRecordingEnabled = false
+            EnableGeometryRealizations = true
         });
         var watch = System.Diagnostics.Stopwatch.StartNew();
         while (host.PrepareRenderCacheStep())
@@ -173,6 +173,49 @@ public sealed class GeometryRealizationVariantTests
 
         Assert.Equal(recordedBytes, chunks.EstimatedBytes);
         Assert.False(host.PrepareRenderCacheStep(), "The current view's chunks were released and queued again.");
+    }
+
+    [Fact]
+    public void TheBudgetLeavesRealizationsThatRecordingsStillHold()
+    {
+        // A recording in use keeps the realizations it drew. Evicting those frees nothing and the next direct draw
+        // builds a second copy, so the budget skips them and its estimate stays true.
+        using var target = new ImageSourceDirect2DResource();
+        using var styles = new Direct2DStyleResourceCache();
+        using var text = new Direct2DTextFormatResourceCache();
+        styles.Reset(target.Factory, target.Context);
+        text.Reset(target.DwriteFactory);
+        using var resources = new Direct2DResourceCache(styles, text, new Direct2DRenderStatisticsCollector(),
+            target.Factory, target.DwriteFactory, target.Context);
+        var document = CadDocument.Create("Held realizations");
+        var polyline = document.AddPolyline(
+            Enumerable.Range(0, 32).Select(i => new CadPointD(i * 2, i % 2 * 3)).ToArray());
+        resources.RebuildAll(document);
+        Assert.True(resources.TryGetEntityResources(polyline.Id, out var bucket) && bucket?.Geometry is not null);
+        var context = target.Context!;
+        using var bitmap = context.CreateBitmap(new SizeI(128, 64), IntPtr.Zero, 0, new BitmapProperties1
+        {
+            PixelFormat = new PixelFormat(DXGIFormat.B8G8R8A8_UNorm, AlphaMode.Premultiplied),
+            DpiX = 96, DpiY = 96, BitmapOptions = BitmapOptions.Target
+        });
+        using var brush = context.CreateSolidColorBrush(new Color4(1, 0, 0, 1));
+        context.Target = bitmap;
+        resources.BeginFrame(allowRealizations: true);
+        context.BeginDraw();
+        resources.TryDrawStrokedGeometry(context, polyline, bucket!, bucket!.Geometry!, brush, 1f, null,
+            Direct2DStrokeRealizationStyleKey.Default, false);
+        context.EndDraw();
+        context.Target = null;
+        var bytes = resources.GeometryRealizationEstimatedBytes;
+        Assert.True(bytes > 0);
+
+        var evicted = new List<EntityId>();
+        Assert.Equal(0, resources.EnforceGeometryRealizationBudget(0, evicted, new HashSet<EntityId> { polyline.Id }));
+        Assert.Equal(bytes, resources.GeometryRealizationEstimatedBytes);
+        // Nothing could be freed and nothing was added since: later frames skip the pass instead of repeating it.
+        Assert.True(resources.IsGeometryRealizationBudgetSettled(0));
+        Assert.Equal(1, resources.EnforceGeometryRealizationBudget(0, evicted));
+        Assert.Equal([polyline.Id], evicted);
     }
     private sealed class FixedImageSource(int width, int height) : Direct2dCad.Rendering.ID3D11ImageSource
     {

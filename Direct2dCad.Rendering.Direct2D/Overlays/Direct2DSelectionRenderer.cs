@@ -75,7 +75,7 @@ internal sealed class Direct2DSelectionRenderer(
                         ToTransientStyle(guide.Style) with { LinePattern = CadTransientLinePattern.Dash },
                         options.IsLevelOfDetailEnabled);
                     break;
-                case CadGripHandle grip when options.DrawGripHandles && IsGripVisible(viewport, grip):
+                case CadGripHandle grip when options.DrawGripHandles && IsGripVisible(context, viewport, grip):
                     handleRenderer.DrawGrip(context, resourceCache.Factory, viewport, grip);
                     break;
                 case CadRotationHandleGuide guide when options.DrawGripHandles:
@@ -730,14 +730,19 @@ internal sealed class Direct2DSelectionRenderer(
             isLevelOfDetailEnabled: options.IsLevelOfDetailEnabled);
     }
 
-    private static bool IsGripVisible(CadViewport viewport, CadGripHandle grip)
+    private static bool IsGripVisible(ID2D1DeviceContext context, CadViewport viewport, CadGripHandle grip)
     {
-        var screen = viewport.WorldToScreen(grip.Position);
         var margin = Math.Max(grip.Style.Size, grip.Style.StrokeWidth) + 8.0;
-        return screen.X >= -margin &&
-               screen.Y >= -margin &&
-               screen.X <= viewport.ViewWidth + margin &&
-               screen.Y <= viewport.ViewHeight + margin;
+        bool OnScreen(CadPointD screen) =>
+            screen.X >= -margin &&
+            screen.Y >= -margin &&
+            screen.X <= viewport.ViewWidth + margin &&
+            screen.Y <= viewport.ViewHeight + margin;
+
+        // Also through the transform the grip is drawn with: a rotated layout viewport turns model space, which
+        // its (unrotated) model viewport does not, and grips near its edges were dropped.
+        return OnScreen(viewport.WorldToScreen(grip.Position)) ||
+               OnScreen(Direct2DCoordinateSystem.Current(context).TransformPoint(grip.Position));
     }
 
     private static bool IntersectsRenderBounds(

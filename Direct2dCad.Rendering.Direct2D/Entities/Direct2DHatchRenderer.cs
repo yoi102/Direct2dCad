@@ -54,7 +54,8 @@ internal static class Direct2DHatchRenderer
                 geometry,
                 geometryBounds,
                 hatchFill,
-                transformScaleMultiplier) == true)
+                transformScaleMultiplier,
+                isLevelOfDetailEnabled) == true)
         {
             return;
         }

@@ -373,7 +373,7 @@ internal readonly struct CadClipboardInteractionService(
     private static CadTransientTextFormat? CreateTransientTextFormat(CadStyleClipboardSnapshot? textStyle)
     {
         return textStyle is CadTextStyleClipboardSnapshot text
-            ? new CadTransientTextFormat(text.FontFamily, text.IsBold, text.IsItalic)
+            ? new CadTransientTextFormat(text.FontFamily, text.IsBold, text.IsItalic, text.WidthFactor, text.ObliqueAngle)
             : null;
     }
 

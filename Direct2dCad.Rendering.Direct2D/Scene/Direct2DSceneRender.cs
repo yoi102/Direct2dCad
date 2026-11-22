@@ -38,6 +38,13 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
     private readonly Direct2DEntityOrderCache _entityOrderCache = new();
     private readonly Direct2DRenderStatisticsCollector _statistics = new();
     private readonly Direct2DMicroEntityAggregator _microEntityAggregator = new();
+    private readonly HashSet<EntityId> _suppressedMicroEntities = [];
+    private readonly List<Direct2DVisibleEntity> _inlineVisibleEntities = [];
+    // Whether the last full frame drew its entities directly with sub-pixel aggregation, which regions redrawn on
+    // their own then follow; set only while DrawEntities draws, so tiles, chunks and layouts never aggregate.
+    private bool _fullFrameAggregated;
+    private bool _microAggregationAllowed;
+    private bool _lastDrawAggregated;
     private readonly Direct2DCommandListChunkCache _commandListCache;
     private readonly Direct2DSceneTileCache _tileCache;
     private readonly List<EntityId> _visibleEntityIds = new(256);
@@ -209,7 +216,6 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         _cachePressureBudget = 0;
         _cachePressureView = null;
         _resourceAllowance.Report(0);
-        _commandListCache.ResetBackgroundResources(factory, device);
 
         if (!prepareBackgroundResources && document is not null)
             _resourceCache.RebuildAll(document);
@@ -229,12 +235,6 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         _resourceCache.HatchTiles.Clear();
         _oleRenderer.Clear();
         _transientSceneRenderer.Clear();
-    }
-
-    internal void SuspendBackgroundChunkRecording()
-    {
-        ThrowIfDisposed();
-        _commandListCache.ResetBackgroundResources(factory: null, device: null);
     }
 
     public void RebuildAll(CadDocument document)
@@ -308,6 +308,8 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         _commandListCache.MarkFrameStart();
         _blockReferenceRenderer.MarkFrameStart();
         _resourceCache.HatchTiles.MarkFrameStart();
+        _resourceCache.MarkImageFrameStart();
+        _oleRenderer.MarkFrameStart();
     }
 
     internal void RecordCachePreparation(double milliseconds) =>
@@ -320,13 +322,11 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         _statistics.RecordSurfaceDraw(milliseconds);
 
     internal void RecordParallelFrame(
-        CadParallelRenderingMode mode,
         int workerCount,
         int entityCount,
         double milliseconds,
         IReadOnlyList<CadRenderStatistics> workerStatistics) =>
         _statistics.RecordParallelFrame(
-            mode,
             workerCount,
             entityCount,
             milliseconds,
@@ -357,8 +357,13 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         {
             EnforceResourceBudget();
             _realizationEvictedEntityIds.Clear();
-            _statistics.RecordGpuCacheEviction(
-                _resourceCache.EnforceGeometryRealizationBudget(evictedEntityIds: _realizationEvictedEntityIds));
+            if (!_resourceCache.IsGeometryRealizationBudgetSettled())
+            {
+                _statistics.RecordGpuCacheEviction(
+                    _resourceCache.EnforceGeometryRealizationBudget(
+                        evictedEntityIds: _realizationEvictedEntityIds,
+                        heldEntityIds: CollectRealizationHolders()));
+            }
             ReleaseRecordingsOfEvictedRealizations();
             _statistics.RecordGeometryRealizations(
                 _resourceCache.CaptureGeometryRealizationStatistics());
@@ -380,10 +385,25 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
     }
 
     /// <summary>
+    /// Entities whose realizations the current recordings hold, when the realization budget is exceeded: the
+    /// budget skips those rather than evict what it cannot free.
+    /// </summary>
+    private IReadOnlySet<EntityId> CollectRealizationHolders()
+    {
+        _realizationHolders.Clear();
+        _commandListCache.CollectRealizationHolders(_realizationHolders);
+        _blockReferenceRenderer.CollectRealizationHolders(_realizationHolders);
+        return _realizationHolders;
+    }
+
+    private readonly HashSet<EntityId> _realizationHolders = [];
+
+    /// <summary>
     /// Chunk and block-definition recordings keep the realizations they drew alive. After the realization
     /// budget evicts some, the recordings that used them are released too, so the memory is actually freed;
-    /// they are recorded again when next needed. Recordings the current frame drew are kept, or a view
-    /// needing more realizations than the budget would record and evict in turn without end.
+    /// they are recorded again when next needed. The current profile's and zoom's recordings are kept (the
+    /// budget does not evict what they hold), or a view needing more than the budget would record and evict
+    /// in turn without end.
     /// </summary>
     private void ReleaseRecordingsOfEvictedRealizations()
     {
@@ -433,14 +453,18 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         if (!includeCurrentView || Overflow() <= 0)
             return Overflow() <= 0;
 
-        _transientSceneRenderer.Clear();
+        // The budget bounds what is kept for reuse, not what the frame must have to be drawn at all: the images,
+        // OLE bitmaps and preview images and paths the frame drew are kept, as they would be made again on the
+        // very next frame. Releasing them uploaded every image and asked every OLE server to draw again on each
+        // frame while the view was over budget. The preview's recordings and the grid's pattern tiles go.
+        _transientSceneRenderer.ReleaseRecordings();
         _backgroundRenderer.Clear();
         _statistics.RecordGpuCacheEviction();
         if (Overflow() > 0)
             _statistics.RecordGpuCacheEviction(_resourceCache.EnforceGeometryRealizationBudget(
                 Math.Max(0, _resourceCache.GeometryRealizationEstimatedBytes - Overflow())));
         if (Overflow() > 0)
-            _oleRenderer.Clear();
+            _statistics.RecordGpuCacheEviction(_oleRenderer.EvictBitmapsNotUsedThisFrame());
         if (Overflow() > 0)
             _statistics.RecordGpuCacheEviction(_resourceCache.EvictImageResources(
                 Math.Max(0, budget - (EstimatedRetainedCacheBytes - _resourceCache.ImageBitmapEstimatedBytes))));
@@ -518,6 +542,8 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
     }
 
     internal bool HasVisiblePreparationPending=>_resourceCache.HasVisiblePreparationPending;
+    /// <summary>Whether the last frame drew OLE objects without their bitmaps; a preparation step builds them.</summary>
+    internal bool HasDeferredOleTiles => _oleRenderer.HasDeferredTiles;
     internal bool IsRenderCachePreparationWaiting { get; private set; }
     internal void UpdateVisiblePreparationPriority(CadDocument document, CadViewport viewport, CadRenderOptions options) =>
         _resourceCache.UpdateVisiblePreparationPriority(document, viewport, options);
@@ -535,6 +561,12 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         IsRenderCachePreparationWaiting = false;
         if (_resourceCache.DeviceContext is not { } context)
             return false;
+
+        // OLE objects the last frame drew without their bitmaps (inside blocks, which frame preparation does
+        // not reach, or at a size it did not prepare) come first, as one step of their own; the refresh after
+        // preparation then shows them.
+        if (buildStep && _oleRenderer.PrepareDeferredTiles())
+            return true;
 
         options ??= new CadRenderOptions();
         var budgetView = (document, viewport.VisibleWorldBounds, viewport.Zoom,
@@ -635,14 +667,16 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
                 estimatedRenderWork,
                 DrawRetainedScene,
                 buildStep: false);
-            IsRenderCachePreparationWaiting = !transientBuildPending &&
-                                              !blockDefinitionBuildPending &&
-                                              commandListBuildPending &&
-                                              _commandListCache.IsBackgroundRecordingWaiting;
+            // The view's pixel-aligned tiles count too, or the host would stop preparing before they are built.
+            var alignedBuildPending = !tileBuildPending &&
+                _commandListCache.AreVisibleChunksSettled(viewport, options, estimatedRenderWork) &&
+                _tileCache.PrepareAligned(context, document, viewport, options, estimatedRenderWork,
+                    DrawRetainedScene, buildStep: false);
             return transientBuildPending ||
                    blockDefinitionBuildPending ||
                    commandListBuildPending ||
-                   tileBuildPending;
+                   tileBuildPending ||
+                   alignedBuildPending;
         }
 
         if (PrepareTransientCache(
@@ -704,6 +738,17 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
             return true;
         }
 
+        // Next, tiles on the view's own pixel grid, as soon as the chunks the view shows are recorded: they replay
+        // those, and the rest of the drawing records afterwards instead of keeping the view resampled meanwhile.
+        if (_commandListCache.AreVisibleChunksSettled(viewport, options, estimatedRenderWork) &&
+            _tileCache.PrepareAligned(context, document, viewport, options, estimatedRenderWork,
+                DrawRetainedScene, buildStep: false))
+        {
+            _tileCache.PrepareAligned(context, document, viewport, options, estimatedRenderWork,
+                DrawRetainedScene, buildStep: true);
+            return true;
+        }
+
         if (!_commandListCache.Prepare(
                 context,
                 document,
@@ -714,6 +759,16 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
                 DrawEntityCore,
                 buildStep: false))
         {
+            // Last, tiles on the view's own pixel grid: they replay the chunks just recorded, and the view is
+            // already cheap to redraw from the zoom step's tiles while they are built.
+            if (_tileCache.PrepareAligned(context, document, viewport, options, estimatedRenderWork,
+                    DrawRetainedScene, buildStep: false))
+            {
+                _tileCache.PrepareAligned(context, document, viewport, options, estimatedRenderWork,
+                    DrawRetainedScene, buildStep: true);
+                return true;
+            }
+
             ScheduleBackgroundPreparationAfterCacheBuild(
                 document,
                 buildStep,
@@ -730,7 +785,6 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
             estimatedRenderWork,
             DrawEntityCore,
             buildStep: true);
-        IsRenderCachePreparationWaiting = _commandListCache.IsBackgroundRecordingWaiting;
         return true;
     }
 
@@ -1169,6 +1223,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         CadTransientScene? transientScene,
         CadHandleScene? handleScene)
     {
+        var isFullFrame = options.DirtyWorldBounds is null or { IsEmpty: true };
         if (TryCollectTileExclusions(document, options, transientScene, handleScene, out var exclusions) &&
             _tileCache.TryDraw(
                 context,
@@ -1179,6 +1234,9 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
                 out var redrawBounds,
                 _tileExclusionStrokeWidth))
         {
+            // Tiles hold every entity, and so do the regions drawn around them.
+            if (isFullFrame)
+                _fullFrameAggregated = false;
             _statistics.RecordRenderCacheHit();
             // A replayed chunk rasterizes all of its content once per region it touches, so several
             // missing tiles are drawn directly, each with only the entities inside it.
@@ -1194,13 +1252,27 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         }
 
         _statistics.RecordRenderCacheMiss();
-        DrawRetainedOrImmediate(
-            context,
-            document,
-            viewport,
-            options,
-            transientScene,
-            handleScene);
+        // Sub-pixel entities are aggregated in frames drawn directly, and in regions redrawn on their own while
+        // the frame around them was: tiles and chunks hold every entity, and a redrawn region must keep the
+        // density of its surroundings (it drew every entity, a darker patch until the next full frame).
+        _microAggregationAllowed = isFullFrame || _fullFrameAggregated;
+        _lastDrawAggregated = false;
+        try
+        {
+            DrawRetainedOrImmediate(
+                context,
+                document,
+                viewport,
+                options,
+                transientScene,
+                handleScene);
+        }
+        finally
+        {
+            _microAggregationAllowed = false;
+        }
+        if (isFullFrame)
+            _fullFrameAggregated = _lastDrawAggregated;
     }
 
     private bool PrepareLayoutViewportCaches(
@@ -1320,10 +1392,6 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
                 estimatedRenderWork,
                 DrawEntityCore,
                 buildStep: false);
-            IsRenderCachePreparationWaiting = !transientBuildPending &&
-                                              !blockDefinitionBuildPending &&
-                                              commandListBuildPending &&
-                                              _commandListCache.IsBackgroundRecordingWaiting;
             return transientBuildPending ||
                    blockDefinitionBuildPending ||
                    commandListBuildPending;
@@ -1385,7 +1453,6 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
                 estimatedRenderWork,
                 DrawEntityCore,
                 buildStep: true);
-            IsRenderCachePreparationWaiting = _commandListCache.IsBackgroundRecordingWaiting;
             return true;
         }
 
@@ -1471,10 +1538,12 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
                 _visiblePacketIndices,
                 _statistics);
             var entitiesToDraw = visibleEntities;
-            if (Direct2DMicroEntityAggregator.ShouldAggregate(
+            if (_microAggregationAllowed &&
+                Direct2DMicroEntityAggregator.ShouldAggregate(
                     renderPacket,
                     options))
             {
+                _lastDrawAggregated = true;
                 entitiesToDraw = _microEntityAggregator.Aggregate(
                     visibleEntities,
                     renderPacket,
@@ -1515,7 +1584,44 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         CadHandleScene handleScene)
     {
         var renderBounds = Direct2DEntityVisibility.ResolveRenderWorldBounds(viewport, options);
-        foreach (var index in CollectInlineCandidateIndices(viewport, options, renderPacket, handleScene))
+        var candidates = CollectInlineCandidateIndices(viewport, options, renderPacket, handleScene);
+        // The unselected sub-pixel entities aggregate as the frame does without a selection, or selecting one
+        // entity redrew its surroundings at a different density.
+        _suppressedMicroEntities.Clear();
+        if (_microAggregationAllowed && Direct2DMicroEntityAggregator.ShouldAggregate(renderPacket, options))
+        {
+            _lastDrawAggregated = true;
+            _inlineVisibleEntities.Clear();
+            foreach (var index in candidates)
+            {
+                var entry = renderPacket.Entries[index];
+                if (entry.IsRenderable &&
+                    !handleScene.TryGetSelectionReference(entry.Entity.Id, out _) &&
+                    Direct2DEntityVisibility.TryResolveVisibleEntity(
+                        document,
+                        viewport,
+                        options,
+                        _resourceCache,
+                        entry.Entity,
+                        renderBounds,
+                        out var candidate))
+                {
+                    _inlineVisibleEntities.Add(candidate);
+                }
+            }
+            _microEntityAggregator.CollectSuppressed(
+                _inlineVisibleEntities,
+                renderPacket,
+                viewport,
+                options,
+                _suppressedMicroEntities,
+                out var microCandidateCount,
+                out var microRepresentativeCount);
+            _inlineVisibleEntities.Clear();
+            _statistics.RecordMicroEntityAggregation(microCandidateCount, microRepresentativeCount);
+        }
+
+        foreach (var index in candidates)
         {
             var entry = renderPacket.Entries[index];
             if (!entry.IsRenderable)
@@ -1528,7 +1634,8 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
                 continue;
             }
 
-            if (!Direct2DEntityVisibility.TryResolveVisibleEntity(
+            if (_suppressedMicroEntities.Contains(entry.Entity.Id) ||
+                !Direct2DEntityVisibility.TryResolveVisibleEntity(
                     document,
                     viewport,
                     options,

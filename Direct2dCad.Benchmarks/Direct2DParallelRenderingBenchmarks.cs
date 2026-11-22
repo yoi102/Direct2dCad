@@ -6,8 +6,7 @@ namespace Direct2dCad.Benchmarks;
 public enum ParallelRenderingBenchmarkMode
 {
     Disabled,
-    MultipleDevices,
-    SharedDeviceContexts
+    MultipleDevices
 }
 
 public readonly record struct ParallelRenderingBenchmarkConfiguration(
@@ -31,9 +30,7 @@ public class Direct2DParallelRenderingBenchmarks
     [
         new(ParallelRenderingBenchmarkMode.Disabled, 2),
         new(ParallelRenderingBenchmarkMode.MultipleDevices, 2),
-        new(ParallelRenderingBenchmarkMode.MultipleDevices, 4),
-        new(ParallelRenderingBenchmarkMode.SharedDeviceContexts, 2),
-        new(ParallelRenderingBenchmarkMode.SharedDeviceContexts, 4)
+        new(ParallelRenderingBenchmarkMode.MultipleDevices, 4)
     ];
 
     [ParamsSource(nameof(ConfigurationOptions))]
@@ -42,17 +39,9 @@ public class Direct2DParallelRenderingBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        var mode = Configuration.Mode switch
-        {
-            ParallelRenderingBenchmarkMode.MultipleDevices =>
-                CadParallelRenderingMode.MultipleDevices,
-            ParallelRenderingBenchmarkMode.SharedDeviceContexts =>
-                CadParallelRenderingMode.SharedDeviceContexts,
-            _ => (CadParallelRenderingMode?)null
-        };
         _session = new BenchmarkRenderSession(
             BenchmarkDocumentFactory.Create(EntityCount, BenchmarkDocumentKind.Mixed),
-            parallelRenderingMode: mode,
+            parallelRendering: Configuration.Mode == ParallelRenderingBenchmarkMode.MultipleDevices,
             parallelWorkerCount: Configuration.WorkerCount);
         _session.WarmUp();
     }

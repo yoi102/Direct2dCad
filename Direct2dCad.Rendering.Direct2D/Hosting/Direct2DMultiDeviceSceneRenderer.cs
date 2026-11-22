@@ -55,14 +55,12 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
         if (!Direct2DParallelRenderPlanner.TryCreatePlan(
                 document,
                 options,
-                CadParallelRenderingMode.MultipleDevices,
                 entities,
                 width,
                 height,
                 out var plan))
         {
-            if (!options.IsParallelRenderingEnabled ||
-                options.ParallelRenderingMode != CadParallelRenderingMode.MultipleDevices)
+            if (!options.IsParallelRenderingEnabled)
                 Reset();
             return false;
         }
@@ -101,7 +99,6 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
             beforeComposite();
             frameLease = Composite(mainD2DContext, batches);
             metrics = new Direct2DParallelFrameMetrics(
-                CadParallelRenderingMode.MultipleDevices,
                 activeDeviceCount,
                 entities.Count,
                 Stopwatch.GetElapsedTime(started).TotalMilliseconds,

@@ -286,7 +286,8 @@ public sealed class Direct2DPrecisionCacheRegressionTests
                 constrained.Render(CadRenderInvalidation.Full);
                 Assert.Equal(expected, constrained.CaptureBackBufferPixels());
                 Assert.True(constrained.RenderStatistics.GpuCacheEvictionCount > 0);
-                Assert.InRange(constrained.ResourceStatistics.EstimatedRetainedCacheBytes, 0, 4096);
+                // The image the frame drew is kept (it would be uploaded again for the next); nothing else is.
+                Assert.InRange(constrained.ResourceStatistics.EstimatedRetainedCacheBytes, 0, 4096 + 64 * 64 * 4);
             }
         }
     }
@@ -399,7 +400,7 @@ public sealed class Direct2DPrecisionCacheRegressionTests
         ActiveOwnerBlockId = owner ?? BlockId.ModelSpace,
         DrawGrid = false, DrawOrigin = false, DrawGripHandles = false,
         IsAntialiasingEnabled = false, IsLevelOfDetailEnabled = false,
-        EnableGeometryRealizations = false, IsBackgroundChunkRecordingEnabled = false,
+        EnableGeometryRealizations = false,
         HiddenEntityIds = hidden ?? CadRenderOptions.NoHiddenEntities
     };
 

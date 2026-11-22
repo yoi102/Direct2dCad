@@ -31,8 +31,6 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
     private readonly Direct2DResourceCache _resourceCache;
     private readonly Direct2DEntityOrderCache _entityOrderCache;
     private readonly Direct2DRenderStatisticsCollector _statistics;
-    private readonly Direct2DChunkRecordingWorker _backgroundWorker;
-    private readonly Dictionary<long, RenderChunk> _backgroundChunks = [];
     private readonly Dictionary<RenderProfileKey, RenderProfile> _profiles = [];
     private readonly CacheEvictionQueue<RenderChunk> _evictionCandidates = new();
     private readonly Dictionary<BlockId, IReadOnlyList<RenderChunkPlan>> _chunkPlans = [];
@@ -41,13 +39,12 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
     private readonly Dictionary<BlockId, IReadOnlySet<EntityId>> _plannedRebasedEntities = [];
     private readonly Dictionary<BlockId, RenderChunkPlanBuilder> _planBuilders = [];
     private readonly HashSet<BlockId> _invalidOwners = [];
-    private ID2D1Factory? _backgroundFactory;
-    private ID2D1Device? _backgroundDevice;
     private CadDocument? _document;
     private long _usageStamp;
     private long _frameStartStamp;
     // The view the last preparation was for; a budget eviction remembers it.
     private CadRectD _preparedView = CadRectD.Empty;
+    private double _preparedZoom;
     private bool _hasBudgetEvictions;
     /// <summary>
     /// How long a chunk evicted for the budget waits before it may be recorded again, doubling with each
@@ -65,21 +62,11 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
         _resourceCache = resourceCache;
         _entityOrderCache = entityOrderCache;
         _statistics = statistics;
-        _backgroundWorker = new Direct2DChunkRecordingWorker(resourceCache);
     }
 
     public long EstimatedBytes => Math.Max(0, _estimatedBytes);
     internal int LastInvalidatedChunkCount { get; private set; }
-    internal bool IsBackgroundRecordingWaiting { get; private set; }
 
-    public void ResetBackgroundResources(ID2D1Factory? factory, ID2D1Device? device)
-    {
-        ThrowIfDisposed();
-        CancelBackgroundRecordings();
-        _backgroundWorker.Reset(factory: null, device: null);
-        _backgroundFactory = factory;
-        _backgroundDevice = device;
-    }
 
     public bool Prepare(
         ID2D1DeviceContext context,
@@ -92,21 +79,7 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
         bool buildStep)
     {
         ThrowIfDisposed();
-        IsBackgroundRecordingWaiting = false;
         EnsureDocument(document);
-        PublishCompletedBackgroundRecordings();
-        if (!options.IsBackgroundChunkRecordingEnabled &&
-            _backgroundWorker.IsReady)
-        {
-            CancelBackgroundRecordings();
-            _backgroundWorker.Reset(factory: null, device: null);
-        }
-        if (_backgroundChunks.Count > 0 &&
-            (!options.IsBackgroundChunkRecordingEnabled ||
-             !_backgroundWorker.IsReady))
-        {
-            CancelBackgroundRecordings();
-        }
         if (!CanUse(options, estimatedRenderWork))
             return false;
 
@@ -115,7 +88,8 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
 
         var key = RenderProfileKey.Create(options, viewport.Zoom);
         _preparedView = viewport.VisibleWorldBounds;
-        AllowDueBudgetRebuilds(_preparedView);
+        _preparedZoom = viewport.Zoom;
+        AllowDueBudgetRebuilds(_preparedView, _preparedZoom);
 
         if (!_profiles.TryGetValue(key, out var profile))
         {
@@ -147,13 +121,7 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
 
         profile.LastUsed = ++_usageStamp;
         if (!buildStep)
-        {
-            IsBackgroundRecordingWaiting = profile.HasPendingBuilds && _backgroundWorker.IsWaitingForResults &&
-                !profile.Chunks.Any(chunk => chunk.IsCacheable && chunk.CommandList is null &&
-                    chunk.PendingRecordingId == 0 && !chunk.BuildFailed && !chunk.WasBudgetEvicted &&
-                    (!options.IsBackgroundChunkRecordingEnabled || !_backgroundWorker.IsReady || !CanRecordInBackground(document, chunk)));
             return profile.HasPendingBuilds;
-        }
 
         var buildOptions = CreateBuildOptions(options, viewport.Zoom);
         var started = Stopwatch.GetTimestamp();
@@ -169,43 +137,12 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             {
                 if (!chunk.IsCacheable ||
                     chunk.CommandList is not null ||
-                    chunk.PendingRecordingId != 0 ||
                     chunk.BuildFailed ||
                     chunk.WasBudgetEvicted ||
                     IntersectsRenderBounds(chunk.Bounds, visibleWorldBounds, renderPadding) !=
                     buildVisibleChunks)
                 {
                     continue;
-                }
-
-                if (options.IsBackgroundChunkRecordingEnabled &&
-                    EnsureBackgroundWorkerReady() &&
-                    CanRecordInBackground(document, chunk))
-                {
-                    if (!_backgroundWorker.CanSchedule)
-                    {
-                        IsBackgroundRecordingWaiting = true;
-                        return true;
-                    }
-                    var backgroundOptions = CreateBuildOptions(
-                        options,
-                        viewport.Zoom,
-                        enableGeometryRealizations: false);
-                    if (_backgroundWorker.TrySchedule(
-                            document,
-                            viewport,
-                            backgroundOptions,
-                            chunk.Entities,
-                            out var requestId))
-                    {
-                        chunk.PendingRecordingId = requestId;
-                        _backgroundChunks.Add(requestId, chunk);
-                        IsBackgroundRecordingWaiting = true;
-                    }
-
-                    // One worker owns one context. Keep foreground cache preparation responsive
-                    // while that context records the selected chunk.
-                    return true;
                 }
 
                 chunk.CommandList = RecordChunk(
@@ -234,8 +171,29 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             }
         }
 
-        IsBackgroundRecordingWaiting = profile.HasPendingBuilds && _backgroundWorker.IsWaitingForResults;
         return profile.HasPendingBuilds;
+    }
+
+    /// <summary>
+    /// True when every recordable chunk the view shows is recorded (or will not be): what tiles of this view
+    /// replay. The rest of the drawing may still be recording.
+    /// </summary>
+    internal bool AreVisibleChunksSettled(CadViewport viewport, CadRenderOptions options, int estimatedRenderWork)
+    {
+        ThrowIfDisposed();
+        if (!CanUse(options, estimatedRenderWork))
+            return true;
+        if (!_profiles.TryGetValue(RenderProfileKey.Create(options, viewport.Zoom), out var profile))
+            return false;
+        var padding = Direct2DEntityVisibility.ResolveBroadPhasePadding(_resourceCache, viewport, options);
+        var visible = viewport.VisibleWorldBounds;
+        foreach (var chunk in profile.Chunks)
+        {
+            if (chunk.IsCacheable && chunk.CommandList is null && !chunk.BuildFailed && !chunk.WasBudgetEvicted &&
+                IntersectsRenderBounds(chunk.Bounds, visible, padding))
+                return false;
+        }
+        return true;
     }
 
     internal bool CanReplayCompletely(CadDocument document, CadViewport viewport, CadRenderOptions options)
@@ -375,8 +333,6 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             CadEntityChangeKind.DrawOrder | CadEntityChangeKind.Layer | CadEntityChangeKind.Fill;
         if (!changes.EntityChanges.Any(change => (change.Kind & (visualChanges | planChanges)) != 0))
             return;
-        // Resource updates follow this call and must not race the recorder.
-        CancelBackgroundRecordings();
         _invalidOwners.Clear();
         foreach (var change in changes.EntityChanges)
         {
@@ -421,7 +377,7 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
     /// has moved on, and its backoff has passed, it may be recorded again: coming back to a view rebuilds it,
     /// while layout viewports taking turns, each evicting the other's, settle as the backoff grows.
     /// </summary>
-    private void AllowDueBudgetRebuilds(CadRectD view)
+    private void AllowDueBudgetRebuilds(CadRectD view, double zoom)
     {
         if (!_hasBudgetEvictions)
             return;
@@ -432,7 +388,9 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
         {
             if (!chunk.WasBudgetEvicted)
                 continue;
-            if (now >= chunk.RebuildAllowedAt && !IsSameView(view, chunk.BudgetEvictionView))
+            // A zoom back to where it was recorded is another view, however much the areas overlap.
+            if (now >= chunk.RebuildAllowedAt &&
+                (zoom != chunk.BudgetEvictionZoom || !IsSameView(view, chunk.BudgetEvictionView)))
                 chunk.AllowRebuildAfterBudgetEviction();
             else
                 remaining = true;
@@ -451,17 +409,29 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
     public void InvalidateEntity(EntityId entityId)
     {
         ThrowIfDisposed();
-        CancelBackgroundRecordings();
         foreach (var profile in _profiles.Values)
             profile.Invalidate(entityId);
     }
 
+    /// <summary>Adds the entities whose realizations the current profile's recordings hold.</summary>
+    internal void CollectRealizationHolders(HashSet<EntityId> entityIds)
+    {
+        RenderProfile? currentProfile = null;
+        foreach (var profile in _profiles.Values)
+            if (currentProfile is null || profile.LastUsed > currentProfile.LastUsed)
+                currentProfile = profile;
+        if (currentProfile is null)
+            return;
+        foreach (var chunk in currentProfile.Chunks)
+            if (chunk.UsesRealizations && chunk.CommandList is not null)
+                entityIds.UnionWith(chunk.DependencyEntityIds);
+    }
+
     /// <summary>
     /// Releases recordings that keep realizations of <paramref name="entityIds"/> alive after the realization
-    /// budget evicted them, so that memory is actually freed. Only foreground recordings made with
-    /// realizations hold any (background recordings never use them, and are left running). Recordings drawn
-    /// this frame are kept: recording them again would only evict again. Nothing changed in the drawing, so
-    /// the failure and budget guards stay as they are.
+    /// budget evicted them, so that memory is actually freed. Only recordings made with realizations hold
+    /// any. The current profile and recordings drawn this frame are kept: recording them again would only
+    /// evict again. Nothing changed in the drawing, so the failure and budget guards stay as they are.
     /// </summary>
     public void ReleaseRealizationUsers(IReadOnlyCollection<EntityId> entityIds)
     {
@@ -485,7 +455,6 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
     public void Clear()
     {
         ThrowIfDisposed();
-        CancelBackgroundRecordings();
         ClearChunkCaches();
         _document = null;
     }
@@ -764,108 +733,9 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
                layer is { IsVisible: true, IsFrozen: false };
     }
 
-    private bool CanRecordInBackground(CadDocument document, RenderChunk chunk)
-    {
-        // The worker records in the identity frame only.
-        if (!TryResolveRecordingAnchor(document, chunk, out var anchor) || anchor != default)
-            return false;
-
-        foreach (var entity in chunk.Entities)
-        {
-            // Block-reference recording owns additional mutable caches. Keep those chunks on
-            // the foreground path until block caches have their own worker-local recorder.
-            // Images draw through a shared bitmap brush whose opacity the worker would set and whose
-            // bitmap the foreground can evict under budget mid-recording, so they stay foreground too.
-            if (entity is CadBlockReference or CadImage ||
-                !_resourceCache.TryGetEntityResources(entity.Id, out var resources) ||
-                resources is null ||
-                resources.HatchBrush is not null ||
-                resources.BitmapBrush is not null)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private bool EnsureBackgroundWorkerReady()
-    {
-        if (_backgroundWorker.IsReady)
-            return true;
-        if (_backgroundFactory is null || _backgroundDevice is null)
-            return false;
-
-        try
-        {
-            _backgroundWorker.Reset(_backgroundFactory, _backgroundDevice);
-            return _backgroundWorker.IsReady;
-        }
-        catch
-        {
-            // Multiple-context recording is an optimization. The foreground recorder remains
-            // the correctness path when a driver rejects the additional device context.
-            return false;
-        }
-    }
-
-    private void PublishCompletedBackgroundRecordings()
-    {
-        while (_backgroundWorker.TryTakeCompleted(out var result))
-        {
-            using (result)
-            {
-                if (!_backgroundChunks.Remove(result.RequestId, out var chunk) ||
-                    chunk.PendingRecordingId != result.RequestId)
-                {
-                    continue;
-                }
-
-                chunk.PendingRecordingId = 0;
-                if (result.IsCancelled)
-                    continue;
-                if (result.IsFailed)
-                {
-                    chunk.BuildFailed = true;
-                    continue;
-                }
-
-                chunk.RecordingAnchor = default;
-                chunk.CommandList = result.TakeCommandList();
-                if (chunk.CommandList is null)
-                {
-                    chunk.BuildFailed = true;
-                    continue;
-                }
-
-                chunk.RecordedEntityCount = result.RecordedEntityCount;
-                chunk.EstimatedBytes = EstimateCommandListBytes(chunk);
-                chunk.LastUsed = ++_usageStamp;
-                _statistics.RecordBackgroundCommandListBuild(
-                    result.ElapsedMilliseconds);
-                TrimToBudget(chunk);
-            }
-        }
-    }
-
-    private void CancelBackgroundRecordings(bool waitForResources = true)
-    {
-        if (waitForResources)
-            _backgroundWorker.CancelAndWait();
-        else
-            _backgroundWorker.CancelPending();
-        foreach (var (requestId, chunk) in _backgroundChunks)
-        {
-            if (chunk.PendingRecordingId == requestId)
-                chunk.PendingRecordingId = 0;
-        }
-        _backgroundChunks.Clear();
-    }
-
     private static CadRenderOptions CreateBuildOptions(
         CadRenderOptions options,
-        double viewportZoom,
-        bool? enableGeometryRealizations = null) => new()
+        double viewportZoom) => new()
         {
             ActiveOwnerBlockId = options.ActiveOwnerBlockId,
             DrawGrid = false,
@@ -875,9 +745,7 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             IsTextAntialiasingEnabled = options.IsTextAntialiasingEnabled,
             IsLevelOfDetailEnabled = options.IsLevelOfDetailEnabled,
             AllowApproximateTileScaleFallback = options.AllowApproximateTileScaleFallback,
-            IsBackgroundChunkRecordingEnabled = options.IsBackgroundChunkRecordingEnabled,
-            EnableGeometryRealizations =
-                enableGeometryRealizations ?? options.EnableGeometryRealizations,
+            EnableGeometryRealizations = options.EnableGeometryRealizations,
             TransformScaleMultiplier = viewportZoom,
             KeepStrokeWidthScreenConstant = options.KeepStrokeWidthScreenConstant,
             MinimumScreenStrokeWidth = options.MinimumScreenStrokeWidth,
@@ -975,7 +843,7 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             while (overflow > 0 && _evictionCandidates.TryTake(out var chunk))
             {
                 overflow -= chunk.EstimatedBytes;
-                chunk.EvictForBudget(_preparedView, BudgetEvictionRetryDelay);
+                chunk.EvictForBudget(_preparedView, _preparedZoom, BudgetEvictionRetryDelay);
                 _hasBudgetEvictions = true;
                 _statistics.RecordGpuCacheEviction();
             }
@@ -1060,8 +928,6 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
 
     private void TrimProfiles(RenderProfileKey currentKey)
     {
-        if (_profiles.Count > MaximumProfiles)
-            CancelBackgroundRecordings(waitForResources: false);
         while (_profiles.Count > MaximumProfiles)
         {
             RenderProfile? oldest = null;
@@ -1088,7 +954,6 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
 
     private void ClearChunkCaches()
     {
-        CancelBackgroundRecordings();
         ClearProfiles();
         _chunkPlans.Clear();
         _plannedRebasedEntities.Clear();
@@ -1105,9 +970,6 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
         if (_disposed)
             return;
         ClearChunkCaches();
-        _backgroundWorker.Dispose();
-        _backgroundFactory = null;
-        _backgroundDevice = null;
         _document = null;
         _disposed = true;
     }
@@ -1394,7 +1256,6 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
         public ID2D1CommandList? CommandList { get; set; }
         /// <summary>World point the command list was recorded relative to; zero for content near the origin.</summary>
         public CadPointD RecordingAnchor { get; set; }
-        public long PendingRecordingId { get; set; }
         public int RecordedEntityCount { get; set; }
         public bool BuildFailed { get; set; }
         public bool WasBudgetEvicted { get; private set; }
@@ -1432,7 +1293,6 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             CommandList?.Dispose();
             CommandList = null;
             UsesRealizations = false;
-            PendingRecordingId = 0;
             RecordedEntityCount = 0;
             BuildFailed = false;
             WasBudgetEvicted = false;
@@ -1449,29 +1309,29 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             CommandList?.Dispose();
             CommandList = null;
             UsesRealizations = false;
-            PendingRecordingId = 0;
             RecordedEntityCount = 0;
             EstimatedBytes = 0;
         }
 
         public void AllowRebuildAfterBudgetEviction() => WasBudgetEvicted = false;
 
-        public void EvictForBudget(CadRectD view, TimeSpan retryDelay)
+        public void EvictForBudget(CadRectD view, double zoom, TimeSpan retryDelay)
         {
             CommandList?.Dispose();
             CommandList = null;
             UsesRealizations = false;
-            PendingRecordingId = 0;
             RecordedEntityCount = 0;
             EstimatedBytes = 0;
             WasBudgetEvicted = true;
             BudgetEvictionView = view;
+            BudgetEvictionZoom = zoom;
             var backoff = retryDelay.Ticks * (1L << Math.Min(BudgetEvictionCount, 5));
             RebuildAllowedAt = Stopwatch.GetTimestamp() + (long)(backoff * (double)Stopwatch.Frequency / TimeSpan.TicksPerSecond);
             BudgetEvictionCount++;
         }
 
         public CadRectD BudgetEvictionView { get; private set; } = CadRectD.Empty;
+        public double BudgetEvictionZoom { get; private set; }
         public long RebuildAllowedAt { get; private set; }
         public int BudgetEvictionCount { get; private set; }
 
@@ -1479,7 +1339,6 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
         {
             CommandList?.Dispose();
             CommandList = null;
-            PendingRecordingId = 0;
             RecordedEntityCount = 0;
             EstimatedBytes = 0;
         }

@@ -107,33 +107,86 @@ public sealed class HighDpiRenderingTests
         var tiled = Render(tiles: true, out var tiledStatistics);
         Assert.True(tiledStatistics.TileReplayCount > 0);
         Assert.Equal(0, tiledStatistics.EntitySubmissionCount);
-        var different = CountDifferentPixels(immediate, tiled);
-        Assert.True(different <= immediate.Length / 4 / 500, $"{different} pixels differ at scale {scale}.");
+        AssertNotResampled(immediate, tiled, $"scale {scale}");
     }
 
     [Fact]
     [Trait("Category", "WindowsIntegration")]
     public void APanAfterTheViewSettledKeepsItsAlignedTilesAndDrawsTheExposedStripDirectly()
     {
-        // A pan by whole pixels keeps the pixel phase, so the aligned tiles still fit; only the strip it exposes
-        // has none yet. Falling back to the zoom step's tiles would blur the whole view until those are built.
+        // A pan by whole pixels keeps the pixel phase, so the aligned tiles still fit; only the tile it exposes
+        // has none yet. Falling back to the zoom step's tiles would blur the whole view until it is built.
         var document = Lines(3000, spread: 900);
         var viewport = new CadViewport();
         viewport.SetSize(Width, Height);
         viewport.SetView(1.1, new(80.3, 60.7));
         using var host = Host(document, viewport, 1.0, antialiasing: true);
         Prepare(host);
-        // Into the next column of 512-pixel tiles: half the view keeps its aligned tiles, half has none yet.
-        viewport.SetView(1.1, new(80.3 - 500, 60.7));
+        // Into the next column of 512-pixel tiles, and down into one row: the view keeps one aligned tile and
+        // lacks one, which is drawn from its chunks.
+        viewport.SetView(1.1, new(80.3 - 500, 60.7 + 70));
         host.Render(CadRenderInvalidation.Full);
         var panned = host.CaptureBackBufferPixels();
         Assert.True(host.RenderStatistics.TileReplayCount > 0);
 
         using var immediate = Host(document, viewport, 1.0, antialiasing: true);
         immediate.Render(CadRenderInvalidation.Full);
-        var expected = immediate.CaptureBackBufferPixels();
-        var different = CountDifferentPixels(expected, panned);
-        Assert.True(different <= expected.Length / 4 / 500, $"{different} pixels differ.");
+        AssertNotResampled(immediate.CaptureBackBufferPixels(), panned, "after the pan");
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsIntegration")]
+    public void BudgetTrimmingAfterTheViewSettlesDoesNotRebuildItsTiles()
+    {
+        // Once the aligned tiles are complete, the step's prefetch ring is no longer needed. Trimming used to
+        // take it, turn the step profile pending again, drop the aligned tiles' protection, and rebuild both in
+        // turn on every interaction while memory stayed short.
+        var document = Lines(1400);
+        var viewport = new CadViewport();
+        viewport.SetSize(Width, Height);
+        viewport.SetView(1.1, new(80.3, 60.7));
+        using var host = Host(document, viewport, 1.0, antialiasing: true);
+        Prepare(host);
+        host.Render(CadRenderInvalidation.Full);
+
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var renderer = typeof(Direct2DImageRenderHost).GetField("_renderer", flags)!.GetValue(host)!;
+        renderer.GetType().GetMethod("TrimRetainedCaches", flags)!.Invoke(renderer, [0L, false]);
+
+        Assert.False(host.PrepareRenderCacheStep(), "Trimming what the settled view does not need made it rebuild.");
+        host.Render(CadRenderInvalidation.Full);
+        using var immediate = Host(document, viewport, 1.0, antialiasing: true);
+        immediate.Render(CadRenderInvalidation.Full);
+        AssertNotResampled(immediate.CaptureBackBufferPixels(), host.CaptureBackBufferPixels(), "after trimming");
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsIntegration")]
+    public void AlignedTilesDoNotWaitForChunksOutsideTheView()
+    {
+        // The aligned tiles replay only the chunks the view shows. Waiting for the whole drawing to be recorded at
+        // the new zoom step kept a large drawing resampled long after its visible part was ready. The lines are
+        // added row by row, as drawings usually are, so chunks (consecutive in draw order) are local.
+        var document = CadDocument.Create("Large drawing");
+        document.GetLayer(LayerId.Default).SetColor(CadColor.White);
+        for (var row = 0; row < 200; row++)
+        for (var column = 0; column < 300; column++)
+            document.AddLine(new(column * 20 - 80, row * 20 - 60), new(column * 20 - 67, row * 20 - 52));
+        var viewport = new CadViewport();
+        viewport.SetSize(Width, Height);
+        viewport.SetView(1.1, new(80.3, 60.7));
+        using var host = Host(document, viewport, 1.0, antialiasing: true);
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var renderer = typeof(Direct2DImageRenderHost).GetField("_renderer", flags)!.GetValue(host)!;
+        var tileCache = renderer.GetType().GetField("_tileCache", flags)!.GetValue(renderer)!;
+        var alignedComplete = tileCache.GetType().GetField("_alignedProfileComplete", flags)!;
+
+        var pending = true;
+        for (var step = 0; step < 4000 && pending && !(bool)alignedComplete.GetValue(tileCache)!; step++)
+            pending = host.PrepareRenderCacheStep();
+
+        Assert.True((bool)alignedComplete.GetValue(tileCache)!, "The aligned tiles were never completed.");
+        Assert.True(host.PrepareRenderCacheStep(), "Nothing was left to record: the aligned tiles waited for every chunk.");
     }
 
     [Theory]
@@ -401,6 +454,23 @@ public sealed class HighDpiRenderingTests
         ]);
     }
 
+    /// <summary>
+    /// Resampled tiles smear each one-pixel line over two dimmer pixels: most fully lit pixels disappear and many
+    /// differ clearly. Tiles drawn 1:1 keep them; replayed chunks may still differ from direct drawing in a few
+    /// antialiased edge pixels, which is why this does not demand identical frames.
+    /// </summary>
+    private static void AssertNotResampled(byte[] immediate, byte[] tiled, string view)
+    {
+        int Lit(byte[] pixels) { var lit = 0; for (var i = 0; i < pixels.Length; i += 4) if (pixels[i] > 200) lit++; return lit; }
+        var litRatio = Lit(tiled) / (double)Lit(immediate);
+        var different = 0;
+        for (var i = 0; i < immediate.Length; i += 4)
+            if (Math.Abs(immediate[i] - tiled[i]) > 24)
+                different++;
+        Assert.True(litRatio is > 0.9 and < 1.2, $"Lit pixels {litRatio:P0} of direct drawing ({view}).");
+        Assert.True(different <= immediate.Length / 4 / 20, $"{different} pixels differ clearly ({view}).");
+    }
+
     private static int CountDifferentPixels(byte[] expected, byte[] actual)
     {
         Assert.Equal(expected.Length, actual.Length);
@@ -417,7 +487,7 @@ public sealed class HighDpiRenderingTests
     {
         DrawGrid = false, DrawOrigin = false, DrawGripHandles = false,
         IsAntialiasingEnabled = antialiasing, IsTextAntialiasingEnabled = false, IsLevelOfDetailEnabled = false,
-        EnableGeometryRealizations = false, IsBackgroundChunkRecordingEnabled = false
+        EnableGeometryRealizations = false
     };
 
     private static Direct2DImageRenderHost Host(CadDocument document, CadViewport viewport, double scale, bool antialiasing = false)

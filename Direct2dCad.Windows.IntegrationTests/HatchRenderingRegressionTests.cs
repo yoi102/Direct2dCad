@@ -51,6 +51,77 @@ public sealed class HatchRenderingRegressionTests
     }
 
     [Theory]
+    [InlineData(45, 2.0)]
+    [InlineData(0, 2.0)]
+    [Trait("Category", "WindowsIntegration")]
+    public void DotsInsideADashPatternAreTiledWhereTheySit(double angle, double zoom)
+    {
+        // Dash, gap, dot, gap (as in ANSI35/36). The tile rasterizer only knew a dot at the start of the pattern,
+        // so a dot further in was dropped and the gap before it took its place. Short dashes also need their
+        // ends antialiased along the line, as the line path draws them, or every repeat of the tile is off alike.
+        // A shift of a ten-thousandth (between lines, or in the last gap) breaks the tile period, so the same
+        // pattern takes the line path for comparison.
+        var period = 3.0;
+        var spacing = angle == 0 ? 2.5 : period * Math.Sqrt(2) / 2;
+        var tiled = Render(Hatched(new(angle, default, new(0, spacing), [1, -1, 0, -1])), zoom, out var tiledStatistics);
+        var drawn = Render(angle == 0
+            ? Hatched(new(angle, default, new(0.0001, spacing), [1, -1, 0, -1]))
+            : Hatched(new(angle, default, new(0, spacing), [1, -1, 0, -1.0001])), zoom, out var drawnStatistics);
+
+        Assert.True(tiledStatistics.HatchTileCacheBytes > 0);
+        Assert.Equal(0, drawnStatistics.HatchTileCacheBytes);
+        AssertSameLines(drawn, tiled);
+    }
+
+    [Theory]
+    [InlineData(1.0, -2.0)]
+    [InlineData(1.0, -1.0)]
+    [Trait("Category", "WindowsIntegration")]
+    public void ShortDiagonalDashesKeepTheirInkInTiles(double dash, double gap)
+    {
+        // Two-pixel dashes at 45 degrees: deciding each pixel by its centre alone put whole pixels in or out at
+        // every dash end, and the tile repeats that error exactly, so the fill came out up to 30% too heavy.
+        var spacing = (dash - gap) * Math.Sqrt(2) / 2;
+        var tiled = Render(Hatched(new(45, default, new(0, spacing), [dash, gap])), 2, out var tiledStatistics);
+        var drawn = Render(Hatched(new(45, default, new(0, spacing), [dash, gap - 0.0001])), 2, out var drawnStatistics);
+
+        Assert.True(tiledStatistics.HatchTileCacheBytes > 0);
+        Assert.Equal(0, drawnStatistics.HatchTileCacheBytes);
+        AssertSameLines(drawn, tiled);
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsIntegration")]
+    public void DenseDashesFollowLevelOfDetailOnBothPaths()
+    {
+        // With level of detail on, the line path draws a dash pattern of a DIP or less as a solid line. The tile
+        // path drew it at its dash-to-gap weight, so the same hatch changed density between the two paths.
+        var line = new CadHatchLineDefinition(0, default, new(0, 4), [0.2, -0.2]);
+        var tiled = Render(Hatched(line), 2, out var tiledStatistics, levelOfDetail: true);
+        var drawn = Render(Hatched(new(0, default, new(0.0001, 4), [0.2, -0.2])), 2, out var drawnStatistics,
+            levelOfDetail: true);
+
+        Assert.True(tiledStatistics.HatchTileCacheBytes > 0);
+        Assert.Equal(0, drawnStatistics.HatchTileCacheBytes);
+        AssertSameLines(drawn, tiled);
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsIntegration")]
+    public void DashCyclesShorterThanAPixelAverageToTheirWeightInTiles()
+    {
+        // A pixel-wide window over a 0.2-pixel dash cycle spans several repeats of it; summing only the
+        // neighbouring three left a half-inked pattern at a third of its ink.
+        long Ink(byte[] pixels) { long ink = 0; for (var i = 1; i < pixels.Length; i += 4) ink += pixels[i]; return ink; }
+        var dashed = Render(Hatched(new(0, default, new(0, 4), [0.05, -0.05])), 2, out var dashedStatistics);
+        var solid = Render(Hatched(new(0, default, new(0, 4))), 2, out _);
+
+        Assert.True(dashedStatistics.HatchTileCacheBytes > 0);
+        var ratio = Ink(dashed) / (double)Ink(solid);
+        Assert.True(ratio is > 0.4 and < 0.6, $"Ink ratio {ratio:F3} for a half-inked pattern.");
+    }
+
+    [Theory]
     [InlineData(4.0)]
     [InlineData(0.5)]
     [Trait("Category", "WindowsIntegration")]
@@ -94,13 +165,14 @@ public sealed class HatchRenderingRegressionTests
         return document;
     }
 
-    private static byte[] Render(CadDocument document, double zoom, out CadRenderStatistics statistics, bool centered = true)
+    private static byte[] Render(CadDocument document, double zoom, out CadRenderStatistics statistics, bool centered = true,
+        bool levelOfDetail = false)
     {
         var viewport = new CadViewport();
         viewport.SetSize(Size, Size);
         // Centered scenes sit around the world origin; the others start at it, in the bottom-left corner.
         viewport.SetView(zoom, centered ? new(Size / 2.0, Size / 2.0) : new(0, Size));
-        using var host = Host(document, viewport);
+        using var host = Host(document, viewport, levelOfDetail);
         Prepare(host);
         host.Render(CadRenderInvalidation.Full);
         statistics = host.RenderStatistics;
@@ -131,20 +203,20 @@ public sealed class HatchRenderingRegressionTests
         Assert.True(misplaced <= inked * 0.03, $"{misplaced} of {inked} inked pixels misplaced.");
     }
 
-    private static CadRenderOptions Options() => new()
+    private static CadRenderOptions Options(bool levelOfDetail = false) => new()
     {
         DrawGrid = false, DrawOrigin = false, DrawGripHandles = false,
-        IsAntialiasingEnabled = true, IsLevelOfDetailEnabled = false,
-        EnableGeometryRealizations = false, IsBackgroundChunkRecordingEnabled = false
+        IsAntialiasingEnabled = true, IsLevelOfDetailEnabled = levelOfDetail,
+        EnableGeometryRealizations = false
     };
 
-    private static Direct2DImageRenderHost Host(CadDocument document, CadViewport viewport)
+    private static Direct2DImageRenderHost Host(CadDocument document, CadViewport viewport, bool levelOfDetail = false)
     {
         var host = new Direct2DImageRenderHost();
         host.AttachImageSource(new ImageSource());
         host.SetSize(Size, Size);
         host.SetScene(document, viewport, prepareResourcesInBackground: false);
-        host.SetRenderOptions(Options());
+        host.SetRenderOptions(Options(levelOfDetail));
         return host;
     }
 

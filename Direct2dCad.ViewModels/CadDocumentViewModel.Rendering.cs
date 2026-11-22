@@ -228,14 +228,11 @@ public partial class CadDocumentViewModel
             IsAntialiasingEnabled = UserSettings.Rendering.IsAntialiasingEnabled,
             IsTextAntialiasingEnabled = UserSettings.Rendering.IsTextAntialiasingEnabled,
             IsLevelOfDetailEnabled = UserSettings.Rendering.IsLevelOfDetailEnabled,
-            AllowApproximateTileScaleFallback =
-                UserSettings.Rendering.AllowApproximateTileScaleFallback,
-            IsBackgroundChunkRecordingEnabled =
-                UserSettings.Rendering.IsBackgroundChunkRecordingEnabled,
+            // Scaling the nearest built tiles while a new zoom step's are built: a wheel notch costs well
+            // under a millisecond instead of drawing every entity (64-190 ms measured).
+            AllowApproximateTileScaleFallback = true,
             IsParallelRenderingEnabled =
                 UserSettings.Rendering.IsParallelRenderingEnabled,
-            ParallelRenderingMode =
-                UserSettings.Rendering.ParallelRenderingMode,
             ParallelRenderingWorkerCount =
                 UserSettings.Rendering.ParallelRenderingWorkerCount,
             EntityBoundsQuery = _entityBoundsQuery,

@@ -1179,14 +1179,8 @@
   <data name="ZoomSnapshotPreview" xml:space="preserve">
     <value>缩放快照预览</value>
   </data>
-  <data name="ApproximateTileScaleFallback" xml:space="preserve">
-    <value>允许使用邻近缩放级别的图块缓存</value>
-  </data>
   <data name="LevelOfDetailOptimization" xml:space="preserve">
     <value>启用细节层级优化</value>
-  </data>
-  <data name="BackgroundChunkRecording" xml:space="preserve">
-    <value>后台录制命令列表区块（实验性）</value>
   </data>
   <data name="AiAssistant" xml:space="preserve">
     <value>AI 助手</value>
@@ -1293,17 +1287,8 @@
   <data name="GraphicsDeviceWarp" xml:space="preserve">
     <value>WARP 软件渲染</value>
   </data>
-  <data name="ParallelRenderingMode" xml:space="preserve">
-    <value>资源策略</value>
-  </data>
   <data name="ParallelRenderingWorkerCount" xml:space="preserve">
     <value>绘制工作线程数</value>
-  </data>
-  <data name="ParallelRenderingMultipleDevices" xml:space="preserve">
-    <value>多个设备</value>
-  </data>
-  <data name="ParallelRenderingSharedDeviceContexts" xml:space="preserve">
-    <value>单个共享设备，多个上下文</value>
   </data>
   <data name="AiSettings" xml:space="preserve">
     <value>AI 助手设置</value>

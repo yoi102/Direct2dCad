@@ -840,7 +840,6 @@ public sealed class Direct2DRenderHostIntegrationTests
             DrawOrigin = false,
             DrawGripHandles = false,
             IsParallelRenderingEnabled = true,
-            ParallelRenderingMode = CadParallelRenderingMode.MultipleDevices,
             ParallelRenderingWorkerCount = 2,
             ParallelRenderingEntityThreshold = 32
         });
@@ -849,7 +848,7 @@ public sealed class Direct2DRenderHostIntegrationTests
         host.Render(CadRenderInvalidation.Full, baseSceneChanged: true);
 
         Assert.Equal(1, host.RenderStatistics.ParallelFrameCount);
-        Assert.Equal(CadParallelRenderingMode.MultipleDevices, host.RenderStatistics.ParallelMode);
+        Assert.True(host.RenderStatistics.ParallelFrameCount > 0);
         Assert.Equal(2, host.RenderStatistics.ParallelWorkerCount);
         Assert.Equal(96, host.RenderStatistics.ParallelEntityCount);
         Assert.Equal(96, host.RenderStatistics.VisibleEntityCount);
@@ -857,53 +856,6 @@ public sealed class Direct2DRenderHostIntegrationTests
         Assert.Equal(1, imageSource.PresentCount);
     }
 
-    [Fact]
-    [Trait("Category", "WindowsIntegration")]
-    public void RenderHost_RendersEntityChunksOnSharedDeviceContexts()
-    {
-        using var host = new Direct2DImageRenderHost();
-        var imageSource = new RecordingImageSource(640, 480);
-        host.AttachImageSource(imageSource);
-        host.SetSize(640, 480);
-
-        var document = CadDocument.Create("Shared-device-context rendering");
-        for (var index = 0; index < 96; index++)
-        {
-            var row = index / 16;
-            var column = index % 16;
-            document.AddLine(
-                new CadPointD(column * 4 - 30, row * 4 - 10),
-                new CadPointD(column * 4 - 28, row * 4 - 8));
-        }
-
-        var viewport = new CadViewport();
-        viewport.SetSize(640, 480);
-        viewport.SetView(6, new CadPointD(320, 240));
-        host.SetScene(document, viewport);
-        host.SetRenderOptions(new CadRenderOptions
-        {
-            DrawGrid = false,
-            DrawOrigin = false,
-            DrawGripHandles = false,
-            IsParallelRenderingEnabled = true,
-            ParallelRenderingMode = CadParallelRenderingMode.SharedDeviceContexts,
-            ParallelRenderingWorkerCount = 2,
-            ParallelRenderingEntityThreshold = 32
-        });
-
-        PrepareAllRenderCaches(host);
-        host.Render(CadRenderInvalidation.Full, baseSceneChanged: true);
-
-        Assert.Equal(1, host.RenderStatistics.ParallelFrameCount);
-        Assert.Equal(
-            CadParallelRenderingMode.SharedDeviceContexts,
-            host.RenderStatistics.ParallelMode);
-        Assert.Equal(2, host.RenderStatistics.ParallelWorkerCount);
-        Assert.Equal(96, host.RenderStatistics.ParallelEntityCount);
-        Assert.Equal(96, host.RenderStatistics.VisibleEntityCount);
-        Assert.True(host.RenderStatistics.ParallelRenderMilliseconds > 0);
-        Assert.Equal(1, imageSource.PresentCount);
-    }
 
     [Fact]
     [Trait("Category", "WindowsIntegration")]
@@ -971,12 +923,9 @@ public sealed class Direct2DRenderHostIntegrationTests
         Assert.Equal(expected, host.CapturePresentedPixels());
     }
 
-    [Theory]
-    [InlineData(CadParallelRenderingMode.MultipleDevices)]
-    [InlineData(CadParallelRenderingMode.SharedDeviceContexts)]
+    [Fact]
     [Trait("Category", "WindowsIntegration")]
-    public void RenderHost_ParallelWorkersReuseGeometryRealizations(
-        CadParallelRenderingMode mode)
+    public void RenderHost_ParallelWorkersReuseGeometryRealizations()
     {
         using var host = new Direct2DImageRenderHost();
         var imageSource = new RecordingImageSource(640, 480);
@@ -1011,7 +960,6 @@ public sealed class Direct2DRenderHostIntegrationTests
             DrawGripHandles = false,
             IsLevelOfDetailEnabled = true,
             IsParallelRenderingEnabled = true,
-            ParallelRenderingMode = mode,
             ParallelRenderingWorkerCount = 2,
             ParallelRenderingEntityThreshold = 2
         });
@@ -1070,41 +1018,30 @@ public sealed class Direct2DRenderHostIntegrationTests
         viewport.SetView(3, new CadPointD(160, 120));
         host.SetScene(document, viewport);
 
-        CadRenderOptions CreateOptions(
-            bool enabled,
-            CadParallelRenderingMode mode) => new()
+        CadRenderOptions CreateOptions(bool enabled) => new()
             {
                 DrawGrid = false,
                 DrawOrigin = false,
                 DrawGripHandles = false,
                 IsParallelRenderingEnabled = enabled,
-                ParallelRenderingMode = mode,
                 ParallelRenderingWorkerCount = 2,
                 ParallelRenderingEntityThreshold = 2
             };
 
-        host.SetRenderOptions(CreateOptions(true, CadParallelRenderingMode.MultipleDevices));
+        host.SetRenderOptions(CreateOptions(true));
         host.Render(CadRenderInvalidation.Full, baseSceneChanged: true);
-        Assert.Equal(CadParallelRenderingMode.MultipleDevices, host.RenderStatistics.ParallelMode);
+        Assert.True(host.RenderStatistics.ParallelFrameCount > 0);
 
-        host.SetRenderOptions(CreateOptions(true, CadParallelRenderingMode.SharedDeviceContexts));
-        host.Render(CadRenderInvalidation.Full, baseSceneChanged: true);
-        Assert.Equal(CadParallelRenderingMode.SharedDeviceContexts, host.RenderStatistics.ParallelMode);
-
-        host.SetRenderOptions(CreateOptions(false, CadParallelRenderingMode.SharedDeviceContexts));
+        host.SetRenderOptions(CreateOptions(false));
         host.Render(CadRenderInvalidation.Full, baseSceneChanged: true);
         Assert.Equal(0, host.RenderStatistics.ParallelFrameCount);
-        Assert.Null(host.RenderStatistics.ParallelMode);
         Assert.Equal(64, host.RenderStatistics.VisibleEntityCount);
-        Assert.Equal(3, imageSource.PresentCount);
+        Assert.Equal(2, imageSource.PresentCount);
     }
 
-    [Theory]
-    [InlineData(CadParallelRenderingMode.MultipleDevices)]
-    [InlineData(CadParallelRenderingMode.SharedDeviceContexts)]
+    [Fact]
     [Trait("Category", "WindowsIntegration")]
-    public void RenderHost_ParallelWorkersRecoverAfterResize(
-        CadParallelRenderingMode mode)
+    public void RenderHost_ParallelWorkersRecoverAfterResize()
     {
         using var host = new Direct2DImageRenderHost();
         var imageSource = new RecordingImageSource(320, 240);
@@ -1119,7 +1056,7 @@ public sealed class Direct2DRenderHostIntegrationTests
         viewport.SetSize(320, 240);
         viewport.SetView(3, new CadPointD(160, 120));
         host.SetScene(document, viewport);
-        host.SetRenderOptions(CreateParallelRenderOptions(mode));
+        host.SetRenderOptions(CreateParallelRenderOptions());
 
         host.Render(CadRenderInvalidation.Full, baseSceneChanged: true);
         var pool = host.ParallelPoolIdentity;
@@ -1132,17 +1069,15 @@ public sealed class Direct2DRenderHostIntegrationTests
 
         Assert.Equal(480, host.TargetWidth);
         Assert.Equal(360, host.TargetHeight);
-        Assert.Equal(mode, host.RenderStatistics.ParallelMode);
+        Assert.True(host.RenderStatistics.ParallelFrameCount > 0);
         Assert.Equal(32, host.RenderStatistics.ParallelEntityCount);
         Assert.Same(pool, host.ParallelPoolIdentity);
         Assert.Equal(32, host.ParallelPreparedResourceCount);
         Assert.Equal(2, imageSource.PresentCount);
     }
 
-    [Theory]
-    [InlineData(CadParallelRenderingMode.MultipleDevices)]
-    [InlineData(CadParallelRenderingMode.SharedDeviceContexts)]
-    public void CompleteSceneCacheTakesPriorityOverParallelSubmission(CadParallelRenderingMode mode)
+    [Fact]
+    public void CompleteSceneCacheTakesPriorityOverParallelSubmission()
     {
         using var host = new Direct2DImageRenderHost();
         host.AttachImageSource(new RecordingImageSource(640, 480));
@@ -1155,7 +1090,7 @@ public sealed class Direct2DRenderHostIntegrationTests
         viewport.SetSize(640, 480);
         viewport.SetView(1, new(10, 400));
         host.SetScene(document, viewport, prepareResourcesInBackground: false);
-        host.SetRenderOptions(CreateParallelRenderOptions(mode));
+        host.SetRenderOptions(CreateParallelRenderOptions());
         Assert.True(SpinWait.SpinUntil(() => !host.PrepareRenderCacheStep(), TimeSpan.FromSeconds(20)));
         host.Render(CadRenderInvalidation.Full);
         Assert.Equal(0, host.RenderStatistics.ParallelFrameCount);
@@ -1167,10 +1102,8 @@ public sealed class Direct2DRenderHostIntegrationTests
         Assert.Equal(cached, host.CaptureBackBufferPixels());
     }
 
-    [Theory]
-    [InlineData(CadParallelRenderingMode.MultipleDevices)]
-    [InlineData(CadParallelRenderingMode.SharedDeviceContexts)]
-    public void ParallelWorkersPrepareOnlyVisibleEntitiesAndKeepPoolAfterEdit(CadParallelRenderingMode mode)
+    [Fact]
+    public void ParallelWorkersPrepareOnlyVisibleEntitiesAndKeepPoolAfterEdit()
     {
         using var host = new Direct2DImageRenderHost();
         host.AttachImageSource(new RecordingImageSource(320, 240));
@@ -1184,7 +1117,7 @@ public sealed class Direct2DRenderHostIntegrationTests
         viewport.SetSize(320, 240);
         viewport.SetView(3, new(100, 120));
         host.SetScene(document, viewport, prepareResourcesInBackground: false);
-        host.SetRenderOptions(CreateParallelRenderOptions(mode));
+        host.SetRenderOptions(CreateParallelRenderOptions());
         host.Render(CadRenderInvalidation.Full);
         var before = host.CaptureBackBufferPixels();
         var pool = host.ParallelPoolIdentity;
@@ -1210,12 +1143,9 @@ public sealed class Direct2DRenderHostIntegrationTests
         Assert.Equal(before, host.CaptureBackBufferPixels());
     }
 
-    [Theory]
-    [InlineData(CadParallelRenderingMode.MultipleDevices)]
-    [InlineData(CadParallelRenderingMode.SharedDeviceContexts)]
+    [Fact]
     [Trait("Category", "WindowsIntegration")]
-    public void RenderHost_ParallelWorkersRecoverAfterDeviceLoss(
-        CadParallelRenderingMode mode)
+    public void RenderHost_ParallelWorkersRecoverAfterDeviceLoss()
     {
         var injectedFailureCount = 0;
         using var host = new Direct2DImageRenderHost(context =>
@@ -1236,64 +1166,17 @@ public sealed class Direct2DRenderHostIntegrationTests
         viewport.SetSize(320, 240);
         viewport.SetView(3, new CadPointD(160, 120));
         host.SetScene(document, viewport);
-        host.SetRenderOptions(CreateParallelRenderOptions(mode));
+        host.SetRenderOptions(CreateParallelRenderOptions());
 
         host.Render(CadRenderInvalidation.Full, baseSceneChanged: true);
 
         Assert.True(injectedFailureCount >= 2);
         Assert.Equal(1, imageSource.PresentCount);
-        Assert.Equal(mode, host.RenderStatistics.ParallelMode);
+        Assert.True(host.RenderStatistics.ParallelFrameCount > 0);
         Assert.Equal(32, host.RenderStatistics.ParallelEntityCount);
         Assert.NotEqual(nint.Zero, imageSource.SurfacePointer);
     }
 
-    [Fact]
-    [Trait("Category", "WindowsIntegration")]
-    public void RenderHost_RecordsSceneChunkOnBackgroundDeviceContext()
-    {
-        using var host = new Direct2DImageRenderHost();
-        var imageSource = new RecordingImageSource(640, 480);
-        host.AttachImageSource(imageSource);
-        host.SetSize(640, 480);
-
-        var document = CadDocument.Create("Background chunk recording");
-        for (var index = 0; index < 1152; index++)
-        {
-            var row = index / 48;
-            var column = index % 48;
-            document.AddLine(
-                new CadPointD(column * 2 - 48, row * 2 - 24),
-                new CadPointD(column * 2 - 47, row * 2 - 23));
-        }
-
-        var viewport = new CadViewport();
-        viewport.SetSize(640, 480);
-        viewport.SetView(4, new CadPointD(320, 240));
-        host.SetScene(document, viewport);
-        host.SetRenderOptions(new CadRenderOptions
-        {
-            DrawGrid = false,
-            DrawOrigin = false,
-            DrawGripHandles = false,
-            IsBackgroundChunkRecordingEnabled = true
-        });
-
-        host.Render();
-        var deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 10;
-        while (host.RenderStatistics.BackgroundCommandListBuildCount == 0 &&
-               Stopwatch.GetTimestamp() < deadline)
-        {
-            host.PrepareRenderCacheStep();
-            Thread.Yield();
-            host.Render();
-        }
-
-        Assert.True(host.RenderStatistics.BackgroundCommandListBuildCount > 0);
-        Assert.True(
-            host.RenderStatistics.BackgroundCommandListBuildMilliseconds > 0);
-        Assert.True(host.RenderStatistics.CommandListBuildCount > 0);
-        Assert.True(host.RenderStatistics.CommandListCacheBytes > 0);
-    }
 
     [Theory]
     [InlineData(-524287, -524287, 524287, 524287, true)]
@@ -2164,14 +2047,12 @@ public sealed class Direct2DRenderHostIntegrationTests
             new CadScreenRect(x, y, Math.Min(size, width - x), Math.Min(size, height - y)));
     }
 
-    private static CadRenderOptions CreateParallelRenderOptions(
-        CadParallelRenderingMode mode) => new()
+    private static CadRenderOptions CreateParallelRenderOptions() => new()
         {
             DrawGrid = false,
             DrawOrigin = false,
             DrawGripHandles = false,
             IsParallelRenderingEnabled = true,
-            ParallelRenderingMode = mode,
             ParallelRenderingWorkerCount = 2,
             ParallelRenderingEntityThreshold = 2
         };

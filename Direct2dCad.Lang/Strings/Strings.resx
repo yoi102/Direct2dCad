@@ -1414,14 +1414,8 @@
   <data name="ZoomSnapshotPreview" xml:space="preserve">
     <value>Zoom snapshot preview</value>
   </data>
-  <data name="ApproximateTileScaleFallback" xml:space="preserve">
-    <value>Allow nearby tile-scale fallback</value>
-  </data>
   <data name="LevelOfDetailOptimization" xml:space="preserve">
     <value>Level of detail optimization</value>
-  </data>
-  <data name="BackgroundChunkRecording" xml:space="preserve">
-    <value>Background command-list chunk recording (experimental)</value>
   </data>
   <data name="AiAssistant" xml:space="preserve">
     <value>AI Assistant</value>
@@ -1528,17 +1522,8 @@
   <data name="GraphicsDeviceWarp" xml:space="preserve">
     <value>WARP software rendering</value>
   </data>
-  <data name="ParallelRenderingMode" xml:space="preserve">
-    <value>Resource strategy</value>
-  </data>
   <data name="ParallelRenderingWorkerCount" xml:space="preserve">
     <value>Rendering workers</value>
-  </data>
-  <data name="ParallelRenderingMultipleDevices" xml:space="preserve">
-    <value>Multiple devices</value>
-  </data>
-  <data name="ParallelRenderingSharedDeviceContexts" xml:space="preserve">
-    <value>Shared device, multiple contexts</value>
   </data>
   <data name="AiSettings" xml:space="preserve">
     <value>AI assistant settings</value>

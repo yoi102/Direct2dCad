@@ -14,7 +14,6 @@ internal static class Direct2DParallelRenderPlanner
     public static bool TryCreatePlan(
         CadDocument document,
         CadRenderOptions options,
-        CadParallelRenderingMode expectedMode,
         IReadOnlyList<CadEntity> entities,
         int width,
         int height,
@@ -27,7 +26,6 @@ internal static class Direct2DParallelRenderPlanner
             MaximumWorkerCount);
         var threshold = Math.Max(2, options.ParallelRenderingEntityThreshold);
         if (!options.IsParallelRenderingEnabled ||
-            options.ParallelRenderingMode != expectedMode ||
             options.ActiveLayoutId is not null ||
             entities.Count < threshold ||
             width <= 0 ||
@@ -138,7 +136,6 @@ internal sealed class Direct2DParallelRenderBatch : IReadOnlyList<CadEntity>
 }
 
 internal readonly record struct Direct2DParallelFrameMetrics(
-    CadParallelRenderingMode Mode,
     int WorkerCount,
     int EntityCount,
     double ElapsedMilliseconds,

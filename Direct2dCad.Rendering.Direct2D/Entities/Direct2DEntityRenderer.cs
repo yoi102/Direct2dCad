@@ -659,17 +659,19 @@ internal sealed class Direct2DEntityRenderer(
     {
         var previousTransform = context.Transform;
         context.Transform = CreateWorldRotationTransform(text.RotationRadians, text.Position, previousTransform);
+        // The style's width factor and oblique angle, which the measured bounds include.
+        var widthAndShear = Direct2DTextServices.ResolveWidthAndShear(document, text.TextStyleId);
         try
         {
             if (text.IsInverted)
             {
                 FillBounds(context, text.InvertedBackgroundBounds, strokeBrush);
                 var invertedBrush = styleResources.GetBrush(context, document.ViewSettings.BackgroundColor);
-                DrawTextClipped(context, resources.TextLayout!, text.Position, text.TextBounds, invertedBrush);
+                DrawTextClipped(context, resources.TextLayout!, text.Position, text.TextBounds, invertedBrush, widthAndShear);
                 return;
             }
 
-            DrawTextClipped(context, resources.TextLayout!, text.Position, text.TextBounds, strokeBrush);
+            DrawTextClipped(context, resources.TextLayout!, text.Position, text.TextBounds, strokeBrush, widthAndShear);
         }
         finally
         {
@@ -731,14 +733,20 @@ internal sealed class Direct2DEntityRenderer(
         IDWriteTextLayout layout,
         CadPointD origin,
         CadRectD bounds,
-        ID2D1Brush brush)
+        ID2D1Brush brush,
+        (double WidthFactor, double Shear) widthAndShear)
     {
         if (bounds.IsEmpty)
             return;
 
+        // The clip is the measured bounds in text space; the layout is then scaled and slanted inside them.
         var previousTransform = context.Transform;
-        context.Transform = CreateTextLayoutTransform(bounds) * previousTransform;
         context.PushAxisAlignedClip(ToRawRect(bounds), AntialiasMode.PerPrimitive);
+        context.Transform = Direct2DTextServices.IsIdentity(widthAndShear)
+            ? CreateTextLayoutTransform(bounds) * previousTransform
+            : CreateTextLayoutTransform(bounds) *
+              Direct2DTextServices.CreateWidthAndShearTransform(origin, widthAndShear) *
+              previousTransform;
         try
         {
             context.DrawTextLayout(

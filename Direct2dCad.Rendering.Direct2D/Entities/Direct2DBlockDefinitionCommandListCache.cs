@@ -150,6 +150,14 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
         }
     }
 
+    /// <summary>Adds the entities whose realizations the current zoom's recordings hold.</summary>
+    internal void CollectRealizationHolders(HashSet<EntityId> entityIds)
+    {
+        foreach (var pair in _entries)
+            if (pair.Key.EnableGeometryRealizations && pair.Key.ViewZoomBits == _currentViewZoomBits)
+                entityIds.UnionWith(pair.Value.DependencyEntityIds);
+    }
+
     /// <summary>
     /// Releases recordings that keep realizations of <paramref name="entityIds"/> alive after the realization
     /// budget evicted them, so that memory is actually freed. Recordings drawn this frame are kept: recording

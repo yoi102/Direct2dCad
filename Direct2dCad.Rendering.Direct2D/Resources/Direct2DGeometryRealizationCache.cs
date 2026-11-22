@@ -615,6 +615,19 @@ internal sealed class Direct2DGeometryRealizationCache : IDisposable
             return oldest is not null;
         }
 
+        /// <summary>True when <paramref name="profile"/> is at the scale this entity was last drawn at.</summary>
+        public bool IsAtNewestScale(Profile profile)
+        {
+            Profile? newest = null;
+            foreach (var candidate in _fillProfiles.Values)
+                if (newest is null || candidate.LastUsed > newest.LastUsed)
+                    newest = candidate;
+            foreach (var candidate in _strokeProfiles.Values)
+                if (newest is null || candidate.LastUsed > newest.LastUsed)
+                    newest = candidate;
+            return newest is not null && newest.AnchorScale == profile.AnchorScale;
+        }
+
         public bool EvictProfile(Profile profile)
         {
             if (TryRemoveProfile(_fillProfiles, profile) ||

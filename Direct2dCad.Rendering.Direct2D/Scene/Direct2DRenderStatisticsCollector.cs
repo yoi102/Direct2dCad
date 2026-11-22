@@ -8,8 +8,6 @@ internal sealed class Direct2DRenderStatisticsCollector
     private bool _isFrameActive;
     private int _dirtyRegionCount;
     private int _pendingCommandListBuildCount;
-    private int _pendingBackgroundCommandListBuildCount;
-    private double _pendingBackgroundCommandListBuildMilliseconds;
     private int _pendingBlockDefinitionCommandListBuildCount;
     private int _pendingSelectionCommandListBuildCount;
     private int _pendingTileBuildCount;
@@ -31,10 +29,7 @@ internal sealed class Direct2DRenderStatisticsCollector
     public int SelectionCommandListBuildCount { get; private set; }
     public int CommandListReplayCount { get; private set; }
     public int CommandListBuildCount { get; private set; }
-    public int BackgroundCommandListBuildCount { get; private set; }
-    public double BackgroundCommandListBuildMilliseconds { get; private set; }
     public int ParallelFrameCount { get; private set; }
-    public CadParallelRenderingMode? ParallelMode { get; private set; }
     public int ParallelWorkerCount { get; private set; }
     public int ParallelEntityCount { get; private set; }
     public double ParallelRenderMilliseconds { get; private set; }
@@ -103,11 +98,7 @@ internal sealed class Direct2DRenderStatisticsCollector
         SelectionCommandListBuildCount = _pendingSelectionCommandListBuildCount;
         CommandListReplayCount = 0;
         CommandListBuildCount = _pendingCommandListBuildCount;
-        BackgroundCommandListBuildCount = _pendingBackgroundCommandListBuildCount;
-        BackgroundCommandListBuildMilliseconds =
-            _pendingBackgroundCommandListBuildMilliseconds;
         ParallelFrameCount = 0;
-        ParallelMode = null;
         ParallelWorkerCount = 0;
         ParallelEntityCount = 0;
         ParallelRenderMilliseconds = 0;
@@ -143,8 +134,6 @@ internal sealed class Direct2DRenderStatisticsCollector
         OlePreparationMilliseconds = 0;
         SurfaceDrawMilliseconds = 0;
         _pendingCommandListBuildCount = 0;
-        _pendingBackgroundCommandListBuildCount = 0;
-        _pendingBackgroundCommandListBuildMilliseconds = 0;
         _pendingBlockDefinitionCommandListBuildCount = 0;
         _pendingSelectionCommandListBuildCount = 0;
         _pendingTileBuildCount = 0;
@@ -191,30 +180,13 @@ internal sealed class Direct2DRenderStatisticsCollector
         else
             _pendingCommandListBuildCount++;
     }
-    public void RecordBackgroundCommandListBuild(double milliseconds)
-    {
-        RecordCommandListBuild();
-        if (_isFrameActive)
-        {
-            BackgroundCommandListBuildCount++;
-            BackgroundCommandListBuildMilliseconds += NormalizeDuration(milliseconds);
-        }
-        else
-        {
-            _pendingBackgroundCommandListBuildCount++;
-            _pendingBackgroundCommandListBuildMilliseconds +=
-                NormalizeDuration(milliseconds);
-        }
-    }
     public void RecordParallelFrame(
-        CadParallelRenderingMode mode,
         int workerCount,
         int entityCount,
         double milliseconds,
         IReadOnlyList<CadRenderStatistics> workerStatistics)
     {
         ParallelFrameCount++;
-        ParallelMode = mode;
         ParallelWorkerCount = Math.Max(
             ParallelWorkerCount,
             Math.Max(0, workerCount));
@@ -426,11 +398,7 @@ internal sealed class Direct2DRenderStatisticsCollector
         SurfaceDrawMilliseconds,
         renderDurationMilliseconds)
     {
-        BackgroundCommandListBuildCount = BackgroundCommandListBuildCount,
-        BackgroundCommandListBuildMilliseconds =
-            BackgroundCommandListBuildMilliseconds,
         ParallelFrameCount = ParallelFrameCount,
-        ParallelMode = ParallelMode,
         ParallelWorkerCount = ParallelWorkerCount,
         ParallelEntityCount = ParallelEntityCount,
         ParallelRenderMilliseconds = ParallelRenderMilliseconds,

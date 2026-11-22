@@ -133,11 +133,9 @@ public sealed class RenderResourceBudgetIntegrationTests
     }
 
     [Theory]
-    [InlineData(false, CadParallelRenderingMode.SharedDeviceContexts)]
-    [InlineData(true, CadParallelRenderingMode.SharedDeviceContexts)]
-    [InlineData(true, CadParallelRenderingMode.MultipleDevices)]
-    public void ImageEvictionPreservesRepeatedFramePixelsAndBoundsAllWorkerCaches(
-        bool parallel, CadParallelRenderingMode mode)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ImageEvictionPreservesRepeatedFramePixelsAndBoundsAllWorkerCaches(bool parallel)
     {
         var document = CadDocument.Create("Cache pressure");
         var pixels = new byte[64 * 64 * 4];
@@ -157,14 +155,18 @@ public sealed class RenderResourceBudgetIntegrationTests
         constrained.SetRenderOptions(new()
         {
             DrawGrid = false, DrawOrigin = false, DrawGripHandles = false,
-            IsParallelRenderingEnabled = parallel, ParallelRenderingMode = mode,
+            IsParallelRenderingEnabled = parallel,
             ParallelRenderingWorkerCount = 2, ParallelRenderingEntityThreshold = 2
         });
+        // Over budget, each renderer keeps only the images its last frame drew (each image once per renderer at
+        // most); everything else stays within the budget.
+        const long imageBytes = 64 * 64 * 4;
+        var renderers = parallel ? 3 : 1;
         for (var frame = 0; frame < 3; frame++)
         {
             constrained.Render(CadRenderInvalidation.Full);
             Assert.Equal(expected, constrained.CaptureBackBufferPixels());
-            Assert.InRange(constrained.ResourceStatistics.EstimatedRetainedCacheBytes, 0, 4_096);
+            Assert.InRange(constrained.ResourceStatistics.EstimatedRetainedCacheBytes, 0, 4_096 + 2 * imageBytes * renderers);
             Assert.Equal(constrained.ResourceStatistics.EstimatedRetainedCacheBytes,
                 lowBudget.Statistics.EstimatedRetainedCacheBytes);
         }

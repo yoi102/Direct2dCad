@@ -25,7 +25,7 @@ public sealed class Direct2DCacheUpdateTests
         using var order = new Direct2DEntityOrderCache();
         using var cache = new Direct2DCommandListChunkCache(fixture.Resources, order, fixture.Statistics);
         var viewport = Viewport();
-        var options = new CadRenderOptions { IsBackgroundChunkRecordingEnabled = false, HiddenEntityIds = new HashSet<EntityId> { other.Id } };
+        var options = new CadRenderOptions { HiddenEntityIds = new HashSet<EntityId> { other.Id } };
         void Prepare()
         {
             for (var i = 0; i < 100; i++)
@@ -46,35 +46,6 @@ public sealed class Direct2DCacheUpdateTests
         Assert.Equal([line.Id], drawn);
     }
 
-    [Fact]
-    public void CancelledRecorderDiscardsOldOutputAndCanRecordAgainBeforeResourceRelease()
-    {
-        using var fixture = new CacheFixture();
-        var document = CadDocument.Create("Recorder cancellation");
-        CadEntity[] entities = Enumerable.Range(0, 1200).Select(i =>
-            document.AddLine(new CadPointD(i, 0), new CadPointD(i, 10))).ToArray();
-        fixture.Resources.RebuildAll(document);
-        using var worker = new Direct2DChunkRecordingWorker(fixture.Resources);
-        worker.Reset(fixture.Target.Factory, fixture.Target.Device);
-        var options = new CadRenderOptions { EnableGeometryRealizations = false };
-        Assert.True(worker.TrySchedule(document, Viewport(), options, entities, out _));
-        worker.CancelPending();
-        worker.CancelAndWait();
-        Assert.False(worker.TryTakeCompleted(out _));
-        Assert.True(worker.LastCancellationWaitMilliseconds >= 0);
-        Assert.True(worker.TrySchedule(document, Viewport(), options, entities, out var requestId));
-        Direct2DChunkRecordingWorker.RecordingResult? result = null;
-        Assert.True(SpinWait.SpinUntil(() => worker.TryTakeCompleted(out result!), TimeSpan.FromSeconds(10)));
-        using (result)
-        {
-            Assert.Equal(requestId, result!.RequestId);
-            Assert.False(result.IsFailed);
-            Assert.False(result.IsCancelled);
-            Assert.NotNull(result.CommandList);
-            Assert.Equal(entities.Length, result.RecordedEntityCount);
-        }
-        worker.CancelAndWait();
-    }
 
     [Theory]
     [InlineData(false)]
@@ -100,7 +71,7 @@ public sealed class Direct2DCacheUpdateTests
         var submissions = 0;
         void Prepare(BlockId owner)
         {
-            var options = new CadRenderOptions { ActiveOwnerBlockId = owner, IsBackgroundChunkRecordingEnabled = false };
+            var options = new CadRenderOptions { ActiveOwnerBlockId = owner };
             for (var i = 0; i < 100; i++)
                 if (!cache.Prepare(fixture.Target.Context!, document, Viewport(), options,
                         order.GetOrderedEntities(document, owner), 1200,
@@ -168,7 +139,7 @@ public sealed class Direct2DCacheUpdateTests
         using var order = new Direct2DEntityOrderCache();
         using var cache = new Direct2DCommandListChunkCache(fixture.Resources, order, fixture.Statistics);
         var viewport = Viewport();
-        var options = new CadRenderOptions { IsBackgroundChunkRecordingEnabled = false };
+        var options = new CadRenderOptions();
         for (var i = 0; i < 100; i++)
             if (!cache.Prepare(fixture.Target.Context!, document, viewport, options, entities, 1200,
                     static (_, _, _, _, _) => { }, true))
@@ -231,7 +202,7 @@ public sealed class Direct2DCacheUpdateTests
         }).ToArray();
         fixture.Resources.RebuildAll(document);
         using var order = new Direct2DEntityOrderCache();
-        var options = new CadRenderOptions { IsBackgroundChunkRecordingEnabled = false, EnableGeometryRealizations = false };
+        var options = new CadRenderOptions { EnableGeometryRealizations = false };
         var submissions = 0;
         void Prepare(Direct2DCommandListChunkCache cache, CadViewport viewport)
         {
@@ -262,6 +233,16 @@ public sealed class Direct2DCacheUpdateTests
             Prepare(cache, viewport);
         }
         Assert.Equal(settled, submissions);
+
+        // A wheel notch in and back out: the zoomed view mostly overlaps this one, but its recording evicted
+        // this zoom's chunks, which coming back must record again.
+        viewport.SetView(1.1, new CadPointD(500, 600));
+        Prepare(cache, viewport);
+        var zoomedIn = submissions;
+        viewport.SetView(1, new CadPointD(500, 600));
+        Prepare(cache, viewport);
+        Assert.True(submissions > zoomedIn, "Returning to the zoom did not record its evicted chunks.");
+        settled = submissions;
 
         // Once the view has moved on, the evicted chunks may be recorded again.
         viewport.SetView(1, new CadPointD(500 + 4000, 600));

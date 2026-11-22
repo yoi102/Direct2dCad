@@ -179,7 +179,6 @@ public partial class CadDocumentViewModel
             statistics.OlePreparationMilliseconds,
             statistics.SurfaceDrawMilliseconds,
             statistics.ParallelFrameCount,
-            statistics.ParallelMode?.ToString(),
             statistics.ParallelWorkerCount,
             statistics.ParallelEntityCount,
             statistics.ParallelRenderMilliseconds,

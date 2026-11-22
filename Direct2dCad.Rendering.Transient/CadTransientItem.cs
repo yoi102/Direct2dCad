@@ -115,10 +115,13 @@ public sealed record CadTransientText(
     CadTransientTextFormat? TextFormat = null)
     : CadTransientItem(Style);
 
+/// <summary>A text style for previews of text from elsewhere (the clipboard), whose style is not in the document.</summary>
 public sealed record CadTransientTextFormat(
     string FontFamily,
     bool IsBold,
-    bool IsItalic);
+    bool IsItalic,
+    double WidthFactor = 1.0,
+    double ObliqueAngleRadians = 0.0);
 
 public sealed record CadTransientShapeText(
     string Text,

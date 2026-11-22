@@ -60,10 +60,7 @@ public sealed record CadRenderStatistics(
 {
     public long GridTileCacheBytes { get; init; }
     public long TransientGroupCacheBytes { get; init; }
-    public int BackgroundCommandListBuildCount { get; init; }
-    public double BackgroundCommandListBuildMilliseconds { get; init; }
     public int ParallelFrameCount { get; init; }
-    public CadParallelRenderingMode? ParallelMode { get; init; }
     public int ParallelWorkerCount { get; init; }
     public int ParallelEntityCount { get; init; }
     public double ParallelRenderMilliseconds { get; init; }

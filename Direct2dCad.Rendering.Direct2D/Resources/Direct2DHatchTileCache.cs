@@ -50,7 +50,8 @@ internal sealed class Direct2DHatchTileCache : IDisposable
         ID2D1Geometry geometry,
         CadRectD geometryBounds,
         CadTransientHatchFill hatchFill,
-        double transformScaleMultiplier)
+        double transformScaleMultiplier,
+        bool isLevelOfDetailEnabled = false)
     {
         ThrowIfDisposed();
         if (_deviceContext is null ||
@@ -88,10 +89,12 @@ internal sealed class Direct2DHatchTileCache : IDisposable
             BitConverter.DoubleToInt64Bits(scaleBucket),
             pixelWidth,
             pixelHeight,
-            BitConverter.DoubleToInt64Bits(pixelDensity));
+            BitConverter.DoubleToInt64Bits(pixelDensity),
+            isLevelOfDetailEnabled);
         if (!_entries.TryGetValue(key, out var entry))
         {
-            entry = CreateEntry(context, hatchFill, period, scaleBucket, pixelWidth, pixelHeight, pixelDensity);
+            entry = CreateEntry(context, hatchFill, period, scaleBucket, pixelWidth, pixelHeight, pixelDensity,
+                isLevelOfDetailEnabled);
             if (entry is null)
                 return false;
             _entries.Add(key, entry);
@@ -128,9 +131,11 @@ internal sealed class Direct2DHatchTileCache : IDisposable
         double pixelScale,
         int pixelWidth,
         int pixelHeight,
-        double lineWidthPixels = 1.0)
+        double lineWidthPixels = 1.0,
+        bool isLevelOfDetailEnabled = false)
     {
-        var pixels = Rasterize(hatchFill, period, pixelScale, pixelWidth, pixelHeight, lineWidthPixels);
+        var pixels = Rasterize(hatchFill, period, pixelScale, pixelWidth, pixelHeight, lineWidthPixels,
+            isLevelOfDetailEnabled);
         var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
         try
         {
@@ -176,14 +181,17 @@ internal sealed class Direct2DHatchTileCache : IDisposable
         double pixelScale,
         int pixelWidth,
         int pixelHeight,
-        double lineWidthPixels = 1.0)
+        double lineWidthPixels = 1.0,
+        bool isLevelOfDetailEnabled = false)
     {
         var pixels = new byte[checked(pixelWidth * pixelHeight * 4)];
         var rotation = DegreesToRadians(hatchFill.HatchAngle);
         // Everything about a line family is fixed for the tile; only the sample point varies per pixel.
         var families = new LineFamily[hatchFill.Lines.Count];
         for (var index = 0; index < families.Length; index++)
-            families[index] = new LineFamily(hatchFill.Lines[index], hatchFill.HatchScale, rotation);
+            families[index] = new LineFamily(hatchFill.Lines[index], hatchFill.HatchScale, rotation,
+                // As on the line path, level of detail draws a dash pattern of a DIP or less as a solid line.
+                isLevelOfDetailEnabled ? lineWidthPixels / pixelScale : 0);
 
         for (var y = 0; y < pixelHeight; y++)
         {
@@ -220,7 +228,8 @@ internal sealed class Direct2DHatchTileCache : IDisposable
         private readonly double _patternLength;
         private readonly double[] _dashes;
 
-        public LineFamily(CadHatchLineDefinition line, double hatchScale, double rotation)
+        /// <param name="solidBelowLength">Dash patterns no longer than this are drawn as solid lines.</param>
+        public LineFamily(CadHatchLineDefinition line, double hatchScale, double rotation, double solidBelowLength)
         {
             var angle = DegreesToRadians(line.Angle) + rotation;
             _direction = new CadVectorD(Math.Cos(angle), Math.Sin(angle)).Normalize();
@@ -232,6 +241,11 @@ internal sealed class Direct2DHatchTileCache : IDisposable
             _patternLength = 0;
             foreach (var dash in _dashes)
                 _patternLength += Math.Abs(dash);
+            if (_patternLength <= solidBelowLength)
+            {
+                _dashes = [];
+                _patternLength = 0;
+            }
         }
 
         public double Coverage(CadPointD point, double pixelScale, double lineWidthPixels)
@@ -247,24 +261,31 @@ internal sealed class Direct2DHatchTileCache : IDisposable
             if (_patternLength <= 1e-9)
                 return 0;
 
+            // Along the line the pixel is a one-pixel window: it takes the share of that window the dashes (and
+            // dots, a line width long from where they sit, as the line path draws them) cover. Testing only the
+            // pixel centre put whole pixels in or out at every dash end, and since the tile repeats exactly that
+            // error repeated too: short diagonal dashes came out up to a third too heavy or too light.
             var phase = PositiveModulo(fromLine.Dot(_direction), _patternLength);
+            var half = 0.5 / pixelScale;
+            var dotLength = lineWidthPixels / pixelScale;
+            var covered = 0.0;
             var consumed = 0.0;
             foreach (var dash in _dashes)
             {
                 var segmentLength = Math.Abs(dash);
-                if (segmentLength <= 1e-9)
+                if (dash > 0 || segmentLength <= 1e-9 && dash >= 0)
                 {
-                    if (dash >= 0 && Math.Min(phase, _patternLength - phase) * pixelScale <= 0.75 * lineWidthPixels)
-                        return coverage;
-                    continue;
+                    var end = consumed + (segmentLength <= 1e-9 ? dotLength : segmentLength);
+                    // The window may wrap past either end of the pattern, over several repeats of a short one.
+                    var repeats = (int)Math.Ceiling(half / _patternLength) + 1;
+                    for (var copy = -repeats; copy <= repeats; copy++)
+                        covered += Math.Max(0, Math.Min(end + copy * _patternLength, phase + half) -
+                            Math.Max(consumed + copy * _patternLength, phase - half));
                 }
-
-                if (phase < consumed + segmentLength)
-                    return dash > 0 ? coverage : 0;
                 consumed += segmentLength;
             }
 
-            return 0;
+            return coverage * Math.Clamp(covered / (2 * half), 0.0, 1.0);
         }
     }
 
@@ -551,7 +572,8 @@ internal sealed class Direct2DHatchTileCache : IDisposable
         long ScreenScaleBits,
         int PixelWidth,
         int PixelHeight,
-        long PixelDensityBits);
+        long PixelDensityBits,
+        bool IsLevelOfDetailEnabled);
 
     private sealed class Entry(
         ID2D1Bitmap bitmap,

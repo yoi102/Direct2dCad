@@ -63,7 +63,7 @@ public sealed class LevelOfDetailInvalidationTests
         host.SetRenderOptions(new CadRenderOptions
         {
             DrawGrid = false, DrawOrigin = false, DrawGripHandles = false,
-            IsAntialiasingEnabled = false, IsLevelOfDetailEnabled = true, IsBackgroundChunkRecordingEnabled = false
+            IsAntialiasingEnabled = false, IsLevelOfDetailEnabled = true
         });
         return host;
     }

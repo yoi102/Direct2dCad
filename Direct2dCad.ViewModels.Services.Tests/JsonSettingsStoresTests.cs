@@ -32,20 +32,27 @@ public sealed class JsonSettingsStoresTests : IDisposable
         Assert.Equal(own.Rendering.IsZoomSnapshotPreviewEnabled, store.Load().Rendering.IsZoomSnapshotPreviewEnabled);
     }
 
-    [Theory]
-    [InlineData(2, true)]   // the old default was saved without the user choosing it
-    [InlineData(3, false)]  // a choice made under the current version is kept
-    public void ApproximateTileScalingIsTurnedOnOnceForOlderSettings(int version, bool expected)
+    [Fact]
+    public void SettingsSavedWithRemovedRenderingModesStillLoad()
     {
+        // Background chunk recording, the shared-context parallel mode and the approximate-tile switch are gone;
+        // files that still carry them load, keep everything else and are saved without them.
         Directory.CreateDirectory(_directory);
         File.WriteAllText(PathOf("user.json"),
-            $$"""{ "version": {{version}}, "rendering": { "allowApproximateTileScaleFallback": false } }""");
+            """{ "version": 2, "rendering": { "allowApproximateTileScaleFallback": false, "isBackgroundChunkRecordingEnabled": true, "parallelRenderingMode": "SharedDeviceContexts", "isParallelRenderingEnabled": true, "parallelRenderingWorkerCount": 3, "isLevelOfDetailEnabled": false } }""");
 
-        var settings = new JsonUserSettingsStore(PathOf("user.json")).Load();
+        var store = new JsonUserSettingsStore(PathOf("user.json"));
+        var settings = store.Load();
 
-        Assert.Equal(expected, settings.Rendering.AllowApproximateTileScaleFallback);
+        Assert.True(settings.Rendering.IsParallelRenderingEnabled);
+        Assert.Equal(3, settings.Rendering.ParallelRenderingWorkerCount);
+        Assert.False(settings.Rendering.IsLevelOfDetailEnabled);
         Assert.Equal(CadUserSettings.CurrentVersion, settings.Version);
-        Assert.True(CadUserSettings.CreateDefault().Rendering.AllowApproximateTileScaleFallback);
+        store.Save(settings);
+        var saved = File.ReadAllText(PathOf("user.json"));
+        Assert.DoesNotContain("parallelRenderingMode", saved, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("BackgroundChunkRecording", saved, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("ApproximateTileScaleFallback", saved, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

@@ -63,6 +63,10 @@ internal sealed class Direct2DTransientSceneRenderer(
         }
 
         imageCache.Reconcile(scene);
+        // Composite paths are drawn from geometry made for the scene. Preparation makes it too, but returns before
+        // reaching the preview while geometry or detail levels are pending, over budget, or in a layout without
+        // an active viewport, so the preview's composite paths were missing then. Cheap once made.
+        pathCache.Prepare(scene);
         DrawItems(
             context,
             document,
@@ -235,6 +239,29 @@ internal sealed class Direct2DTransientSceneRenderer(
         if (bounds.IsEmpty)
             return;
 
+        // Also what the screen shows through the transform the cross is drawn with: a rotated layout viewport
+        // turns model space, which its (unrotated) model viewport's bounds do not cover, and cut the cross short.
+        if (Direct2DCoordinateSystem.Current(context).TryInvert(out var screenToWorld))
+        {
+            var minX = bounds.MinX;
+            var minY = bounds.MinY;
+            var maxX = bounds.MaxX;
+            var maxY = bounds.MaxY;
+            foreach (var corner in (ReadOnlySpan<CadPointD>)
+                     [
+                         new(0, 0), new(viewport.ViewWidth, 0),
+                         new(0, viewport.ViewHeight), new(viewport.ViewWidth, viewport.ViewHeight)
+                     ])
+            {
+                var world = screenToWorld.TransformPoint(corner);
+                minX = Math.Min(minX, world.X);
+                minY = Math.Min(minY, world.Y);
+                maxX = Math.Max(maxX, world.X);
+                maxY = Math.Max(maxY, world.Y);
+            }
+            bounds = CadRectD.FromLTRB(minX, minY, maxX, maxY);
+        }
+
         primitives.DrawLine(
             context,
             viewport,
@@ -282,6 +309,12 @@ internal sealed class Direct2DTransientSceneRenderer(
         imageCache.Clear();
         groupCommandListCache.Clear();
     }
+
+    /// <summary>
+    /// Releases the preview's group recordings, which it can be drawn without, and keeps its images and paths:
+    /// those hold only the current preview and would be made again for the next frame.
+    /// </summary>
+    public void ReleaseRecordings() => groupCommandListCache.Clear();
 
     public void Dispose()
     {

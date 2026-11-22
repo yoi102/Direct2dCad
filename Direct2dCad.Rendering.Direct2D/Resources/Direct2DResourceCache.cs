@@ -20,6 +20,18 @@ namespace Direct2dCad.Rendering.Direct2D.Resources;
 internal sealed class Direct2DResourceCache : IDisposable
 {
     internal const long GeometryRealizationCacheBudgetBytes = 128L * 1024 * 1024;
+    private long _unresolvedRealizationBytes = -1;
+
+    /// <summary>
+    /// True when the realization budget has nothing to do: under it, or over it only by what recordings in
+    /// use hold, with nothing added since that was found.
+    /// </summary>
+    internal bool IsGeometryRealizationBudgetSettled(long budgetBytes = GeometryRealizationCacheBudgetBytes)
+    {
+        var estimatedBytes = GeometryRealizationEstimatedBytes;
+        return estimatedBytes <= budgetBytes ||
+               _unresolvedRealizationBytes >= 0 && estimatedBytes <= _unresolvedRealizationBytes;
+    }
     private readonly Dictionary<EntityId, EntityResourceBucket> _entityResources = [];
     private readonly Direct2DStyleResourceCache _styleResources;
     private readonly Direct2DTextFormatResourceCache _textFormatResources;
@@ -38,6 +50,7 @@ internal sealed class Direct2DResourceCache : IDisposable
     private bool _maximumStrokeWidthDirty;
     private bool _disposed;
     private long _imageUsageStamp;
+    private long _imageFrameStartStamp;
     private int _localGeometryCount;
     private CadDocument? _precisionDocument;
     private readonly Dictionary<BlockId, bool> _definitionPrecision = [];
@@ -210,13 +223,24 @@ internal sealed class Direct2DResourceCache : IDisposable
 
     /// <param name="evictedEntityIds">Receives the entities that lost a realization. Recordings that drew
     /// those realizations still hold them, so callers release those recordings for the memory to go.</param>
+    /// <param name="heldEntityIds">Entities whose current-scale realizations recordings in use still hold:
+    /// evicting those frees nothing (the recording keeps them) and the next direct draw builds a second copy,
+    /// so they are skipped and the estimate stays true.</param>
     public int EnforceGeometryRealizationBudget(
         long budgetBytes = GeometryRealizationCacheBudgetBytes,
-        ICollection<EntityId>? evictedEntityIds = null)
+        ICollection<EntityId>? evictedEntityIds = null,
+        IReadOnlySet<EntityId>? heldEntityIds = null)
     {
         ThrowIfDisposed();
         var estimatedBytes = GeometryRealizationEstimatedBytes;
         if (estimatedBytes <= budgetBytes)
+        {
+            _unresolvedRealizationBytes = -1;
+            return 0;
+        }
+        // A pass that could not get under the budget (recordings hold the rest) is not repeated every frame
+        // while the estimate has not grown: it would only scan every entity again to the same end.
+        if (heldEntityIds is not null && _unresolvedRealizationBytes >= 0 && estimatedBytes <= _unresolvedRealizationBytes)
             return 0;
 
         var evictionCount = 0;
@@ -235,6 +259,9 @@ internal sealed class Direct2DResourceCache : IDisposable
         while (estimatedBytes > budgetBytes &&
                candidates.TryDequeue(out var candidate, out _))
         {
+            if (heldEntityIds is not null && heldEntityIds.Contains(candidate.EntityId) &&
+                candidate.Cache.IsAtNewestScale(candidate.Profile))
+                continue;
             if (!candidate.Cache.EvictProfile(candidate.Profile))
                 continue;
 
@@ -245,6 +272,7 @@ internal sealed class Direct2DResourceCache : IDisposable
                 candidates.Enqueue((candidate.EntityId, candidate.Cache, nextProfile), nextProfile.LastUsed);
         }
 
+        _unresolvedRealizationBytes = heldEntityIds is not null && estimatedBytes > budgetBytes ? estimatedBytes : -1;
         return evictionCount;
     }
 
@@ -717,12 +745,17 @@ internal sealed class Direct2DResourceCache : IDisposable
         }
     }
 
+    /// <summary>Images used after this point count as the current frame's (see <see cref="EvictImageResources"/>).</summary>
+    internal void MarkImageFrameStart() => _imageFrameStartStamp = _imageUsageStamp;
+
     // Called after all retained command lists have been released, so no hidden COM
-    // references keep an evicted bitmap alive. Image leases reload on next use.
+    // references keep an evicted bitmap alive. Image leases reload on next use, so the images the current
+    // frame drew are kept: evicting them only uploaded them again on every frame while the view was over budget.
     internal int EvictImageResources(long targetBytes)
     {
         var removed = 0;
-        foreach (var pair in _entityResources.Where(pair => pair.Value.BitmapLease is not null)
+        foreach (var pair in _entityResources.Where(pair => pair.Value.BitmapLease is not null &&
+                                                            pair.Value.ImageLastUsed <= _imageFrameStartStamp)
                      .OrderBy(pair => pair.Value.ImageLastUsed).ToArray())
         {
             if (ImageBitmapEstimatedBytes <= targetBytes) break;
@@ -1126,7 +1159,8 @@ internal sealed class Direct2DResourceCache : IDisposable
     private ID2D1BitmapBrush? CreateImageBitmapBrush(CadImage image, EntityResourceBucket bucket) =>
         bucket.Bitmap is { } bitmap
             ? CreateBitmapBrush((bucket.LocalEntity as CadImage ?? image).FrameBounds,
-                image.PixelWidth, image.PixelHeight, bitmap)
+                // The bitmap's own size: images over the device's maximum bitmap size are uploaded reduced.
+                (int)bitmap.PixelSize.Width, (int)bitmap.PixelSize.Height, bitmap)
             : null;
 
     private ID2D1BitmapBrush? CreateBitmapBrush(CadRectD bounds, int pixelWidth, int pixelHeight, ID2D1Bitmap bitmap)

@@ -1179,14 +1179,8 @@
   <data name="ZoomSnapshotPreview" xml:space="preserve">
     <value>ズームスナップショットプレビュー</value>
   </data>
-  <data name="ApproximateTileScaleFallback" xml:space="preserve">
-    <value>近いズームレベルのタイルキャッシュ代替を許可</value>
-  </data>
   <data name="LevelOfDetailOptimization" xml:space="preserve">
     <value>LOD 最適化を有効にする</value>
-  </data>
-  <data name="BackgroundChunkRecording" xml:space="preserve">
-    <value>コマンドリストチャンクのバックグラウンド記録（試験的）</value>
   </data>
   <data name="AiAssistant" xml:space="preserve">
     <value>AI アシスタント</value>
@@ -1293,17 +1287,8 @@
   <data name="GraphicsDeviceWarp" xml:space="preserve">
     <value>WARP ソフトウェアレンダリング</value>
   </data>
-  <data name="ParallelRenderingMode" xml:space="preserve">
-    <value>リソース方式</value>
-  </data>
   <data name="ParallelRenderingWorkerCount" xml:space="preserve">
     <value>描画ワーカー数</value>
-  </data>
-  <data name="ParallelRenderingMultipleDevices" xml:space="preserve">
-    <value>複数デバイス</value>
-  </data>
-  <data name="ParallelRenderingSharedDeviceContexts" xml:space="preserve">
-    <value>共有デバイス・複数コンテキスト</value>
   </data>
   <data name="AiSettings" xml:space="preserve">
     <value>AI アシスタント設定</value>

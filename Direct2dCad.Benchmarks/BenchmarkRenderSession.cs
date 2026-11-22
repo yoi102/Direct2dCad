@@ -23,7 +23,7 @@ internal sealed class BenchmarkRenderSession : IDisposable
         BlockId? activeOwnerBlockId = null,
         LayoutId? activeLayoutId = null,
         LayoutViewportId? activeLayoutViewportId = null,
-        CadParallelRenderingMode? parallelRenderingMode = null,
+        bool parallelRendering = false,
         int parallelWorkerCount = 2,
         bool progressivePreparation = false,
         int surfaceWidth = SurfaceWidth,
@@ -52,9 +52,7 @@ internal sealed class BenchmarkRenderSession : IDisposable
             DrawOrigin = false,
             DrawGripHandles = false,
             IsLevelOfDetailEnabled = levelOfDetail,
-            IsParallelRenderingEnabled = parallelRenderingMode.HasValue,
-            ParallelRenderingMode = parallelRenderingMode ??
-                CadParallelRenderingMode.MultipleDevices,
+            IsParallelRenderingEnabled = parallelRendering,
             ParallelRenderingWorkerCount = Math.Clamp(parallelWorkerCount, 2, 4),
             ParallelRenderingEntityThreshold = 2,
             EntityBoundsQueryInto = (ownerBlockId, bounds, results) =>

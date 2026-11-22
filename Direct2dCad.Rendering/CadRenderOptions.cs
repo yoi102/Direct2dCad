@@ -20,10 +20,7 @@ public sealed class CadRenderOptions
     public bool IsTextAntialiasingEnabled { get; init; } = true;
     public bool IsLevelOfDetailEnabled { get; init; }
     public bool AllowApproximateTileScaleFallback { get; init; }
-    public bool IsBackgroundChunkRecordingEnabled { get; init; }
     public bool IsParallelRenderingEnabled { get; init; }
-    public CadParallelRenderingMode ParallelRenderingMode { get; init; } =
-        CadParallelRenderingMode.MultipleDevices;
     public int ParallelRenderingWorkerCount { get; init; } = 2;
     public int ParallelRenderingEntityThreshold { get; init; } = 1000;
     public bool EnableGeometryRealizations { get; init; } = true;

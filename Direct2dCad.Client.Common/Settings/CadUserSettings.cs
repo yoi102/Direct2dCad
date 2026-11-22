@@ -5,7 +5,8 @@ namespace Direct2dCad.Client.Common.Settings;
 
 public sealed class CadUserSettings
 {
-    // 3: approximate tile scaling is on (see CadRenderingUserSettings.AllowApproximateTileScaleFallback).
+    // 3: background chunk recording, the shared-context parallel mode and the switch for approximate tile
+    // scaling (now always on) were removed; files from earlier versions simply drop those fields.
     public const int CurrentVersion = 3;
 
     public int Version { get; set; } = CurrentVersion;
@@ -19,9 +20,6 @@ public sealed class CadUserSettings
     public void Normalize()
     {
         Rendering ??= new CadRenderingUserSettings();
-        // Earlier versions saved the old default (off) without the user choosing it.
-        if (Version < 3)
-            Rendering.AllowApproximateTileScaleFallback = true;
         Version = CurrentVersion;
         General ??= new CadGeneralUserSettings();
         Interaction ??= new CadInteractionUserSettings();
@@ -64,13 +62,8 @@ public sealed class CadUserSettings
             IsZoomSnapshotPreviewEnabled =
                 source.Rendering.IsZoomSnapshotPreviewEnabled,
             IsLevelOfDetailEnabled = source.Rendering.IsLevelOfDetailEnabled,
-            AllowApproximateTileScaleFallback =
-                source.Rendering.AllowApproximateTileScaleFallback,
-            IsBackgroundChunkRecordingEnabled =
-                source.Rendering.IsBackgroundChunkRecordingEnabled,
             IsParallelRenderingEnabled =
                 source.Rendering.IsParallelRenderingEnabled,
-            ParallelRenderingMode = source.Rendering.ParallelRenderingMode,
             ParallelRenderingWorkerCount =
                 source.Rendering.ParallelRenderingWorkerCount
         };
@@ -149,22 +142,13 @@ public sealed class CadRenderingUserSettings
     public bool ShowFramesPerSecond { get; set; } = true;
     public bool IsZoomSnapshotPreviewEnabled { get; set; } = false;
     public bool IsLevelOfDetailEnabled { get; set; } = true;
-    // While the tiles for a new zoom step are being built, scale the nearest built tiles (within 2x)
-    // instead of drawing every visible entity. Off, a wheel notch on a 100k-entity drawing took a median
-    // 103 ms; on, 0.3 ms, with slightly resampled lines until the exact tiles replace them.
-    public bool AllowApproximateTileScaleFallback { get; set; } = true;
-    public bool IsBackgroundChunkRecordingEnabled { get; set; } = false;
     public bool IsParallelRenderingEnabled { get; set; } = false;
-    public CadParallelRenderingMode ParallelRenderingMode { get; set; } =
-        CadParallelRenderingMode.MultipleDevices;
     public int ParallelRenderingWorkerCount { get; set; } = 2;
 
     internal void Normalize()
     {
         if (!Enum.IsDefined(GraphicsDeviceMode))
             GraphicsDeviceMode = CadGraphicsDeviceMode.Automatic;
-        if (!Enum.IsDefined(ParallelRenderingMode))
-            ParallelRenderingMode = CadParallelRenderingMode.MultipleDevices;
         ParallelRenderingWorkerCount =
             Math.Clamp(ParallelRenderingWorkerCount, 2, 4);
     }

@@ -353,7 +353,10 @@ internal sealed class Direct2DTransientRenderer(
                 isInverted ? invertedTextColor ?? CadColor.Black : style.StrokeColor);
             var format = textFormatResources.GetForFrame(document, textStyleId, height, textFormat);
             if (format is not null)
-                DrawTextClipped(context, text, format, position, bounds, brush);
+            {
+                DrawTextClipped(context, text, format, position, bounds, brush,
+                    Direct2DTextServices.ResolveWidthAndShear(document, textStyleId, textFormat));
+            }
         }
         finally
         {
@@ -505,11 +508,17 @@ internal sealed class Direct2DTransientRenderer(
         IDWriteTextFormat format,
         CadPointD origin,
         CadRectD bounds,
-        ID2D1Brush brush)
+        ID2D1Brush brush,
+        (double WidthFactor, double Shear) widthAndShear)
     {
+        // As for text entities: clipped to the measured bounds, scaled and slanted by the style inside them.
         var previousTransform = context.Transform;
-        context.Transform = CreateTextLayoutTransform(bounds) * previousTransform;
         context.PushAxisAlignedClip(ToRawRect(bounds), AntialiasMode.PerPrimitive);
+        context.Transform = Direct2DTextServices.IsIdentity(widthAndShear)
+            ? CreateTextLayoutTransform(bounds) * previousTransform
+            : CreateTextLayoutTransform(bounds) *
+              Direct2DTextServices.CreateWidthAndShearTransform(origin, widthAndShear) *
+              previousTransform;
         try
         {
             context.DrawText(

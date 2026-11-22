@@ -3,7 +3,9 @@ namespace Direct2dCad.Rendering;
 /// <summary>
 /// Shares the estimated retained-cache allowance across open documents and their render workers.
 /// This is not a driver VRAM limit: active frame resources and presentation surfaces are excluded.
-/// Backends trim on their owner thread at frame/cache-preparation boundaries.
+/// Backends trim on their owner thread at frame/cache-preparation boundaries. A view that needs more than its
+/// share keeps the images and OLE bitmaps its last frame drew, which would otherwise be uploaded again on
+/// every frame, and stays within the share for everything else.
 /// </summary>
 public sealed class CadRenderResourceBudget
 {

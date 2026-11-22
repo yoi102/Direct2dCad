@@ -1,10 +1,8 @@
 using System.Runtime.InteropServices;
 using Direct2dCad.Db;
+using Direct2dCad.Rendering.Direct2D.Resources;
 using Direct2dCad.Rendering.Transient;
-using Vortice.DCommon;
 using Vortice.Direct2D1;
-using Vortice.Mathematics;
-using DXGIFormat = Vortice.DXGI.Format;
 
 namespace Direct2dCad.Rendering.Direct2D.Transient;
 
@@ -49,35 +47,22 @@ internal sealed class Direct2DTransientImageCache : IDisposable
             return null;
         }
 
-        if (!MemoryMarshal.TryGetArray(image.Pixels, out var segment) || segment.Array is null)
+        if (!MemoryMarshal.TryGetArray(image.Pixels, out _))
             return null;
 
-        var handle = GCHandle.Alloc(segment.Array, GCHandleType.Pinned);
-        try
-        {
-            var bitmap = deviceContext.CreateBitmap(
-                new SizeI(image.PixelWidth, image.PixelHeight),
-                IntPtr.Add(handle.AddrOfPinnedObject(), segment.Offset),
-                (uint)image.Stride,
-                new BitmapProperties1
-                {
-                    PixelFormat = new PixelFormat(DXGIFormat.B8G8R8A8_UNorm, AlphaMode.Premultiplied),
-                    DpiX = 96.0f,
-                    DpiY = 96.0f,
-                    BitmapOptions = BitmapOptions.None
-                });
+        // Reduced to the device's maximum bitmap size if larger; the preview draws the whole bitmap into its bounds.
+        var bitmap = Direct2DBitmapUpload.Create(
+            deviceContext,
+            image.Pixels,
+            image.PixelWidth,
+            image.PixelHeight,
+            image.Stride);
+        if (image.SourceEntityId is { } entityId)
+            _entityBitmaps[entityId] = new EntityBitmapEntry(image.Pixels, bitmap);
+        else
+            _pixelBitmaps[image.Pixels] = bitmap;
 
-            if (image.SourceEntityId is { } entityId)
-                _entityBitmaps[entityId] = new EntityBitmapEntry(image.Pixels, bitmap);
-            else
-                _pixelBitmaps[image.Pixels] = bitmap;
-
-            return bitmap;
-        }
-        finally
-        {
-            handle.Free();
-        }
+        return bitmap;
     }
 
     public void Reconcile(CadTransientScene scene)

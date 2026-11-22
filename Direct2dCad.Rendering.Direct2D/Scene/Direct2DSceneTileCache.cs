@@ -71,6 +71,10 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     // The same for the current view's pixel-aligned profile (see TileProfileKey.CreateAligned).
     private readonly HashSet<TileCoordinate> _currentAlignedTiles = [];
     private TileProfile? _currentAlignedProfile;
+    // The zoom step's tiles for the prepared view are all built; aligned ones may follow.
+    private bool _stepProfileComplete;
+    // The aligned tiles cover the prepared view; the step profile then keeps only its visible tiles (see Prepare).
+    private bool _alignedProfileComplete;
     // Aligned profiles belong to one view each; keep the current one and the one before it.
     private const int MaximumAlignedProfiles = 2;
     private readonly HashSet<BlockId> _affectedBlocks = [];
@@ -115,29 +119,91 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         ThrowIfDisposed();
         EnsureDocument(document);
         if (!CanUse(options, estimatedRenderWork, viewport.Zoom))
+        {
+            // A layout tab or a tiny drawing: no tiles serve this view, so none of the last view's stay protected.
+            ForgetAlignedProfile();
+            return false;
+        }
+
+        var key = TileProfileKey.Create(options, viewport.Zoom);
+        _stepProfileComplete = false;
+        var alignedKey = TileProfileKey.CreateAligned(options, viewport, ImageSourceDirect2DResource.GetPixelScale(context));
+        if (_alignedProfileComplete && !alignedKey.Equals(key) &&
+            _currentAlignedProfile is { } aligned && aligned.Key.Equals(alignedKey))
+        {
+            // The view is drawn from its own aligned tiles. The step's stay as the stand-in for the next gesture,
+            // but only its visible ones are kept: requiring the prefetch ring too had budget trimming take it,
+            // the step turn pending, the aligned tiles lose their protection and both be rebuilt in turn.
+            if (_profiles.TryGetValue(key, out var step))
+            {
+                FillVisibleTiles(viewport, step.Zoom, step.Origin, includePrefetchRing: false, _requiredTiles);
+                _currentViewProfile = step;
+                _currentViewTiles.Clear();
+                _currentViewTiles.UnionWith(_requiredTiles);
+            }
+            _stepProfileComplete = true;
+            return false;
+        }
+
+        if (!buildStep && !_profiles.ContainsKey(key))
+        {
+            ForgetAlignedProfile();
+            return true;
+        }
+
+        // The zoom step's tiles, shared by every nearby zoom so a gesture keeps reusing them. The view's own
+        // pixel grid follows in PrepareAligned, once the chunks those tiles replay are recorded.
+        if (PrepareProfile(context, document, viewport, options, key, includePrefetchRing: true,
+                drawScene, buildStep, _currentViewTiles, ref _currentViewProfile))
+        {
+            // The previous view's aligned tiles are no longer what this view needs.
+            ForgetAlignedProfile();
+            return true;
+        }
+
+        _stepProfileComplete = true;
+        return false;
+    }
+
+    /// <summary>
+    /// Builds the current view's pixel-aligned tiles (see <see cref="TileProfileKey.CreateAligned"/>) once its zoom
+    /// step's tiles are complete: drawn back 1:1 instead of resampled. Call it after the chunks, so these tiles
+    /// replay recordings instead of drawing every entity.
+    /// </summary>
+    public bool PrepareAligned(
+        ID2D1DeviceContext context,
+        CadDocument document,
+        CadViewport viewport,
+        CadRenderOptions options,
+        int estimatedRenderWork,
+        Func<ID2D1DeviceContext, CadDocument, CadViewport, CadRenderOptions, bool> drawScene,
+        bool buildStep)
+    {
+        ThrowIfDisposed();
+        EnsureDocument(document);
+        if (!_stepProfileComplete || !CanUse(options, estimatedRenderWork, viewport.Zoom))
             return false;
 
         var key = TileProfileKey.Create(options, viewport.Zoom);
-        if (!buildStep && !_profiles.ContainsKey(key))
-            return true;
-
-        // First the zoom step's tiles (shared by every nearby zoom, so a gesture keeps reusing them), then,
-        // once those are complete, tiles on this view's own pixel grid: drawn back 1:1 instead of resampled.
-        if (PrepareProfile(context, document, viewport, options, key, includePrefetchRing: true,
-                drawScene, buildStep, _currentViewTiles, ref _currentViewProfile))
-            return true;
-
         var alignedKey = TileProfileKey.CreateAligned(options, viewport, ImageSourceDirect2DResource.GetPixelScale(context));
         if (alignedKey.Equals(key))
         {
-            _currentAlignedProfile = null;
-            _currentAlignedTiles.Clear();
+            ForgetAlignedProfile();
             return false;
         }
         if (!buildStep && !_profiles.ContainsKey(alignedKey))
             return true;
-        return PrepareProfile(context, document, viewport, options, alignedKey, includePrefetchRing: false,
+        var pending = PrepareProfile(context, document, viewport, options, alignedKey, includePrefetchRing: false,
             drawScene, buildStep, _currentAlignedTiles, ref _currentAlignedProfile);
+        _alignedProfileComplete = !pending;
+        return pending;
+    }
+
+    private void ForgetAlignedProfile()
+    {
+        _currentAlignedProfile = null;
+        _currentAlignedTiles.Clear();
+        _alignedProfileComplete = false;
     }
 
     private bool PrepareProfile(
@@ -866,8 +932,8 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     }
 
     /// <summary>
-    /// The current view's pixel-aligned profile, when it covers most of what this frame needs: its tiles draw
-    /// back 1:1, and the few it lacks (a strip a pan just exposed) are drawn directly, sharp too. Fills
+    /// The current view's pixel-aligned profile, when it lacks at most one of the tiles this frame needs: its
+    /// tiles draw back 1:1, and the one it lacks (a pan just exposed it) is drawn directly, sharp too. Fills
     /// <see cref="_requiredTiles"/> and <see cref="_availableTiles"/>. Otherwise the zoom step's tiles stand in,
     /// resampled.
     /// </summary>
@@ -895,15 +961,16 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             if (aligned.Tiles.ContainsKey(tileKey))
                 _availableTiles.Add(tileKey);
         }
-        if (_availableTiles.Count < _requiredTiles.Count * MinimumAlignedCoverage)
+        // At most one tile missing (a strip a pan just exposed): it is drawn directly from its chunks. With
+        // more, drawing them entity by entity costs more than the step's resampled tiles until they are built.
+        if (_requiredTiles.Count - _availableTiles.Count > MaximumMissingAlignedTiles)
             return false;
 
         profile = aligned;
         return true;
     }
 
-    // Below this share of the frame's tiles, drawing the rest directly costs more than resampled step tiles.
-    private const double MinimumAlignedCoverage = 0.5;
+    private const int MaximumMissingAlignedTiles = 1;
 
     private bool TryResolveDrawableProfile(
         TileProfileKey requestedKey,
@@ -1328,6 +1395,8 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         _currentViewTiles.Clear();
         _currentAlignedProfile = null;
         _currentAlignedTiles.Clear();
+        _stepProfileComplete = false;
+        _alignedProfileComplete = false;
     }
 
     private static int FloorToInt(double value)

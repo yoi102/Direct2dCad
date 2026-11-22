@@ -21,10 +21,9 @@ public sealed class ParallelRenderPlanningTests
             .Select(index => new CadPointD(index, i + index % 2)));
         var entities = document.Entities.Values.ToArray();
         var options = new CadRenderOptions { IsParallelRenderingEnabled = true,
-            ParallelRenderingMode = CadParallelRenderingMode.SharedDeviceContexts,
             ParallelRenderingEntityThreshold = 2, ParallelRenderingWorkerCount = workers };
         Assert.True(Direct2DParallelRenderPlanner.TryCreatePlan(document, options,
-            options.ParallelRenderingMode, entities, 320, 240, out var plan));
+            entities, 320, 240, out var plan));
         Assert.Equal(entities, plan.Batches.SelectMany(batch => batch));
         Assert.All(plan.Batches, batch => Assert.NotEmpty(batch));
         var costs = plan.Batches.Select(batch => batch.Sum(entity =>

@@ -40,7 +40,6 @@ public sealed class RenderHostNativeLifetimeTests
         host.SetRenderOptions(new CadRenderOptions
         {
             DrawGrid = false, DrawOrigin = false, DrawGripHandles = false,
-            IsBackgroundChunkRecordingEnabled = false
         });
         var transient = new CadTransientScene();
         transient.Replace([new CadTransientGroup(

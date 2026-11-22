@@ -263,7 +263,7 @@ public sealed class SelectionTileReuseIntegrationTests
     {
         DrawGrid = false, DrawOrigin = false, DrawGripHandles = false,
         IsAntialiasingEnabled = false, IsLevelOfDetailEnabled = false,
-        EnableGeometryRealizations = false, IsBackgroundChunkRecordingEnabled = false,
+        EnableGeometryRealizations = false,
         HiddenEntityIds = hidden ?? CadRenderOptions.NoHiddenEntities
     };
 
