@@ -43,7 +43,8 @@ internal sealed class GpuCanvasPresenter : IAsyncDisposable
         if (_disposed) return;
         if (_interop.IsLost) throw new InvalidOperationException("Avalonia's GPU context was lost.");
         Visual.Size = new(logicalSize.Width, logicalSize.Height);
-        if (_slots.Any(slot => slot.Frame.Width != _host.TargetWidth || slot.Frame.Height != _host.TargetHeight))
+        // Frames hold physical pixels; the visual keeps the logical size and the compositor maps one to the other.
+        if (_slots.Any(slot => slot.Frame.Width != _host.TargetPixelWidth || slot.Frame.Height != _host.TargetPixelHeight))
         { foreach (var slot in _slots) _retired.Add(slot.RetireAsync()); _slots.Clear(); }
         _retired.RemoveAll(task => task.IsCompletedSuccessfully);
         var available = _slots.FirstOrDefault(slot => slot.LastUpdate.IsCompleted);
@@ -72,8 +73,10 @@ internal sealed class GpuCanvasPresenter : IAsyncDisposable
         if (available.Image.IsLost) throw new InvalidOperationException("The imported CAD texture was lost.");
         if (!_host.TryPublishSharedGpuFrame(available.Frame))
         {
-            // The CAD device was recreated. Retire its old texture and retry with the current device.
-            _slots.Remove(available); _retired.Add(available.RetireAsync());
+            // Only a recreated device (or a new size) makes the texture useless; a mutex that is merely
+            // busy keeps its slot and the frame is retried.
+            if (!_host.IsSharedGpuFrameCurrent(available.Frame))
+            { _slots.Remove(available); _retired.Add(available.RetireAsync()); }
             Dispatcher.UIThread.Post(() => { if (!_disposed) _requestLatest(); }); return;
         }
         available.LastUpdate = _surface.UpdateWithKeyedMutexAsync(available.Image, 1, 0); PresentedFrames++;

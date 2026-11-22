@@ -51,8 +51,13 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
     private IDWriteFactory? _dwriteFactory;
     private ID3D11ImageSource? _imageSource;
 
+    // The renderer works in DIPs (_width x _height); the textures hold physical pixels. The device context
+    // and every bitmap that is drawn back carry DPI 96 x _pixelScale, so Direct2D maps one to the other.
     private int _width;
     private int _height;
+    private int _pixelWidth;
+    private int _pixelHeight;
+    private double _pixelScale = 1.0;
 
     private Vortice.Direct3D.FeatureLevel _featureLevel;
     private bool _usingWarp;
@@ -63,8 +68,15 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
     private bool _surfaceBindingAttempted;
     private IReadOnlyList<CadScreenRect>? _pendingPresentDirtyRects;
 
+    /// <summary>Target size in DIPs, the unit the renderer and viewport use.</summary>
     public int Width => _width;
     public int Height => _height;
+    /// <summary>Target size in physical pixels: the textures, captures and shared frames.</summary>
+    public int PixelWidth => _pixelWidth;
+    public int PixelHeight => _pixelHeight;
+    /// <summary>Physical pixels per DIP.</summary>
+    public double PixelScale => _pixelScale;
+    internal float Dpi => (float)(96.0 * _pixelScale);
     public bool UsingWarp => _usingWarp;
     public CadGraphicsDeviceMode GraphicsDeviceMode => _graphicsDeviceMode;
     public Vortice.Direct3D.FeatureLevel FeatureLevel => _featureLevel;
@@ -74,12 +86,17 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
     public Direct2DSharedGpuFrame CreateSharedGpuFrame()
     {
         ThrowIfDisposed(); EnsureTargetReady();
-        return new(_d3dDevice!, _width, _height);
+        return new(_d3dDevice!, _pixelWidth, _pixelHeight);
     }
+    /// <summary>False once the device or size changed and the frame can never be published again.</summary>
+    public bool IsSharedGpuFrameCurrent(Direct2DSharedGpuFrame frame) =>
+        !_disposed && _d3dDevice is not null &&
+        frame.Width == _pixelWidth && frame.Height == _pixelHeight && frame.DevicePointer == _d3dDevice.NativePointer;
+
     public bool TryPublishSharedGpuFrame(Direct2DSharedGpuFrame frame)
     {
         ThrowIfDisposed(); EnsureTargetReady();
-        return frame.Width == _width && frame.Height == _height && frame.DevicePointer == _d3dDevice!.NativePointer &&
+        return frame.Width == _pixelWidth && frame.Height == _pixelHeight && frame.DevicePointer == _d3dDevice!.NativePointer &&
             frame.TryPublish(_d3dContext!, _d3d11BackBuffer!);
     }
 
@@ -126,10 +143,12 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
         HasImageTargetResources;
 
     private bool HasImageTargetResources =>
-        _d3d11RenderTarget != null &&
         _d3d11BackBuffer != null &&
         _targetBitmap != null &&
-        _sharedSurface9 != null;
+        (!UsesD3D9Surface || _d3d11RenderTarget != null && _sharedSurface9 != null);
+
+    // Only WPF's D3DImage shows frames through a D3D9 surface; other hosts take them from the back buffer.
+    private bool UsesD3D9Surface => _imageSource?.UsesD3D9Surface ?? true;
 
     public bool HasBaseSceneSnapshot => _baseSceneTexture is not null;
 
@@ -143,14 +162,17 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
         CreateD2DFactory();
         CreateD3D11Device();
         CreateD2DDeviceAndContext();
-        CreateD3D9Device();
         GetDWriteFactory();
     }
 
-    public void SetTarget(ID3D11ImageSource imageSource)
+    public void SetTarget(ID3D11ImageSource imageSource) => SetTarget(imageSource, _pixelScale);
+
+    /// <summary>Renders into <paramref name="imageSource"/>, whose surface is <paramref name="pixelScale"/> pixels per DIP.</summary>
+    public void SetTarget(ID3D11ImageSource imageSource, double pixelScale)
     {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(imageSource);
+        pixelScale = NormalizePixelScale(pixelScale);
         if (ReferenceEquals(_imageSource, imageSource) && _surfaceBound)
             return;
         if (_isDrawing)
@@ -163,10 +185,19 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
             _imageSource = imageSource;
         }
 
-        var width = Math.Max(1, imageSource.SurfaceWidth);
-        var height = Math.Max(1, imageSource.SurfaceHeight);
+        // The image source reports its surface in physical pixels. When it is the surface this target sized,
+        // keep the DIP size it was sized for; otherwise derive one that the pixels cover.
+        var pixelWidth = Math.Max(1, imageSource.SurfaceWidth);
+        var pixelHeight = Math.Max(1, imageSource.SurfaceHeight);
+        var sameScale = pixelScale == _pixelScale;
+        var width = sameScale && _width > 0 && pixelWidth == _pixelWidth
+            ? _width
+            : Math.Max(1, (int)Math.Ceiling(pixelWidth / pixelScale - 1e-3));
+        var height = sameScale && _height > 0 && pixelHeight == _pixelHeight
+            ? _height
+            : Math.Max(1, (int)Math.Ceiling(pixelHeight / pixelScale - 1e-3));
 
-        SetSize(width, height);
+        SetSize(width, height, pixelScale, pixelWidth, pixelHeight);
     }
 
     public void SetGraphicsDeviceMode(CadGraphicsDeviceMode mode)
@@ -192,7 +223,21 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
         _imageSource = null;
     }
 
-    public void SetSize(int width, int height)
+    public void SetSize(int width, int height) => SetSize(width, height, _pixelScale);
+
+    /// <summary>Sizes the target in DIPs, backed by <paramref name="pixelScale"/> physical pixels per DIP.</summary>
+    public void SetSize(int width, int height, double pixelScale)
+    {
+        pixelScale = NormalizePixelScale(pixelScale);
+        SetSize(width, height, pixelScale, ToPixels(width, pixelScale), ToPixels(height, pixelScale));
+    }
+
+    /// <summary>
+    /// Sizes the target in whole DIPs over exactly <paramref name="pixelWidth"/> x <paramref name="pixelHeight"/>
+    /// physical pixels: the size the host shows. A control 1000.8 DIPs wide at 125% is 1251 pixels, a fraction
+    /// of a DIP short of its whole-DIP view; a 1252-pixel surface would be resampled into it and blur.
+    /// </summary>
+    public void SetSize(int width, int height, double pixelScale, int pixelWidth, int pixelHeight)
     {
         ThrowIfDisposed();
 
@@ -201,8 +246,12 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
 
         width = Math.Max(1, width);
         height = Math.Max(1, height);
+        pixelScale = NormalizePixelScale(pixelScale);
+        pixelWidth = ClampPixels(pixelWidth, width, pixelScale);
+        pixelHeight = ClampPixels(pixelHeight, height, pixelScale);
 
-        if (_width == width && _height == height && HasImageTargetResources)
+        if (_width == width && _height == height && _pixelScale == pixelScale &&
+            _pixelWidth == pixelWidth && _pixelHeight == pixelHeight && HasImageTargetResources)
         {
             if (!_surfaceBound) BindImageSurface();
             return;
@@ -211,22 +260,72 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
         if (_isDrawing)
             throw new InvalidOperationException("Cannot resize target between BeginDraw and EndDraw.");
 
+        if (NeedsDeviceRecovery)
+        {
+            // There is no device to create a target on (a driver reset that has not recovered yet). Keep the
+            // size; recovery creates the target at it.
+            _width = width;
+            _height = height;
+            _pixelScale = pixelScale;
+            _pixelWidth = pixelWidth;
+            _pixelHeight = pixelHeight;
+            return;
+        }
+
         DetachImageSurface();
         _width = width;
         _height = height;
+        _pixelScale = pixelScale;
+        _pixelWidth = pixelWidth;
+        _pixelHeight = pixelHeight;
 
         ReleaseImageTarget();
 
         CreateD3D11RenderTargetTexture();
         CreateD2DTargetBitmap();
-        CreateD3D9SharedSurface();
+        if (UsesD3D9Surface)
+            CreateD3D9SharedSurface();
 
         if (_d2dFactory is null || _dwriteFactory is null || _d2dContext is null)
             throw new InvalidOperationException("Failed to create necessary Direct2D resources.");
 
         _d2dContext.Target = _targetBitmap;
+        ApplyContextDpi();
 
         BindImageSurface();
+    }
+
+    /// <summary>Supported range of physical pixels per DIP; anything else is treated as 1.</summary>
+    internal static double NormalizePixelScale(double pixelScale) =>
+        double.IsFinite(pixelScale) && pixelScale >= 0.5 && pixelScale <= 8.0 ? pixelScale : 1.0;
+
+    // A tiny tolerance keeps 1000 DIPs at 125% at 1250 pixels instead of 1251, and a layout size such as
+    // 1000.8 DIPs (1251 pixels at 125%, give or take rounding noise) at 1251.
+    internal static int ToPixels(double dips, double pixelScale) =>
+        Math.Max(1, (int)Math.Ceiling(dips * pixelScale - 1e-3));
+
+    // Pixels for a whole-DIP extent: never more than it covers, and at most one DIP short of it.
+    private static int ClampPixels(int pixels, int dips, double pixelScale) =>
+        Math.Clamp(pixels, ToPixels(Math.Max(1, dips - 1), pixelScale), ToPixels(dips, pixelScale));
+
+    /// <summary>Physical pixels per DIP of a device context, from its DPI.</summary>
+    internal static double GetPixelScale(ID2D1DeviceContext context) =>
+        NormalizePixelScale(context.Dpi.Width / 96.0);
+
+    private void ApplyContextDpi()
+    {
+        if (_d2dContext is not null)
+            _d2dContext.Dpi = new(Dpi, Dpi);
+    }
+
+    /// <summary>The physical pixels a DIP rectangle touches, clipped to the target.</summary>
+    private bool TryGetPixelBounds(CadScreenRect rect, out int left, out int top, out int right, out int bottom)
+    {
+        left = (int)Math.Clamp(Math.Floor(rect.X * _pixelScale), 0, _pixelWidth);
+        top = (int)Math.Clamp(Math.Floor(rect.Y * _pixelScale), 0, _pixelHeight);
+        right = (int)Math.Clamp(Math.Ceiling(((long)rect.X + rect.Width) * _pixelScale), left, _pixelWidth);
+        bottom = (int)Math.Clamp(Math.Ceiling(((long)rect.Y + rect.Height) * _pixelScale), top, _pixelHeight);
+        return right > left && bottom > top;
     }
 
     private void DetachImageSurface()
@@ -241,7 +340,7 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
     {
         _surfaceBound = false;
         _surfaceBindingAttempted = true;
-        _imageSource!.SetSurface(_sharedSurface9!.NativePointer);
+        _imageSource!.SetSurface(_sharedSurface9?.NativePointer ?? nint.Zero);
         _surfaceBound = true;
         _imageSource.Invalidate();
     }
@@ -293,7 +392,14 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
             {
                 if (Direct2DDeviceFailureClassifier.IsRecoverable(result))
                 {
-                    RecoverFromDeviceLoss();
+                    try
+                    {
+                        RecoverFromDeviceLoss();
+                    }
+                    catch
+                    {
+                        // NeedsDeviceRecovery stays set; the host retries before its next frame.
+                    }
                     throw new Direct2DDeviceResourcesRecreatedException(result);
                 }
 
@@ -444,8 +550,8 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
 
         _baseSceneTexture = _d3dDevice.CreateTexture2D(new Texture2DDescription
         {
-            Width = (uint)_width,
-            Height = (uint)_height,
+            Width = (uint)_pixelWidth,
+            Height = (uint)_pixelHeight,
             MipLevels = 1,
             ArraySize = 1,
             Format = DXGIFormat.B8G8R8A8_UNorm,
@@ -475,17 +581,7 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
 
         foreach (var dirtyRect in dirtyRects)
         {
-            var left = Math.Clamp(dirtyRect.X, 0, _width);
-            var top = Math.Clamp(dirtyRect.Y, 0, _height);
-            var right = (int)Math.Clamp(
-                (long)dirtyRect.X + dirtyRect.Width,
-                left,
-                _width);
-            var bottom = (int)Math.Clamp(
-                (long)dirtyRect.Y + dirtyRect.Height,
-                top,
-                _height);
-            if (right <= left || bottom <= top)
+            if (!TryGetPixelBounds(dirtyRect, out var left, out var top, out var right, out var bottom))
                 continue;
 
             _d3dContext.CopySubresourceRegion(
@@ -540,15 +636,17 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
     {
         ThrowIfDisposed();
         EnsureTargetReady();
+        // Without a D3D9 surface the back buffer is what the host presents.
+        var presented = UsesD3D9Surface ? _d3d11RenderTarget : _d3d11BackBuffer;
         if (_isDrawing ||
             _d3dDevice is null ||
             _d3dContext is null ||
-            _d3d11RenderTarget is null)
+            presented is null)
         {
             return [];
         }
 
-        return CaptureTexturePixels(_d3d11RenderTarget);
+        return CaptureTexturePixels(presented);
     }
 
     private byte[] CaptureTexturePixels(ID3D11Texture2D source)
@@ -558,8 +656,8 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
 
         using var staging = _d3dDevice.CreateTexture2D(new Texture2DDescription
         {
-            Width = (uint)_width,
-            Height = (uint)_height,
+            Width = (uint)_pixelWidth,
+            Height = (uint)_pixelHeight,
             MipLevels = 1,
             ArraySize = 1,
             Format = DXGIFormat.B8G8R8A8_UNorm,
@@ -580,9 +678,9 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
             out var mapped).CheckError();
         try
         {
-            var rowBytes = checked(_width * 4);
-            var pixels = new byte[checked(rowBytes * _height)];
-            for (var row = 0; row < _height; row++)
+            var rowBytes = checked(_pixelWidth * 4);
+            var pixels = new byte[checked(rowBytes * _pixelHeight)];
+            for (var row = 0; row < _pixelHeight; row++)
             {
                 Marshal.Copy(
                     IntPtr.Add(mapped.DataPointer, checked((int)(row * mapped.RowPitch))),
@@ -619,9 +717,10 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
                 context.Clear(background);
                 context.Transform = screenTransform;
                 context.AntialiasMode = AntialiasMode.Aliased;
+                // The snapshot's own size in DIPs, so its pixels land one to one on the target's.
                 context.DrawBitmap(
                     _interactionSnapshotBitmap,
-                    new RawRectF(0, 0, _width, _height),
+                    new RawRectF(0, 0, (float)(_pixelWidth / _pixelScale), (float)(_pixelHeight / _pixelScale)),
                     1.0f,
                     interpolationMode,
                     null,
@@ -659,8 +758,8 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
         {
             var description = new Texture2DDescription
             {
-                Width = (uint)_width,
-                Height = (uint)_height,
+                Width = (uint)_pixelWidth,
+                Height = (uint)_pixelHeight,
                 MipLevels = 1,
                 ArraySize = 1,
                 Format = DXGIFormat.B8G8R8A8_UNorm,
@@ -680,8 +779,8 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
                     PixelFormat = new PixelFormat(
                         DXGIFormat.B8G8R8A8_UNorm,
                         Vortice.DCommon.AlphaMode.Ignore),
-                    DpiX = 96.0f,
-                    DpiY = 96.0f,
+                    DpiX = Dpi,
+                    DpiY = Dpi,
                     BitmapOptions = BitmapOptions.None
                 });
         }
@@ -715,10 +814,11 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
         _presentDirtyRects.Clear();
         if (_presentDirtyRects.Capacity < dirtyRects.Count)
             _presentDirtyRects.Capacity = dirtyRects.Count;
+        // Hosts invalidate their surface in physical pixels.
         for (var i = 0; i < dirtyRects.Count; i++)
         {
-            var rect = dirtyRects[i];
-            _presentDirtyRects.Add(new IntRect(rect.X, rect.Y, rect.Width, rect.Height));
+            if (TryGetPixelBounds(dirtyRects[i], out var left, out var top, out var right, out var bottom))
+                _presentDirtyRects.Add(new IntRect(left, top, right - left, bottom - top));
         }
 
         return _presentDirtyRects;
@@ -734,17 +834,7 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
             var copiedAnyRegion = false;
             foreach (var dirtyRect in dirtyRects)
             {
-                var left = Math.Clamp(dirtyRect.X, 0, _width);
-                var top = Math.Clamp(dirtyRect.Y, 0, _height);
-                var right = (int)Math.Clamp(
-                    (long)dirtyRect.X + dirtyRect.Width,
-                    left,
-                    _width);
-                var bottom = (int)Math.Clamp(
-                    (long)dirtyRect.Y + dirtyRect.Height,
-                    top,
-                    _height);
-                if (right <= left || bottom <= top)
+                if (!TryGetPixelBounds(dirtyRect, out var left, out var top, out var right, out var bottom))
                     continue;
 
                 _d3dContext.CopySubresourceRegion(
@@ -928,7 +1018,6 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
 
     [MemberNotNull(
         nameof(_d3dDevice),
-        nameof(_d3d11RenderTarget),
         nameof(_d3d11BackBuffer),
         nameof(_dxgiSurface))]
     private void CreateD3D11RenderTargetTexture()
@@ -938,8 +1027,8 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
 
         var desc = new Texture2DDescription
         {
-            Width = (uint)_width,
-            Height = (uint)_height,
+            Width = (uint)_pixelWidth,
+            Height = (uint)_pixelHeight,
             MipLevels = 1,
             ArraySize = 1,
             Format = DXGIFormat.B8G8R8A8_UNorm,
@@ -952,7 +1041,9 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
             MiscFlags = ResourceOptionFlags.Shared
         };
 
-        _d3d11RenderTarget = _d3dDevice.CreateTexture2D(desc);
+        // The shared copy target exists only for hosts that show frames through a D3D9 surface.
+        if (UsesD3D9Surface)
+            _d3d11RenderTarget = _d3dDevice.CreateTexture2D(desc);
 
         desc.BindFlags = BindFlags.RenderTarget;
         desc.MiscFlags = ResourceOptionFlags.None;
@@ -974,8 +1065,8 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
             PixelFormat = new PixelFormat(
                 DXGIFormat.B8G8R8A8_UNorm,
                 Vortice.DCommon.AlphaMode.Ignore),
-            DpiX = 96.0f,
-            DpiY = 96.0f,
+            DpiX = Dpi,
+            DpiY = Dpi,
             BitmapOptions = BitmapOptions.Target | BitmapOptions.CannotDraw
         };
 
@@ -986,6 +1077,9 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
     [MemberNotNull(nameof(_sharedSurface9))]
     private void CreateD3D9SharedSurface()
     {
+        // Created on first use: hosts that do not present through D3D9 never pay for the device.
+        if (_d3d9Device is null)
+            CreateD3D9Device();
         if (_d3d9Device is null)
             throw new InvalidOperationException("D3D9Ex device is not created.");
 
@@ -998,8 +1092,8 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
             throw new InvalidOperationException("Failed to get shared handle from D3D11 texture.");
 
         _sharedTexture9 = _d3d9Device.CreateTexture(
-            (uint)_width,
-            (uint)_height,
+            (uint)_pixelWidth,
+            (uint)_pixelHeight,
             1,
             Vortice.Direct3D9.Usage.RenderTarget,
             D3D9Format.A8R8G8B8,
@@ -1015,6 +1109,33 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
         return resource.SharedHandle;
     }
 
+    /// <summary>
+    /// True after a device recreation failed part way (for example while the driver was still resetting).
+    /// The device and target are then released, and <see cref="TryRecoverDevice"/> must succeed before
+    /// anything can be drawn again.
+    /// </summary>
+    internal bool NeedsDeviceRecovery { get; private set; }
+
+    /// <summary>Test hook: when it returns true, recreating the device fails as a driver reset would.</summary>
+    internal Func<bool>? FailDeviceCreationForTesting { get; set; }
+
+    /// <summary>Retries a failed device recreation. Returns true once the device and target exist again.</summary>
+    internal bool TryRecoverDevice()
+    {
+        if (!NeedsDeviceRecovery || _disposed)
+            return false;
+        try
+        {
+            RecoverFromDeviceLoss();
+            return true;
+        }
+        catch
+        {
+            // Still unavailable; the caller retries later.
+            return false;
+        }
+    }
+
     internal void RecoverFromDeviceLoss()
     {
         ThrowIfDisposed();
@@ -1022,6 +1143,7 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
         var width = Math.Max(1, _width);
         var height = Math.Max(1, _height);
         var hasImageSource = _imageSource is not null;
+        NeedsDeviceRecovery = true;
 
         if (hasImageSource)
         {
@@ -1040,27 +1162,49 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
         ReleaseImageTarget();
         ReleaseDeviceResources();
 
-        CreateD2DFactory();
-        CreateD3D11Device();
-        CreateD2DDeviceAndContext();
-        CreateD3D9Device();
-        GetDWriteFactory();
+        try
+        {
+            if (FailDeviceCreationForTesting?.Invoke() == true)
+                throw new InvalidOperationException("Device creation failed (test).");
 
-        if (!hasImageSource)
-            return;
+            CreateD2DFactory();
+            CreateD3D11Device();
+            CreateD2DDeviceAndContext();
+            GetDWriteFactory();
+            // A new context starts at 96 DPI.
+            ApplyContextDpi();
 
-        _width = width;
-        _height = height;
+            if (hasImageSource)
+            {
+                _width = width;
+                _height = height;
+                _pixelWidth = _pixelWidth > 0 ? ClampPixels(_pixelWidth, width, _pixelScale) : ToPixels(width, _pixelScale);
+                _pixelHeight = _pixelHeight > 0 ? ClampPixels(_pixelHeight, height, _pixelScale) : ToPixels(height, _pixelScale);
 
-        CreateD3D11RenderTargetTexture();
-        CreateD2DTargetBitmap();
-        CreateD3D9SharedSurface();
+                CreateD3D11RenderTargetTexture();
+                CreateD2DTargetBitmap();
+                if (UsesD3D9Surface)
+                    CreateD3D9SharedSurface();
 
-        if (_d2dFactory is null || _dwriteFactory is null || _d2dContext is null)
-            throw new InvalidOperationException("Failed to recreate Direct2D device resources.");
+                if (_d2dFactory is null || _dwriteFactory is null || _d2dContext is null)
+                    throw new InvalidOperationException("Failed to recreate Direct2D device resources.");
 
-        _d2dContext.Target = _targetBitmap;
-        BindImageSurface();
+                _d2dContext.Target = _targetBitmap;
+                BindImageSurface();
+            }
+        }
+        catch
+        {
+            // Leave nothing half-built: the next TryRecoverDevice starts from scratch.
+            _surfaceBound = false;
+            ReleaseImageTarget();
+            ReleaseDeviceResources();
+            _width = width;
+            _height = height;
+            throw;
+        }
+
+        NeedsDeviceRecovery = false;
     }
 
     private void ReleaseImageTarget()
@@ -1156,16 +1300,16 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
         _imageSource = null;
         _width = 0;
         _height = 0;
+        _pixelWidth = 0;
+        _pixelHeight = 0;
         _disposed = true;
     }
 
     [MemberNotNull(
         nameof(_imageSource),
         nameof(_d2dContext),
-        nameof(_d3d11RenderTarget),
         nameof(_d3d11BackBuffer),
-        nameof(_targetBitmap),
-        nameof(_sharedSurface9))]
+        nameof(_targetBitmap))]
     private void EnsureTargetReady()
     {
         if (_imageSource == null)
@@ -1174,16 +1318,16 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
         if (_d2dContext == null)
             throw new InvalidOperationException("Direct2D device context is not created.");
 
-        if (_d3d11RenderTarget == null)
-            throw new InvalidOperationException("D3D11 shared render target is not created.");
-
         if (_d3d11BackBuffer == null)
             throw new InvalidOperationException("D3D11 back buffer is not created.");
 
         if (_targetBitmap == null)
             throw new InvalidOperationException("Direct2D target bitmap is not created.");
 
-        if (_sharedSurface9 == null)
+        if (UsesD3D9Surface && _d3d11RenderTarget == null)
+            throw new InvalidOperationException("D3D11 shared render target is not created.");
+
+        if (UsesD3D9Surface && _sharedSurface9 == null)
             throw new InvalidOperationException("D3D9 shared surface is not created.");
     }
 

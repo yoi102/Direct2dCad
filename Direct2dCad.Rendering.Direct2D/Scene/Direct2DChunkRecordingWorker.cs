@@ -244,6 +244,8 @@ internal sealed class Direct2DChunkRecordingWorker : IDisposable
         var completed = false;
         var recordedCount = 0;
         styleResources.BeginFrame();
+        // Replayed under the view transform later: no device-space strokes, no trimming to the current view.
+        using var recordingScope = styleResources.BeginCommandListRecording();
         try
         {
             commandList = context.CreateCommandList();

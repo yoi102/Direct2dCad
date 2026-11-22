@@ -28,6 +28,13 @@ public interface ICadRenderSession : ICadTextMetrics, IDisposable
     void SetRenderOptions(CadRenderOptions? options);
     void SetGraphicsDeviceMode(CadGraphicsDeviceMode mode);
     void SetSize(int width, int height);
+    /// <summary>
+    /// Sizes the view to a control <paramref name="width"/> x <paramref name="height"/> DIPs large (fractional, as
+    /// layout reports it) and renders it at <paramref name="pixelScale"/> physical pixels per DIP. Backends that
+    /// cannot render above 96 DPI ignore the scale.
+    /// </summary>
+    void SetSize(double width, double height, double pixelScale) =>
+        SetSize(Math.Max(1, (int)Math.Ceiling(width)), Math.Max(1, (int)Math.Ceiling(height)));
     bool BeginViewportInteraction();
     bool RenderViewportInteractionPreview();
     void EndViewportInteraction();

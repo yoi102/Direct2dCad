@@ -716,7 +716,8 @@ internal sealed class Direct2DEntityRenderer(
             options.TransformScaleMultiplier,
             resourceCache.HatchTiles,
             statistics,
-            styleResources.DeviceSpaceLineStrokesEnabled);
+            styleResources.CanStrokeInDeviceSpace,
+            viewMarginPixels: styleResources.ViewMarginPixels);
     }
 
     private static void FillBounds(ID2D1DeviceContext context, CadRectD bounds, ID2D1Brush brush)

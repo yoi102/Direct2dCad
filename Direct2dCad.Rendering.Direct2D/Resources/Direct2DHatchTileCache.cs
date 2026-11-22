@@ -24,6 +24,7 @@ internal sealed class Direct2DHatchTileCache : IDisposable
     private readonly Direct2DRenderStatisticsCollector _statistics;
     private ID2D1DeviceContext? _deviceContext;
     private long _usageStamp;
+    private long _frameStartStamp;
     private long _estimatedBytes;
     private bool _disposed;
 
@@ -61,7 +62,9 @@ internal sealed class Direct2DHatchTileCache : IDisposable
             return false;
         }
 
-        var screenScale = Direct2DEntityLevelOfDetail.ResolveMaximumScreenScale(context.Transform) *
+        // Tile pixels are physical pixels; lines stay one DIP wide, like the line-drawing path.
+        var pixelDensity = Hosting.ImageSourceDirect2DResource.GetPixelScale(context);
+        var screenScale = pixelDensity * Direct2DEntityLevelOfDetail.ResolveMaximumScreenScale(context.Transform) *
                           ResolveScaleMultiplier(transformScaleMultiplier);
         var scaleBucket = Direct2DRenderScaleBucket.Quantize(
             Math.Max(screenScale, double.Epsilon));
@@ -69,8 +72,8 @@ internal sealed class Direct2DHatchTileCache : IDisposable
         var pixelHeight = (int)Math.Ceiling(period.Y * scaleBucket);
         if (pixelWidth <= 0 ||
             pixelHeight <= 0 ||
-            pixelWidth > MaximumTilePixelSide ||
-            pixelHeight > MaximumTilePixelSide)
+            pixelWidth > MaximumTilePixelSide * pixelDensity ||
+            pixelHeight > MaximumTilePixelSide * pixelDensity)
         {
             return false;
         }
@@ -84,10 +87,11 @@ internal sealed class Direct2DHatchTileCache : IDisposable
             BitConverter.DoubleToInt64Bits(NormalizeDegrees(hatchFill.HatchAngle)),
             BitConverter.DoubleToInt64Bits(scaleBucket),
             pixelWidth,
-            pixelHeight);
+            pixelHeight,
+            BitConverter.DoubleToInt64Bits(pixelDensity));
         if (!_entries.TryGetValue(key, out var entry))
         {
-            entry = CreateEntry(context, hatchFill, period, scaleBucket, pixelWidth, pixelHeight);
+            entry = CreateEntry(context, hatchFill, period, scaleBucket, pixelWidth, pixelHeight, pixelDensity);
             if (entry is null)
                 return false;
             _entries.Add(key, entry);
@@ -123,9 +127,10 @@ internal sealed class Direct2DHatchTileCache : IDisposable
         Period period,
         double pixelScale,
         int pixelWidth,
-        int pixelHeight)
+        int pixelHeight,
+        double lineWidthPixels = 1.0)
     {
-        var pixels = Rasterize(hatchFill, period, pixelScale, pixelWidth, pixelHeight);
+        var pixels = Rasterize(hatchFill, period, pixelScale, pixelWidth, pixelHeight, lineWidthPixels);
         var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
         try
         {
@@ -170,10 +175,16 @@ internal sealed class Direct2DHatchTileCache : IDisposable
         Period period,
         double pixelScale,
         int pixelWidth,
-        int pixelHeight)
+        int pixelHeight,
+        double lineWidthPixels = 1.0)
     {
         var pixels = new byte[checked(pixelWidth * pixelHeight * 4)];
         var rotation = DegreesToRadians(hatchFill.HatchAngle);
+        // Everything about a line family is fixed for the tile; only the sample point varies per pixel.
+        var families = new LineFamily[hatchFill.Lines.Count];
+        for (var index = 0; index < families.Length; index++)
+            families[index] = new LineFamily(hatchFill.Lines[index], hatchFill.HatchScale, rotation);
+
         for (var y = 0; y < pixelHeight; y++)
         {
             var worldY = (y + 0.5) * period.Y / pixelHeight;
@@ -182,14 +193,8 @@ internal sealed class Direct2DHatchTileCache : IDisposable
                 var worldX = (x + 0.5) * period.X / pixelWidth;
                 var point = new CadPointD(worldX, worldY);
                 var coverage = 0.0;
-                foreach (var line in hatchFill.Lines)
-                {
-                    coverage = Math.Max(
-                        coverage,
-                        ResolveCoverage(point, line, hatchFill.HatchScale, rotation, pixelScale));
-                    if (coverage >= 1.0)
-                        break;
-                }
+                for (var index = 0; index < families.Length && coverage < 1.0; index++)
+                    coverage = Math.Max(coverage, families[index].Coverage(point, pixelScale, lineWidthPixels));
 
                 if (coverage <= 0)
                     continue;
@@ -204,58 +209,63 @@ internal sealed class Direct2DHatchTileCache : IDisposable
         return pixels;
     }
 
-    private static double ResolveCoverage(
-        CadPointD point,
-        CadHatchLineDefinition line,
-        double hatchScale,
-        double rotation,
-        double pixelScale)
+    /// <summary>One hatch line family, resolved once per tile.</summary>
+    private readonly struct LineFamily
     {
-        var angle = DegreesToRadians(line.Angle) + rotation;
-        var direction = new CadVectorD(Math.Cos(angle), Math.Sin(angle)).Normalize();
-        var normal = new CadVectorD(-direction.Y, direction.X);
-        var offset = Rotate(line.Offset, rotation) * hatchScale;
-        var normalStep = offset.Dot(normal);
-        if (Math.Abs(normalStep) <= 1e-9)
-            return 0;
+        private readonly CadVectorD _direction;
+        private readonly CadVectorD _normal;
+        private readonly CadVectorD _offset;
+        private readonly CadPointD _origin;
+        private readonly double _normalStep;
+        private readonly double _patternLength;
+        private readonly double[] _dashes;
 
-        var origin = CadPointD.Origin +
-                     Rotate(line.Origin - CadPointD.Origin, rotation) * hatchScale;
-        var relative = point - origin;
-        var lineIndex = Math.Round(relative.Dot(normal) / normalStep);
-        var basePoint = origin + offset * lineIndex;
-        var fromLine = point - basePoint;
-        var distancePixels = Math.Abs(fromLine.Dot(normal)) * pixelScale;
-        var coverage = Math.Clamp(1.0 - distancePixels, 0.0, 1.0);
-        if (coverage <= 0 || line.IsSolidLine)
-            return coverage;
-
-        var patternLength = ResolveDashPatternLength(line.DashPattern, hatchScale);
-        if (patternLength <= 1e-9)
-            return 0;
-        var along = fromLine.Dot(direction);
-        var phase = PositiveModulo(along, patternLength);
-        var consumed = 0.0;
-        foreach (var dash in line.DashPattern)
+        public LineFamily(CadHatchLineDefinition line, double hatchScale, double rotation)
         {
-            var segmentLength = Math.Abs(dash * hatchScale);
-            if (segmentLength <= 1e-9)
-            {
-                if (dash >= 0 &&
-                    Math.Min(phase, patternLength - phase) * pixelScale <= 0.75)
-                {
-                    return coverage;
-                }
-
-                continue;
-            }
-
-            if (phase < consumed + segmentLength)
-                return dash > 0 ? coverage : 0;
-            consumed += segmentLength;
+            var angle = DegreesToRadians(line.Angle) + rotation;
+            _direction = new CadVectorD(Math.Cos(angle), Math.Sin(angle)).Normalize();
+            _normal = new CadVectorD(-_direction.Y, _direction.X);
+            _offset = Rotate(line.Offset, rotation) * hatchScale;
+            _normalStep = _offset.Dot(_normal);
+            _origin = CadPointD.Origin + Rotate(line.Origin - CadPointD.Origin, rotation) * hatchScale;
+            _dashes = line.IsSolidLine ? [] : line.DashPattern.Select(dash => dash * hatchScale).ToArray();
+            _patternLength = 0;
+            foreach (var dash in _dashes)
+                _patternLength += Math.Abs(dash);
         }
 
-        return 0;
+        public double Coverage(CadPointD point, double pixelScale, double lineWidthPixels)
+        {
+            if (Math.Abs(_normalStep) <= 1e-9)
+                return 0;
+
+            var lineIndex = Math.Round((point - _origin).Dot(_normal) / _normalStep);
+            var fromLine = point - (_origin + _offset * lineIndex);
+            var coverage = Math.Clamp(1.0 - Math.Abs(fromLine.Dot(_normal)) * pixelScale / lineWidthPixels, 0.0, 1.0);
+            if (coverage <= 0 || _dashes.Length == 0)
+                return coverage;
+            if (_patternLength <= 1e-9)
+                return 0;
+
+            var phase = PositiveModulo(fromLine.Dot(_direction), _patternLength);
+            var consumed = 0.0;
+            foreach (var dash in _dashes)
+            {
+                var segmentLength = Math.Abs(dash);
+                if (segmentLength <= 1e-9)
+                {
+                    if (dash >= 0 && Math.Min(phase, _patternLength - phase) * pixelScale <= 0.75 * lineWidthPixels)
+                        return coverage;
+                    continue;
+                }
+
+                if (phase < consumed + segmentLength)
+                    return dash > 0 ? coverage : 0;
+                consumed += segmentLength;
+            }
+
+            return 0;
+        }
     }
 
     private static void WritePremultipliedPixel(
@@ -312,8 +322,24 @@ internal sealed class Direct2DHatchTileCache : IDisposable
                     return false;
                 }
             }
+            else if (line.IsSolidLine)
+            {
+                // A solid family at any angle repeats horizontally every spacing / |normal.X| and vertically
+                // every spacing / |normal.Y|: each such shift moves exactly one line spacing across the
+                // family. This covers diagonal patterns such as ANSI31 (45 degrees) and ANSI37.
+                var normal = new CadVectorD(-direction.Y, direction.X);
+                var spacing = Math.Abs(offset.Dot(normal));
+                if (spacing <= 1e-9 ||
+                    !TryMergePeriod(ref width, spacing / Math.Abs(normal.X)) ||
+                    !TryMergePeriod(ref height, spacing / Math.Abs(normal.Y)))
+                {
+                    period = default;
+                    return false;
+                }
+            }
             else
             {
+                // Dashed diagonal families need their dash phase to line up across the tile as well.
                 period = default;
                 return false;
             }
@@ -385,19 +411,54 @@ internal sealed class Direct2DHatchTileCache : IDisposable
 
     private void TrimEntries(HatchTileKey protectedKey)
     {
-        while (EstimatedBytes > CacheBudgetBytes)
+        while (EstimatedBytes > CacheBudgetBytes &&
+               RemoveLeastRecentlyUsed(key => !key.Equals(protectedKey), long.MaxValue) > 0)
         {
-            var candidate = _entries
-                .Where(pair => !pair.Key.Equals(protectedKey))
-                .OrderBy(pair => pair.Value.LastUsed)
-                .FirstOrDefault();
-            if (candidate.Value is null)
-                return;
-            _estimatedBytes -= candidate.Value.EstimatedBytes;
-            candidate.Value.Dispose();
-            _entries.Remove(candidate.Key);
-            _statistics.RecordGpuCacheEviction();
         }
+    }
+
+    internal void MarkFrameStart() => _frameStartStamp = _usageStamp;
+
+    /// <summary>
+    /// Removes least recently used pattern tiles until <paramref name="bytesToFree"/> bytes are freed. Unless
+    /// <paramref name="includeCurrentFrame"/> is set, tiles used since the frame began are kept.
+    /// </summary>
+    internal long TrimLeastRecentlyUsed(long bytesToFree, bool includeCurrentFrame)
+    {
+        var freed = 0L;
+        while (freed < bytesToFree)
+        {
+            var removed = RemoveLeastRecentlyUsed(static _ => true, includeCurrentFrame ? long.MaxValue : _frameStartStamp);
+            if (removed == 0)
+                break;
+            freed += removed;
+        }
+
+        return freed;
+    }
+
+    private long RemoveLeastRecentlyUsed(Func<HatchTileKey, bool> canRemove, long maximumLastUsed)
+    {
+        var found = false;
+        var oldestKey = default(HatchTileKey);
+        Entry? oldest = null;
+        foreach (var pair in _entries)
+        {
+            if (pair.Value.LastUsed > maximumLastUsed || !canRemove(pair.Key) ||
+                oldest is not null && pair.Value.LastUsed >= oldest.LastUsed)
+                continue;
+            found = true;
+            oldestKey = pair.Key;
+            oldest = pair.Value;
+        }
+
+        if (!found || oldest is null)
+            return 0;
+        _estimatedBytes -= oldest.EstimatedBytes;
+        oldest.Dispose();
+        _entries.Remove(oldestKey);
+        _statistics.RecordGpuCacheEviction();
+        return Math.Max(1, oldest.EstimatedBytes);
     }
 
     public void Dispose()
@@ -450,7 +511,8 @@ internal sealed class Direct2DHatchTileCache : IDisposable
         long HatchAngleBits,
         long ScreenScaleBits,
         int PixelWidth,
-        int PixelHeight);
+        int PixelHeight,
+        long PixelDensityBits);
 
     private sealed class Entry(
         ID2D1Bitmap bitmap,

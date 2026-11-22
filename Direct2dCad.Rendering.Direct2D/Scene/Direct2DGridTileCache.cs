@@ -58,12 +58,19 @@ internal sealed class Direct2DGridTileCache : IDisposable
         if (columns <= 0 || rows <= 0)
             return false;
 
-        var pixelWidth = (int)Math.Ceiling(majorX * zoom);
-        var pixelHeight = (int)Math.Ceiling(majorY * zoom);
+        // Rasterize in physical pixels: screen sizes arrive in DIPs, and the brush maps tile pixels to world
+        // units itself, so only the pixel count and the pixel sizes of strokes and dots grow with the scale.
+        var pixelScale = Hosting.ImageSourceDirect2DResource.GetPixelScale(context);
+        minorScreenStroke = (float)(minorScreenStroke * pixelScale);
+        majorScreenStroke = (float)(majorScreenStroke * pixelScale);
+        minorDotScreenSize *= pixelScale;
+        majorDotScreenSize *= pixelScale;
+        var pixelWidth = (int)Math.Ceiling(majorX * zoom * pixelScale);
+        var pixelHeight = (int)Math.Ceiling(majorY * zoom * pixelScale);
         if (pixelWidth < 2 ||
             pixelHeight < 2 ||
-            pixelWidth > MaximumTilePixelSide ||
-            pixelHeight > MaximumTilePixelSide)
+            pixelWidth > MaximumTilePixelSide * pixelScale ||
+            pixelHeight > MaximumTilePixelSide * pixelScale)
         {
             return false;
         }

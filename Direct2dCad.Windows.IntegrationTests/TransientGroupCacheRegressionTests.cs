@@ -1,6 +1,7 @@
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
+using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Rendering;
 using Direct2dCad.Rendering.Direct2D.Hosting;
@@ -84,6 +85,73 @@ public sealed class TransientGroupCacheRegressionTests
         // Replay the retained commands immediately; this does not prepare a new list.
         cached.Render(CadRenderInvalidation.Full);
         using var immediate = CreateHost(document, viewport, scene, Options(lod: true));
+        immediate.Render(CadRenderInvalidation.Full);
+        Assert.True(cached.RenderStatistics.TransientGroupCacheBytes > 0);
+        Assert.Equal(immediate.CaptureBackBufferPixels(), cached.CaptureBackBufferPixels());
+    }
+
+    [Fact]
+    public void HatchedSourceKeepsItsWholeHatchAfterAViewportPan()
+    {
+        // The group is recorded once and replayed under a translation after a pan, so the hatch inside it must
+        // not be trimmed to the view it was recorded in. A dashed diagonal family is drawn as lines, not tiles.
+        var (document, viewport, scene) = CreateSources("line");
+        var group = Assert.IsType<CadTransientGroup>(Assert.Single(scene.Items));
+        var pattern = document.CreateHatchPattern("Dashed diagonal",
+            [new CadHatchLineDefinition(45, default, new(0, .4), [100, -1e-5])]);
+        var hatch = document.CreateHatchFillStyle("Hatch", pattern, CadColor.Green);
+        // Wider than the view, which spans x in [-8, 8]: the right part is only revealed by the pan below.
+        var square = document.AddPolyline([new(-2, -5), new(17, -5), new(17, -3.5), new(-2, -3.5)], true, fillStyleId: hatch);
+        document.MoveEntityToBlock(square.Id, document.CreateBlockDefinition("Hatched source", default));
+        scene.Replace([new CadTransientGroup(
+            [.. group.Items, new CadTransientEntityReference(square.Id, default, CadTransientStyle.PastePreview, UseSourceAppearance: true)],
+            CadMatrixD.Identity)]);
+        using var cached = CreateHost(document, viewport, scene, Options());
+        PrepareAll(cached);
+        cached.Render(CadRenderInvalidation.Full);
+        Assert.True(cached.RenderStatistics.TransientGroupCacheBytes > 0);
+
+        viewport.SetView(20, new(Width / 2 - 200, Height / 2));
+        cached.Render(CadRenderInvalidation.Full);
+        using var immediate = CreateHost(document, viewport, scene, Options());
+        immediate.Render(CadRenderInvalidation.Full);
+        Assert.True(cached.RenderStatistics.TransientGroupCacheBytes > 0);
+        var expected = immediate.CaptureBackBufferPixels();
+        Assert.True(expected.Where((_, i) => i % 4 == 1).Count(green => green > 100) > 500);
+        Assert.Equal(expected, cached.CaptureBackBufferPixels());
+    }
+
+    [Fact]
+    public void AHugeHatchedSourceKeepsEveryLineWhileZoomedIn()
+    {
+        // A recording keeps the hatch beyond the view for later pans, but not all of it: a hatch thousands of
+        // views wide has more lines than one draw allows, and every other line was dropped from the preview.
+        var (document, viewport, scene) = CreateSources("line");
+        var group = Assert.IsType<CadTransientGroup>(Assert.Single(scene.Items));
+        var pattern = document.CreateHatchPattern("Dashed diagonal",
+            [new CadHatchLineDefinition(45, default, new(0, .4), [100, -1e-5])]);
+        var hatch = document.CreateHatchFillStyle("Hatch", pattern, CadColor.Green);
+        var square = document.AddPolyline([new(-3000, -3000), new(3000, -3000), new(3000, 3000), new(-3000, 3000)], true,
+            fillStyleId: hatch);
+        document.MoveEntityToBlock(square.Id, document.CreateBlockDefinition("Hatched source", default));
+        scene.Replace([new CadTransientGroup(
+            [.. group.Items, new CadTransientEntityReference(square.Id, default, CadTransientStyle.PastePreview, UseSourceAppearance: true)],
+            CadMatrixD.Identity)]);
+        using var cached = CreateHost(document, viewport, scene, Options());
+        PrepareAll(cached);
+        cached.Render(CadRenderInvalidation.Full);
+        Assert.True(cached.RenderStatistics.TransientGroupCacheBytes > 0);
+        using var immediate = CreateHost(document, viewport, scene, Options());
+        immediate.Render(CadRenderInvalidation.Full);
+        var expected = immediate.CaptureBackBufferPixels();
+        Assert.True(expected.Where((_, i) => i % 4 == 1).Count(green => green > 100) > 500);
+        Assert.Equal(expected, cached.CaptureBackBufferPixels());
+
+        // A pan of a whole view, past what the recording holds, records it again instead of showing a gap.
+        viewport.SetView(viewport.Zoom, new(viewport.Offset.X - Width * 1.5, viewport.Offset.Y));
+        cached.Render(CadRenderInvalidation.Full);
+        PrepareAll(cached);
+        cached.Render(CadRenderInvalidation.Full);
         immediate.Render(CadRenderInvalidation.Full);
         Assert.True(cached.RenderStatistics.TransientGroupCacheBytes > 0);
         Assert.Equal(immediate.CaptureBackBufferPixels(), cached.CaptureBackBufferPixels());
@@ -180,7 +248,8 @@ public sealed class TransientGroupCacheRegressionTests
         PrepareAll(cached);
         cached.Render(CadRenderInvalidation.Full);
         Assert.Equal(expected, cached.CaptureBackBufferPixels());
-        if (moveFar || maintenance == "remove")
+        // A source moved far away stays cacheable; a removed source makes the group unrecordable.
+        if (maintenance == "remove")
             Assert.Equal(0, cached.RenderStatistics.TransientGroupCacheBytes);
         else
             Assert.True(cached.RenderStatistics.TransientGroupCacheBytes > 0);
@@ -210,8 +279,10 @@ public sealed class TransientGroupCacheRegressionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void FarSourceCoordinatesAndOffsetsKeepThePreciseImmediatePath(bool farSource)
+    public void FarSourceCoordinatesAndOffsetsAreCachedWithImmediatePixels(bool farSource)
     {
+        // Far sources draw from local geometry through a double-precision origin inside the recording, so
+        // the group is cached and must still match the immediate path pixel for pixel.
         var (document, viewport, scene) = CreateSources("image", origin: farSource ? 1_000_000 : 0);
         var group = Assert.IsType<CadTransientGroup>(Assert.Single(scene.Items));
         IReadOnlyList<CadTransientItem> items = farSource
@@ -227,7 +298,7 @@ public sealed class TransientGroupCacheRegressionTests
         using var prepared = CreateHost(document, viewport, scene, Options(lod: true));
         PrepareAll(prepared);
         prepared.Render(CadRenderInvalidation.Full);
-        Assert.Equal(0, prepared.RenderStatistics.TransientGroupCacheBytes);
+        Assert.True(prepared.RenderStatistics.TransientGroupCacheBytes > 0);
         Assert.Equal(expected, prepared.CaptureBackBufferPixels());
     }
 

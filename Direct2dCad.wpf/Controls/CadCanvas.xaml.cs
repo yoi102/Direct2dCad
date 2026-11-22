@@ -24,7 +24,6 @@ public partial class CadCanvas : IDisposable
     private bool _renderFlushScheduled;
     private bool _viewportPresentationScheduled;
     private bool _renderCacheBuildScheduled;
-    private bool _renderCacheBuildDeferred;
     private bool _rightPanPending;
     private bool _rightPanActive;
     private CadPointD _rightPanStart;
@@ -407,11 +406,9 @@ public partial class CadCanvas : IDisposable
         FlushPendingPointerMove(screen);
         var result = DocumentViewModel.MouseWheel(screen, e.Delta);
         ApplyInteractionResult(result, e);
+        // The zoom's render presents and marks the surface dirty itself; no extra full invalidation.
         if (result.Handled)
-        {
             ScheduleViewportInteractionCompletion();
-            ScheduleViewportPresentation();
-        }
     }
 
     private void OnRenderCacheBuildRequested(object? sender, EventArgs e)
@@ -420,12 +417,8 @@ public partial class CadCanvas : IDisposable
             !ReferenceEquals(sender, current.RenderSession)) return;
         _renderCacheRetryTimer.Stop();
         _renderCacheRetrySession = null;
-        if (_viewportInteractionCompletionTimer.IsEnabled)
-        {
-            _renderCacheBuildDeferred = true;
-            return;
-        }
-
+        // Preparation keeps running during wheel gestures (Background priority, after input) so the tiles
+        // for a new zoom step are built between notches; only the refresh waits for snapshot previews.
         if (_renderCacheBuildScheduled || _disposed)
             return;
 
@@ -442,34 +435,38 @@ public partial class CadCanvas : IDisposable
                 return;
             }
 
-            if (_viewportInteractionCompletionTimer.IsEnabled)
+            var session = viewModel.RenderSession;
+            var wasVisibleViewReady = session.IsInitialViewReady && session.HasPresentedScene;
+            var buildPending = PrepareRenderCacheBatch(
+                session.PrepareRenderCacheStep,
+                () => session.IsRenderCachePreparationWaiting);
+
+            // Refresh when the view first becomes ready, when preparation finishes, and at most every
+            // RenderCacheRefreshInterval in between so newly built tiles replace resampled ones soon after
+            // a zoom. Never during a snapshot preview, which the refresh would end.
+            var becameReady = !wasVisibleViewReady && session.IsInitialViewReady;
+            var refreshDue = _lastRenderCacheRefresh == 0 ||
+                             Stopwatch.GetElapsedTime(_lastRenderCacheRefresh) >= RenderCacheRefreshInterval;
+            if (!session.IsViewportInteractionActive && (!buildPending || becameReady || refreshDue))
             {
-                _renderCacheBuildDeferred = true;
-                return;
+                _lastRenderCacheRefresh = Stopwatch.GetTimestamp();
+                viewModel.RequestRenderCacheRefresh();
             }
 
-            var wasVisibleViewReady = viewModel.RenderSession.IsInitialViewReady;
-            var buildPending = PrepareRenderCacheBatch(
-                viewModel.RenderSession.PrepareRenderCacheStep,
-                () => viewModel.RenderSession.IsRenderCachePreparationWaiting);
-
-            if (buildPending)
+            if (!buildPending)
+                return;
+            if (session.IsRenderCachePreparationWaiting)
             {
-                if ((!wasVisibleViewReady || !viewModel.RenderSession.HasPresentedScene) &&
-                    viewModel.RenderSession.IsInitialViewReady)
-                    viewModel.RequestRenderCacheRefresh();
-                if (viewModel.RenderSession.IsRenderCachePreparationWaiting)
-                {
-                    _renderCacheRetrySession = viewModel.RenderSession;
-                    _renderCacheRetryTimer.Start();
-                }
-                else
-                    OnRenderCacheBuildRequested(sender, EventArgs.Empty);
+                _renderCacheRetrySession = session;
+                _renderCacheRetryTimer.Start();
             }
             else
-                viewModel.RequestRenderCacheRefresh();
+                OnRenderCacheBuildRequested(sender, EventArgs.Empty);
         });
     }
+
+    private static readonly TimeSpan RenderCacheRefreshInterval = TimeSpan.FromMilliseconds(250);
+    private long _lastRenderCacheRefresh;
 
     internal static bool PrepareRenderCacheBatch(Func<bool> prepareStep,
         Func<bool> isWaitingForWorker, double budgetMilliseconds = RenderCacheIdleBuildBudgetMilliseconds)
@@ -495,7 +492,6 @@ public partial class CadCanvas : IDisposable
         _renderCacheRetryTimer.Stop();
         _renderCacheRetrySession = null;
         _renderCacheBuildScheduled = false;
-        _renderCacheBuildDeferred = false;
         _renderCacheScheduleGeneration++;
     }
 
@@ -680,10 +676,22 @@ public partial class CadCanvas : IDisposable
     private void UpdateRenderSize()
     {
         if (_disposed) return;
-        var width = Math.Max(1, (int)Math.Ceiling(ActualWidth));
-        var height = Math.Max(1, (int)Math.Ceiling(ActualHeight));
-        d3d11ImageSource.SetSize(width, height);
-        DocumentViewModel?.SetRenderSize(width, height);
+        var width = Math.Max(1, ActualWidth);
+        var height = Math.Max(1, ActualHeight);
+        // Render at the monitor's physical pixels; the view, layout and input stay in DIPs. The image source
+        // tracks its surface in pixels (the render host sets the same size again). Layout rounding (see the
+        // XAML) keeps the actual size on whole pixels, so the surface is shown without resampling.
+        var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        d3d11ImageSource.SetSize(
+            Math.Max(1, (int)Math.Ceiling(width * scale - 1e-3)),
+            Math.Max(1, (int)Math.Ceiling(height * scale - 1e-3)));
+        DocumentViewModel?.SetRenderSize(width, height, scale);
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        UpdateRenderSize();
     }
 
     private void ApplyInteractionResult(CadCanvasInteractionResult result, RoutedEventArgs e)
@@ -732,6 +740,11 @@ public partial class CadCanvas : IDisposable
 
     private void OnRenderFlush(object? sender, EventArgs e)
     {
+        // Same order as OnCompositionTargetRendering: whichever handler runs first in a tick flushes the
+        // pointer and then renders once; the other then finds nothing pending. Flushing only the render
+        // here let the pointer handler render a second time in the same tick.
+        UnschedulePointerMove();
+        FlushPendingPointerMove();
         FlushScheduledRender();
     }
 
@@ -778,19 +791,11 @@ public partial class CadCanvas : IDisposable
         var viewModel = DocumentViewModel;
         viewModel?.CompleteViewportInteractionPreview();
         ScheduleViewportPresentation();
-        if (_renderCacheBuildDeferred && viewModel is not null)
-        {
-            _renderCacheBuildDeferred = false;
-            OnRenderCacheBuildRequested(
-                viewModel.RenderSession,
-                EventArgs.Empty);
-        }
     }
 
     private void CancelPendingViewportInteraction()
     {
         _viewportInteractionCompletionTimer.Stop();
-        _renderCacheBuildDeferred = false;
         DocumentViewModel?.CancelViewportInteractionPreview();
     }
 

@@ -37,6 +37,13 @@ internal sealed class Direct2DBlockReferenceRenderer(
     private bool _requestsDirty = true;
 
     public long EstimatedCacheBytes => _definitionCache.EstimatedBytes;
+    internal void MarkFrameStart() => _definitionCache.MarkFrameStart();
+
+    /// <summary>Releases recorded definitions that drew any of <paramref name="entityIds"/>.</summary>
+    internal void ReleaseRealizationUsers(IReadOnlyCollection<EntityId> entityIds) =>
+        _definitionCache.ReleaseRealizationUsers(entityIds);
+    internal long TrimLeastRecentlyUsed(long bytesToFree, bool includeCurrentView) =>
+        _definitionCache.TrimLeastRecentlyUsed(bytesToFree, includeCurrentView);
     public static long CacheBudgetBytes => Direct2DBlockDefinitionCommandListCache.CacheBudgetBytes;
 
     public bool PrepareCache(
@@ -47,7 +54,9 @@ internal sealed class Direct2DBlockReferenceRenderer(
         IReadOnlyList<CadEntity> orderedEntities,
         bool buildStep)
     {
-        if (options.HiddenEntityIds.Count > 0 || resourceCache.RequiresPrecision(viewport))
+        // Definitions are recorded in their own coordinates and placed by a double-precision reference
+        // transform, so a far view needs no gate; far content inside a definition is excluded per definition.
+        if (options.HiddenEntityIds.Count > 0)
             return false;
 
         var profileKey = Direct2DBlockCacheRequestProfileKey.Create(
@@ -235,7 +244,7 @@ internal sealed class Direct2DBlockReferenceRenderer(
             reference.ScaleY));
         try
         {
-            if (options.HiddenEntityIds.Count == 0 && !resourceCache.RequiresPrecision(viewport) &&
+            if (options.HiddenEntityIds.Count == 0 &&
                 !resourceCache.RequiresPrecision(document, reference.DefinitionBlockId) &&
                 _definitionCache.TryDraw(
                     context,
@@ -616,7 +625,9 @@ internal sealed class Direct2DBlockReferenceRenderer(
     {
         recordedEntityCount = 0;
         if (resourceCache.RequiresPrecision(document, request.Key.DefinitionBlockId)) return null;
-        var previousTarget = context.Target;
+        using var recordingScope = resourceCache.StyleResources.BeginCommandListRecording();
+        // GetTarget adds a reference; an undisposed wrapper keeps the target and its device alive forever.
+        using var previousTarget = context.Target;
         var previousTransform = context.Transform;
         var previousAntialiasMode = context.AntialiasMode;
         var previousTextAntialiasMode = context.TextAntialiasMode;

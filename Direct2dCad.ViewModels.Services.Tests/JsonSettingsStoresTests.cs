@@ -32,6 +32,22 @@ public sealed class JsonSettingsStoresTests : IDisposable
         Assert.Equal(own.Rendering.IsZoomSnapshotPreviewEnabled, store.Load().Rendering.IsZoomSnapshotPreviewEnabled);
     }
 
+    [Theory]
+    [InlineData(2, true)]   // the old default was saved without the user choosing it
+    [InlineData(3, false)]  // a choice made under the current version is kept
+    public void ApproximateTileScalingIsTurnedOnOnceForOlderSettings(int version, bool expected)
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(PathOf("user.json"),
+            $$"""{ "version": {{version}}, "rendering": { "allowApproximateTileScaleFallback": false } }""");
+
+        var settings = new JsonUserSettingsStore(PathOf("user.json")).Load();
+
+        Assert.Equal(expected, settings.Rendering.AllowApproximateTileScaleFallback);
+        Assert.Equal(CadUserSettings.CurrentVersion, settings.Version);
+        Assert.True(CadUserSettings.CreateDefault().Rendering.AllowApproximateTileScaleFallback);
+    }
+
     [Fact]
     public void MalformedFilesFallBackToDefaults()
     {

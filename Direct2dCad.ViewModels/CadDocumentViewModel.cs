@@ -422,6 +422,15 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
         RenderSession.SetSize(Math.Max(1, width), Math.Max(1, height));
     }
 
+    /// <summary>
+    /// Sizes the render surface to the control's layout size in DIPs (fractional) at the monitor's physical
+    /// pixels per DIP.
+    /// </summary>
+    public void SetRenderSize(double width, double height, double pixelScale)
+    {
+        RenderSession.SetSize(Math.Max(1, width), Math.Max(1, height), pixelScale);
+    }
+
     public void ApplyUserSettings(CadUserSettings? settings)
     {
         CadEditor.DocumentCommands.Settings.MaximumUndoBytes=(settings?.General.HistoryBudgetMegabytes??256)*1024L*1024;
@@ -728,7 +737,11 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
     public CadCanvasInteractionResult MouseWheel(CadPointD screen, int delta)
     {
         _selectionCycle.Clear();
-        var factor = delta > 0 ? 1.1 : 1.0 / 1.1;
+        if (delta == 0)
+            return CadCanvasInteractionResult.NotHandled;
+        // 1.1x per standard notch (120). High-resolution wheels and touchpads send many small deltas; a
+        // fixed step per event made them zoom far too fast.
+        var factor = Math.Pow(1.1, Math.Clamp(delta, -1200, 1200) / 120.0);
         if (TryGetActiveLayoutViewport(out var layout, out var layoutViewport))
         {
             if (layoutViewport.IsLocked)

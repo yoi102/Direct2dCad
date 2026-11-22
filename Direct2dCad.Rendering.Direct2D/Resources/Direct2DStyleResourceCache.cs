@@ -223,10 +223,69 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
     /// A stroke style that ignores the world transform (width in device-independent pixels) and otherwise
     /// draws a single line exactly like <paramref name="source"/>. Null for dashed styles or when unavailable.
     /// </summary>
+    /// <summary>
+    /// Device-space strokes are only right when the current transform is the final one, i.e. drawing
+    /// straight to a surface. A command list is replayed under a transform unknown while recording, and a
+    /// mirrored block transform inside it would otherwise be mistaken for the mirrored view.
+    /// </summary>
+    public bool CanStrokeInDeviceSpace => DeviceSpaceLineStrokesEnabled && _transformedRecordingDepth == 0;
+
+    /// <summary>
+    /// True while recording a command list that is replayed after the view moves. Content recorded now must
+    /// not be trimmed to the current view, since the part outside it is what a later pan reveals.
+    /// </summary>
+    public bool IsRecordingCommandList => _recordingDepth > 0;
+
+    /// <summary>
+    /// How far past the view, in pixels, view-trimmed content (hatch lines) must reach: 0 when drawing to a
+    /// surface, the pan a recording allows before it is recorded again, or infinity (keep everything) for a
+    /// recording replayed under a transform unknown now.
+    /// </summary>
+    public double ViewMarginPixels => _recordingDepth > 0 ? _recordingViewMargin : 0;
+
+    private int _recordingDepth;
+    private int _transformedRecordingDepth;
+    private double _recordingViewMargin;
+
+    /// <summary>
+    /// Marks the start of a command-list recording; dispose the scope when it ends. Pass
+    /// <paramref name="replayedUnderFinalTransform"/> when the recording is made under the final view
+    /// transform and replayed with at most a translation, which keeps device-space strokes valid, and
+    /// <paramref name="viewMarginPixels"/> as the largest pan it is replayed at; anything else is replayed
+    /// anywhere and keeps its whole content.
+    /// </summary>
+    public CommandListRecordingScope BeginCommandListRecording(
+        bool replayedUnderFinalTransform = false,
+        double viewMarginPixels = double.PositiveInfinity)
+    {
+        _recordingDepth++;
+        if (!replayedUnderFinalTransform)
+            _transformedRecordingDepth++;
+        var previousMargin = _recordingViewMargin;
+        _recordingViewMargin = replayedUnderFinalTransform ? viewMarginPixels : double.PositiveInfinity;
+        return new CommandListRecordingScope(this, !replayedUnderFinalTransform, previousMargin);
+    }
+
+    public readonly struct CommandListRecordingScope(
+        Direct2DStyleResourceCache owner,
+        bool transformed,
+        double previousViewMargin) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (owner is null)
+                return;
+            owner._recordingDepth--;
+            if (transformed)
+                owner._transformedRecordingDepth--;
+            owner._recordingViewMargin = previousViewMargin;
+        }
+    }
+
     public ID2D1StrokeStyle? GetDeviceSpaceSolidLineStyle(ID2D1StrokeStyle? source)
     {
         ThrowIfDisposed();
-        if (!DeviceSpaceLineStrokesEnabled || _factory is null || _fixedStrokeStylesUnavailable)
+        if (!CanStrokeInDeviceSpace || _factory is null || _fixedStrokeStylesUnavailable)
             return null;
 
         var start = CapStyle.Flat;

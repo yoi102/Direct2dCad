@@ -4,6 +4,7 @@ using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
+using Direct2dCad.Rendering.Direct2D.Hosting;
 using Direct2dCad.Rendering.Direct2D.Resources;
 using Vortice;
 using Vortice.DCommon;
@@ -22,19 +23,29 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     private const int MinimumEntityCount = 1024;
     private const int TilePixelSize = 512;
     private const int TileGutterPixels = 1;
-    private const int TileBitmapPixelSize = TilePixelSize + TileGutterPixels * 2;
-    private const int MaximumProfiles = 3;
+    // Tile memory is bounded globally (CacheBudgetBytes and the render budget); more profiles only let
+    // more scales stand in for each other during zoom gestures.
+    private const int MaximumProfiles = 8;
     private const int MaximumTilesPerProfile = 64;
     internal const long CacheBudgetBytes = 128L * 1024 * 1024;
     private const int MaximumFailedTilesPerProfile = 64;
+    // A tile build fails either because its content cannot be recorded (permanent) or because the
+    // command-list chunks it replays are not ready yet (transient, e.g. right after a large zoom), and
+    // the failure site cannot tell them apart. Blacklisting outright turns the transient case into a
+    // permanent one and leaves the view on per-entity submission. Failures therefore back off
+    // exponentially (8, 16, ... 512 build steps) and only become permanent after the last retry.
+    private const int FailedTileRetryGenerations = 8;
+    private const int MaximumFailedTileRetries = 8;
+    private const int MaximumFailedTileBackoffShift = 6;
     private const double MaximumFallbackZoomRatio = 2.0;
-    private const int MaximumMissingTilesForPartialReplay = 1;
-    private const double MinimumCoverageForPartialReplay = 0.75;
+    private const double MinimumCoverageForPartialReplay = 0.25;
     // Query and invalidate a conservative painted fringe, including miter joins.
     // Allow ordinary CAD line weights up to half a tile; very large strokes still
     // use the immediate path to avoid excessive candidate/invalidation regions.
     private const double MaximumCachedStrokeExtentPixels = TilePixelSize / 2.0;
     private const double MaximumStrokeExtentMultiplier = 5.0;
+    // Selection and move-preview highlights are a few pixels wide; allow generously for their joins.
+    private const double HighlightExtentPixels = 32.0;
 
     private readonly Direct2DResourceCache _resourceCache;
     private readonly Direct2DRenderStatisticsCollector _statistics;
@@ -42,15 +53,27 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     private readonly Dictionary<EntityId, EntitySnapshot> _entitySnapshots = [];
     private readonly List<TileCoordinate> _requiredTiles = new(16);
     private readonly List<TileCoordinate> _availableTiles = new(16);
+    private readonly List<TileCoordinate> _candidateRequiredTiles = new(16);
+    private readonly List<TileCoordinate> _candidateAvailableTiles = new(16);
     private readonly List<CadRectD> _missingWorldBounds = new(4);
     private readonly List<TileProfile> _candidateProfiles = new(MaximumProfiles);
     private readonly CacheEvictionQueue<(TileProfile Profile, TileCoordinate Coordinate)> _evictionCandidates = new();
     private readonly HashSet<TileCoordinate> _protectedTiles = [];
+    private readonly List<CadRectD> _exclusionRegions = [];
+    private readonly List<CadRectD> _redrawWorldBounds = [];
+    private readonly List<CadRectD> _tileCuts = [];
+    private readonly List<CadRectD> _tilePieces = [];
+    private readonly List<CadRectD> _subtractionScratch = [];
+    // Tiles the current view needs (visible plus the prefetch ring). Allowance trimming keeps them so it
+    // never evicts what preparation would immediately build again.
+    private readonly HashSet<TileCoordinate> _currentViewTiles = [];
+    private TileProfile? _currentViewProfile;
     private readonly HashSet<BlockId> _affectedBlocks = [];
     private readonly HashSet<BlockId> _visitedBlocks = [];
     private readonly Queue<BlockId> _pendingBlocks = [];
     private CadDocument? _document;
     private long _usageStamp;
+    private long _frameStartStamp;
     private bool _disposed;
 
     public Direct2DSceneTileCache(
@@ -63,7 +86,16 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                       throw new ArgumentNullException(nameof(statistics));
     }
 
-    public long EstimatedBytes => _profiles.Values.Sum(static profile => profile.EstimatedBytes);
+    public long EstimatedBytes
+    {
+        get
+        {
+            long bytes = 0;
+            foreach (var profile in _profiles.Values)
+                bytes += profile.EstimatedBytes;
+            return bytes;
+        }
+    }
     internal int LastInvalidatedTileCount { get; private set; }
 
     public bool Prepare(
@@ -77,7 +109,6 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     {
         ThrowIfDisposed();
         EnsureDocument(document);
-        if (_resourceCache.RequiresPrecision(document, viewport, options)) return false;
         if (!CanUse(options, estimatedRenderWork, viewport.Zoom))
             return false;
 
@@ -94,12 +125,18 @@ internal sealed class Direct2DSceneTileCache : IDisposable
 
         profile.LastUsed = ++_usageStamp;
         FillVisibleTiles(viewport, profile.Zoom, _requiredTiles);
+        _currentViewProfile = profile;
+        _currentViewTiles.Clear();
+        _currentViewTiles.UnionWith(_requiredTiles);
+        // Frames advance the backoff too: once only suppressed tiles remain nothing schedules build
+        // steps, and the retry must still come round as the user keeps working.
+        profile.BeginBuildStep();
         if (!buildStep)
             return HasPendingTiles(profile, _requiredTiles);
 
         foreach (var tileKey in _requiredTiles)
         {
-            if (profile.Tiles.ContainsKey(tileKey) || profile.FailedTiles.Contains(tileKey))
+            if (profile.Tiles.ContainsKey(tileKey) || profile.IsFailedTileSuppressed(tileKey))
                 continue;
 
             var tile = BuildTile(
@@ -111,7 +148,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                 drawScene);
             if (tile is null)
             {
-                profile.FailedTiles.Add(tileKey);
+                profile.RecordFailedTile(tileKey);
                 profile.TrimFailedTiles(MaximumFailedTilesPerProfile);
             }
             else
@@ -131,7 +168,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     internal bool CanDrawCompletely(CadViewport viewport, CadRenderOptions options)
     {
         ThrowIfDisposed();
-        if (_document is null || _resourceCache.RequiresPrecision(_document, viewport, options)) return false;
+        if (_document is null) return false;
         if (options.ActiveLayoutId is not null || options.HiddenEntityIds.Count > 0 ||
             !IsStrokeExtentCacheSafe(options, viewport.Zoom))
             return false;
@@ -140,17 +177,30 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             out _, out var required, out var available) && available.Count == required.Count;
     }
 
+    /// <summary>
+    /// Draws the cached tiles covering the view and reports the regions the caller must draw itself:
+    /// whole tiles that are not built (<paramref name="missingWorldBounds"/>), and small regions around
+    /// <paramref name="excludedWorldBounds"/> cut out of built tiles (<paramref name="redrawWorldBounds"/>).
+    /// Tiles hold the plain scene, so content drawn differently this frame (selected, hidden or moved
+    /// entities) is cut out and redrawn in place with exact draw order, while everything else still comes
+    /// from tiles. All returned regions are disjoint. Hidden entities are only supported when every one of
+    /// them is covered by an exclusion.
+    /// </summary>
     public bool TryDraw(
         ID2D1DeviceContext context,
         CadViewport viewport,
         CadRenderOptions options,
-        out IReadOnlyList<CadRectD> missingWorldBounds)
+        IReadOnlyList<CadRectD>? excludedWorldBounds,
+        out IReadOnlyList<CadRectD> missingWorldBounds,
+        out IReadOnlyList<CadRectD> redrawWorldBounds,
+        double highlightStrokeWidth = 0)
     {
         ThrowIfDisposed();
         missingWorldBounds = [];
-        if (_document is null || _resourceCache.RequiresPrecision(_document, viewport, options)) return false;
+        redrawWorldBounds = [];
+        if (_document is null) return false;
         if (options.ActiveLayoutId is not null ||
-            options.HiddenEntityIds.Count > 0 ||
+            options.HiddenEntityIds.Count > 0 && excludedWorldBounds is null ||
             !IsStrokeExtentCacheSafe(options, viewport.Zoom))
             return false;
 
@@ -167,13 +217,24 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             return false;
         }
 
+        PrepareExclusionRegions(viewport, options, excludedWorldBounds, highlightStrokeWidth);
+        if (ExclusionsCoverTooMuch(viewport, options.DirtyWorldBounds))
+        {
+            // Cutting most of the view out of its tiles and redrawing it tile by tile, entity by entity, costs
+            // more than drawing it without tiles (where chunks still replay): say a selected title-block frame.
+            _exclusionRegions.Clear();
+            return false;
+        }
+
         _missingWorldBounds.Clear();
+        _redrawWorldBounds.Clear();
         foreach (var tileKey in requiredTiles)
         {
             if (!profile.Tiles.ContainsKey(tileKey))
                 _missingWorldBounds.Add(ResolveWorldBounds(tileKey, profile.Zoom));
         }
         missingWorldBounds = _missingWorldBounds;
+        redrawWorldBounds = _redrawWorldBounds;
 
         profile.LastUsed = ++_usageStamp;
         var previousTransform = context.Transform;
@@ -184,6 +245,18 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             {
                 var tile = profile.Tiles[tileKey];
                 tile.LastUsed = ++_usageStamp;
+
+                // Cut the exclusion regions out of this tile; they are redrawn by the caller.
+                _tileCuts.Clear();
+                foreach (var region in _exclusionRegions)
+                {
+                    var cut = region.Intersection(tile.WorldBounds);
+                    if (cut.Width > 0 && cut.Height > 0)
+                        _tileCuts.Add(cut);
+                }
+                _redrawWorldBounds.AddRange(_tileCuts);
+                SubtractRectangles(tile.WorldBounds, _tileCuts, _tilePieces, _subtractionScratch);
+
                 var topLeft = viewport.WorldToScreen(new CadPointD(tile.WorldBounds.MinX, tile.WorldBounds.MaxY));
                 var size = tile.WorldBounds.Width * viewport.Zoom;
                 var nominalDestination = new RawRectF(
@@ -191,7 +264,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                     (float)topLeft.Y,
                     (float)(topLeft.X + size),
                     (float)(topLeft.Y + size));
-                var gutterSize = TileGutterPixels * viewport.Zoom / profile.Zoom;
+                var gutterSize = tile.GutterDips * viewport.Zoom / profile.Zoom;
                 var destination = new RawRectF(
                     (float)(topLeft.X - gutterSize),
                     (float)(topLeft.Y - gutterSize),
@@ -200,23 +273,31 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                 var source = new RawRectF(
                     0,
                     0,
-                    TileBitmapPixelSize,
-                    TileBitmapPixelSize);
+                    (float)(TilePixelSize + tile.GutterDips * 2),
+                    (float)(TilePixelSize + tile.GutterDips * 2));
 
-                context.PushAxisAlignedClip(nominalDestination, AntialiasMode.Aliased);
-                try
+                foreach (var piece in _tilePieces)
                 {
-                    context.DrawBitmap(
-                        tile.Bitmap,
-                        destination,
-                        1.0f,
-                        InterpolationMode.Linear,
-                        source,
-                        null);
-                }
-                finally
-                {
-                    context.PopAxisAlignedClip();
+                    var clip = _tileCuts.Count == 0
+                        ? nominalDestination
+                        : IntersectScreen(nominalDestination, ToScreenRect(viewport, piece));
+                    if (clip.Right <= clip.Left || clip.Bottom <= clip.Top)
+                        continue;
+                    context.PushAxisAlignedClip(clip, AntialiasMode.Aliased);
+                    try
+                    {
+                        context.DrawBitmap(
+                            tile.Bitmap,
+                            destination,
+                            1.0f,
+                            InterpolationMode.Linear,
+                            source,
+                            null);
+                    }
+                    finally
+                    {
+                        context.PopAxisAlignedClip();
+                    }
                 }
                 _statistics.RecordTileReplay();
             }
@@ -313,8 +394,15 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         var worldBounds = ResolveWorldBounds(tileKey, zoom);
         var tileViewport = CreateTileViewport(worldBounds, zoom);
         var options = CreateTileOptions(sourceOptions, worldBounds, zoom);
+        // Tiles are laid out in DIPs; the bitmap holds the target's physical pixels for those DIPs and carries
+        // its DPI, so drawing it back maps one to one and the DIP source rectangles stay valid.
+        var pixelScale = ImageSourceDirect2DResource.GetPixelScale(context);
+        var tileDpi = (float)(96.0 * pixelScale);
+        // The gutter is one physical pixel, so at 125% or 150% the content still starts on the pixel grid.
+        var gutterDips = TileGutterPixels / pixelScale;
+        var tilePixels = ImageSourceDirect2DResource.ToPixels(TilePixelSize, pixelScale) + TileGutterPixels * 2;
         var bitmap = context.CreateBitmap(
-            new SizeI(TileBitmapPixelSize, TileBitmapPixelSize),
+            new SizeI(tilePixels, tilePixels),
             IntPtr.Zero,
             0,
             new BitmapProperties1
@@ -322,25 +410,31 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                 PixelFormat = new PixelFormat(
                     DXGIFormat.B8G8R8A8_UNorm,
                     Vortice.DCommon.AlphaMode.Premultiplied),
-                DpiX = 96.0f,
-                DpiY = 96.0f,
+                DpiX = tileDpi,
+                DpiY = tileDpi,
                 BitmapOptions = BitmapOptions.Target
             });
 
-        var previousTarget = context.Target;
+        // GetTarget adds a reference; an undisposed wrapper keeps the target and its device alive forever.
+        using var previousTarget = context.Target;
         var previousTransform = context.Transform;
         var previousAntialiasMode = context.AntialiasMode;
         var previousTextAntialiasMode = context.TextAntialiasMode;
         var previousPrimitiveBlend = context.PrimitiveBlend;
+        var tileFrame = default(Direct2DCoordinateSystem.Scope);
         var isDrawing = false;
         var completed = false;
         try
         {
             context.Target = bitmap;
-            context.Transform = Matrix3x2.CreateScale((float)zoom, (float)-zoom) *
-                                Matrix3x2.CreateTranslation(
-                                    (float)(-worldBounds.MinX * zoom + TileGutterPixels),
-                                    (float)(worldBounds.MaxY * zoom + TileGutterPixels));
+            // Far tiles have large translations. Keep the frame in double precision so local origins and
+            // rebased chunks compose with it exactly; the native transform is the same as before.
+            tileFrame = Direct2DCoordinateSystem.PushAbsolute(
+                context,
+                CadMatrixD.CreateScale(zoom, -zoom) *
+                CadMatrixD.CreateTranslation(
+                    -worldBounds.MinX * zoom + gutterDips,
+                    worldBounds.MaxY * zoom + gutterDips));
             context.AntialiasMode = options.IsAntialiasingEnabled
                 ? AntialiasMode.PerPrimitive
                 : AntialiasMode.Aliased;
@@ -360,12 +454,13 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                 return null;
 
             completed = true;
-            return new SceneTile(bitmap, worldBounds);
+            return new SceneTile(bitmap, worldBounds, gutterDips);
         }
         finally
         {
             if (isDrawing)
                 context.EndDraw();
+            tileFrame.Dispose();
             context.Target = previousTarget;
             context.PrimitiveBlend = previousPrimitiveBlend;
             context.TextAntialiasMode = previousTextAntialiasMode;
@@ -568,6 +663,18 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         bool keepStrokeWidthScreenConstant,
         double zoom,
         double minimumScreenStrokeWidth,
+        double entityLineWeightWorldScale) =>
+        ResolveMaximumPaintExtentPixels(
+            keepStrokeWidthScreenConstant,
+            zoom,
+            minimumScreenStrokeWidth,
+            entityLineWeightWorldScale) <= MaximumCachedStrokeExtentPixels;
+
+    /// <summary>How far, in pixels, any stroke in the document can paint outside its entity bounds.</summary>
+    private double ResolveMaximumPaintExtentPixels(
+        bool keepStrokeWidthScreenConstant,
+        double zoom,
+        double minimumScreenStrokeWidth,
         double entityLineWeightWorldScale)
     {
         var worldScale = double.IsFinite(entityLineWeightWorldScale) &&
@@ -581,9 +688,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         screenStrokeWidth = Math.Max(
             screenStrokeWidth,
             Math.Max(0.0, minimumScreenStrokeWidth));
-        var maximumPaintExtent =
-            screenStrokeWidth * MaximumStrokeExtentMultiplier + 2.0;
-        return maximumPaintExtent <= MaximumCachedStrokeExtentPixels;
+        return screenStrokeWidth * MaximumStrokeExtentMultiplier + 2.0;
     }
 
     private void EnsureDocument(CadDocument document)
@@ -707,44 +812,51 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         out IReadOnlyList<TileCoordinate> requiredTiles,
         out IReadOnlyList<TileCoordinate> availableTiles)
     {
+        // A complete exact profile wins outright. Otherwise use whichever profile covers most of the view
+        // (exact first, then the nearest scales); the caller draws the uncovered tiles directly, which never
+        // costs more than drawing the whole view directly. During a zoom gesture this keeps resampled tiles
+        // on screen while the new scale's tiles are still being built.
         FillCandidateProfiles(requestedKey, viewport.Zoom, allowApproximateTileScaleFallback);
+        TileProfile? best = null;
+        var bestCoverage = 0.0;
         foreach (var candidate in _candidateProfiles)
         {
-            FillRenderTiles(viewport, renderWorldBounds, candidate.Zoom, _requiredTiles);
-            _availableTiles.Clear();
-            foreach (var tileKey in _requiredTiles)
+            FillRenderTiles(viewport, renderWorldBounds, candidate.Zoom, _candidateRequiredTiles);
+            _candidateAvailableTiles.Clear();
+            foreach (var tileKey in _candidateRequiredTiles)
             {
                 if (candidate.Tiles.ContainsKey(tileKey))
-                    _availableTiles.Add(tileKey);
+                    _candidateAvailableTiles.Add(tileKey);
             }
 
-            if (_availableTiles.Count == 0)
+            if (_candidateAvailableTiles.Count == 0)
                 continue;
 
-            var missingTileCount = _requiredTiles.Count - _availableTiles.Count;
-            var isExactProfile = candidate.Key.Equals(requestedKey);
-            if (!isExactProfile && missingTileCount > 0)
+            var coverage = (double)_candidateAvailableTiles.Count / _candidateRequiredTiles.Count;
+            if (coverage <= bestCoverage)
                 continue;
-
-            var coverage = (double)_availableTiles.Count / _requiredTiles.Count;
-            if (isExactProfile &&
-                missingTileCount > 0 &&
-                (missingTileCount > MaximumMissingTilesForPartialReplay ||
-                 coverage < MinimumCoverageForPartialReplay))
-            {
-                continue;
-            }
-
-            profile = candidate;
-            requiredTiles = _requiredTiles;
-            availableTiles = _availableTiles;
-            return true;
+            best = candidate;
+            bestCoverage = coverage;
+            _requiredTiles.Clear();
+            _requiredTiles.AddRange(_candidateRequiredTiles);
+            _availableTiles.Clear();
+            _availableTiles.AddRange(_candidateAvailableTiles);
+            if (coverage >= 1.0 && candidate.Key.Equals(requestedKey))
+                break;
         }
 
-        profile = null!;
-        requiredTiles = [];
-        availableTiles = [];
-        return false;
+        if (best is null || bestCoverage < MinimumCoverageForPartialReplay)
+        {
+            profile = null!;
+            requiredTiles = [];
+            availableTiles = [];
+            return false;
+        }
+
+        profile = best;
+        requiredTiles = _requiredTiles;
+        availableTiles = _availableTiles;
+        return true;
     }
 
     private void FillCandidateProfiles(
@@ -788,7 +900,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     {
         foreach (var tileKey in requiredTiles)
         {
-            if (!profile.Tiles.ContainsKey(tileKey) && !profile.FailedTiles.Contains(tileKey))
+            if (!profile.Tiles.ContainsKey(tileKey) && !profile.IsFailedTileSuppressed(tileKey))
                 return true;
         }
 
@@ -838,21 +950,221 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         }
     }
 
+    /// <summary>
+    /// Turns excluded entity bounds into disjoint, pixel-aligned redraw regions: each is padded by the
+    /// furthest a stroke or highlight can paint, snapped outwards to whole pixels so tile pieces and
+    /// redrawn regions meet exactly, and merged with overlapping regions so nothing is drawn twice.
+    /// </summary>
+    private void PrepareExclusionRegions(
+        CadViewport viewport,
+        CadRenderOptions options,
+        IReadOnlyList<CadRectD>? excludedWorldBounds,
+        double highlightStrokeWidth)
+    {
+        _exclusionRegions.Clear();
+        if (excludedWorldBounds is not { Count: > 0 })
+            return;
+
+        var paddingPixels = ResolveMaximumPaintExtentPixels(
+            options.KeepStrokeWidthScreenConstant,
+            viewport.Zoom,
+            options.MinimumScreenStrokeWidth,
+            options.EntityLineWeightWorldScale) +
+            Math.Max(HighlightExtentPixels, ResolveHighlightExtentPixels(highlightStrokeWidth));
+        var padding = paddingPixels / Math.Max(viewport.Zoom, double.Epsilon);
+        var visible = viewport.VisibleWorldBounds;
+        foreach (var bounds in excludedWorldBounds)
+        {
+            if (bounds.IsEmpty)
+                continue;
+            var region = SnapOutwardToPixels(viewport, bounds.Inflate(padding));
+            if (region.IsEmpty || !region.Intersects(visible))
+                continue;
+
+            bool merged;
+            do
+            {
+                merged = false;
+                for (var index = _exclusionRegions.Count - 1; index >= 0; index--)
+                {
+                    if (!_exclusionRegions[index].Intersects(region))
+                        continue;
+                    region = region.Union(_exclusionRegions[index]);
+                    _exclusionRegions.RemoveAt(index);
+                    merged = true;
+                }
+            }
+            while (merged);
+            _exclusionRegions.Add(region);
+        }
+    }
+
+    /// <summary>
+    /// How far a highlight or preview stroke of <paramref name="strokeWidth"/> pixels can paint past the
+    /// entity's bounds, joins included. The user can set a wide selection stroke.
+    /// </summary>
+    private static double ResolveHighlightExtentPixels(double strokeWidth) =>
+        double.IsFinite(strokeWidth) && strokeWidth > 0 ? strokeWidth * MaximumStrokeExtentMultiplier + 2 : 0;
+
+    /// <summary>
+    /// Beyond this share of the view, the cut-out regions are better drawn without tiles: each region is
+    /// redrawn per tile, entity by entity, while the uncached path can still replay chunks.
+    /// </summary>
+    private const double MaximumExclusionCoverage = 0.5;
+
+    private bool ExclusionsCoverTooMuch(CadViewport viewport, CadRectD? dirtyWorldBounds)
+    {
+        if (_exclusionRegions.Count == 0)
+            return false;
+        var visible = viewport.VisibleWorldBounds;
+        var viewArea = visible.Width * visible.Height;
+        if (!(viewArea > 0))
+            return false;
+        var drawn = dirtyWorldBounds is { IsEmpty: false } dirty ? visible.Intersection(dirty) : visible;
+        if (drawn.IsEmpty)
+            return false;
+        double covered = 0;
+        foreach (var region in _exclusionRegions)
+        {
+            var part = region.Intersection(drawn);
+            if (!part.IsEmpty)
+                covered += part.Width * part.Height;
+        }
+        // Measured against the whole view: a small dirty rectangle around a selection stays on the tile
+        // path, where only the few entities inside it are drawn.
+        return covered > viewArea * MaximumExclusionCoverage;
+    }
+
+    private static CadRectD SnapOutwardToPixels(CadViewport viewport, CadRectD bounds)
+    {
+        var first = viewport.WorldToScreen(new CadPointD(bounds.MinX, bounds.MaxY));
+        var second = viewport.WorldToScreen(new CadPointD(bounds.MaxX, bounds.MinY));
+        if (!double.IsFinite(first.X) || !double.IsFinite(first.Y) ||
+            !double.IsFinite(second.X) || !double.IsFinite(second.Y))
+            return CadRectD.Empty;
+        var topLeft = viewport.ScreenToWorld(new CadPointD(
+            Math.Floor(Math.Min(first.X, second.X)), Math.Floor(Math.Min(first.Y, second.Y))));
+        var bottomRight = viewport.ScreenToWorld(new CadPointD(
+            Math.Ceiling(Math.Max(first.X, second.X)), Math.Ceiling(Math.Max(first.Y, second.Y))));
+        return new CadRectD(
+            Math.Min(topLeft.X, bottomRight.X),
+            Math.Min(topLeft.Y, bottomRight.Y),
+            Math.Max(topLeft.X, bottomRight.X),
+            Math.Max(topLeft.Y, bottomRight.Y));
+    }
+
+    /// <summary>Splits <paramref name="source"/> minus every cut into disjoint rectangles.</summary>
+    private static void SubtractRectangles(
+        CadRectD source,
+        List<CadRectD> cuts,
+        List<CadRectD> result,
+        List<CadRectD> scratch)
+    {
+        result.Clear();
+        result.Add(source);
+        foreach (var cut in cuts)
+        {
+            scratch.Clear();
+            foreach (var piece in result)
+            {
+                var overlap = piece.Intersection(cut);
+                if (overlap.Width <= 0 || overlap.Height <= 0)
+                {
+                    scratch.Add(piece);
+                    continue;
+                }
+
+                AddIfNotEmpty(scratch, new CadRectD(piece.MinX, piece.MinY, piece.MaxX, overlap.MinY));
+                AddIfNotEmpty(scratch, new CadRectD(piece.MinX, overlap.MaxY, piece.MaxX, piece.MaxY));
+                AddIfNotEmpty(scratch, new CadRectD(piece.MinX, overlap.MinY, overlap.MinX, overlap.MaxY));
+                AddIfNotEmpty(scratch, new CadRectD(overlap.MaxX, overlap.MinY, piece.MaxX, overlap.MaxY));
+            }
+
+            result.Clear();
+            result.AddRange(scratch);
+        }
+
+        static void AddIfNotEmpty(List<CadRectD> target, CadRectD rectangle)
+        {
+            if (rectangle.Width > 0 && rectangle.Height > 0)
+                target.Add(rectangle);
+        }
+    }
+
+    private static RawRectF ToScreenRect(CadViewport viewport, CadRectD bounds)
+    {
+        var topLeft = viewport.WorldToScreen(new CadPointD(bounds.MinX, bounds.MaxY));
+        var bottomRight = viewport.WorldToScreen(new CadPointD(bounds.MaxX, bounds.MinY));
+        return new RawRectF((float)topLeft.X, (float)topLeft.Y, (float)bottomRight.X, (float)bottomRight.Y);
+    }
+
+    private static RawRectF IntersectScreen(RawRectF first, RawRectF second) => new(
+        Math.Max(first.Left, second.Left),
+        Math.Max(first.Top, second.Top),
+        Math.Min(first.Right, second.Right),
+        Math.Min(first.Bottom, second.Bottom));
+
+    internal void MarkFrameStart() => _frameStartStamp = _usageStamp;
+
+    /// <summary>
+    /// Evicts least recently used tiles until <paramref name="bytesToFree"/> bytes are released. Unless
+    /// <paramref name="includeCurrentView"/> is set, tiles drawn or built since the frame began and tiles
+    /// the current view needs are kept. Returns the bytes released.
+    /// </summary>
+    internal long TrimLeastRecentlyUsed(long bytesToFree, bool includeCurrentView)
+    {
+        if (bytesToFree <= 0)
+            return 0;
+
+        var freed = 0L;
+        try
+        {
+            foreach (var profile in _profiles.Values)
+            foreach (var pair in profile.Tiles)
+            {
+                if (includeCurrentView ||
+                    pair.Value.LastUsed <= _frameStartStamp &&
+                    !(ReferenceEquals(profile, _currentViewProfile) && _currentViewTiles.Contains(pair.Key)))
+                    _evictionCandidates.Add((profile, pair.Key), pair.Value.LastUsed);
+            }
+
+            while (freed < bytesToFree && _evictionCandidates.TryTake(out var candidate))
+            {
+                freed += candidate.Profile.Tiles[candidate.Coordinate].EstimatedBytes;
+                candidate.Profile.RemoveTile(candidate.Coordinate);
+                _statistics.RecordGpuCacheEviction();
+            }
+        }
+        finally
+        {
+            _evictionCandidates.Clear();
+        }
+
+        return freed;
+    }
+
+    /// <summary>
+    /// Drops the profile with the fewest tiles (the least recently used among equals). A zoom gesture
+    /// creates a sparse profile per step; keeping the well-built ones lets them stand in at nearby scales.
+    /// </summary>
     private void TrimProfiles(TileProfileKey currentKey)
     {
         while (_profiles.Count > MaximumProfiles)
         {
-            TileProfile? oldest = null;
+            TileProfile? victim = null;
             foreach (var pair in _profiles)
             {
-                if (!pair.Key.Equals(currentKey) &&
-                    (oldest is null || pair.Value.LastUsed < oldest.LastUsed))
-                    oldest = pair.Value;
+                if (pair.Key.Equals(currentKey))
+                    continue;
+                if (victim is null ||
+                    pair.Value.Tiles.Count < victim.Tiles.Count ||
+                    pair.Value.Tiles.Count == victim.Tiles.Count && pair.Value.LastUsed < victim.LastUsed)
+                    victim = pair.Value;
             }
-            if (oldest is null)
+            if (victim is null)
                 break;
-            oldest.Dispose();
-            _profiles.Remove(oldest.Key);
+            victim.Dispose();
+            _profiles.Remove(victim.Key);
         }
     }
 
@@ -861,6 +1173,8 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         foreach (var profile in _profiles.Values)
             profile.Dispose();
         _profiles.Clear();
+        _currentViewProfile = null;
+        _currentViewTiles.Clear();
     }
 
     private static int FloorToInt(double value)
@@ -895,6 +1209,8 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     {
         public bool IsValid => Exists && !Bounds.IsEmpty;
     }
+
+    private readonly record struct FailedTile(long Generation, int Retries);
 
     private readonly record struct TileProfileKey(
         BlockId OwnerBlockId,
@@ -953,9 +1269,43 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         public TileProfileKey Key { get; } = key;
         public double Zoom { get; } = zoom;
         public Dictionary<TileCoordinate, SceneTile> Tiles { get; } = [];
-        public HashSet<TileCoordinate> FailedTiles { get; } = [];
+        public Dictionary<TileCoordinate, FailedTile> FailedTiles { get; } = [];
         public long LastUsed { get; set; }
-        public long EstimatedBytes => (long)Tiles.Count * TileBitmapPixelSize * TileBitmapPixelSize * 4;
+        public long BuildGeneration { get; private set; }
+
+        public void BeginBuildStep() => BuildGeneration++;
+
+        /// <summary>
+        /// True while a failed tile must not be retried: its backoff has not elapsed, or it exhausted its
+        /// retries and is treated as permanently unrecordable.
+        /// </summary>
+        public bool IsFailedTileSuppressed(TileCoordinate coordinate)
+        {
+            if (!FailedTiles.TryGetValue(coordinate, out var failure))
+                return false;
+            if (failure.Retries >= MaximumFailedTileRetries)
+                return true;
+            var backoff = (long)FailedTileRetryGenerations <<
+                          Math.Min(failure.Retries, MaximumFailedTileBackoffShift);
+            return BuildGeneration - failure.Generation < backoff;
+        }
+
+        public void RecordFailedTile(TileCoordinate coordinate)
+        {
+            var retries = FailedTiles.TryGetValue(coordinate, out var previous) ? previous.Retries + 1 : 1;
+            FailedTiles[coordinate] = new FailedTile(BuildGeneration, retries);
+        }
+        public long EstimatedBytes
+        {
+            get
+            {
+                // Called several times per frame by budget trimming: a plain loop does not allocate.
+                long bytes = 0;
+                foreach (var tile in Tiles.Values)
+                    bytes += tile.EstimatedBytes;
+                return bytes;
+            }
+        }
 
         public void Dispose()
         {
@@ -998,8 +1348,21 @@ internal sealed class Direct2DSceneTileCache : IDisposable
 
         public void TrimFailedTiles(int maximumCount)
         {
+            // Forget the oldest failures first; their backoff is closest to elapsing anyway.
             while (FailedTiles.Count > maximumCount)
-                FailedTiles.Remove(FailedTiles.First());
+            {
+                var oldest = default(TileCoordinate);
+                var oldestGeneration = long.MaxValue;
+                foreach (var pair in FailedTiles)
+                {
+                    if (pair.Value.Generation >= oldestGeneration)
+                        continue;
+                    oldest = pair.Key;
+                    oldestGeneration = pair.Value.Generation;
+                }
+
+                FailedTiles.Remove(oldest);
+            }
         }
 
         public void Invalidate(CadRectD entityBounds)
@@ -1023,7 +1386,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                 for (long x = minX; x <= maxX; x++)
                 {
                     var key = new TileCoordinate((int)x, (int)y);
-                    if (Tiles.ContainsKey(key) || FailedTiles.Contains(key))
+                    if (Tiles.ContainsKey(key) || FailedTiles.ContainsKey(key))
                         _invalidTiles.Add(key);
                 }
             }
@@ -1032,7 +1395,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                 foreach (var pair in Tiles)
                     if (!_invalidTiles.Contains(pair.Key) && Intersects(pair.Value.WorldBounds, paintBounds))
                         _invalidTiles.Add(pair.Key);
-                foreach (var key in FailedTiles)
+                foreach (var key in FailedTiles.Keys)
                     if (!_invalidTiles.Contains(key) && Intersects(ResolveWorldBounds(key, Zoom), paintBounds))
                         _invalidTiles.Add(key);
             }
@@ -1067,12 +1430,15 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             right.Contains(left.Center);
     }
 
-    private sealed class SceneTile(ID2D1Bitmap1 bitmap, CadRectD worldBounds) : IDisposable
+    private sealed class SceneTile(ID2D1Bitmap1 bitmap, CadRectD worldBounds, double gutterDips) : IDisposable
     {
         public ID2D1Bitmap1 Bitmap { get; } = bitmap;
         public CadRectD WorldBounds { get; } = worldBounds;
+        /// <summary>The gutter around the tile content, in DIPs: one physical pixel at the DPI it was built.</summary>
+        public double GutterDips { get; } = gutterDips;
         public long LastUsed { get; set; }
-        public long EstimatedBytes { get; } = (long)TileBitmapPixelSize * TileBitmapPixelSize * 4;
+        // At high DPI a tile holds more pixels than its 514 DIPs.
+        public long EstimatedBytes { get; } = (long)bitmap.PixelSize.Width * bitmap.PixelSize.Height * 4;
         public void Dispose() => Bitmap.Dispose();
     }
 }

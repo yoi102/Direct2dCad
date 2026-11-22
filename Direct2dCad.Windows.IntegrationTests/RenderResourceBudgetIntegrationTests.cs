@@ -62,6 +62,50 @@ public sealed class RenderResourceBudgetIntegrationTests
         Assert.InRange(host.ResourceStatistics.EstimatedRetainedCacheBytes, 1, 128 * 1024);
     }
 
+    [Fact]
+    public void MovingAroundUnderAQuotaReplacesOldTilesInsteadOfWipingTheCache()
+    {
+        var document = CadDocument.Create("Tile history");
+        for (var i = 0; i < 21_000; i++)
+            document.AddLine(new(i % 150 * 20, i / 150 * 20), new(i % 150 * 20 + 9, i / 150 * 20 + 6));
+        var viewport = new CadViewport();
+        viewport.SetSize(96, 96);
+        void Look(CadPointD centre) => viewport.SetView(1, new(48 - centre.X, 48 + centre.Y));
+        CadPointD[] tour = [new(400, 400), new(2400, 400), new(400, 2400), new(2400, 2400), new(1400, 1400), new(400, 400)];
+
+        // The quota holds one view's caches with room to spare, but not the whole tour.
+        long workingSet;
+        using (var reference = CreateHost(document, viewport, new CadRenderResourceBudget()))
+        {
+            Look(tour[0]);
+            PrepareAll(reference);
+            reference.Render(CadRenderInvalidation.Full);
+            workingSet = reference.ResourceStatistics.EstimatedRetainedCacheBytes;
+        }
+        var quota = workingSet * 3 / 2;
+        using var host = CreateHost(document, viewport, new CadRenderResourceBudget(quota * 4, quota));
+        foreach (var centre in tour)
+        {
+            Look(centre);
+            PrepareAll(host);
+            host.Render(CadRenderInvalidation.Full);
+            AssertDrawnFromTiles($"The view at {centre}");
+            Assert.InRange(host.ResourceStatistics.EstimatedRetainedCacheBytes, 1, quota);
+
+            // The prefetch ring was kept and built too: a small pan needs no new tiles.
+            Look(new(centre.X + 300, centre.Y));
+            host.Render(CadRenderInvalidation.Full);
+            AssertDrawnFromTiles($"A small pan from {centre}");
+        }
+
+        void AssertDrawnFromTiles(string view)
+        {
+            var statistics = host.RenderStatistics;
+            Assert.True(statistics.TileReplayCount > 0 && statistics.EntitySubmissionCount == 0,
+                $"{view} was not drawn from tiles.");
+        }
+    }
+
     private static CadTransientScene CreateTransientLines(CadDocument document)
     {
         var references = new List<CadTransientItem>();

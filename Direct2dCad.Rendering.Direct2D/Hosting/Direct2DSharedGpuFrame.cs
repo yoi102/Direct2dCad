@@ -39,7 +39,10 @@ public sealed unsafe class Direct2DSharedGpuFrame : IDisposable
         var acquired = ((delegate* unmanaged[Stdcall]<nint, ulong, uint, int>)(*(nint**)pointer)[8])(pointer, 0, 0);
         if (acquired == 258) return false;
         System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(acquired);
-        if (acquired != 0) throw new InvalidOperationException("The shared GPU mutex was abandoned.");
+        // WAIT_ABANDONED (0x80) still hands the mutex to this caller. Throwing here kept it held forever;
+        // the copy below overwrites the whole texture, so whatever the previous owner left does not matter.
+        if (acquired != 0 && acquired != 0x80)
+            throw new InvalidOperationException($"Unexpected shared GPU mutex result 0x{acquired:X}.");
         try { context.CopyResource(_texture, source); context.Flush(); }
         catch { _mutex.ReleaseSync(0); throw; }
         _mutex.ReleaseSync(1); return true;

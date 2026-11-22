@@ -43,48 +43,15 @@ internal sealed class Direct2DResourceCache : IDisposable
     private readonly Dictionary<BlockId, bool> _definitionPrecision = [];
     private readonly Dictionary<BlockId, HashSet<BlockId>> _precisionDefinitionParents = [];
     private readonly Dictionary<EntityId, BlockId> _precisionEntityOwners = [];
-    private readonly Dictionary<BlockId, OwnerPrecisionCandidates> _ownerPrecisionCandidates = [];
     private readonly HashSet<BlockId> _precisionVisitedBlocks = [];
-    private readonly List<EntityId> _precisionQueryIds = [];
+    private readonly HashSet<BlockId> _precisionInvalidationVisited = [];
+    private readonly Queue<BlockId> _precisionInvalidationQueue = new();
+    private bool _precisionChangeSetApplied;
     internal bool HasLocalGeometry => _localGeometryCount > 0;
-    internal bool RequiresPrecision(CadViewport viewport) => Direct2DCoordinateSystem.RequiresPrecision(viewport);
 
-    // Metadata is prepared once per owner and updated from document changes. Frames examine only
-    // precision-sensitive entities in the current owner, never all document entities.
-    internal bool RequiresPrecision(CadDocument document, CadViewport viewport, CadRenderOptions options)
-    {
-        if (RequiresPrecision(viewport)) return true;
-        EnsurePrecisionDocument(document);
-        if (!_ownerPrecisionCandidates.TryGetValue(options.ActiveOwnerBlockId, out var candidates))
-        {
-            candidates = new OwnerPrecisionCandidates();
-            foreach (var entity in document.GetEntitiesInBlock(options.ActiveOwnerBlockId))
-                UpdatePrecisionCandidate(document, candidates, entity);
-            _ownerPrecisionCandidates.Add(options.ActiveOwnerBlockId, candidates);
-        }
-        if (candidates.Entities.Count == 0) return false;
-        var bounds = (Direct2DEntityVisibility.ResolveRenderWorldBounds(viewport, options) ?? viewport.VisibleWorldBounds)
-            .Inflate(Direct2DEntityVisibility.ResolveBroadPhasePadding(this, viewport, options));
-        if (candidates.Entities.Count <= 256)
-            return candidates.Entities.Values.Any(IsVisible);
-        if (options.EntityBoundsQueryInto is { } queryInto)
-        {
-            _precisionQueryIds.Clear();
-            queryInto(options.ActiveOwnerBlockId, bounds, _precisionQueryIds);
-            return _precisionQueryIds.Any(id => candidates.Entities.TryGetValue(id, out var entity) && IsVisible(entity));
-        }
-        if (options.EntityBoundsQuery is { } query)
-            return query(options.ActiveOwnerBlockId, bounds)
-                .Any(id => candidates.Entities.TryGetValue(id, out var entity) && IsVisible(entity));
-        foreach (var entity in candidates.Entities.Values)
-            if (IsVisible(entity)) return true;
-        return false;
-
-        bool IsVisible(CadEntity entity) =>
-            !options.HiddenEntityIds.Contains(entity.Id) && entity.Bounds.Intersects(bounds) &&
-            document.TryGetLayer(entity.LayerId, out var layer) && layer is { IsVisible: true, IsFrozen: false };
-    }
-
+    // Retained caches no longer switch off for far views or entities: far chunks are recorded relative to
+    // their own anchor (see Direct2DCommandListChunkCache). Only content far from a block definition's own
+    // origin keeps that definition out of the definition cache.
     internal bool RequiresPrecision(CadDocument document, CadEntity entity)
     {
         if (!entity.Bounds.IsEmpty && Direct2DCoordinateSystem.NeedsOrigin(entity.Bounds.Center)) return true;
@@ -138,9 +105,7 @@ internal sealed class Direct2DResourceCache : IDisposable
     {
         _definitionPrecision.Clear();
         _precisionDefinitionParents.Clear();
-        _ownerPrecisionCandidates.Clear();
         _precisionVisitedBlocks.Clear();
-        _precisionQueryIds.Clear();
     }
 
     private void ApplyPrecisionChanges(CadDocument document, CadDocumentChangeSet changes)
@@ -158,79 +123,51 @@ internal sealed class Direct2DResourceCache : IDisposable
         const CadEntityChangeKind precisionChanges = CadEntityChangeKind.Created | CadEntityChangeKind.Deleted |
             CadEntityChangeKind.Geometry | CadEntityChangeKind.Visibility | CadEntityChangeKind.Rotation |
             CadEntityChangeKind.Layer | CadEntityChangeKind.EmbeddedData;
-        var affectedDefinitions = new HashSet<BlockId>();
         foreach (var change in changes.EntityChanges)
-        {
-            if ((change.Kind & precisionChanges) == 0) continue;
-            if (_precisionEntityOwners.TryGetValue(change.EntityId, out var previousOwner) &&
-                document.TryGetBlock(previousOwner, out var previousDefinition) && previousDefinition is { IsSystem: false })
-                affectedDefinitions.Add(previousOwner);
-            if (!document.TryGetEntity(change.EntityId, out var entity) || entity is null)
-            {
-                // A removed entity has no owner in the document. Re-evaluate the
-                // definitions already used by this renderer, without rescanning owners.
-                affectedDefinitions.UnionWith(_definitionPrecision.Keys);
-                affectedDefinitions.UnionWith(_precisionDefinitionParents.Keys);
-                _precisionEntityOwners.Remove(change.EntityId);
-            }
-            else if (document.TryGetBlock(entity.OwnerBlockId, out var owner) && owner is { IsSystem: false })
-            {
-                affectedDefinitions.Add(entity.OwnerBlockId);
-                _precisionEntityOwners[entity.Id] = entity.OwnerBlockId;
-            }
-            else if (_precisionEntityOwners.ContainsKey(change.EntityId))
-                _precisionEntityOwners[change.EntityId] = entity.OwnerBlockId;
-        }
-        var pendingDefinitions = new Queue<BlockId>(affectedDefinitions);
-        while (pendingDefinitions.TryDequeue(out var affected))
-            if (_precisionDefinitionParents.TryGetValue(affected, out var parents))
-                foreach (var parent in parents)
-                    if (affectedDefinitions.Add(parent)) pendingDefinitions.Enqueue(parent);
-        foreach (var affected in affectedDefinitions) _definitionPrecision.Remove(affected);
-        foreach (var change in changes.EntityChanges)
-        {
-            if ((change.Kind & precisionChanges) == 0) continue;
-            foreach (var owner in _ownerPrecisionCandidates.Values)
-            {
-                owner.Entities.Remove(change.EntityId);
-                if (owner.ReferenceDefinitions.Remove(change.EntityId, out var definitionId) &&
-                    owner.ReferencesByDefinition.TryGetValue(definitionId, out var references))
-                {
-                    references.Remove(change.EntityId);
-                    if (references.Count == 0) owner.ReferencesByDefinition.Remove(definitionId);
-                }
-            }
-            if (document.TryGetEntity(change.EntityId, out var entity) && entity is not null &&
-                _ownerPrecisionCandidates.TryGetValue(entity.OwnerBlockId, out var candidates))
-                UpdatePrecisionCandidate(document, candidates, entity);
-        }
-        if (affectedDefinitions.Count > 0)
-            foreach (var owner in _ownerPrecisionCandidates.Values)
-                foreach (var affected in affectedDefinitions)
-                    if (owner.ReferencesByDefinition.TryGetValue(affected, out var references))
-                        foreach (var reference in references.Values)
-                            if (RequiresPrecision(document, reference)) owner.Entities[reference.Id] = reference;
-                            else owner.Entities.Remove(reference.Id);
+            if ((change.Kind & precisionChanges) != 0)
+                ApplyEntityPrecisionChange(document, change.EntityId);
     }
 
-    private void UpdatePrecisionCandidate(CadDocument document, OwnerPrecisionCandidates candidates, CadEntity entity)
+    /// <summary>
+    /// Forgets the precision of the definitions an entity belonged to and belongs to now, and of every
+    /// definition nesting them. Costs nothing once no definition precision is cached, so deleting many
+    /// entities in one change stays linear.
+    /// </summary>
+    private void ApplyEntityPrecisionChange(CadDocument document, EntityId entityId)
     {
-        if (entity.IsErased || !entity.IsVisible) return;
-        if (entity is CadBlockReference reference)
+        var knownOwner = _precisionEntityOwners.Remove(entityId, out var previousOwner);
+        if (knownOwner)
+            InvalidateDefinitionPrecision(previousOwner);
+        if (document.TryGetEntity(entityId, out var entity) && entity is not null)
         {
-            candidates.ReferenceDefinitions[entity.Id] = reference.DefinitionBlockId;
-            if (!candidates.ReferencesByDefinition.TryGetValue(reference.DefinitionBlockId, out var references))
-                candidates.ReferencesByDefinition[reference.DefinitionBlockId] = references = [];
-            references[entity.Id] = reference;
+            _precisionEntityOwners[entityId] = entity.OwnerBlockId;
+            InvalidateDefinitionPrecision(entity.OwnerBlockId);
         }
-        if (RequiresPrecision(document, entity)) candidates.Entities[entity.Id] = entity;
+        else if (!knownOwner)
+        {
+            // Removed before this renderer learnt its owner: any definition may have held it.
+            _definitionPrecision.Clear();
+        }
     }
 
-    private sealed class OwnerPrecisionCandidates
+    private void InvalidateDefinitionPrecision(BlockId definition)
     {
-        public Dictionary<EntityId, CadEntity> Entities { get; } = [];
-        public Dictionary<EntityId, BlockId> ReferenceDefinitions { get; } = [];
-        public Dictionary<BlockId, Dictionary<EntityId, CadBlockReference>> ReferencesByDefinition { get; } = [];
+        // Model space and other system owners have no cached precision and no parents, so they end here.
+        if (_definitionPrecision.Count == 0)
+            return;
+        _precisionInvalidationVisited.Clear();
+        _precisionInvalidationQueue.Clear();
+        _precisionInvalidationVisited.Add(definition);
+        _precisionInvalidationQueue.Enqueue(definition);
+        while (_precisionInvalidationQueue.TryDequeue(out var affected))
+        {
+            _definitionPrecision.Remove(affected);
+            if (!_precisionDefinitionParents.TryGetValue(affected, out var parents))
+                continue;
+            foreach (var parent in parents)
+                if (_precisionInvalidationVisited.Add(parent))
+                    _precisionInvalidationQueue.Enqueue(parent);
+        }
     }
 
     public Direct2DResourceCache(
@@ -255,6 +192,7 @@ internal sealed class Direct2DResourceCache : IDisposable
     public IDWriteFactory? WriteFactory { get; private set; }
     public ID2D1DeviceContext? DeviceContext { get; private set; }
     internal Direct2DHatchTileCache HatchTiles => _hatchTiles;
+    internal Direct2DStyleResourceCache StyleResources => _styleResources;
     public long GeometryRealizationEstimatedBytes => _geometryRealizations.EstimatedBytes;
     public long HatchTileEstimatedBytes => _hatchTiles.EstimatedBytes;
     public long ImageBitmapEstimatedBytes => _imageBitmapResources.EstimatedBytes;
@@ -270,7 +208,11 @@ internal sealed class Direct2DResourceCache : IDisposable
         }
     }
 
-    public int EnforceGeometryRealizationBudget(long budgetBytes = GeometryRealizationCacheBudgetBytes)
+    /// <param name="evictedEntityIds">Receives the entities that lost a realization. Recordings that drew
+    /// those realizations still hold them, so callers release those recordings for the memory to go.</param>
+    public int EnforceGeometryRealizationBudget(
+        long budgetBytes = GeometryRealizationCacheBudgetBytes,
+        ICollection<EntityId>? evictedEntityIds = null)
     {
         ThrowIfDisposed();
         var estimatedBytes = GeometryRealizationEstimatedBytes;
@@ -279,14 +221,15 @@ internal sealed class Direct2DResourceCache : IDisposable
 
         var evictionCount = 0;
         var candidates = new PriorityQueue<
-            (Direct2DGeometryRealizationCache.EntityCache Cache,
+            (EntityId EntityId,
+             Direct2DGeometryRealizationCache.EntityCache Cache,
              Direct2DGeometryRealizationCache.Profile Profile),
             long>();
         foreach (var bucket in _entityResources.Values)
         {
             var cache = bucket.GeometryRealizations;
             if (cache is not null && cache.TryGetOldestProfile(out var profile))
-                candidates.Enqueue((cache, profile), profile.LastUsed);
+                candidates.Enqueue((bucket.EntityId, cache, profile), profile.LastUsed);
         }
 
         while (estimatedBytes > budgetBytes &&
@@ -296,9 +239,10 @@ internal sealed class Direct2DResourceCache : IDisposable
                 continue;
 
             evictionCount++;
+            evictedEntityIds?.Add(candidate.EntityId);
             estimatedBytes = GeometryRealizationEstimatedBytes;
             if (candidate.Cache.TryGetOldestProfile(out var nextProfile))
-                candidates.Enqueue((candidate.Cache, nextProfile), nextProfile.LastUsed);
+                candidates.Enqueue((candidate.EntityId, candidate.Cache, nextProfile), nextProfile.LastUsed);
         }
 
         return evictionCount;
@@ -576,7 +520,22 @@ internal sealed class Direct2DResourceCache : IDisposable
         ArgumentNullException.ThrowIfNull(changes);
         ThrowIfDisposed();
         if (changes.DocumentChanged) ApplyPrecisionChanges(document, changes);
+        // That settled precision for the whole change set. The per-entity rebuilds below would otherwise redo it
+        // for every entity, and a deleted entity whose owner was just forgotten would look unknown and clear the
+        // precision of every definition.
+        _precisionChangeSetApplied = changes.DocumentChanged;
+        try
+        {
+            ApplyResourceChanges(document, changes);
+        }
+        finally
+        {
+            _precisionChangeSetApplied = false;
+        }
+    }
 
+    private void ApplyResourceChanges(CadDocument document, CadDocumentChangeSet changes)
+    {
         _backgroundGeometryPreparation?.Invalidate(changes.EntityChanges
             .Where(change => (change.Kind & (CadEntityChangeKind.Created | CadEntityChangeKind.Deleted |
                 CadEntityChangeKind.Geometry | CadEntityChangeKind.Visibility | CadEntityChangeKind.Fill |
@@ -685,9 +644,8 @@ internal sealed class Direct2DResourceCache : IDisposable
         ThrowIfDisposed();
 
         EnsurePrecisionDocument(document);
-        if (preparedGeometry is null && (_definitionPrecision.Count > 0 || _ownerPrecisionCandidates.Count > 0))
-            ApplyPrecisionChanges(document, CadDocumentChangeSet.ForEntity(entityId,
-                CadEntityChangeKind.Geometry | CadEntityChangeKind.Visibility));
+        if (preparedGeometry is null && !_precisionChangeSetApplied)
+            ApplyEntityPrecisionChange(document, entityId);
         if (preparedGeometry is null)
             _backgroundGeometryPreparation?.Invalidate(entityId);
 
@@ -748,8 +706,8 @@ internal sealed class Direct2DResourceCache : IDisposable
 
     public void RemoveEntity(EntityId entityId)
     {
-        if (_precisionDocument is { } document)
-            ApplyPrecisionChanges(document, CadDocumentChangeSet.ForEntity(entityId, CadEntityChangeKind.Deleted));
+        if (_precisionDocument is { } document && !_precisionChangeSetApplied)
+            ApplyEntityPrecisionChange(document, entityId);
         _backgroundGeometryPreparation?.Invalidate(entityId);
         if (_entityResources.Remove(entityId, out var bucket))
         {
@@ -1075,7 +1033,8 @@ internal sealed class Direct2DResourceCache : IDisposable
         QueueLevelOfDetail(entity);
     }
 
-    internal bool PrepareLevelOfDetailGeometries(CadDocument document, bool enabled, bool buildStep, out bool changed)
+    internal bool PrepareLevelOfDetailGeometries(CadDocument document, bool enabled, bool buildStep, out bool changed,
+        ICollection<EntityId>? changedIds = null)
     {
         ThrowIfDisposed();
         changed = false;
@@ -1093,7 +1052,7 @@ internal sealed class Direct2DResourceCache : IDisposable
                     QueueLevelOfDetail(entity);
         }
         return _lodPreparation.Prepare(document, Factory, _entityResources,
-            new ResourcePreparationBudget(buildStep ? 64 : 4, TimeSpan.FromMilliseconds(2)), out changed);
+            new ResourcePreparationBudget(buildStep ? 64 : 4, TimeSpan.FromMilliseconds(2)), out changed, changedIds);
     }
 
     private void QueueLevelOfDetail(CadEntity entity)

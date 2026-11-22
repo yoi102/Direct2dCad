@@ -29,12 +29,21 @@ internal static class Direct2DHatchRenderer
         double transformScaleMultiplier = 1.0,
         Direct2DHatchTileCache? tileCache = null,
         Direct2DRenderStatisticsCollector? statistics = null,
-        bool allowDeviceSpaceLines = true)
+        bool allowDeviceSpaceLines = true,
+        double viewMarginPixels = 0)
     {
         if (hatchFill.Lines.Count == 0 || geometryBounds.IsEmpty)
             return;
 
-        if (isLevelOfDetailEnabled && ShouldRenderAsSolidFill(hatchFill, viewport))
+        // Pixels per local unit where this hatch finally lands: the current transform, times the scale a
+        // recording is replayed at. The tile path sizes its lines the same way, so both agree in scaled blocks.
+        var screenScale = Math.Max(
+            Direct2DEntityLevelOfDetail.ResolveMaximumScreenScale(deviceContext.Transform) *
+            (double.IsFinite(transformScaleMultiplier) && transformScaleMultiplier > double.Epsilon
+                ? transformScaleMultiplier
+                : 1.0),
+            double.Epsilon);
+        if (isLevelOfDetailEnabled && ShouldRenderAsSolidFill(hatchFill, screenScale))
         {
             deviceContext.FillGeometry(geometry, hatchBrush);
             return;
@@ -50,7 +59,7 @@ internal static class Direct2DHatchRenderer
             return;
         }
 
-        var hatchBounds = ResolveRenderBounds(deviceContext, geometryBounds, viewport, hatchFill);
+        var hatchBounds = ResolveRenderBounds(deviceContext, geometryBounds, viewport, hatchFill, viewMarginPixels);
         if (hatchBounds.IsEmpty)
             return;
 
@@ -80,7 +89,7 @@ internal static class Direct2DHatchRenderer
             if (lines.DeviceSpace)
                 deviceContext.Transform = Matrix3x2.Identity;
 
-            var strokeWidth = 1.0f / Math.Max((float)viewport.Zoom, float.Epsilon);
+            var strokeWidth = (float)(1.0 / screenScale);
             foreach (var line in hatchFill.Lines)
             {
                 var result = DrawLineSet(
@@ -91,7 +100,7 @@ internal static class Direct2DHatchRenderer
                     line,
                     hatchBrush,
                     strokeWidth,
-                    viewport.Zoom,
+                    screenScale,
                     isLevelOfDetailEnabled);
                 statistics?.RecordHatchLineSubmissions(result.LineSubmissions);
                 if (result.WasSimplified)
@@ -365,9 +374,9 @@ internal static class Direct2DHatchRenderer
         return lineSubmissions;
     }
 
-    private static bool ShouldRenderAsSolidFill(CadTransientHatchFill hatchFill, CadViewport viewport)
+    private static bool ShouldRenderAsSolidFill(CadTransientHatchFill hatchFill, double screenScale)
     {
-        var zoom = Math.Max(viewport.Zoom, double.Epsilon);
+        var zoom = Math.Max(screenScale, double.Epsilon);
         var scale = Math.Abs(hatchFill.HatchScale);
         if (!double.IsFinite(zoom) || !double.IsFinite(scale) || scale <= double.Epsilon)
             return false;
@@ -427,9 +436,15 @@ internal static class Direct2DHatchRenderer
         ID2D1DeviceContext deviceContext,
         CadRectD geometryBounds,
         CadViewport viewport,
-        CadTransientHatchFill hatchFill)
+        CadTransientHatchFill hatchFill,
+        double viewMarginPixels)
     {
-        var visibleLocalBounds = ResolveVisibleLocalBounds(deviceContext, viewport);
+        // Only the part of the hatch in the view (widened by viewMarginPixels on every side) is drawn. A
+        // recording replayed under a transform the current one does not include (chunks, block definitions)
+        // passes infinity and keeps the whole hatch; one replayed after a pan passes the pan it allows.
+        var visibleLocalBounds = double.IsPositiveInfinity(viewMarginPixels)
+            ? CadRectD.Empty
+            : ResolveVisibleLocalBounds(deviceContext, viewport, Math.Max(0, viewMarginPixels));
         var renderBounds = visibleLocalBounds.IsEmpty
             ? geometryBounds
             : geometryBounds.Intersection(visibleLocalBounds);
@@ -441,7 +456,8 @@ internal static class Direct2DHatchRenderer
 
     private static CadRectD ResolveVisibleLocalBounds(
         ID2D1DeviceContext deviceContext,
-        CadViewport viewport)
+        CadViewport viewport,
+        double marginPixels)
     {
         if (viewport.ViewWidth <= 0.0 ||
             viewport.ViewHeight <= 0.0 ||
@@ -452,10 +468,10 @@ internal static class Direct2DHatchRenderer
 
         Span<Vector2> screenCorners =
         [
-            Vector2.Zero,
-            new Vector2((float)viewport.ViewWidth, 0.0f),
-            new Vector2((float)viewport.ViewWidth, (float)viewport.ViewHeight),
-            new Vector2(0.0f, (float)viewport.ViewHeight)
+            new Vector2((float)-marginPixels, (float)-marginPixels),
+            new Vector2((float)(viewport.ViewWidth + marginPixels), (float)-marginPixels),
+            new Vector2((float)(viewport.ViewWidth + marginPixels), (float)(viewport.ViewHeight + marginPixels)),
+            new Vector2((float)-marginPixels, (float)(viewport.ViewHeight + marginPixels))
         ];
 
         var bounds = CadRectD.Empty;

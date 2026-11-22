@@ -65,33 +65,98 @@ public sealed class Direct2DPrecisionCacheRegressionTests
     }
 
     [Fact]
-    public void PrecisionGateFollowsVisibleOwnersNestedReferencesAndGeometryChanges()
+    public void DefinitionPrecisionFollowsNestedReferencesAndGeometryChanges()
     {
         using var fixture = new CacheFixture();
         var document = CadDocument.Create("Scoped precision");
-        var farDefinition = document.CreateBlockDefinition("Far", new(1_000_000, 1_000_000));
+        // Base points at the origin, so moving the far line home also brings the nested reference home.
+        var farDefinition = document.CreateBlockDefinition("Far", CadPointD.Origin);
         var far = document.AddLine(new(1_000_000, 1_000_000), new(1_000_000.01, 1_000_000));
         document.MoveEntityToBlock(far.Id, farDefinition);
         var parent = document.CreateBlockDefinition("Nested", CadPointD.Origin);
         document.AddBlockReference(farDefinition, CadPointD.Origin, ownerBlockId: parent);
-        var offscreen = document.AddBlockReference(parent, new(5000, 0));
-        document.AddBlockReference(parent, CadPointD.Origin, ownerBlockId: BlockId.PaperSpace);
+        document.AddBlockReference(parent, new(5000, 0));
         fixture.Resources.RebuildAll(document);
-        var viewport = Viewport();
-        var model = Options();
-        var paper = Options(BlockId.PaperSpace);
+        Assert.True(fixture.Resources.RequiresPrecision(document, farDefinition));
         Assert.True(fixture.Resources.RequiresPrecision(document, parent));
-        Assert.False(fixture.Resources.RequiresPrecision(document, viewport, model));
-        Assert.True(fixture.Resources.RequiresPrecision(document, viewport, paper));
-        offscreen.SetPosition(CadPointD.Origin);
-        document.RefreshBlockReferenceBounds();
-        fixture.Resources.ApplyChanges(document, CadDocumentChangeSet.ForEntity(offscreen.Id, CadEntityChangeKind.Geometry));
-        Assert.True(fixture.Resources.RequiresPrecision(document, viewport, model));
         far.SetGeometry(CadPointD.Origin, new(.01, 0));
         document.RefreshBlockReferenceBounds();
         fixture.Resources.ApplyChanges(document, CadDocumentChangeSet.ForEntity(far.Id, CadEntityChangeKind.Geometry));
         Assert.False(fixture.Resources.RequiresPrecision(document, farDefinition));
-        Assert.False(fixture.Resources.RequiresPrecision(document, viewport, model));
+        Assert.False(fixture.Resources.RequiresPrecision(document, parent));
+    }
+
+    [Theory]
+    [InlineData(1_000_000, 1.0, false)]
+    [InlineData(1_000_000, 64.0, false)]
+    [InlineData(100_000_000, 1.0, false)]
+    [InlineData(1_000_000, 64.0, true)]
+    [InlineData(100_000_000, 1.0, true)]
+    public void FarScenesReplayRetainedCachesWithTheSamePixelsAsAtTheOrigin(double offset, double zoom, bool bypassTiles)
+    {
+        // Hiding an entity inside an unused definition cannot be expressed as tile regions, so the frame
+        // takes the chunk path, and since no chunk depends on that entity every chunk is replayed.
+        byte[] Render(double sceneOffset)
+        {
+            var document = CreateMixedScene(sceneOffset, out var unusedDefinitionChild);
+            var viewport = Viewport();
+            viewport.SetView(zoom, new(48 - (sceneOffset + 20) * zoom, 48 + (sceneOffset + 15) * zoom));
+            using var host = Host(document, viewport, new CadRenderResourceBudget());
+            if (bypassTiles)
+                host.SetRenderOptions(Options(hidden: new HashSet<EntityId> { unusedDefinitionChild }));
+            Prepare(host);
+            host.Render(CadRenderInvalidation.Full);
+            var statistics = host.RenderStatistics;
+            if (bypassTiles)
+                Assert.True(statistics.CommandListReplayCount > 0);
+            else
+            {
+                Assert.True(statistics.TileReplayCount > 0);
+                Assert.Equal(0, statistics.EntitySubmissionCount);
+            }
+            return host.CaptureBackBufferPixels();
+        }
+
+        var near = Render(0);
+        Assert.Contains(near.Where((_, i) => i % 4 == 2), value => value > 0);
+        Assert.Equal(near, Render(offset));
+    }
+
+    [Fact]
+    public void MovingContentAcrossThePrecisionBoundaryReplansItsChunks()
+    {
+        using var fixture = new CacheFixture();
+        var document = CadDocument.Create("Boundary crossing");
+        var lines = new List<CadLine>();
+        for (var i = 0; i < 1200; i++)
+            lines.Add(document.AddLine(new(i % 40, i / 40), new(i % 40 + .5, i / 40)));
+        fixture.Resources.RebuildAll(document);
+        var viewport = Viewport();
+        var options = Options();
+        using var order = new Direct2DEntityOrderCache();
+        using var chunks = new Direct2DCommandListChunkCache(fixture.Resources, order, fixture.Statistics);
+        void PrepareChunks()
+        {
+            for (var step = 0; step < 300; step++)
+            {
+                if (!chunks.Prepare(fixture.Target.Context!, document, viewport, options,
+                        order.GetOrderedEntities(document, BlockId.ModelSpace), 1200,
+                        static (_, _, _, _, _) => { }, true))
+                    return;
+            }
+        }
+
+        PrepareChunks();
+        Assert.True(chunks.CanReplayCompletely(document, viewport, options));
+        // Recording the moved line with its near neighbours would rebase them in float; the
+        // owner is replanned so both groups are recorded again.
+        var moved = lines[600];
+        moved.SetGeometry(new(1_000_000, 1_000_000), new(1_000_000.5, 1_000_000));
+        var changes = CadDocumentChangeSet.ForEntity(moved.Id, CadEntityChangeKind.Geometry);
+        chunks.ApplyChanges(document, changes);
+        fixture.Resources.ApplyChanges(document, changes);
+        PrepareChunks();
+        Assert.True(chunks.CanReplayCompletely(document, viewport, options));
     }
 
     [Theory]
@@ -133,7 +198,38 @@ public sealed class Direct2DPrecisionCacheRegressionTests
     }
 
     [Fact]
-    public void DirectRebuildAndRemovalRefreshPrecisionAndHiddenLayersKeepTheirCandidates()
+    public void BulkDeletionRefreshesOnlyTheDefinitionsThatOwnedTheDeletedEntities()
+    {
+        using var fixture = new CacheFixture();
+        var document = CadDocument.Create("Bulk deletion");
+        var farDefinition = document.CreateBlockDefinition("Far", CadPointD.Origin);
+        var far = document.AddLine(new(1_000_000, 1_000_000), new(1_000_000.01, 1_000_000));
+        document.MoveEntityToBlock(far.Id, farDefinition);
+        var parent = document.CreateBlockDefinition("Nested", CadPointD.Origin);
+        document.AddBlockReference(farDefinition, CadPointD.Origin, ownerBlockId: parent);
+        document.AddBlockReference(parent, new(5000, 0));
+        var otherFar = document.CreateBlockDefinition("Other far", CadPointD.Origin);
+        document.MoveEntityToBlock(document.AddLine(new(2_000_000, 0), new(2_000_000.01, 0)).Id, otherFar);
+        document.AddBlockReference(otherFar, CadPointD.Origin);
+        var modelLines = Enumerable.Range(0, 2000).Select(i => document.AddLine(new(i, 0), new(i, 1)).Id).ToArray();
+        fixture.Resources.RebuildAll(document);
+        Assert.True(fixture.Resources.RequiresPrecision(document, parent));
+        Assert.True(fixture.Resources.RequiresPrecision(document, otherFar));
+
+        // One change set: the far child of a nested definition plus many model-space entities.
+        EntityId[] deleted = [.. modelLines, far.Id];
+        foreach (var id in deleted)
+            document.RemoveEntity(id);
+        document.RefreshBlockReferenceBounds();
+        fixture.Resources.ApplyChanges(document, CadDocumentChangeSet.ForEntities(deleted, CadEntityChangeKind.Deleted));
+
+        Assert.False(fixture.Resources.RequiresPrecision(document, farDefinition));
+        Assert.False(fixture.Resources.RequiresPrecision(document, parent));
+        Assert.True(fixture.Resources.RequiresPrecision(document, otherFar));
+    }
+
+    [Fact]
+    public void DirectRebuildAndRemovalRefreshDefinitionPrecision()
     {
         using var fixture = new CacheFixture();
         var document = CadDocument.Create("Direct resource updates");
@@ -142,22 +238,16 @@ public sealed class Direct2DPrecisionCacheRegressionTests
         document.MoveEntityToBlock(line.Id, definition);
         document.AddBlockReference(definition, CadPointD.Origin);
         fixture.Resources.RebuildAll(document);
-        var viewport = Viewport();
-        var options = Options();
-        Assert.False(fixture.Resources.RequiresPrecision(document, viewport, options));
+        Assert.False(fixture.Resources.RequiresPrecision(document, definition));
         line.SetGeometry(new(1_000_000, 1_000_000), new(1_000_000.01, 1_000_000));
         document.GetBlock(definition).SetBasePoint(new(1_000_000, 1_000_000));
         document.RefreshBlockReferenceBounds();
         fixture.Resources.RebuildEntityResources(document, line.Id);
-        document.GetLayer(LayerId.Default).SetVisible(false);
-        Assert.False(fixture.Resources.RequiresPrecision(document, viewport, options));
-        document.GetLayer(LayerId.Default).SetVisible(true);
-        Assert.True(fixture.Resources.RequiresPrecision(document, viewport, options));
+        Assert.True(fixture.Resources.RequiresPrecision(document, definition));
         document.RemoveEntity(line.Id);
         document.RefreshBlockReferenceBounds();
         fixture.Resources.RemoveEntity(line.Id);
         Assert.False(fixture.Resources.RequiresPrecision(document, definition));
-        Assert.False(fixture.Resources.RequiresPrecision(document, viewport, options));
     }
 
     [Theory]
@@ -206,8 +296,11 @@ public sealed class Direct2DPrecisionCacheRegressionTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public void MovingFarSourceToUnusedDefinitionRestoresCachesThroughPublicResourceUpdates(bool directRebuild, bool nested)
+    public void ReferenceSpanningFarDefinitionContentStaysImmediateInsideCachedTiles(bool directRebuild, bool nested)
     {
+        // The reference spans the origin and a point a million units away, which no single anchor can
+        // serve. It stays on the immediate path while the rest of the scene is cached, before and after
+        // its far source moves into an unused definition.
         var document = CadDocument.Create("Owner transfer precision recovery");
         for (var i = 0; i < 1200; i++)
             document.AddLine(new(i % 40, i / 40), new(i % 40 + .5, i / 40));
@@ -225,48 +318,57 @@ public sealed class Direct2DPrecisionCacheRegressionTests
         document.AddBlockReference(referenced, CadPointD.Origin);
         var unused = document.CreateBlockDefinition("Unused", CadPointD.Origin);
         using var host = Host(document, Viewport(), new CadRenderResourceBudget());
-        Prepare(host);
-        host.Render(CadRenderInvalidation.Full);
-        Assert.Equal(0, host.RenderStatistics.SceneTileCacheBytes);
+        using var immediate = Host(document, Viewport(), new CadRenderResourceBudget());
+        void AssertCachedFrameMatchesImmediate()
+        {
+            Prepare(host);
+            host.Render(CadRenderInvalidation.Full);
+            immediate.Render(CadRenderInvalidation.Full);
+            Assert.True(host.RenderStatistics.SceneTileCacheBytes > 0);
+            Assert.True(host.RenderStatistics.TileReplayCount > 0);
+            Assert.Equal(0, immediate.RenderStatistics.TileReplayCount);
+            Assert.Equal(immediate.CaptureBackBufferPixels(), host.CaptureBackBufferPixels());
+        }
+
+        AssertCachedFrameMatchesImmediate();
         document.MoveEntityToBlock(far.Id, unused);
         document.RefreshBlockReferenceBounds();
-        if (directRebuild) host.RebuildEntity(document, far.Id);
-        else host.ApplyChanges(document, CadDocumentChangeSet.ForEntity(far.Id, CadEntityChangeKind.Geometry));
-        Prepare(host);
-        host.Render(CadRenderInvalidation.Full);
-        Assert.True(host.RenderStatistics.SceneTileCacheBytes > 0);
-        Assert.True(host.RenderStatistics.TileReplayCount > 0);
+        var changes = CadDocumentChangeSet.ForEntity(far.Id, CadEntityChangeKind.Geometry);
+        if (directRebuild)
+        {
+            host.RebuildEntity(document, far.Id);
+            immediate.RebuildEntity(document, far.Id);
+        }
+        else
+        {
+            host.ApplyChanges(document, changes);
+            immediate.ApplyChanges(document, changes);
+        }
+        AssertCachedFrameMatchesImmediate();
     }
 
-    [Theory]
-    [InlineData(1)]
-    [InlineData(256)]
-    [InlineData(257)]
-    public void SparseOffscreenPrecisionCandidatesAvoidQueryingTheNormalVisibleSet(int dangerousCount)
+    private static CadDocument CreateMixedScene(double offset, out EntityId unusedDefinitionChild)
     {
-        using var fixture = new CacheFixture();
-        var document = CadDocument.Create("Sparse precision candidates");
-        var normal = document.AddLine(CadPointD.Origin, new(10, 0));
-        for (var i = 0; i < dangerousCount; i++)
-            document.AddLine(new(1_000_000 + i, 1_000_000), new(1_000_000 + i + .01, 1_000_000));
-        fixture.Resources.RebuildAll(document);
-        var queries = 0;
-        var options = new CadRenderOptions
+        var document = CadDocument.Create("Rebased scene");
+        document.GetLayer(LayerId.Default).SetColor(CadColor.Red);
+        var definition = document.CreateBlockDefinition("Mark", CadPointD.Origin);
+        document.MoveEntityToBlock(document.AddLine(new(-.4, -.4), new(.4, .4)).Id, definition);
+        document.MoveEntityToBlock(document.AddCircle(CadPointD.Origin, .3).Id, definition);
+        var unused = document.CreateBlockDefinition("Unused", CadPointD.Origin);
+        unusedDefinitionChild = document.AddLine(CadPointD.Origin, new(1, 1)).Id;
+        document.MoveEntityToBlock(unusedDefinitionChild, unused);
+        for (var i = 0; i < 1200; i++)
         {
-            DrawGrid = false, DrawOrigin = false,
-            EntityBoundsQueryInto = (_, _, ids) =>
+            var x = offset + i % 40 + .3;
+            var y = offset + i / 40 + .3;
+            CadEntity entity = (i % 3) switch
             {
-                Assert.True(dangerousCount > 256, "A sparse precision set must inspect its own bounds.");
-                queries++;
-                ids.Add(normal.Id);
-            }
-        };
-        Assert.False(fixture.Resources.RequiresPrecision(document, Viewport(), options));
-        Assert.False(fixture.Resources.RequiresPrecision(document, Viewport(), options));
-        normal.SetGeometry(new(1, 0), new(11, 0));
-        fixture.Resources.ApplyChanges(document, CadDocumentChangeSet.ForEntity(normal.Id, CadEntityChangeKind.Geometry));
-        Assert.False(fixture.Resources.RequiresPrecision(document, Viewport(), options));
-        Assert.Equal(dangerousCount <= 256 ? 0 : 3, queries);
+                0 => document.AddLine(new(x, y), new(x + .55, y + .25)),
+                1 => document.AddCircle(new(x + .2, y + .2), .17),
+                _ => document.AddBlockReference(definition, new(x + .5, y + .5), scaleX: .4, scaleY: .4)
+            };
+        }
+        return document;
     }
 
     private static byte[] ImagePixels(int shift)
@@ -292,12 +394,13 @@ public sealed class Direct2DPrecisionCacheRegressionTests
         return viewport;
     }
 
-    private static CadRenderOptions Options(BlockId? owner = null) => new()
+    private static CadRenderOptions Options(BlockId? owner = null, IReadOnlySet<EntityId>? hidden = null) => new()
     {
         ActiveOwnerBlockId = owner ?? BlockId.ModelSpace,
         DrawGrid = false, DrawOrigin = false, DrawGripHandles = false,
         IsAntialiasingEnabled = false, IsLevelOfDetailEnabled = false,
-        EnableGeometryRealizations = false, IsBackgroundChunkRecordingEnabled = false
+        EnableGeometryRealizations = false, IsBackgroundChunkRecordingEnabled = false,
+        HiddenEntityIds = hidden ?? CadRenderOptions.NoHiddenEntities
     };
 
     private static Direct2DImageRenderHost Host(CadDocument document, CadViewport viewport, CadRenderResourceBudget budget)

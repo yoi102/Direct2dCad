@@ -202,7 +202,6 @@ internal sealed class Direct2DGeometryRealizationCache : IDisposable
             ? (float)(strokeWidth * screenScale / scaleProfile.AnchorScale)
             : strokeWidth;
         var entityCache = resources.GeometryRealizations;
-        var buildReserved = false;
         Profile profile = null!;
         var foundProfile = entityCache is not null &&
                            entityCache.TryGetStroke(
@@ -210,59 +209,54 @@ internal sealed class Direct2DGeometryRealizationCache : IDisposable
                                geometryKind,
                                scaleProfile,
                                out profile);
-        var matchingStroke = foundProfile &&
-                             profile.MatchesStroke(realizationStrokeWidth, strokeStyleKey);
-        if (matchingStroke)
+        if (foundProfile && profile.TryGetStroke(realizationStrokeWidth, strokeStyleKey, out var cached))
+        {
             _cacheHitCount++;
-        else
-            _cacheMissCount++;
-
-        if (!foundProfile)
-        {
-            if (!TryReserveBuild())
-            {
-                _fallbackCount++;
-                return false;
-            }
-
-            buildReserved = true;
-            entityCache ??= new EntityCache(AdjustEstimatedBytes);
-            resources.GeometryRealizations = entityCache;
-            profile = entityCache.GetOrCreateStroke(geometry, geometryKind, scaleProfile);
+            _deviceContext.DrawGeometryRealization(cached, brush);
+            _strokeDrawCount++;
+            return true;
         }
 
-        if (!matchingStroke)
-            profile.ClearStroke();
-
-        if (profile.Stroke is null && (buildReserved || TryReserveBuild()))
-        {
-            var started = Stopwatch.GetTimestamp();
-            try
-            {
-                profile.Stroke = _deviceContext.CreateStrokedGeometryRealization(
-                    geometry,
-                    ResolveFlatteningTolerance(profile.AnchorScale),
-                    realizationStrokeWidth,
-                    strokeStyle);
-                profile.StrokeWidth = realizationStrokeWidth;
-                profile.StrokeStyleKey = strokeStyleKey;
-                profile.StrokeEstimatedBytes = EstimateRealizationBytes(entity, resources);
-                _buildCount++;
-            }
-            finally
-            {
-                RecordBuildDuration(started);
-            }
-            _cacheEvictionCount += entityCache!.TrimToBudget(profile);
-        }
-
-        if (profile.Stroke is null)
+        _cacheMissCount++;
+        // A different width is a different variant, not a replacement: the same block child under references
+        // with other line weights, or an entity and its selection highlight, would otherwise rebuild each other's
+        // realization on every draw. Without build budget, keep what exists and draw the geometry directly.
+        if (!TryReserveBuild())
         {
             _fallbackCount++;
             return false;
         }
 
-        _deviceContext.DrawGeometryRealization(profile.Stroke, brush);
+        if (!foundProfile)
+        {
+            entityCache ??= new EntityCache(AdjustEstimatedBytes);
+            resources.GeometryRealizations = entityCache;
+            profile = entityCache.GetOrCreateStroke(geometry, geometryKind, scaleProfile);
+        }
+
+        ID2D1GeometryRealization realization;
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            realization = _deviceContext.CreateStrokedGeometryRealization(
+                geometry,
+                ResolveFlatteningTolerance(profile.AnchorScale),
+                realizationStrokeWidth,
+                strokeStyle);
+            profile.AddStroke(
+                realization,
+                realizationStrokeWidth,
+                strokeStyleKey,
+                EstimateRealizationBytes(entity, resources));
+            _buildCount++;
+        }
+        finally
+        {
+            RecordBuildDuration(started);
+        }
+        _cacheEvictionCount += entityCache!.TrimToBudget(profile);
+
+        _deviceContext.DrawGeometryRealization(realization, brush);
         _strokeDrawCount++;
         return true;
     }
@@ -729,15 +723,33 @@ internal sealed class Direct2DGeometryRealizationCache : IDisposable
 
     internal sealed class Profile : IDisposable
     {
+        /// <summary>Stroke widths kept per scale profile; enough for an entity, its highlight and a few weights.</summary>
+        internal const int MaximumStrokeVariants = 4;
+
+        private sealed class StrokeVariant(
+            ID2D1GeometryRealization realization,
+            float width,
+            Direct2DStrokeRealizationStyleKey styleKey,
+            long estimatedBytes)
+        {
+            public ID2D1GeometryRealization Realization { get; } = realization;
+            public float Width { get; } = width;
+            public Direct2DStrokeRealizationStyleKey StyleKey { get; } = styleKey;
+            public long EstimatedBytes { get; } = estimatedBytes;
+            public long LastUsed { get; set; }
+        }
+
         private readonly Action<long> _estimatedBytesChanged;
+        private readonly List<StrokeVariant> _strokes = [];
         private long _fillEstimatedBytes;
         private long _strokeEstimatedBytes;
+        private long _strokeUsageStamp;
 
         public ID2D1Geometry Geometry { get; }
         public double AnchorScale { get; }
         public long LastUsed { get; set; }
         public ID2D1GeometryRealization? Fill { get; set; }
-        public ID2D1GeometryRealization? Stroke { get; set; }
+        public int StrokeVariantCount => _strokes.Count;
         public long FillEstimatedBytes
         {
             get => _fillEstimatedBytes;
@@ -749,20 +761,7 @@ internal sealed class Direct2DGeometryRealizationCache : IDisposable
                 _estimatedBytesChanged(delta);
             }
         }
-        public long StrokeEstimatedBytes
-        {
-            get => _strokeEstimatedBytes;
-            set
-            {
-                var normalized = Math.Max(0, value);
-                var delta = normalized - _strokeEstimatedBytes;
-                _strokeEstimatedBytes = normalized;
-                _estimatedBytesChanged(delta);
-            }
-        }
-        public long EstimatedBytes => FillEstimatedBytes + StrokeEstimatedBytes;
-        public float StrokeWidth { get; set; }
-        public Direct2DStrokeRealizationStyleKey StrokeStyleKey { get; set; }
+        public long EstimatedBytes => FillEstimatedBytes + _strokeEstimatedBytes;
 
         public Profile(
             ID2D1Geometry geometry,
@@ -774,23 +773,65 @@ internal sealed class Direct2DGeometryRealizationCache : IDisposable
             _estimatedBytesChanged = estimatedBytesChanged;
         }
 
-        public bool MatchesStroke(
+        public bool TryGetStroke(
             float strokeWidth,
-            Direct2DStrokeRealizationStyleKey strokeStyleKey)
+            Direct2DStrokeRealizationStyleKey strokeStyleKey,
+            out ID2D1GeometryRealization realization)
         {
-            return Stroke is not null &&
-                   Math.Abs(StrokeWidth - strokeWidth) <=
-                   Math.Max(1e-6f, Math.Abs(strokeWidth) * 1e-5f) &&
-                   StrokeStyleKey == strokeStyleKey;
+            foreach (var stroke in _strokes)
+            {
+                if (stroke.StyleKey != strokeStyleKey ||
+                    Math.Abs(stroke.Width - strokeWidth) > Math.Max(1e-6f, Math.Abs(strokeWidth) * 1e-5f))
+                {
+                    continue;
+                }
+
+                stroke.LastUsed = ++_strokeUsageStamp;
+                realization = stroke.Realization;
+                return true;
+            }
+
+            realization = null!;
+            return false;
+        }
+
+        public void AddStroke(
+            ID2D1GeometryRealization realization,
+            float strokeWidth,
+            Direct2DStrokeRealizationStyleKey strokeStyleKey,
+            long estimatedBytes)
+        {
+            if (_strokes.Count >= MaximumStrokeVariants)
+            {
+                var oldest = 0;
+                for (var index = 1; index < _strokes.Count; index++)
+                    if (_strokes[index].LastUsed < _strokes[oldest].LastUsed)
+                        oldest = index;
+                RemoveStroke(oldest);
+            }
+
+            var normalized = Math.Max(0, estimatedBytes);
+            _strokes.Add(new StrokeVariant(realization, strokeWidth, strokeStyleKey, normalized)
+            {
+                LastUsed = ++_strokeUsageStamp
+            });
+            _strokeEstimatedBytes += normalized;
+            _estimatedBytesChanged(normalized);
+        }
+
+        private void RemoveStroke(int index)
+        {
+            var stroke = _strokes[index];
+            _strokes.RemoveAt(index);
+            stroke.Realization.Dispose();
+            _strokeEstimatedBytes -= stroke.EstimatedBytes;
+            _estimatedBytesChanged(-stroke.EstimatedBytes);
         }
 
         public void ClearStroke()
         {
-            Stroke?.Dispose();
-            Stroke = null;
-            StrokeEstimatedBytes = 0;
-            StrokeWidth = 0.0f;
-            StrokeStyleKey = default;
+            for (var index = _strokes.Count - 1; index >= 0; index--)
+                RemoveStroke(index);
         }
 
         public void Dispose()

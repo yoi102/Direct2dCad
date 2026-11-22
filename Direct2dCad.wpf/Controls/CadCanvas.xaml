@@ -6,6 +6,7 @@
        xmlns:local="clr-namespace:Direct2dCad.wpf.Controls"
        x:Name="imageHost"
        Focusable="True"
+       UseLayoutRounding="True"
        InputMethod.IsInputMethodEnabled="False"
        mc:Ignorable="d"
        d:DesignHeight="450"

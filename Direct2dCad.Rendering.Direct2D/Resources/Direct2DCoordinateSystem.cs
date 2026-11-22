@@ -11,8 +11,20 @@ internal static class Direct2DCoordinateSystem
 {
     private sealed class State { public CadMatrixD World; public Matrix3x2 Native; }
     private static readonly ConditionalWeakTable<ID2D1DeviceContext, State> States = new();
-    internal static bool NeedsOrigin(CadPointD point) => Math.Abs(point.X) > 8192 || Math.Abs(point.Y) > 8192;
-    internal static bool RequiresPrecision(CadViewport viewport) => NeedsOrigin(viewport.VisibleWorldBounds.Center);
+    /// <summary>Largest coordinate magnitude submitted to the float rasterizer without a local origin.</summary>
+    internal const double LocalCoordinateLimit = 8192;
+    /// <summary>
+    /// Largest distance, per axis, of content from the anchor of a retained recording. Twice the local limit,
+    /// so rebased recordings stay within the same float range as unrebased content near the origin.
+    /// </summary>
+    internal const double AnchorReach = 2 * LocalCoordinateLimit;
+    internal static bool NeedsOrigin(CadPointD point) => Math.Abs(point.X) > LocalCoordinateLimit || Math.Abs(point.Y) > LocalCoordinateLimit;
+    internal static bool IsWithinAnchorReach(CadPointD point, CadPointD anchor) =>
+        Math.Abs(point.X - anchor.X) <= AnchorReach && Math.Abs(point.Y - anchor.Y) <= AnchorReach;
+    internal static bool IsWithinAnchorReach(CadRectD bounds, CadPointD anchor) =>
+        !bounds.IsEmpty &&
+        IsWithinAnchorReach(new CadPointD(bounds.MinX, bounds.MinY), anchor) &&
+        IsWithinAnchorReach(new CadPointD(bounds.MaxX, bounds.MaxY), anchor);
     internal static CadMatrixD ViewportTransform(CadViewport viewport) =>
         CadMatrixD.CreateScale(viewport.Zoom, -viewport.Zoom) * CadMatrixD.CreateTranslation(viewport.Offset.X, viewport.Offset.Y);
     internal static CadMatrixD FromNative(Matrix3x2 value) => new(value.M11, value.M12, value.M21, value.M22, value.M31, value.M32);

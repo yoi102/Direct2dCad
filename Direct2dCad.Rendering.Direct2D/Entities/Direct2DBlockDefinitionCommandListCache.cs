@@ -22,6 +22,10 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
     private readonly HashSet<Direct2DBlockDefinitionCacheKey> _budgetEvictedKeys = [];
     private readonly List<Direct2DBlockDefinitionCacheKey> _staleKeys = [];
     private long _usageStamp;
+    private long _frameStartStamp;
+    private long? _currentViewZoomBits;
+    private readonly List<long> _recentViewZoomBits = new(RecentViewZoomCount);
+    private const int RecentViewZoomCount = 4;
     private long _estimatedBytes;
     private bool _disposed;
 
@@ -35,6 +39,26 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
         ThrowIfDisposed();
         if (requests.Count == 0)
             return false;
+
+        var viewZoomBits = requests[0].Key.ViewZoomBits;
+        _currentViewZoomBits = viewZoomBits;
+        var recentIndex = _recentViewZoomBits.IndexOf(viewZoomBits);
+        if (recentIndex >= 0)
+        {
+            _recentViewZoomBits.RemoveAt(recentIndex);
+            _recentViewZoomBits.Add(viewZoomBits);
+        }
+        else
+        {
+            // Budget evictions and failures only hold while their zoom is in use. Several layout viewports
+            // take turns preparing, each at its own zoom; forgetting their evictions at every turn recorded
+            // and evicted in turn without end. A zoom left behind may be retried.
+            if (_recentViewZoomBits.Count == RecentViewZoomCount)
+                _recentViewZoomBits.RemoveAt(0);
+            _recentViewZoomBits.Add(viewZoomBits);
+            _budgetEvictedKeys.RemoveWhere(key => !_recentViewZoomBits.Contains(key.ViewZoomBits));
+            _failedKeys.RemoveWhere(key => !_recentViewZoomBits.Contains(key.ViewZoomBits));
+        }
 
         if (!buildStep)
             return HasPendingBuild(requests);
@@ -122,6 +146,36 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
         }
     }
 
+    /// <summary>
+    /// Releases recordings that keep realizations of <paramref name="entityIds"/> alive after the realization
+    /// budget evicted them, so that memory is actually freed. Recordings drawn this frame are kept: recording
+    /// them again would only evict again. The failure and budget guards are left as they are.
+    /// </summary>
+    public void ReleaseRealizationUsers(IReadOnlyCollection<EntityId> entityIds)
+    {
+        ThrowIfDisposed();
+        if (entityIds.Count == 0)
+            return;
+        _staleKeys.Clear();
+        foreach (var pair in _entries)
+        {
+            if (!pair.Key.EnableGeometryRealizations || pair.Value.LastUsed > _frameStartStamp)
+                continue;
+            foreach (var entityId in entityIds)
+            {
+                if (pair.Value.DependencyEntityIds.Contains(entityId))
+                {
+                    _staleKeys.Add(pair.Key);
+                    break;
+                }
+            }
+        }
+
+        foreach (var key in _staleKeys)
+            RemoveEntry(key);
+        _staleKeys.Clear();
+    }
+
     public void InvalidateFailures(IReadOnlySet<BlockId> definitionBlockIds)
     {
         ThrowIfDisposed();
@@ -142,6 +196,43 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
         _budgetEvictedKeys.Clear();
         _staleKeys.Clear();
         _estimatedBytes = 0;
+        _currentViewZoomBits = null;
+    }
+
+    internal void MarkFrameStart() => _frameStartStamp = _usageStamp;
+
+    /// <summary>
+    /// Removes least recently used definitions until <paramref name="bytesToFree"/> bytes are freed. Unless
+    /// <paramref name="includeCurrentView"/> is set, definitions for the current zoom and those used since the
+    /// frame began are kept. Removed definitions may be recorded again. Returns the bytes freed.
+    /// </summary>
+    internal long TrimLeastRecentlyUsed(long bytesToFree, bool includeCurrentView)
+    {
+        var freed = 0L;
+        while (freed < bytesToFree)
+        {
+            var hasCandidate = false;
+            var oldestKey = default(Direct2DBlockDefinitionCacheKey);
+            var oldestUsage = long.MaxValue;
+            foreach (var pair in _entries)
+            {
+                if (pair.Value.LastUsed >= oldestUsage ||
+                    !includeCurrentView &&
+                    (pair.Value.LastUsed > _frameStartStamp || pair.Key.ViewZoomBits == _currentViewZoomBits))
+                    continue;
+                hasCandidate = true;
+                oldestKey = pair.Key;
+                oldestUsage = pair.Value.LastUsed;
+            }
+
+            if (!hasCandidate)
+                break;
+            freed += _entries[oldestKey].EstimatedBytes;
+            RemoveEntry(oldestKey);
+            statistics.RecordGpuCacheEviction();
+        }
+
+        return freed;
     }
 
     private bool HasPendingBuild(IReadOnlyList<Direct2DBlockDefinitionCacheRequest> requests)

@@ -27,6 +27,8 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     private readonly Direct2DSceneRender _renderer;
     private readonly Direct2DMultiDeviceSceneRenderer _multiDeviceRenderer;
     private readonly Direct2DSharedDeviceSceneRenderer _sharedDeviceRenderer;
+    private static readonly TimeSpan DeviceRecoveryRetryInterval = TimeSpan.FromMilliseconds(250);
+    private long _lastDeviceRecoveryAttempt;
     private readonly Direct2DDirtyRegionPlanner _dirtyRegionPlanner = new();
     private readonly Direct2DFrameRateTracker _frameRateTracker = new();
     private readonly HashSet<EntityId> _pendingTextMeasurementIds = [];
@@ -49,6 +51,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     private bool _baseSceneValid;
     private bool _baseSceneDirty = true;
     private bool _hasRenderedFrame;
+    private double _pixelScale = 1.0;
     private bool _disposed;
 
     public Direct2DImageRenderHost()
@@ -189,7 +192,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         var attached = false;
         try
         {
-            _target.SetTarget(imageSource);
+            _target.SetTarget(imageSource, _pixelScale);
             attached = true;
         }
         finally
@@ -344,21 +347,52 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         _renderer.InvalidateOleBitmap(entityId);
     }
 
-    public void SetSize(int width, int height)
+    public void SetSize(int width, int height) => SetSize(width, height, _pixelScale);
+
+    /// <summary>
+    /// Sizes the view to a control <paramref name="width"/> x <paramref name="height"/> DIPs large (fractional,
+    /// as layout reports it), rendered at <paramref name="pixelScale"/> physical pixels per DIP (the monitor's
+    /// scale factor) so lines and text stay sharp instead of being stretched by the compositor. The surface
+    /// gets exactly the pixels the control covers; the view itself spans whole DIPs.
+    /// </summary>
+    public void SetSize(double width, double height, double pixelScale)
     {
         ThrowIfDisposed();
 
-        if (width <= 0 || height <= 0)
+        if (!(width > 0) || !(height > 0) || !double.IsFinite(width) || !double.IsFinite(height))
             return;
 
-        var sizeChanged = width != _target.Width || height != _target.Height;
-        _imageSource?.SetSize(width, height);
+        pixelScale = ImageSourceDirect2DResource.NormalizePixelScale(pixelScale);
+        var dipWidth = Math.Max(1, (int)Math.Ceiling(width));
+        var dipHeight = Math.Max(1, (int)Math.Ceiling(height));
+        var pixelWidth = ImageSourceDirect2DResource.ToPixels(width, pixelScale);
+        var pixelHeight = ImageSourceDirect2DResource.ToPixels(height, pixelScale);
+        var scaleChanged = pixelScale != _pixelScale;
+        var sizeChanged = scaleChanged || dipWidth != _target.Width || dipHeight != _target.Height ||
+                          pixelWidth != _target.PixelWidth || pixelHeight != _target.PixelHeight;
+        _pixelScale = pixelScale;
+        // The image source tracks its surface in physical pixels.
+        _imageSource?.SetSize(pixelWidth, pixelHeight);
 
         if (_imageSource is not null)
-            _target.SetSize(width, height);
-        if (sizeChanged)
+            _target.SetSize(dipWidth, dipHeight, pixelScale, pixelWidth, pixelHeight);
+        if (scaleChanged)
+        {
+            // Tiles hold pixels for the old density; drawing them now would blur or waste memory.
+            EndViewportInteraction();
+            _renderer.ClearPixelDensityCaches();
+            InvalidateBaseScene(releaseSnapshot: true);
+        }
+        else if (sizeChanged)
             InvalidateBaseScene(releaseSnapshot: false);
     }
+
+    /// <summary>Physical pixels per DIP the view is rendered at.</summary>
+    public double PixelScale => _pixelScale;
+
+    /// <summary>The rendered surface in physical pixels.</summary>
+    public int TargetPixelWidth => _target.PixelWidth;
+    public int TargetPixelHeight => _target.PixelHeight;
 
     public bool BeginViewportInteraction()
     {
@@ -401,8 +435,8 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         var previewViewport = _viewport;
         if (isPanPreview)
         {
-            translationX = QuantizePanPreviewTranslation(translationX);
-            translationY = QuantizePanPreviewTranslation(translationY);
+            translationX = QuantizePanPreviewTranslation(translationX, _pixelScale);
+            translationY = QuantizePanPreviewTranslation(translationY, _pixelScale);
             _interactionPreviewViewport.SetSize(
                 _viewport.ViewWidth,
                 _viewport.ViewHeight);
@@ -624,7 +658,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
                 var background = ToColor4(_document.ViewSettings.BackgroundColor);
                 FillScreenRect(context, clip, background);
                 var dirtyWorldBounds = ScreenRectToWorldBounds(
-                    exposed,
+                    clip,
                     previewViewport);
                 _renderer.Render(
                     _document,
@@ -641,9 +675,14 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         }
     }
 
-    internal static double QuantizePanPreviewTranslation(double translation)
+    /// <summary>
+    /// Rounds a pan to whole physical pixels. The snapshot is drawn with nearest-neighbour sampling, so it
+    /// can only move by whole pixels; a whole-DIP step at 125% or 150% would move it by a rounded amount
+    /// while the next snapshot is recorded at the exact offset, and the preview would drift from the cursor.
+    /// </summary>
+    internal static double QuantizePanPreviewTranslation(double translation, double pixelScale = 1.0)
     {
-        return Math.Round(translation, MidpointRounding.AwayFromZero);
+        return Math.Round(translation * pixelScale, MidpointRounding.AwayFromZero) / pixelScale;
     }
 
     /// <summary>Reads the presented BGRA frame for clients without a shared GPU surface.</summary>
@@ -651,6 +690,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     public byte[] CaptureBackBufferPixels() { CpuReadbackCount++; return _target.CaptureBackBufferPixels(); }
     public Direct2DSharedGpuFrame CreateSharedGpuFrame() => _target.CreateSharedGpuFrame();
     public bool TryPublishSharedGpuFrame(Direct2DSharedGpuFrame frame) => _target.TryPublishSharedGpuFrame(frame);
+    public bool IsSharedGpuFrameCurrent(Direct2DSharedGpuFrame frame) => _target.IsSharedGpuFrameCurrent(frame);
 
     internal byte[] CapturePresentedPixels() => _target.CapturePresentedPixels();
 
@@ -673,6 +713,9 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     public bool PrepareRenderCacheStep()
     {
         ThrowIfDisposed();
+        // While the device is being recreated, keep the host polling (IsRenderCachePreparationWaiting).
+        if (_target.NeedsDeviceRecovery && !EnsureDeviceAvailable())
+            return true;
         try
         {
             return _document is not null && _viewport is not null && _target.IsTargetReady &&
@@ -686,7 +729,8 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             _multiDeviceRenderer.EnforceResourceBudget();
         }
     }
-    public bool IsRenderCachePreparationWaiting => _renderer.IsRenderCachePreparationWaiting;
+    public bool IsRenderCachePreparationWaiting =>
+        _target.NeedsDeviceRecovery || _renderer.IsRenderCachePreparationWaiting;
     public bool IsInitialViewReady
     {
         get
@@ -706,6 +750,13 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     {
         ThrowIfDisposed();
         EndViewportInteraction();
+
+        if (_target.NeedsDeviceRecovery && !EnsureDeviceAvailable())
+        {
+            // Ask the host to keep polling preparation, which retries the device until it returns.
+            RenderCacheBuildRequested?.Invoke(this, EventArgs.Empty);
+            return;
+        }
 
         if (!_target.IsTargetReady)
             return;
@@ -994,7 +1045,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
                 return;
 
             var options = CreateRenderOptions(
-                ScreenRectToWorldBounds(dirty, _viewport));
+                ScreenRectToWorldBounds(clip, _viewport));
             if (drawBase)
             {
                 _renderer.RenderBase(
@@ -1056,7 +1107,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
                 return;
 
             var options = CreateRenderOptions(
-                ScreenRectToWorldBounds(combinedBounds, _viewport));
+                ScreenRectToWorldBounds(ToRawRectF(combinedBounds), _viewport));
             if (drawBase)
             {
                 _renderer.RenderBase(
@@ -1092,12 +1143,14 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         try
         {
             using var sink = geometry.Open();
-            foreach (var rect in dirtyRects)
+            foreach (var dirtyRect in dirtyRects)
             {
-                var left = rect.X;
-                var top = rect.Y;
-                var right = rect.X + rect.Width;
-                var bottom = rect.Y + rect.Height;
+                // Whole physical pixels, like the clips and the presented region.
+                var rect = ToRawRectF(dirtyRect);
+                var left = rect.Left;
+                var top = rect.Top;
+                var right = rect.Right;
+                var bottom = rect.Bottom;
                 sink.BeginFigure(new Vector2(left, top), FigureBegin.Filled);
                 sink.AddLine(new Vector2(right, top));
                 sink.AddLine(new Vector2(right, bottom));
@@ -1279,13 +1332,38 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             .ExpandToInclude(viewport.ScreenToWorld(new CadPointD(rect.X + rect.Width, rect.Y + rect.Height)));
     }
 
-    private static RawRectF ToRawRectF(CadScreenRect rect)
+    /// <summary>
+    /// The world area of a clip. A dirty rectangle's clip is widened to whole physical pixels; the region the
+    /// renderer redraws must be the same, or a pixel the clip cleared is left at the background colour.
+    /// </summary>
+    private static CadRectD ScreenRectToWorldBounds(RawRectF rect, CadViewport viewport)
     {
+        return CadRectD.Empty
+            .ExpandToInclude(viewport.ScreenToWorld(new CadPointD(rect.Left, rect.Top)))
+            .ExpandToInclude(viewport.ScreenToWorld(new CadPointD(rect.Right, rect.Bottom)));
+    }
+
+    /// <summary>
+    /// A DIP rectangle widened to whole physical pixels: the same pixels the target restores and presents for
+    /// it, so a clip never leaves a half-covered pixel column showing stale content at 125% or 150%.
+    /// </summary>
+    private RawRectF ToRawRectF(CadScreenRect rect)
+    {
+        var scale = _pixelScale;
+        if (scale == 1.0)
+        {
+            return new RawRectF(
+                rect.X,
+                rect.Y,
+                rect.X + rect.Width,
+                rect.Y + rect.Height);
+        }
+
         return new RawRectF(
-            rect.X,
-            rect.Y,
-            rect.X + rect.Width,
-            rect.Y + rect.Height);
+            (float)(Math.Floor(rect.X * scale) / scale),
+            (float)(Math.Floor(rect.Y * scale) / scale),
+            (float)(Math.Ceiling(((long)rect.X + rect.Width) * scale) / scale),
+            (float)(Math.Ceiling(((long)rect.Y + rect.Height) * scale) / scale));
     }
 
     private void FillScreenRect(ID2D1DeviceContext context, RawRectF rect, Color4 color)
@@ -1378,7 +1456,17 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         InvalidateBaseScene(releaseSnapshot: true);
         ResetParallelRenderers();
         if (!_target.IsTargetReady)
+        {
+            // A device whose recreation failed is gone: drop everything created on it now instead of
+            // keeping disposed objects around until a new device exists. An unbound surface alone keeps
+            // the device, and its resources stay valid for when the surface is bound again.
+            if (_target.NeedsDeviceRecovery)
+            {
+                ReleaseClearBrush();
+                _renderer.ResetDeviceResources(null, null, null, null);
+            }
             return;
+        }
 
         ReleaseClearBrush();
         _renderer.ResetDeviceResources(
@@ -1388,6 +1476,25 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             _target.Context,
             _document,
             prepareResourcesInBackground);
+    }
+
+    /// <summary>
+    /// Retries a device recreation that failed earlier (for example during a driver reset), at most
+    /// every <see cref="DeviceRecoveryRetryInterval"/>. Returns true when drawing is possible again.
+    /// </summary>
+    private bool EnsureDeviceAvailable()
+    {
+        if (!_target.NeedsDeviceRecovery)
+            return _target.IsTargetReady;
+        if (_lastDeviceRecoveryAttempt != 0 &&
+            Stopwatch.GetElapsedTime(_lastDeviceRecoveryAttempt) < DeviceRecoveryRetryInterval)
+            return false;
+        _lastDeviceRecoveryAttempt = Stopwatch.GetTimestamp();
+        if (!_target.TryRecoverDevice())
+            return false;
+        _lastDeviceRecoveryAttempt = 0;
+        ResetRendererDeviceResources();
+        return _target.IsTargetReady;
     }
 
     private void BeforeDeviceResourcesReleased()

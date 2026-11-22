@@ -26,6 +26,7 @@ internal sealed class Direct2DSharedDeviceSceneRenderer(CadRenderResourceBudget.
     private nint _devicePointer;
     private int _width;
     private int _height;
+    private double _pixelScale = 1.0;
     private int _workerCount;
     private bool _poolCreationFailed;
     private bool _disposed;
@@ -135,12 +136,15 @@ internal sealed class Direct2DSharedDeviceSceneRenderer(CadRenderResourceBudget.
             _devicePointer == d2dDevice.NativePointer &&
             _workerCount == workerCount)
         {
-            if (_width != width || _height != height)
+            // A new monitor scale changes the workers' pixel size even when the DIP size stays.
+            var pixelScale = ImageSourceDirect2DResource.GetPixelScale(mainContext);
+            if (_width != width || _height != height || _pixelScale != pixelScale)
             {
                 foreach (var slot in _slots)
                     slot.Resize(d3dDevice, mainContext, width, height);
                 _width = width;
                 _height = height;
+                _pixelScale = pixelScale;
             }
             return true;
         }
@@ -167,6 +171,7 @@ internal sealed class Direct2DSharedDeviceSceneRenderer(CadRenderResourceBudget.
             _devicePointer = d2dDevice.NativePointer;
             _width = width;
             _height = height;
+            _pixelScale = ImageSourceDirect2DResource.GetPixelScale(mainContext);
             _workerCount = workerCount;
             return true;
         }

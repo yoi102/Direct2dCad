@@ -215,6 +215,60 @@ public sealed class Direct2DCacheUpdateTests
         Assert.Equal(initialBytes, cache.EstimatedBytes);
     }
 
+    [Fact]
+    public void ChunksEvictedForTheBudgetAreNotRecordedAgainOnEveryPanStep()
+    {
+        // When the view's chunks exceed the budget, the evicted ones stay on the immediate path for that view,
+        // or recording one evicts another without end. A pan of a few pixels is still that view; only a view
+        // that has moved on may record them again.
+        using var fixture = new CacheFixture();
+        var document = CadDocument.Create("Chunk budget guard");
+        var random = new Random(3);
+        var entities = Enumerable.Range(0, 6000).Select(_ =>
+        {
+            var start = new CadPointD(random.NextDouble() * 1500 - 450, random.NextDouble() * 1100 - 550);
+            return (CadEntity)document.AddLine(start, start + new CadVectorD(7, 4));
+        }).ToArray();
+        fixture.Resources.RebuildAll(document);
+        using var order = new Direct2DEntityOrderCache();
+        var options = new CadRenderOptions { IsBackgroundChunkRecordingEnabled = false, EnableGeometryRealizations = false };
+        var submissions = 0;
+        void Prepare(Direct2DCommandListChunkCache cache, CadViewport viewport)
+        {
+            for (var i = 0; i < 1000; i++)
+                if (!cache.Prepare(fixture.Target.Context!, document, viewport, options, entities, 1200,
+                        (_, _, _, _, _) => submissions++, true))
+                    break;
+        }
+
+        long fullBytes;
+        using (var unlimited = new Direct2DCommandListChunkCache(fixture.Resources, order, fixture.Statistics))
+        {
+            Prepare(unlimited, Viewport());
+            fullBytes = unlimited.EstimatedBytes;
+        }
+        using var cache = new Direct2DCommandListChunkCache(fixture.Resources, order, fixture.Statistics)
+        {
+            BudgetBytes = fullBytes / 3
+        };
+        var viewport = Viewport();
+        Prepare(cache, viewport);
+        var settled = submissions;
+        for (var step = 1; step <= 5; step++)
+        {
+            viewport.SetView(1, new CadPointD(500 + step * 4, 600));
+            Prepare(cache, viewport);
+        }
+        Assert.Equal(settled, submissions);
+
+        // Once the view has moved on, the evicted chunks may be recorded again.
+        viewport.SetView(1, new CadPointD(500 + 4000, 600));
+        Prepare(cache, viewport);
+        viewport.SetView(1, new CadPointD(500, 600));
+        Prepare(cache, viewport);
+        Assert.True(submissions > settled);
+    }
+
     private static CadViewport Viewport()
     {
         var viewport = new CadViewport();

@@ -111,6 +111,7 @@ public sealed class CadCanvas : Control, ID3D11ImageSource, IDisposable
         _inputRoot = TopLevel.GetTopLevel(this);
         if (_inputRoot is { } inputRoot)
         {
+            inputRoot.ScalingChanged += OnScalingChanged;
             inputRoot.AddHandler(KeyDownEvent, RadialKeyDown, global::Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
             inputRoot.AddHandler(KeyUpEvent, RadialKeyUp, global::Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
             if (inputRoot is Window inputWindow) inputWindow.Deactivated += RadialWindowDeactivated;
@@ -130,6 +131,7 @@ public sealed class CadCanvas : Control, ID3D11ImageSource, IDisposable
     {
         if (_inputRoot is { } inputRoot)
         {
+            inputRoot.ScalingChanged -= OnScalingChanged;
             inputRoot.RemoveHandler(KeyDownEvent, RadialKeyDown);
             inputRoot.RemoveHandler(KeyUpEvent, RadialKeyUp);
             if (inputRoot is Window inputWindow) inputWindow.Deactivated -= RadialWindowDeactivated;
@@ -149,11 +151,17 @@ public sealed class CadCanvas : Control, ID3D11ImageSource, IDisposable
     {
         if (!_attached || Bounds.Width <= 0 || Bounds.Height <= 0) return;
         _document.CancelViewportInteractionPreview();
-        var width = Math.Max(1, (int)Math.Ceiling(Bounds.Width)); var height = Math.Max(1, (int)Math.Ceiling(Bounds.Height));
-        SetSize(width, height); _document.SetViewportSize(Bounds.Width, Bounds.Height); _document.SetRenderSize(width, height); _document.RequestRender();
+        // Render at the monitor's physical pixels; the view and all input stay in DIPs. Layout rounds Bounds to
+        // whole pixels (1000.8 DIPs at 125% = 1251 pixels), so the surface matches what the compositor shows.
+        var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+        _document.SetViewportSize(Bounds.Width, Bounds.Height); _document.SetRenderSize(Bounds.Width, Bounds.Height, scale); _document.RequestRender();
     }
+    private void OnScalingChanged(object? sender, EventArgs e) => Resize();
+    /// <summary>The surface size in physical pixels, set by the render host.</summary>
     public void SetSize(int width, int height) { SurfaceWidth = width; SurfaceHeight = height; }
     public void SetSurface(nint surface9Ptr) { }
+    // Frames reach the compositor as shared GPU frames copied from the back buffer (or a CPU readback).
+    public bool UsesD3D9Surface => false;
     public void Present(Action presentAction, IReadOnlyList<IntRect>? dirtyRects = null)
     {
         presentAction();
@@ -195,7 +203,7 @@ public sealed class CadCanvas : Control, ID3D11ImageSource, IDisposable
         var pixels = _host.CaptureBackBufferPixels(); if (pixels.Length != checked(SurfaceWidth * SurfaceHeight * 4)) return;
         CpuReadbackFrames++;
         if (_bitmap is null || _bitmap.PixelSize.Width != SurfaceWidth || _bitmap.PixelSize.Height != SurfaceHeight)
-        { _bitmap?.Dispose(); _bitmap = new WriteableBitmap(new PixelSize(SurfaceWidth, SurfaceHeight), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul); }
+        { _bitmap?.Dispose(); var dpi = 96 * (TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0); _bitmap = new WriteableBitmap(new PixelSize(SurfaceWidth, SurfaceHeight), new Vector(dpi, dpi), PixelFormat.Bgra8888, AlphaFormat.Premul); }
         using (var frame = _bitmap.Lock()) for (var y = 0; y < SurfaceHeight; y++) Marshal.Copy(pixels, y * SurfaceWidth * 4, frame.Address + y * frame.RowBytes, SurfaceWidth * 4);
         InvalidateVisual();
     }
@@ -203,17 +211,45 @@ public sealed class CadCanvas : Control, ID3D11ImageSource, IDisposable
     private void ScheduleRender(Action flush)
     {
         if (_disposed || !_attached) return; _flush = flush; if (_scheduled) return; _scheduled = true;
-        Dispatcher.UIThread.Post(() => { _scheduled = false; if (!_attached || _disposed) return; var render = _flush; _flush = null; render?.Invoke(); }, DispatcherPriority.Render);
+        RequestFrame();
+    }
+    // Renders and pointer flushes run once per display frame. Posting them at Render priority instead
+    // rendered once per input event, faster than the display could show.
+    private bool _frameRequested;
+    private void RequestFrame()
+    {
+        if (_frameRequested) return; _frameRequested = true;
+        if (TopLevel.GetTopLevel(this) is { } top) top.RequestAnimationFrame(_ => OnFrame());
+        else Dispatcher.UIThread.Post(OnFrame, DispatcherPriority.Render);
+    }
+    private void OnFrame()
+    {
+        _frameRequested = false;
+        if (!_attached || _disposed) { _scheduled = false; _flush = null; return; }
+        // The pointer first, so the overlay it requests is drawn in this frame instead of the next.
+        if (_pointerScheduled) FlushPointer();
+        if (!_scheduled) return;
+        _scheduled = false; var render = _flush; _flush = null; render?.Invoke();
     }
     private void CacheRequested(object? sender, EventArgs e) => ScheduleCache();
+    // Preparation also runs during wheel gestures (at Background priority, after input), so the tiles for a
+    // new zoom step can be built between notches. The view is refreshed when it first becomes ready, when
+    // preparation finishes, and at most every RefreshInterval in between, never during a snapshot preview.
+    // Refreshing after every 9 ms slice used to redraw the whole frame continuously while caches built.
+    private static readonly TimeSpan CacheRefreshInterval = TimeSpan.FromMilliseconds(250);
+    private long _lastCacheRefresh;
     private void ScheduleCache()
     {
-        if (!_attached || _disposed || _cacheScheduled || _viewportTimer.IsEnabled) return; _cacheScheduled = true;
+        if (!_attached || _disposed || _cacheScheduled) return; _cacheScheduled = true;
         Dispatcher.UIThread.Post(() => {
             _cacheScheduled = false; if (!_attached || _disposed) return;
+            var wasVisibleReady = _host.IsInitialViewReady && _host.HasPresentedScene;
             var start = Stopwatch.GetTimestamp(); bool pending;
             do { pending = _host.PrepareRenderCacheStep(); } while (pending && !_host.IsRenderCachePreparationWaiting && Stopwatch.GetElapsedTime(start).TotalMilliseconds < 9);
-            _document.RequestRenderCacheRefresh();
+            var becameReady = !wasVisibleReady && _host.IsInitialViewReady;
+            var refreshDue = _lastCacheRefresh == 0 || Stopwatch.GetElapsedTime(_lastCacheRefresh) >= CacheRefreshInterval;
+            if (!_host.IsViewportInteractionActive && (!pending || becameReady || refreshDue))
+            { _lastCacheRefresh = Stopwatch.GetTimestamp(); _document.RequestRenderCacheRefresh(); }
             if (pending) { if (_host.IsRenderCachePreparationWaiting) _cacheTimer.Start(); else ScheduleCache(); }
         }, DispatcherPriority.Background);
     }
@@ -248,7 +284,7 @@ public sealed class CadCanvas : Control, ID3D11ImageSource, IDisposable
         if (_rightPending && !_rightPan && Math.Sqrt(Math.Pow(_pendingPointer.X - _rightStart.X, 2) + Math.Pow(_pendingPointer.Y - _rightStart.Y, 2)) > 4)
         { _rightPan = true; _suppressPanMenu = true; Apply(_document.PointerDown(Cad(_rightStart), CadCanvasPointerButton.Right, true, Modifiers(e.KeyModifiers))); }
         if (_pointerScheduled) return; _pointerScheduled = true;
-        Dispatcher.UIThread.Post(() => { if (_pointerScheduled) FlushPointer(); }, DispatcherPriority.Render);
+        RequestFrame();
     }
     private void FlushPointer(Point? point = null)
     {

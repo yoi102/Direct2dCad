@@ -16,6 +16,9 @@ internal sealed class Direct2DWorkerRenderTarget : IDisposable
     public ID2D1Bitmap1 Target { get; private set; } = null!;
     public ID2D1Bitmap1 MainReadableBitmap { get; private set; } = null!;
 
+    /// <summary>Physical pixels per DIP this target was created for; workers must draw at the same density.</summary>
+    public double PixelScale { get; private set; } = 1.0;
+
     public static Direct2DWorkerRenderTarget Create(
         ID3D11Device workerDevice, ID2D1DeviceContext workerContext,
         ID3D11Device mainDevice, ID2D1DeviceContext mainContext,
@@ -24,16 +27,23 @@ internal sealed class Direct2DWorkerRenderTarget : IDisposable
         var result = new Direct2DWorkerRenderTarget();
         try
         {
+            // width and height are DIPs. The worker draws at the main target's pixel density, so its bitmap
+            // composites one to one; the worker context carries the same DPI.
+            var pixelScale = ImageSourceDirect2DResource.GetPixelScale(mainContext);
+            var dpi = (float)(96.0 * pixelScale);
+            result.PixelScale = pixelScale;
+            workerContext.Dpi = new(dpi, dpi);
             result._texture = workerDevice.CreateTexture2D(new Texture2DDescription
             {
-                Width = (uint)width, Height = (uint)height,
+                Width = (uint)ImageSourceDirect2DResource.ToPixels(width, pixelScale),
+                Height = (uint)ImageSourceDirect2DResource.ToPixels(height, pixelScale),
                 MipLevels = 1, ArraySize = 1, Format = Format.B8G8R8A8_UNorm,
                 SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Default,
                 BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
                 MiscFlags = crossDevice ? ResourceOptionFlags.SharedKeyedMutex : ResourceOptionFlags.None
             });
-            result.Target = CreateBitmap(workerContext, result._texture, BitmapOptions.Target);
+            result.Target = CreateBitmap(workerContext, result._texture, BitmapOptions.Target, dpi);
             if (crossDevice)
             {
                 result._workerMutex = result._texture.QueryInterface<IDXGIKeyedMutex>();
@@ -42,7 +52,7 @@ internal sealed class Direct2DWorkerRenderTarget : IDisposable
                 result._mainMutex = result._mainTexture.QueryInterface<IDXGIKeyedMutex>();
             }
             result.MainReadableBitmap = CreateBitmap(mainContext,
-                result._mainTexture ?? result._texture, BitmapOptions.None);
+                result._mainTexture ?? result._texture, BitmapOptions.None, dpi);
             return result;
         }
         catch
@@ -73,13 +83,13 @@ internal sealed class Direct2DWorkerRenderTarget : IDisposable
     }
 
     private static ID2D1Bitmap1 CreateBitmap(ID2D1DeviceContext context,
-        ID3D11Texture2D texture, BitmapOptions options)
+        ID3D11Texture2D texture, BitmapOptions options, float dpi)
     {
         using var surface = texture.QueryInterface<IDXGISurface>();
         return context.CreateBitmapFromDxgiSurface(surface, new BitmapProperties1
         {
             PixelFormat = new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied),
-            DpiX = 96, DpiY = 96, BitmapOptions = options
+            DpiX = dpi, DpiY = dpi, BitmapOptions = options
         });
     }
 }

@@ -26,8 +26,11 @@ internal sealed class Direct2DLevelOfDetailPreparation : IDisposable
             _queue.Enqueue(id);
     }
 
+    /// <param name="changedIds">Receives the entities whose detail geometry was applied, so retained
+    /// recordings of just those entities can be refreshed.</param>
     public bool Prepare(CadDocument document, ID2D1Factory factory,
-        IReadOnlyDictionary<EntityId, Bucket> resources, ResourcePreparationBudget budget, out bool changed)
+        IReadOnlyDictionary<EntityId, Bucket> resources, ResourcePreparationBudget budget, out bool changed,
+        ICollection<EntityId>? changedIds = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         changed = false;
@@ -50,6 +53,7 @@ internal sealed class Direct2DLevelOfDetailPreparation : IDisposable
             result.Medium = result.Low = null;
             bucket.AreLevelOfDetailGeometriesInitialized = true;
             changed = true;
+            changedIds?.Add(result.Work.Id);
         }
 
         if (_worker is null && _ready.Count == 0)

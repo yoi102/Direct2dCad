@@ -403,12 +403,12 @@ internal sealed class Direct2DOleRenderer(
 
     public void Clear()
     {
+        // The host opened a render session for every cached transient key; dropping the keys without
+        // releasing them leaked those sessions until the document closed.
+        ClearTransient();
         _entityOleBytes.Clear();
         _activeTransientKeys.Clear();
-        _cachedTransientKeys.Clear();
         _staleTransientKeys.Clear();
-        _reconciledTransientScene = null;
-        _reconciledTransientVersion = -1;
         _cache.Clear();
         _suppressDrawDuringFrame = false;
     }
@@ -426,7 +426,7 @@ internal sealed class Direct2DOleRenderer(
         if (!TryResolveDestinations(bounds, viewport, transform, out var full, out var visible))
             return;
 
-        var size = ResolveRenderSize(full.Right - full.Left, full.Bottom - full.Top);
+        var size = ResolveRenderSize(context, full.Right - full.Left, full.Bottom - full.Top);
         if (_cache.TryGetValue(key, out var active) && active.CanReuseFor(size.Width, size.Height))
         {
             var visibleTiles = ResolveVisibleTiles(full, visible, active);
@@ -460,7 +460,7 @@ internal sealed class Direct2DOleRenderer(
         if (!TryResolveDestinations(bounds, viewport, context.Transform, out var full, out var visible))
             return;
 
-        var size = ResolveRenderSize(full.Right - full.Left, full.Bottom - full.Top);
+        var size = ResolveRenderSize(context, full.Right - full.Left, full.Bottom - full.Top);
         if (!_cache.TryGetValue(key, out var active))
         {
             if (!allowDraw)
@@ -693,8 +693,12 @@ internal sealed class Direct2DOleRenderer(
             _cachedTransientKeys.Add(key);
     }
 
-    private static (int Width, int Height) ResolveRenderSize(float width, float height)
+    private static (int Width, int Height) ResolveRenderSize(ID2D1DeviceContext context, float width, float height)
     {
+        // Destinations are in DIPs; ask the OLE server for the physical pixels they cover.
+        var pixelScale = (float)Hosting.ImageSourceDirect2DResource.GetPixelScale(context);
+        width *= pixelScale;
+        height *= pixelScale;
         var pixelWidth = Math.Max(1, (int)Math.Min(Math.Ceiling(Math.Max(width, 1.0f)), int.MaxValue));
         var pixelHeight = Math.Max(1, (int)Math.Min(Math.Ceiling(Math.Max(height, 1.0f)), int.MaxValue));
         var maxSide = Math.Max(pixelWidth, pixelHeight);
