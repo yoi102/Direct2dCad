@@ -473,7 +473,15 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             var frameStarted = false;
             if (exposedRects.Count > 0)
             {
-                if (_document is not null)
+                _renderer.BeginFrame(viewportZoom: previewViewport.Zoom);
+                frameStarted = true;
+            }
+
+            try
+            {
+                // After the frame starts, as in full frames: the OLE bitmaps prepared here count as this frame's,
+                // which a view over budget keeps instead of rendering them again on every preview frame.
+                if (frameStarted && _document is not null)
                 {
                     _renderer.PrepareOleTiles(
                         _document,
@@ -481,12 +489,6 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
                         _transientScene,
                         _renderOptions);
                 }
-                _renderer.BeginFrame(viewportZoom: previewViewport.Zoom);
-                frameStarted = true;
-            }
-
-            try
-            {
                 if (!_target.DrawFrameSnapshot(
                         transform,
                         background,
@@ -723,6 +725,13 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             _multiDeviceRenderer.EnforceResourceBudget();
         }
     }
+
+    /// <summary>Whether the last frame drew OLE objects (inside blocks) without the bitmaps it could not build.</summary>
+    internal bool HasDeferredOleTiles => _renderer.HasDeferredOleTiles;
+
+    /// <summary>Builds the OLE bitmaps the last frame deferred; a frame rendered afterwards draws them.</summary>
+    internal bool PrepareDeferredOleTiles() => _renderer.PrepareDeferredOleTiles();
+
     public bool IsRenderCachePreparationWaiting =>
         _target.NeedsDeviceRecovery || _renderer.IsRenderCachePreparationWaiting;
     public bool IsInitialViewReady
@@ -911,11 +920,17 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
                                 context.Clear(background);
 
                                 if (_document is not null && _viewport is not null &&
-                                    !TryRenderParallelBase(
+                                    TryRenderParallelBase(
                                         context,
                                         _document,
                                         _viewport,
                                         out parallelFrameLease))
+                                {
+                                    // Drawn without sub-pixel aggregation, which regions redrawn later must follow.
+                                    if (effectiveInvalidation.IsFull)
+                                        _renderer.MarkBaseDrawnInParallel();
+                                }
+                                else if (_document is not null && _viewport is not null)
                                 {
                                     _renderer.RenderBase(
                                         _document,

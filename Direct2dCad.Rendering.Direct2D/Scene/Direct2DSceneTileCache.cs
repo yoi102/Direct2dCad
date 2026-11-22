@@ -136,7 +136,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             // the step turn pending, the aligned tiles lose their protection and both be rebuilt in turn.
             if (_profiles.TryGetValue(key, out var step))
             {
-                FillVisibleTiles(viewport, step.Zoom, step.Origin, includePrefetchRing: false, _requiredTiles);
+                FillVisibleTiles(viewport, options.DirtyWorldBounds, step.Zoom, step.Origin, includePrefetchRing: false, _requiredTiles);
                 _currentViewProfile = step;
                 _currentViewTiles.Clear();
                 _currentViewTiles.UnionWith(_requiredTiles);
@@ -226,7 +226,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         }
 
         profile.LastUsed = ++_usageStamp;
-        FillVisibleTiles(viewport, profile.Zoom, profile.Origin, includePrefetchRing, _requiredTiles);
+        FillVisibleTiles(viewport, options.DirtyWorldBounds, profile.Zoom, profile.Origin, includePrefetchRing, _requiredTiles);
         currentProfile = profile;
         currentTiles.Clear();
         currentTiles.UnionWith(_requiredTiles);
@@ -592,14 +592,18 @@ internal sealed class Direct2DSceneTileCache : IDisposable
 
     // Tile (x, y) of a profile whose grid starts at origin covers [origin + (x, y) * size, origin + (x + 1, y + 1) * size].
     // The helpers below work in grid space, the world shifted by -origin.
+    // A layout viewport shows only part of the screen: its options bound the region (null in model space).
     private static void FillVisibleTiles(
         CadViewport viewport,
+        CadRectD? visibleRegion,
         double profileZoom,
         CadVectorD origin,
         bool includePrefetchRing,
         List<TileCoordinate> result)
     {
         var visible = viewport.VisibleWorldBounds;
+        if (visibleRegion is { IsEmpty: false } region)
+            visible = visible.Intersection(region);
         if (!visible.IsEmpty)
             visible = visible.Translate(-origin);
         FillTiles(visible, profileZoom, result);

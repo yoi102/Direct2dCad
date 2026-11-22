@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Direct2dCad.Db.Cad;
@@ -14,6 +15,9 @@ namespace Direct2dCad.Rendering.Direct2D.Scene;
 internal sealed class Direct2DGridTileCache : IDisposable
 {
     private const int MaximumEntries = 8;
+    // The pattern changes size with every zoom step, so entries come and go; their total stays bounded too
+    // (eight 1024-pixel tiles at 200% were 128 MB).
+    private const long MaximumEntryBytes = 16L * 1024 * 1024;
     private const int MaximumTilePixelSide = 1024;
     private readonly Dictionary<GridTileKey, Entry> _entries = [];
     private ID2D1DeviceContext? _deviceContext;
@@ -142,6 +146,7 @@ internal sealed class Direct2DGridTileCache : IDisposable
         double minorDotScreenSize,
         double majorDotScreenSize)
     {
+        // Rasterized into a pooled buffer: a new large-object array for every zoom step was garbage at once.
         var pixels = Rasterize(
             key,
             minorScreenStroke,
@@ -184,6 +189,7 @@ internal sealed class Direct2DGridTileCache : IDisposable
         finally
         {
             handle.Free();
+            ArrayPool<byte>.Shared.Return(pixels);
         }
     }
 
@@ -194,7 +200,9 @@ internal sealed class Direct2DGridTileCache : IDisposable
         double minorDotScreenSize,
         double majorDotScreenSize)
     {
-        var pixels = new byte[checked(key.PixelWidth * key.PixelHeight * 4)];
+        var length = checked(key.PixelWidth * key.PixelHeight * 4);
+        var pixels = ArrayPool<byte>.Shared.Rent(length);
+        Array.Clear(pixels, 0, length);
         var stepX = (double)key.PixelWidth / key.Columns;
         var stepY = (double)key.PixelHeight / key.Rows;
         for (var column = 0; column < key.Columns; column++)
@@ -313,7 +321,7 @@ internal sealed class Direct2DGridTileCache : IDisposable
 
     private void TrimEntries(GridTileKey protectedKey)
     {
-        while (_entries.Count > MaximumEntries)
+        while (_entries.Count > MaximumEntries || _entries.Count > 1 && EstimatedBytes > MaximumEntryBytes)
         {
             var oldest = _entries
                 .Where(pair => !pair.Key.Equals(protectedKey))

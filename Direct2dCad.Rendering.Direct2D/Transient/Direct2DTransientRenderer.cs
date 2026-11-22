@@ -35,7 +35,7 @@ internal sealed class Direct2DTransientRenderer(
         start -= origin - CadPointD.Origin;
         end -= origin - CadPointD.Origin;
         var brush = styleResources.GetBrush(context, style.StrokeColor);
-        var strokeStyle = styleResources.GetStrokeStyle(resourceCache.Factory, style);
+        var strokeStyle = styleResources.GetStrokeStyle(resourceCache.Factory, style, viewport);
         context.DrawLine(
             ToVector2(start),
             ToVector2(end),
@@ -60,7 +60,7 @@ internal sealed class Direct2DTransientRenderer(
         if (origin != default) points = points.Select(p => p - (origin - CadPointD.Origin)).ToArray();
 
         var brush = styleResources.GetBrush(context, style.StrokeColor);
-        var strokeStyle = styleResources.GetStrokeStyle(resourceCache.Factory, style);
+        var strokeStyle = styleResources.GetStrokeStyle(resourceCache.Factory, style, viewport);
         var strokeWidth = styleResources.ResolveStrokeWidth(style, viewport);
         if (resourceCache.Factory is not { } factory)
         {
@@ -104,7 +104,7 @@ internal sealed class Direct2DTransientRenderer(
 
         using var geometry = geometryFactory.CreateSpline(factory, spline.Curve.CreateDisplayBeziers(), spline.Closed);
         var brush = styleResources.GetBrush(context, style.StrokeColor);
-        var strokeStyle = styleResources.GetStrokeStyle(factory, style);
+        var strokeStyle = styleResources.GetStrokeStyle(factory, style, viewport);
         if (spline.Closed && HasFill(style))
             DrawFill(
                 context,
@@ -252,7 +252,7 @@ internal sealed class Direct2DTransientRenderer(
         }
 
         var brush = styleResources.GetBrush(context, style.StrokeColor);
-        var strokeStyle = styleResources.GetStrokeStyle(resourceCache.Factory, style);
+        var strokeStyle = styleResources.GetStrokeStyle(resourceCache.Factory, style, viewport);
         context.DrawEllipse(ellipse, brush, styleResources.ResolveStrokeWidth(style, viewport), strokeStyle);
     }
 
@@ -285,7 +285,7 @@ internal sealed class Direct2DTransientRenderer(
             }
 
             var brush = styleResources.GetBrush(context, style.StrokeColor);
-            var strokeStyle = styleResources.GetStrokeStyle(resourceCache.Factory, style);
+            var strokeStyle = styleResources.GetStrokeStyle(resourceCache.Factory, style, viewport);
             var strokeWidth = styleResources.ResolveStrokeWidth(style, viewport);
             if (strokeStyle is null)
                 context.DrawRoundedRectangle(rounded, brush, strokeWidth);
@@ -307,7 +307,7 @@ internal sealed class Direct2DTransientRenderer(
         }
 
         var rectangleBrush = styleResources.GetBrush(context, style.StrokeColor);
-        var rectangleStrokeStyle = styleResources.GetStrokeStyle(resourceCache.Factory, style);
+        var rectangleStrokeStyle = styleResources.GetStrokeStyle(resourceCache.Factory, style, viewport);
         context.DrawRectangle(
             rectangle,
             rectangleBrush,
@@ -405,7 +405,7 @@ internal sealed class Direct2DTransientRenderer(
         var brush = styleResources.GetBrush(
             context,
             isInverted ? invertedTextColor ?? CadColor.Black : style.StrokeColor);
-        var strokeStyle = styleResources.GetStrokeStyle(resourceCache.Factory, style);
+        var strokeStyle = styleResources.GetStrokeStyle(resourceCache.Factory, style, viewport);
         var strokeWidth = styleResources.ResolveStrokeWidth(style, viewport);
         foreach (var segment in CadStrokeFont.CreateSegments(
                      text,
@@ -428,7 +428,7 @@ internal sealed class Direct2DTransientRenderer(
         CadTransientStyle style)
     {
         var brush = styleResources.GetBrush(context, style.StrokeColor);
-        var strokeStyle = styleResources.GetStrokeStyle(resourceCache.Factory, style);
+        var strokeStyle = styleResources.GetStrokeStyle(resourceCache.Factory, style, viewport);
         context.DrawGeometry(geometry, brush, styleResources.ResolveStrokeWidth(style, viewport), strokeStyle);
     }
 

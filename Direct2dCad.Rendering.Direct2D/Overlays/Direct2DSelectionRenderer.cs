@@ -557,18 +557,20 @@ internal sealed class Direct2DSelectionRenderer(
         // LOD may simplify explicit cap/join details, but it must not turn a
         // layer-defined/custom dash pattern into a solid line. The normal entity
         // renderer follows the same rule.
+        var strokeWidth = styleResources.ResolveStrokeWidth(style, viewport);
         var strokeStyle = useLevelOfDetailStrokeStyle &&
                           resources.GraphicLineTypeStrokeStyle is null
             ? styleResources.GetLevelOfDetailStrokeStyle(
                 resourceCache.Factory,
                 entity.StrokeStyle)
             : resources.StrokeStyle ??
-              resources.GraphicLineTypeStrokeStyle ??
-              styleResources.GetStrokeStyle(resourceCache.Factory, style);
+              (resources.GraphicLineType is { } lineType
+                  ? styleResources.GetLineTypeStrokeStyle(resourceCache.Factory, lineType, strokeWidth)
+                  : null) ??
+              styleResources.GetStrokeStyle(resourceCache.Factory, style, viewport);
         var strokeStyleKey = useLevelOfDetailStrokeStyle
             ? Direct2DStrokeRealizationStyleKey.ForLevelOfDetail(entity.StrokeStyle)
             : Direct2DStrokeRealizationStyleKey.ForEntity(entity.StrokeStyle);
-        var strokeWidth = styleResources.ResolveStrokeWidth(style, viewport);
         var strokeWidthChangesWithScale = style.KeepStrokeWidthScreenConstant ||
                                           Math.Abs(strokeWidth - style.StrokeWidth) >
                                           Math.Max(1e-6, Math.Abs(style.StrokeWidth) * 1e-5);

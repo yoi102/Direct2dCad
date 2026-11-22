@@ -773,6 +773,12 @@ internal static class CadDocumentMapper
         }
     }
 
+    private static bool HasWidthOrOblique(CadDocument document, StyleId? textStyleId) =>
+        textStyleId is { } id &&
+        document.TryGetStyle(id, out var style) &&
+        style is CadTextStyle { } textStyle &&
+        (textStyle.WidthFactor != 1.0 || textStyle.ObliqueAngle != 0.0);
+
     private static void ApplyEntities(
         CadDocument document,
         CadLinesSection lines,
@@ -961,8 +967,11 @@ internal static class CadDocumentMapper
                 textData.Entity.Name,
                 textData.IsInverted,
                 textData.InvertedMarginFactor ?? CadText.DefaultInvertedMarginFactor);
+            // Files written before TrueType text applied its style's width factor and oblique angle saved bounds
+            // without them, which would now clip the text; text in such a style is measured again instead.
             if (textData.LocalBoundsMin is { } localBoundsMin &&
-                textData.LocalBoundsMax is { } localBoundsMax)
+                textData.LocalBoundsMax is { } localBoundsMax &&
+                !HasWidthOrOblique(document, text.TextStyleId))
             {
                 text.SetLocalBounds(CadRectD.FromLTRB(
                     localBoundsMin.X,

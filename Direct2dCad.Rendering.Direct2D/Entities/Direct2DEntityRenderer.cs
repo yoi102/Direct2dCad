@@ -181,6 +181,7 @@ internal sealed class Direct2DEntityRenderer(
                 entity,
                 resources,
                 options,
+                resolvedStrokeWidth,
                 geometrySimplified);
             if (Direct2DVisiblePolylineStroke.TryDraw(context, resourceCache.Factory, entity,
                     geometry, resources, viewport, strokeBrush, resolvedStrokeWidth, strokeStyle))
@@ -333,7 +334,7 @@ internal sealed class Direct2DEntityRenderer(
         if (strokeBrush is null)
             return;
         var width = ResolveStrokeWidth(strokeWidth, viewport, options);
-        var strokeStyle = ResolveStrokeStyle(context, line, resources, options);
+        var strokeStyle = ResolveStrokeStyle(context, line, resources, options, width);
         // The mirrored CAD view puts DrawLine on Direct2D's slow path; a device-space stroke of the same
         // pixel width draws the identical line about six times faster. See Direct2DLineSubmission.
         if (Direct2DLineSubmission.TryGetMirroredSimilarityScale(context.Transform, out var scale) &&
@@ -407,7 +408,7 @@ internal sealed class Direct2DEntityRenderer(
                 ellipse,
                 strokeBrush,
                 ResolveStrokeWidth(strokeWidth, viewport, options),
-                ResolveStrokeStyle(context, entity, resources, options));
+                ResolveStrokeStyle(context, entity, resources, options, ResolveStrokeWidth(strokeWidth, viewport, options)));
         }
     }
 
@@ -445,7 +446,8 @@ internal sealed class Direct2DEntityRenderer(
                     context,
                     rectangle,
                     resources,
-                    options);
+                    options,
+                    resolvedStrokeWidth);
                 if (strokeStyle is null)
                     context.DrawRoundedRectangle(rounded, strokeBrush, resolvedStrokeWidth);
                 else
@@ -471,7 +473,7 @@ internal sealed class Direct2DEntityRenderer(
                 rect,
                 strokeBrush,
                 ResolveStrokeWidth(strokeWidth, viewport, options),
-                ResolveStrokeStyle(context, rectangle, resources, options));
+                ResolveStrokeStyle(context, rectangle, resources, options, ResolveStrokeWidth(strokeWidth, viewport, options)));
         }
     }
 
@@ -480,10 +482,11 @@ internal sealed class Direct2DEntityRenderer(
         CadEntity entity,
         Direct2DResourceCache.EntityResourceBucket resources,
         CadRenderOptions options,
+        float strokeWidth,
         bool geometrySimplified = false)
     {
-        if (resources.GraphicLineTypeStrokeStyle is not null)
-            return resources.GraphicLineTypeStrokeStyle;
+        if (resources.GraphicLineType is { } lineType)
+            return styleResources.GetLineTypeStrokeStyle(resourceCache.Factory, lineType, strokeWidth);
 
         if (!geometrySimplified &&
             !Direct2DEntityLevelOfDetail.ShouldSimplifyStrokeStyle(
@@ -491,7 +494,7 @@ internal sealed class Direct2DEntityRenderer(
                 context.Transform,
                 options))
         {
-            return resources.StrokeStyle ?? resources.GraphicLineTypeStrokeStyle;
+            return resources.StrokeStyle;
         }
 
         return styleResources.GetLevelOfDetailStrokeStyle(

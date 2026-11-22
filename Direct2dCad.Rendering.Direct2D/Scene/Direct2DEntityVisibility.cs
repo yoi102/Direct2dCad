@@ -611,18 +611,29 @@ internal static class Direct2DEntityVisibility
             CadPolyline or
             CadSpline or
             CadCompositePath or CadRegion or
-            CadShapeText;
+            CadShapeText or
+            // Drawn as stroked lines like stroke-font text, with no stroke padding before.
+            CadDimension;
     }
 
     private static double ResolveStrokeExtentMultiplier(CadEntity entity)
     {
         var multiplier = 0.5;
-        if (entity is CadShapeText ||
+        if (entity is CadShapeText or CadDimension ||
             CadEntityCapabilities.SupportsLineJoin(entity) &&
             entity.StrokeStyle.LineJoin is
                 CadStrokeLineJoin.Miter or CadStrokeLineJoin.MiterOrBevel)
         {
             multiplier = Direct2DDefaultMiterLimit * 0.5;
+        }
+
+        // A square cap on a diagonal line reaches half the width times the square root of two past the bounds.
+        if (CadEntityCapabilities.SupportsStartEndCaps(entity) &&
+            (entity.StrokeStyle.StartCap == CadStrokeCap.Square ||
+             entity.StrokeStyle.EndCap == CadStrokeCap.Square ||
+             entity.StrokeStyle.DashCap == CadStrokeCap.Square))
+        {
+            multiplier = Math.Max(multiplier, Math.Sqrt(0.5));
         }
 
         if (CadEntityCapabilities.SupportsStartEndCaps(entity) &&

@@ -34,6 +34,11 @@ public static class Direct2DOffscreenRenderer
         // command-list and tile caches has no reuse value for printing and can take
         // an unbounded number of batches for large drawings.
         host.Render(CadRenderInvalidation.Full, baseSceneChanged: true);
+        // Frames do not build bitmaps for OLE objects inside blocks; an interactive host builds them in its next
+        // preparation step. This frame is the only one, so build them and render again (a few rounds at most,
+        // for objects shown at several sizes).
+        for (var round = 0; round < 3 && host.HasDeferredOleTiles && host.PrepareDeferredOleTiles(); round++)
+            host.Render(CadRenderInvalidation.Full, baseSceneChanged: true);
 
         var pixels = host.CaptureBackBufferPixels();
         var expectedLength = checked(pixelWidth * pixelHeight * 4);
@@ -52,6 +57,10 @@ public static class Direct2DOffscreenRenderer
 
     private sealed class OffscreenImageSource(int width, int height) : ID3D11ImageSource
     {
+        // Frames are read back from the Direct3D 11 back buffer; a D3D9 device and shared surface (made for
+        // WPF's D3DImage) were created and copied into for every print-preview page and capture.
+        public bool UsesD3D9Surface => false;
+
         public int SurfaceWidth { get; private set; } = width;
         public int SurfaceHeight { get; private set; } = height;
 

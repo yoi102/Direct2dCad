@@ -92,13 +92,13 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
             _releaseBrush);
     }
 
-    public ID2D1StrokeStyle? GetStrokeStyle(ID2D1Factory? factory, CadTransientStyle style)
+    public ID2D1StrokeStyle? GetStrokeStyle(ID2D1Factory? factory, CadTransientStyle style, CadViewport viewport)
     {
         if (style.StrokeStyle is { } strokeStyle)
             return GetEntityStrokeStyle(factory, strokeStyle);
 
         if (style.LineType is { } lineType)
-            return GetLineTypeStrokeStyle(factory, lineType);
+            return GetLineTypeStrokeStyle(factory, lineType, ResolveStrokeWidth(style, viewport));
 
         if (style.LinePattern == CadTransientLinePattern.Solid)
             return null;
@@ -129,16 +129,39 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
         return GetStrokeStyleForFrame(factory, key);
     }
 
-    private ID2D1StrokeStyle? GetLineTypeStrokeStyle(
+    /// <summary>
+    /// The stroke style of <paramref name="lineType"/> for a stroke <paramref name="strokeWidth"/> wide (in the units the
+    /// stroke is drawn in). Line type lengths are document units, while Direct2D takes dashes in stroke widths:
+    /// used as they were, dashes came out as long as their values times the line weight, unlike in print, and
+    /// changed with zoom when line weights stay constant on screen. The scale is quantized to 1/64 octave so a
+    /// zoom gesture does not make a style per frame. Dashes shorter than the stroke width (dots, zero length)
+    /// become one stroke width long, taken from the gap after them: Direct2D draws nothing for them with flat
+    /// dash caps.
+    /// </summary>
+    public ID2D1StrokeStyle? GetLineTypeStrokeStyle(
         ID2D1Factory? factory,
-        CadLineTypeDefinition lineType)
+        CadLineTypeDefinition lineType,
+        double strokeWidth)
     {
         if (factory is null || lineType.IsContinuous)
             return null;
 
-        var dashes = lineType.DashPattern
-            .Select(value => (float)Math.Max(Math.Abs(value), 0.001))
-            .ToArray();
+        if (!(strokeWidth > 0) || !double.IsFinite(strokeWidth))
+            strokeWidth = 1;
+        var scale = Math.Pow(2, Math.Round(Math.Log2(1 / strokeWidth) * 64) / 64);
+        var pattern = lineType.DashPattern;
+        var dashes = new float[pattern.Count];
+        for (var index = 0; index < dashes.Length; index++)
+            dashes[index] = (float)Math.Max(Math.Abs(pattern[index]) * scale, 0.001);
+        for (var index = 0; index < dashes.Length; index += 2)
+        {
+            if (dashes[index] >= 1)
+                continue;
+            var added = 1 - dashes[index];
+            dashes[index] = 1;
+            if (index + 1 < dashes.Length)
+                dashes[index + 1] = Math.Max(dashes[index + 1] - added, 0.001f);
+        }
         return GetStrokeStyleForFrame(factory, StrokeStyleKey.CreateCustom(dashes));
     }
 
@@ -402,6 +425,20 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
         if (_strokeStyles.TryGetValue(key, out var entry))
             return entry;
 
+        // Direct2D's dots are zero-length dashes, which a flat dash cap does not draw: DXF DOTTED lines, dotted
+        // origin axes and dotted previews were invisible. They become one stroke width long, in the same period.
+        var dashStyle = key.DashStyle;
+        var dashes = key.Dashes ?? [];
+        if (key.DashCap == CapStyle.Flat && dashStyle is DashStyle.Dot or DashStyle.DashDot or DashStyle.DashDotDot)
+        {
+            dashes = dashStyle switch
+            {
+                DashStyle.Dot => [1f, 1f],
+                DashStyle.DashDot => [2f, 2f, 1f, 1f],
+                _ => [2f, 2f, 1f, 1f, 1f, 1f]
+            };
+            dashStyle = DashStyle.Custom;
+        }
         var properties = new StrokeStyleProperties
         {
             StartCap = key.StartCap,
@@ -409,9 +446,8 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
             DashCap = key.DashCap,
             LineJoin = key.LineJoin,
             MiterLimit = key.MiterLimit,
-            DashStyle = key.DashStyle
+            DashStyle = dashStyle
         };
-        var dashes = key.Dashes ?? [];
         var strokeStyle = _factory!.CreateStrokeStyle(properties, dashes);
         entry = new ResourceEntry<ID2D1StrokeStyle>(strokeStyle);
         _strokeStyles.Add(key, entry);

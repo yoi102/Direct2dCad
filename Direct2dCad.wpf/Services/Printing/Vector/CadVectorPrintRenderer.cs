@@ -56,7 +56,8 @@ internal static class CadVectorPrintRenderer
             if(request.IsModelSpace)
             {
                 RenderBlock(context,request,BlockId.ModelSpace,CadMatrixD.Identity,paperScale,embeddedRasterDpi,
-                    CadColor.White,null,[]);
+                    CadColor.White,null,[],
+                    cullBounds: Margin(request.PaperBounds, 1));
                 return visual;
             }
 
@@ -78,7 +79,10 @@ internal static class CadVectorPrintRenderer
                         embeddedRasterDpi,
                         layout.PaperColor,
                         blockStyle: null,
-                        visitedBlocks: []);
+                        visitedBlocks: [],
+                        cullBounds: Margin(
+                            CadLayoutViewportMapper.PaperToModelBounds(layoutViewport, layoutViewport.Bounds),
+                            layoutViewport.Scale));
                 }
                 finally
                 {
@@ -106,6 +110,10 @@ internal static class CadVectorPrintRenderer
         return visual;
     }
 
+    // Room for strokes and text drawn past their entities' bounds: 10 mm of paper, in model units.
+    private static CadRectD Margin(CadRectD bounds, double paperPerModel) =>
+        bounds.Inflate(10.0 / Math.Max(paperPerModel, 1e-12));
+
     private static void RenderBlock(
         DrawingContext context,
         CadPrintRequest request,
@@ -115,7 +123,8 @@ internal static class CadVectorPrintRenderer
         int embeddedRasterDpi,
         CadColor backgroundColor,
         CadVectorPrintBlockStyle? blockStyle,
-        HashSet<BlockId> visitedBlocks)
+        HashSet<BlockId> visitedBlocks,
+        CadRectD? cullBounds = null)
     {
         var document = request.Document;
         if (!visitedBlocks.Add(blockId) ||
@@ -129,6 +138,11 @@ internal static class CadVectorPrintRenderer
         {
             foreach (var entity in GetOrderedEntities(document, block))
             {
+                // What lies outside the printed region is clipped anyway; without this, every layout viewport put
+                // the whole model into the page (and the spool file).
+                if (cullBounds is { } cull && !entity.Bounds.IsEmpty && !entity.Bounds.Intersects(cull))
+                    continue;
+
                 if (entity is CadBlockReference reference)
                 {
                     DrawBlockReference(
@@ -385,8 +399,10 @@ internal static class CadVectorPrintRenderer
             image.Stride);
         bitmap.Freeze();
         var center = image.FrameBounds.Center;
-        var imageToPaper = CadMatrixD.CreateScale(1, -1, center) *
-                           CadMatrixD.CreateRotation(image.RotationRadians, center) *
+        // Image pixels are stored bottom row first (the importers flip them, and the screen draws row 0 at the
+        // bottom); the page's own y flip already puts that row at the bottom, so no flip of the image itself.
+        // OLE tiles, rendered top row first, keep theirs.
+        var imageToPaper = CadMatrixD.CreateRotation(image.RotationRadians, center) *
                            ownerToPaper;
         context.PushTransform(new MatrixTransform(
             CadVectorPrintGeometryFactory.ToMatrix(imageToPaper)));

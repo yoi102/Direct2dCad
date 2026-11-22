@@ -7,14 +7,18 @@ internal sealed class Direct2DOleBitmapCache : IDisposable
 {
     private const double MaxDownscaleReuse = 2.0;
     internal const long CacheBudgetBytes = 128L * 1024 * 1024;
-    // Up to two sizes per object: one object shown in two layout viewports at very different scales keeps a
-    // bitmap for each, instead of each viewport replacing the other's every frame.
-    private const int MaximumVariants = 2;
+    // Several sizes per object: one object shown in layout viewports or block inserts at different scales
+    // keeps a bitmap for each, instead of each replacing another's every frame.
+    private const int MaximumVariants = 4;
+    // Tiles are kept while used within this many frames: views showing different parts of one object, and
+    // partial redraws that skip it, keep its tiles instead of dropping each other's on every frame.
+    private const int TileRetentionFrames = 16;
     private readonly Dictionary<CadOleRenderKey, List<Entry>> _entries = [];
     private readonly List<Entry> _retiredEntries = [];
     private readonly Direct2DRenderStatisticsCollector _statistics;
     private long _usageStamp;
     private long _frameStartStamp;
+    private long _frame;
     private long _estimatedBytes;
 
     public Direct2DOleBitmapCache(Direct2DRenderStatisticsCollector statistics)
@@ -25,6 +29,9 @@ internal sealed class Direct2DOleBitmapCache : IDisposable
     public long EstimatedBytes => Math.Max(0, _estimatedBytes);
 
     public IEnumerable<CadOleRenderKey> Keys => _entries.Keys;
+
+    /// <summary>The current frame, which tiles are stamped with when built or drawn.</summary>
+    public long Frame => _frame;
 
     /// <summary>
     /// The bitmap of <paramref name="key"/> that can serve <paramref name="pixelWidth"/> x <paramref name="pixelHeight"/>,
@@ -52,11 +59,12 @@ internal sealed class Direct2DOleBitmapCache : IDisposable
     }
 
     /// <summary>
-    /// Adds <paramref name="entry"/> as a bitmap of <paramref name="key"/>. It displaces the one of about the same size,
-    /// or the least recently used one when the object already has <see cref="MaximumVariants"/>; the displaced
-    /// entry, no longer counted, is returned for the caller to dispose or retire.
+    /// Adds <paramref name="entry"/> as a bitmap of <paramref name="key"/>. It displaces only the bitmaps it can serve
+    /// itself, so the sizes another view or insert needs stay; at <see cref="MaximumVariants"/> it also displaces the
+    /// least recently used one, preferably one this frame has not drawn. Displaced entries, no longer counted,
+    /// are added to <paramref name="displaced"/> for the caller to dispose or retire.
     /// </summary>
-    public Entry? Set(CadOleRenderKey key, Entry entry)
+    public void Set(CadOleRenderKey key, Entry entry, List<Entry> displaced)
     {
         entry.LastUsed = ++_usageStamp;
         if (!_entries.TryGetValue(key, out var variants))
@@ -65,38 +73,53 @@ internal sealed class Direct2DOleBitmapCache : IDisposable
             _entries.Add(key, variants);
         }
 
-        Entry? displaced = null;
-        var sizeClass = SizeClass(entry);
-        foreach (var variant in variants)
+        for (var index = variants.Count - 1; index >= 0; index--)
         {
-            if (SizeClass(variant) == sizeClass)
-            {
-                displaced = variant;
-                break;
-            }
+            if (entry.CanReuseFor(variants[index].PixelWidth, variants[index].PixelHeight))
+                Displace(variants, index, displaced);
         }
-        if (displaced is null && variants.Count >= MaximumVariants)
-            displaced = variants.MinBy(static variant => variant.LastUsed);
-        if (displaced is not null)
+        if (variants.Count >= MaximumVariants)
         {
-            variants.Remove(displaced);
-            displaced.DetachEstimatedBytesChanged();
-            _estimatedBytes -= displaced.EstimatedBytes;
+            var oldest = 0;
+            for (var index = 1; index < variants.Count; index++)
+            {
+                var candidate = variants[index];
+                var current = variants[oldest];
+                var candidateUnused = candidate.LastUsed <= _frameStartStamp;
+                var currentUnused = current.LastUsed <= _frameStartStamp;
+                if (candidateUnused != currentUnused ? candidateUnused : candidate.LastUsed < current.LastUsed)
+                    oldest = index;
+            }
+            Displace(variants, oldest, displaced);
         }
 
         entry.AttachEstimatedBytesChanged(AdjustEstimatedBytes);
         variants.Add(entry);
         _estimatedBytes += entry.EstimatedBytes;
         TrimToBudget(key);
-        return displaced;
     }
 
-    // Bitmaps whose larger side falls in the same power of two are interchangeable (CanReuseFor allows 2x).
-    private static int SizeClass(Entry entry) =>
-        (int)Math.Floor(Math.Log2(Math.Max(1, Math.Max(entry.PixelWidth, entry.PixelHeight))));
+    private void Displace(List<Entry> variants, int index, List<Entry> displaced)
+    {
+        var entry = variants[index];
+        variants.RemoveAt(index);
+        entry.DetachEstimatedBytesChanged();
+        _estimatedBytes -= entry.EstimatedBytes;
+        displaced.Add(entry);
+    }
 
-    /// <summary>Bitmaps used after this point count as the current frame's.</summary>
-    public void MarkFrameStart() => _frameStartStamp = _usageStamp;
+    /// <summary>
+    /// Bitmaps used after this point count as the current frame's. Tiles not used within the last
+    /// <see cref="TileRetentionFrames"/> frames are released; the previous frame has completed, so none is in use.
+    /// </summary>
+    public void MarkFrameStart()
+    {
+        _frameStartStamp = _usageStamp;
+        _frame++;
+        foreach (var variants in _entries.Values)
+        foreach (var entry in variants)
+            entry.TrimTilesUsedBefore(_frame - TileRetentionFrames);
+    }
 
     /// <summary>
     /// Disposes every bitmap not used since <see cref="MarkFrameStart"/>, adding the keys left without any to
@@ -229,8 +252,11 @@ internal sealed class Direct2DOleBitmapCache : IDisposable
         public long EstimatedBytes { get; private set; }
         public long LastUsed { get; set; }
 
-        public void SetTile(TileKey key, ID2D1Bitmap bitmap, long estimatedBytes)
+        private readonly Dictionary<TileKey, long> _tileUsedFrames = [];
+
+        public void SetTile(TileKey key, ID2D1Bitmap bitmap, long estimatedBytes, long frame)
         {
+            _tileUsedFrames[key] = frame;
             if (Tiles.Remove(key, out var previous))
             {
                 previous.Dispose();
@@ -253,17 +279,27 @@ internal sealed class Direct2DOleBitmapCache : IDisposable
                 return false;
             }
 
-            var cachedAspect = PixelWidth / (double)PixelHeight;
-            var requestedAspect = requestedPixelWidth / (double)requestedPixelHeight;
-            return Math.Abs(cachedAspect - requestedAspect) <= Math.Max(cachedAspect, requestedAspect) * 1e-4;
+            // The same aspect, allowing for each side having been rounded up to a whole pixel: two scales of one
+            // object differ by up to a pixel a side, which a ratio test with a tight tolerance rejected.
+            var crossDifference = Math.Abs((long)PixelWidth * requestedPixelHeight - (long)PixelHeight * requestedPixelWidth);
+            return crossDifference <= (long)PixelHeight + requestedPixelHeight + PixelWidth + requestedPixelWidth;
         }
 
-        public void RetainTiles(IReadOnlySet<TileKey> retainedTiles)
+        public void MarkTilesUsed(IReadOnlySet<TileKey> tiles, long frame)
+        {
+            foreach (var key in tiles)
+            {
+                if (Tiles.ContainsKey(key))
+                    _tileUsedFrames[key] = frame;
+            }
+        }
+
+        public void TrimTilesUsedBefore(long frame)
         {
             _staleTileKeys.Clear();
-            foreach (var key in Tiles.Keys)
+            foreach (var (key, used) in _tileUsedFrames)
             {
-                if (!retainedTiles.Contains(key))
+                if (used < frame)
                     _staleTileKeys.Add(key);
             }
 
@@ -273,6 +309,7 @@ internal sealed class Direct2DOleBitmapCache : IDisposable
                 Tiles.Remove(key);
                 UpdateEstimatedBytes(EstimatedBytes - _tileBytes[key]);
                 _tileBytes.Remove(key);
+                _tileUsedFrames.Remove(key);
             }
         }
 
@@ -293,6 +330,7 @@ internal sealed class Direct2DOleBitmapCache : IDisposable
 
             Tiles.Clear();
             _tileBytes.Clear();
+            _tileUsedFrames.Clear();
             UpdateEstimatedBytes(0);
         }
 

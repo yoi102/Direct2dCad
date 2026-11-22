@@ -45,6 +45,12 @@ internal sealed class Direct2DHatchTileCache : IDisposable
         _deviceContext = deviceContext;
     }
 
+    /// <summary>
+    /// Off for vector output (print, XPS): a pattern tile is a bitmap at screen resolution, so hatches printed
+    /// as blurred grey lines instead of vector lines.
+    /// </summary>
+    internal bool IsEnabled { get; set; } = true;
+
     public bool TryFill(
         ID2D1DeviceContext context,
         ID2D1Geometry geometry,
@@ -54,7 +60,8 @@ internal sealed class Direct2DHatchTileCache : IDisposable
         bool isLevelOfDetailEnabled = false)
     {
         ThrowIfDisposed();
-        if (_deviceContext is null ||
+        if (!IsEnabled ||
+            _deviceContext is null ||
             !ReferenceEquals(_deviceContext, context) ||
             geometryBounds.IsEmpty ||
             hatchFill.Lines.Count == 0 ||

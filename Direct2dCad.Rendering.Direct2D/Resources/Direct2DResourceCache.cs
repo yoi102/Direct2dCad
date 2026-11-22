@@ -358,7 +358,7 @@ internal sealed class Direct2DResourceCache : IDisposable
                     continue;
                 var modelViewport = Direct2DLayoutRenderer.CreateModelViewport(viewport, modelView);
                 Collect(BlockId.ModelSpace, CadLayoutViewportMapper.PaperToModelBounds(modelView, paperBounds),
-                    modelViewport, Direct2DLayoutRenderer.CreateModelViewportOptions(options, modelView));
+                    modelViewport, Direct2DLayoutRenderer.CreateModelViewportOptions(options, modelView, paperBounds));
             }
         }
         else
@@ -813,6 +813,7 @@ internal sealed class Direct2DResourceCache : IDisposable
                     document.LineTypes.TryGetValue(graphic.LineTypeId, out var lineType))
                 {
                     bucket.GraphicLineTypeLease = _styleResources.AcquireLineTypeStrokeStyle(lineType);
+                    bucket.GraphicLineType = lineType;
                 }
             }
 
@@ -900,6 +901,7 @@ internal sealed class Direct2DResourceCache : IDisposable
         KeyedResourceLease<ID2D1SolidColorBrush, CadColor>? strokeBrushLease = null;
         KeyedResourceLease<ID2D1StrokeStyle, Direct2DStyleResourceCache.StrokeStyleKey>? strokeStyleLease = null;
         KeyedResourceLease<ID2D1StrokeStyle, Direct2DStyleResourceCache.StrokeStyleKey>? graphicLineTypeLease = null;
+        CadLineTypeDefinition? graphicLineType = null;
         CadColor? strokeColor = null;
         try
         {
@@ -921,6 +923,7 @@ internal sealed class Direct2DResourceCache : IDisposable
                     document.LineTypes.TryGetValue(graphic.LineTypeId, out var lineType))
                 {
                     graphicLineTypeLease = _styleResources.AcquireLineTypeStrokeStyle(lineType);
+                    graphicLineType = lineType;
                 }
             }
         }
@@ -953,6 +956,7 @@ internal sealed class Direct2DResourceCache : IDisposable
         bucket.StrokeBrushLease = strokeBrushLease;
         bucket.StrokeStyleLease = strokeStyleLease;
         bucket.GraphicLineTypeLease = graphicLineTypeLease;
+        bucket.GraphicLineType = graphicLineTypeLease is null ? null : graphicLineType;
         bucket.GraphicLineTypeId = graphic?.LineTypeId ?? LineTypeId.Continuous;
         bucket.StrokeWidth = strokeWidth;
         bucket.StrokeStyleDefinition = entity.StrokeStyle;
@@ -1542,6 +1546,8 @@ internal sealed class Direct2DResourceCache : IDisposable
         public CadColor? StrokeColor { get; set; }
         public ID2D1StrokeStyle? StrokeStyle => StrokeStyleLease?.Resource;
         public ID2D1StrokeStyle? GraphicLineTypeStrokeStyle => GraphicLineTypeLease?.Resource;
+        // Its stroke style depends on the drawn width; see Direct2DStyleResourceCache.GetLineTypeStrokeStyle.
+        public CadLineTypeDefinition? GraphicLineType { get; set; }
         public ID2D1Brush? FillBrush => FillBrushLease?.Resource;
         public ID2D1Brush? HatchBrush => HatchBrushLease?.Resource;
         public CadHatchFillStyle? HatchFillStyle { get; set; }
@@ -1602,6 +1608,7 @@ internal sealed class Direct2DResourceCache : IDisposable
             StrokeBrushLease = null;
             StrokeStyleLease = null;
             GraphicLineTypeLease = null;
+            GraphicLineType = null;
             FillBrushLease = null;
             HatchBrushLease = null;
             HatchFillStyle = null;

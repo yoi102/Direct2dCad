@@ -68,13 +68,158 @@ public sealed class OleRenderingTests
         Assert.InRange(CountRed(host.CaptureBackBufferPixels()), (12 * 12 + 96 * 96) * 8 / 10, (12 * 12 + 96 * 96) * 12 / 10);
     }
 
+    [Fact]
+    public void BlockInsertsAtSlightlyDifferentScalesOfOneOleObjectSettle()
+    {
+        // Their bitmaps are about the same size but, each side rounded up on its own, not the same shape. Each
+        // used to replace the other, and the host refreshed and asked the OLE server to draw without end.
+        var (document, blockId) = OleBlock(10, 7);
+        document.AddBlockReference(blockId, new CadPointD(5, 5), scaleX: 1.0, scaleY: 1.0);
+        document.AddBlockReference(blockId, new CadPointD(25, 5), scaleX: 1.2, scaleY: 1.2);
+        var requests = 0;
+        using var host = Host(document, Viewport(4.13), () => requests++);
+
+        Assert.True(Settle(host) < 10, "rendering never settled");
+        var settled = requests;
+        for (var frame = 0; frame < 3; frame++)
+            host.Render(CadRenderInvalidation.Full);
+
+        Assert.Equal(settled, requests);
+    }
+
+    [Fact]
+    public void AnOleServerFailingAtTwoSizesIsNotAskedAgainAndAgain()
+    {
+        // One failed size was remembered per object, so two failing sizes took turns being retried.
+        var (document, blockId) = OleBlock(10, 10);
+        document.AddBlockReference(blockId, new CadPointD(5, 5), scaleX: 1, scaleY: 1);
+        document.AddBlockReference(blockId, new CadPointD(20, 5), scaleX: 3, scaleY: 3);
+        var requests = 0;
+        using var host = Host(document, Viewport(4), () => requests++, draw: _ => null);
+
+        Assert.True(Settle(host) < 10, "rendering never settled");
+        var settled = requests;
+        for (var frame = 0; frame < 3; frame++)
+            host.Render(CadRenderInvalidation.Full);
+
+        Assert.Equal(settled, requests);
+    }
+
+    [Fact]
+    public void TwoViewsOfDifferentPartsOfALargeOleObjectKeepEachOthersTiles()
+    {
+        // Each draw kept only the tiles it showed, so two inserts showing different ends of one object larger
+        // than a tile dropped each other's tiles, and the host rebuilt them without end.
+        var (document, blockId) = OleBlock(2500, 50);
+        document.AddBlockReference(blockId, new CadPointD(-2300, 20), scaleX: 1, scaleY: 1);
+        document.AddBlockReference(blockId, new CadPointD(100, 100), scaleX: 1, scaleY: 1);
+        var requests = 0;
+        using var host = Host(document, Viewport(1), () => requests++);
+
+        Assert.True(Settle(host) < 10, "rendering never settled");
+        var settled = requests;
+        for (var frame = 0; frame < 3; frame++)
+            host.Render(CadRenderInvalidation.Full);
+
+        Assert.Equal(settled, requests);
+        Assert.True(CountRed(host.CaptureBackBufferPixels()) > 2 * 140 * 50 * 8 / 10);
+    }
+
+    [Fact]
+    public void OneShotRendersDrawOleObjectsInsideBlocks()
+    {
+        // Print, export and view capture render a single frame, which drew a placeholder in their place.
+        var (document, blockId) = OleBlock(10, 10);
+        document.AddBlockReference(blockId, new CadPointD(20, 10), scaleX: 2, scaleY: 2);
+        var viewport = Viewport(4);
+
+        var frame = Direct2DOffscreenRenderer.Render(document, viewport,
+            new CadRenderOptions { DrawGrid = false, DrawOrigin = false, DrawGripHandles = false, IsLevelOfDetailEnabled = false },
+            Width, Height, Red);
+
+        Assert.InRange(CountRed(frame.Pixels), 80 * 80 * 8 / 10, 80 * 80 * 12 / 10);
+    }
+
+    [Fact]
+    public void PanPreviewsOverBudgetKeepTheOleBitmapsTheyDraw()
+    {
+        // Previews prepared OLE bitmaps before the frame started, so they counted as unused and a view over
+        // budget released them, asking the OLE server to draw them again for every preview frame.
+        var document = CadDocument.Create("OLE preview");
+        // In the middle of the view, away from the strips a pan exposes.
+        document.AddOleObject(CadRectD.FromXYWH(40, 30, 40, 30), [1, 2, 3]);
+        var viewport = Viewport(2);
+        var requests = 0;
+        using var host = Host(document, viewport, () => requests++, budget: new CadRenderResourceBudget(4096, 4096));
+        host.Render(CadRenderInvalidation.Full);
+        var first = requests;
+
+        Assert.True(host.BeginViewportInteraction());
+        for (var step = 1; step <= 3; step++)
+        {
+            viewport.SetView(viewport.Zoom, new CadPointD(viewport.Offset.X + 6, viewport.Offset.Y));
+            Assert.True(host.RenderViewportInteractionPreview());
+        }
+        host.EndViewportInteraction();
+
+        Assert.True(first > 0);
+        Assert.Equal(first, requests);
+    }
+
+    private static (CadDocument Document, BlockId Block) OleBlock(double width, double height)
+    {
+        var document = CadDocument.Create("OLE block");
+        var ole = document.AddOleObject(CadRectD.FromXYWH(0, 0, width, height), [1, 2, 3]);
+        var blockId = document.CreateBlockDefinition("Holder", CadPointD.Origin);
+        document.MoveEntityToBlock(ole.Id, blockId);
+        return (document, blockId);
+    }
+
+    private static CadViewport Viewport(double zoom)
+    {
+        var viewport = new CadViewport();
+        viewport.SetSize(Width, Height);
+        viewport.SetView(zoom, new CadPointD(0, Height));
+        return viewport;
+    }
+
+    // Renders as the host would: a frame, then (when it asked for one) a preparation step and a refresh.
+    // Returns the number of frames rendered before one needed nothing.
+    private static int Settle(Direct2DImageRenderHost host)
+    {
+        var requested = 0;
+        host.RenderCacheBuildRequested += (_, _) => requested++;
+        for (var frame = 1; frame <= 20; frame++)
+        {
+            var before = requested;
+            host.Render(CadRenderInvalidation.Full);
+            if (requested == before)
+                return frame;
+            Prepare(host);
+        }
+        return int.MaxValue;
+    }
+
+    private static CadOleRenderData? Red(CadOleRenderRequest request)
+    {
+        var pixels = new byte[request.PixelWidth * request.PixelHeight * 4];
+        for (var index = 0; index < pixels.Length; index += 4)
+        {
+            pixels[index + 2] = 255;
+            pixels[index + 3] = 255;
+        }
+        return new CadOleRenderData(request.PixelWidth, request.PixelHeight, request.PixelWidth * 4, pixels);
+    }
+
     private static Direct2DImageRenderHost Host(
         CadDocument document,
         CadViewport viewport,
         Action onRequest,
-        LayoutId? layoutId = null)
+        LayoutId? layoutId = null,
+        Func<CadOleRenderRequest, CadOleRenderData?>? draw = null,
+        CadRenderResourceBudget? budget = null)
     {
-        var host = new Direct2DImageRenderHost();
+        var host = budget is null ? new Direct2DImageRenderHost() : new Direct2DImageRenderHost(null, budget);
         host.AttachImageSource(new ImageSource());
         host.SetSize(Width, Height);
         host.SetScene(document, viewport, prepareResourcesInBackground: false);
@@ -90,13 +235,7 @@ public sealed class OleRenderingTests
         host.SetOleDrawCallback(request =>
         {
             onRequest();
-            var pixels = new byte[request.PixelWidth * request.PixelHeight * 4];
-            for (var index = 0; index < pixels.Length; index += 4)
-            {
-                pixels[index + 2] = 255;
-                pixels[index + 3] = 255;
-            }
-            return new CadOleRenderData(request.PixelWidth, request.PixelHeight, request.PixelWidth * 4, pixels);
+            return (draw ?? Red)(request)!;
         });
         return host;
     }

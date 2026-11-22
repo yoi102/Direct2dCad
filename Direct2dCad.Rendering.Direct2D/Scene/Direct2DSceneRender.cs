@@ -37,6 +37,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
     private readonly Direct2DBlockReferenceRenderer _blockReferenceRenderer;
     private readonly Direct2DEntityOrderCache _entityOrderCache = new();
     private readonly Direct2DRenderStatisticsCollector _statistics = new();
+    private readonly Direct2DLayoutTileCaches _layoutTileCaches;
     private readonly Direct2DMicroEntityAggregator _microEntityAggregator = new();
     private readonly HashSet<EntityId> _suppressedMicroEntities = [];
     private readonly List<Direct2DVisibleEntity> _inlineVisibleEntities = [];
@@ -81,6 +82,13 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
     public CadRenderStatistics RenderStatistics { get; private set; } = CadRenderStatistics.Empty;
 
     public Direct2DSceneRender() : this(null) { }
+
+    /// <summary>See <see cref="Direct2DHatchTileCache.IsEnabled"/>.</summary>
+    internal bool HatchPatternTilesEnabled
+    {
+        get => _resourceCache.HatchTiles.IsEnabled;
+        set => _resourceCache.HatchTiles.IsEnabled = value;
+    }
 
     /// <summary>See <see cref="Direct2DStyleResourceCache.DeviceSpaceLineStrokesEnabled"/>.</summary>
     internal bool DeviceSpaceLineStrokesEnabled
@@ -134,8 +142,9 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
             _statistics);
         _layoutRenderer = new Direct2DLayoutRenderer(
             _styleResources, _statistics, _selectionRenderer,
-            (context, document, viewport, options, transientScene, handleScene) =>
-                DrawRetainedOrImmediate(context, document, viewport, options, transientScene, handleScene),
+            (context, document, viewport, options, transientScene, handleScene, layoutViewport, allowRetained) =>
+                DrawLayoutViewportEntities(context, document, viewport, options, transientScene, handleScene,
+                    layoutViewport, allowRetained),
             DrawTransients);
         _entityReferenceRenderer = new Direct2DEntityReferenceRenderer(
             _resourceCache,
@@ -155,6 +164,9 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
             _entityOrderCache,
             _statistics);
         _tileCache = new Direct2DSceneTileCache(
+            _resourceCache,
+            _statistics);
+        _layoutTileCaches = new Direct2DLayoutTileCaches(
             _resourceCache,
             _statistics);
     }
@@ -178,6 +190,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         ThrowIfDisposed();
         if (changes.DocumentChanged) _cachePressureBudget = 0;
         _tileCache.ApplyChanges(document, changes);
+        _layoutTileCaches.ApplyChanges(document, changes);
         _commandListCache.ApplyChanges(document, changes);
         _blockReferenceRenderer.ApplyChanges(document, changes);
         _transientSceneRenderer.ApplyChanges(changes);
@@ -197,6 +210,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         ThrowIfDisposed();
         _parallelEntityLastUse.Clear();
         _tileCache.Clear();
+        _layoutTileCaches.Clear();
         _commandListCache.Clear();
         _backgroundRenderer.Clear();
         _blockReferenceRenderer.ClearCache();
@@ -231,6 +245,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
     {
         ThrowIfDisposed();
         _tileCache.Clear();
+        _layoutTileCaches.Clear();
         _backgroundRenderer.Clear();
         _resourceCache.HatchTiles.Clear();
         _oleRenderer.Clear();
@@ -242,6 +257,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         ArgumentNullException.ThrowIfNull(document);
         ThrowIfDisposed();
         _tileCache.Clear();
+        _layoutTileCaches.Clear();
         _commandListCache.Clear();
         _blockReferenceRenderer.ClearCache();
         _transientSceneRenderer.Clear();
@@ -256,6 +272,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         ArgumentNullException.ThrowIfNull(document);
         ThrowIfDisposed();
         _tileCache.InvalidateEntity(document, entityId);
+        _layoutTileCaches.InvalidateEntity(document, entityId);
         _commandListCache.InvalidateEntity(entityId);
         _blockReferenceRenderer.ClearCache();
         _transientSceneRenderer.Clear();
@@ -267,6 +284,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
     {
         ThrowIfDisposed();
         _tileCache.RemoveEntity(entityId);
+        _layoutTileCaches.RemoveEntity(entityId);
         _commandListCache.Clear();
         _blockReferenceRenderer.ClearCache();
         _transientSceneRenderer.Clear();
@@ -279,6 +297,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
     {
         ThrowIfDisposed();
         _tileCache.InvalidateEntity(entityId);
+        _layoutTileCaches.InvalidateEntity(entityId);
         _oleRenderer.RemoveEntity(entityId);
     }
 
@@ -305,6 +324,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         _textFormatResources.BeginFrame();
         // Budget trimming keeps whatever this frame draws or preparation builds after this point.
         _tileCache.MarkFrameStart();
+        _layoutTileCaches.MarkFrameStart();
         _commandListCache.MarkFrameStart();
         _blockReferenceRenderer.MarkFrameStart();
         _resourceCache.HatchTiles.MarkFrameStart();
@@ -368,7 +388,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
             _statistics.RecordGeometryRealizations(
                 _resourceCache.CaptureGeometryRealizationStatistics());
             _statistics.SetGpuCacheMemory(
-                _tileCache.EstimatedBytes,
+                _tileCache.EstimatedBytes + _layoutTileCaches.EstimatedBytes,
                 _commandListCache.EstimatedBytes,
                 selectionCommandListBytes: 0,
                 _blockReferenceRenderer.EstimatedCacheBytes,
@@ -413,7 +433,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         _blockReferenceRenderer.ReleaseRealizationUsers(_realizationEvictedEntityIds);
     }
 
-    internal long EstimatedRetainedCacheBytes => _tileCache.EstimatedBytes +
+    internal long EstimatedRetainedCacheBytes => _tileCache.EstimatedBytes + _layoutTileCaches.EstimatedBytes +
         _commandListCache.EstimatedBytes + _blockReferenceRenderer.EstimatedCacheBytes +
         _resourceCache.GeometryRealizationEstimatedBytes + _resourceCache.HatchTileEstimatedBytes +
         _resourceCache.ImageBitmapEstimatedBytes + _oleRenderer.EstimatedCacheBytes +
@@ -447,6 +467,8 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         long Overflow() => EstimatedRetainedCacheBytes - budget;
 
         _tileCache.TrimLeastRecentlyUsed(Overflow(), includeCurrentView);
+
+        _layoutTileCaches.TrimLeastRecentlyUsed(Overflow(), includeCurrentView);
         _commandListCache.TrimLeastRecentlyUsed(Overflow(), includeCurrentView);
         _blockReferenceRenderer.TrimLeastRecentlyUsed(Overflow(), includeCurrentView);
         _resourceCache.HatchTiles.TrimLeastRecentlyUsed(Overflow(), includeCurrentView);
@@ -503,8 +525,11 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
             if (!layoutViewport.IsVisible)
                 continue;
 
+            var paperRegion = Direct2DLayoutRenderer.ResolvePaperRegion(viewport, layoutViewport, options);
+            if (paperRegion.IsEmpty)
+                continue;
             var modelViewport = Direct2DLayoutRenderer.CreateModelViewport(viewport, layoutViewport);
-            var modelOptions = Direct2DLayoutRenderer.CreateModelViewportOptions(options, layoutViewport);
+            var modelOptions = Direct2DLayoutRenderer.CreateModelViewportOptions(options, layoutViewport, paperRegion);
             var modelToScreen = Direct2DLayoutRenderer.CreateModelToPaperTransform(layoutViewport) * paperTransform;
             var orderedOleEntities = _entityOrderCache.GetOrderedOleEntities(
                 document,
@@ -543,7 +568,13 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
 
     internal bool HasVisiblePreparationPending=>_resourceCache.HasVisiblePreparationPending;
     /// <summary>Whether the last frame drew OLE objects without their bitmaps; a preparation step builds them.</summary>
+    /// <summary>
+    /// The parallel workers drew the frame's base, without sub-pixel aggregation, so regions redrawn on their own
+    /// afterwards must not aggregate either.
+    /// </summary>
+    internal void MarkBaseDrawnInParallel() => _fullFrameAggregated = false;
     internal bool HasDeferredOleTiles => _oleRenderer.HasDeferredTiles;
+    internal bool PrepareDeferredOleTiles() => _oleRenderer.PrepareDeferredTiles();
     internal bool IsRenderCachePreparationWaiting { get; private set; }
     internal void UpdateVisiblePreparationPriority(CadDocument document, CadViewport viewport, CadRenderOptions options) =>
         _resourceCache.UpdateVisiblePreparationPriority(document, viewport, options);
@@ -609,6 +640,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
             document.TryGetLayout(layoutId, out var activeLayout) &&
             activeLayout is not null)
         {
+            _layoutTileCaches.Retain(activeLayout);
             var layoutBuildPending = PrepareLayoutViewportCaches(
                 context,
                 document,
@@ -799,6 +831,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         {
             _commandListCache.Clear();
             _tileCache.Clear();
+            _layoutTileCaches.Clear();
             _blockReferenceRenderer.ClearCache();
             return;
         }
@@ -807,6 +840,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         {
             _commandListCache.InvalidateEntity(entityId);
             _tileCache.InvalidateEntity(document, entityId);
+            _layoutTileCaches.InvalidateEntity(document, entityId);
         }
         _blockReferenceRenderer.ApplyChanges(
             document,
@@ -1353,12 +1387,17 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
         bool isActiveViewport,
         bool buildStep)
     {
+        var paperRegion = Direct2DLayoutRenderer.ResolvePaperRegion(paperViewport, layoutViewport, options);
+        if (paperRegion.IsEmpty)
+            return false;
         var modelViewport = Direct2DLayoutRenderer.CreateModelViewport(paperViewport, layoutViewport);
         var modelOptions = Direct2DLayoutRenderer.CreateModelViewportOptions(
             options,
             layoutViewport,
+            paperRegion,
             drawGripHandles: isActiveViewport,
             includeHiddenEntities: isActiveViewport);
+        var tiles = Direct2DLayoutTileCaches.CanUse(layoutViewport) ? _layoutTileCaches.Get(layoutViewport.Id) : null;
         var orderedEntities = _entityOrderCache.GetOrderedEntities(
             document,
             modelOptions.ActiveOwnerBlockId);
@@ -1392,9 +1431,17 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
                 estimatedRenderWork,
                 DrawEntityCore,
                 buildStep: false);
+            var tileBuildPending = tiles?.Prepare(context, document, modelViewport, modelOptions,
+                estimatedRenderWork, DrawRetainedScene, buildStep: false) == true;
+            var alignedBuildPending = !tileBuildPending && tiles is not null &&
+                _commandListCache.AreVisibleChunksSettled(modelViewport, modelOptions, estimatedRenderWork) &&
+                tiles.PrepareAligned(context, document, modelViewport, modelOptions, estimatedRenderWork,
+                    DrawRetainedScene, buildStep: false);
             return transientBuildPending ||
                    blockDefinitionBuildPending ||
-                   commandListBuildPending;
+                   commandListBuildPending ||
+                   tileBuildPending ||
+                   alignedBuildPending;
         }
 
         if (isActiveViewport &&
@@ -1434,6 +1481,27 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
             return true;
         }
 
+        // As in model space: the zoom step's tiles first, then tiles on the view's own pixel grid once the
+        // chunks the viewport shows are recorded, then the remaining chunks and the aligned tiles left.
+        if (tiles is not null &&
+            tiles.Prepare(context, document, modelViewport, modelOptions, estimatedRenderWork, DrawRetainedScene,
+                buildStep: false))
+        {
+            tiles.Prepare(context, document, modelViewport, modelOptions, estimatedRenderWork, DrawRetainedScene,
+                buildStep: true);
+            return true;
+        }
+
+        if (tiles is not null &&
+            _commandListCache.AreVisibleChunksSettled(modelViewport, modelOptions, estimatedRenderWork) &&
+            tiles.PrepareAligned(context, document, modelViewport, modelOptions, estimatedRenderWork,
+                DrawRetainedScene, buildStep: false))
+        {
+            tiles.PrepareAligned(context, document, modelViewport, modelOptions, estimatedRenderWork,
+                DrawRetainedScene, buildStep: true);
+            return true;
+        }
+
         if (_commandListCache.Prepare(
                 context,
                 document,
@@ -1456,7 +1524,55 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
             return true;
         }
 
+        if (tiles is not null &&
+            tiles.PrepareAligned(context, document, modelViewport, modelOptions, estimatedRenderWork,
+                DrawRetainedScene, buildStep: false))
+        {
+            tiles.PrepareAligned(context, document, modelViewport, modelOptions, estimatedRenderWork,
+                DrawRetainedScene, buildStep: true);
+            return true;
+        }
+
         return false;
+    }
+
+    /// <summary>
+    /// Model space inside a layout viewport: from the viewport's own scene tiles when it can use them, as model
+    /// space is, and otherwise from chunks, or entity by entity when <paramref name="allowRetained"/> is off.
+    /// </summary>
+    private void DrawLayoutViewportEntities(
+        ID2D1DeviceContext context,
+        CadDocument document,
+        CadViewport viewport,
+        CadRenderOptions options,
+        CadTransientScene? transientScene,
+        CadHandleScene? handleScene,
+        CadLayoutViewport layoutViewport,
+        bool allowRetained)
+    {
+        if (Direct2DLayoutTileCaches.CanUse(layoutViewport) &&
+            TryCollectTileExclusions(document, options, transientScene, handleScene, out var exclusions) &&
+            _layoutTileCaches.Get(layoutViewport.Id).TryDraw(
+                context,
+                viewport,
+                options,
+                exclusions,
+                out var missingTileBounds,
+                out var redrawBounds,
+                _tileExclusionStrokeWidth))
+        {
+            _statistics.RecordRenderCacheHit();
+            var replayMissingTiles = allowRetained && missingTileBounds.Count <= 1;
+            foreach (var missingBounds in missingTileBounds)
+                DrawMissingTile(context, document, viewport, options, missingBounds, transientScene, handleScene,
+                    allowRetained: replayMissingTiles);
+            foreach (var region in redrawBounds)
+                DrawMissingTile(context, document, viewport, options, region, transientScene, handleScene,
+                    allowRetained: false);
+            return;
+        }
+
+        DrawRetainedOrImmediate(context, document, viewport, options, transientScene, handleScene, allowRetained);
     }
 
     private void DrawRetainedOrImmediate(
@@ -2237,7 +2353,7 @@ public sealed class Direct2DSceneRender : CadRender, ICadGeometryResourceManager
 
         _disposed = true;
         Direct2DResourceCleanup.Run(
-            _tileCache.Dispose, _commandListCache.Dispose, _backgroundRenderer.Dispose,
+            _tileCache.Dispose, _layoutTileCaches.Dispose, _commandListCache.Dispose, _backgroundRenderer.Dispose,
             _blockReferenceRenderer.Dispose, _entityOrderCache.Dispose, _resourceCache.Dispose,
             _transientSceneRenderer.Dispose, _oleRenderer.Dispose,
             _textFormatResources.Dispose, _styleResources.Dispose,

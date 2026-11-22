@@ -16,13 +16,17 @@ internal sealed class Direct2DLayoutRenderer(
     Direct2DStyleResourceCache styleResources,
     Direct2DRenderStatisticsCollector statistics,
     Direct2DSelectionRenderer selectionRenderer,
-    Action<ID2D1DeviceContext, CadDocument, CadViewport, CadRenderOptions, CadTransientScene?, CadHandleScene?> drawScene,
+    Action<ID2D1DeviceContext, CadDocument, CadViewport, CadRenderOptions, CadTransientScene?, CadHandleScene?, CadLayoutViewport, bool> drawScene,
     Action<ID2D1DeviceContext, CadDocument, CadViewport, CadTransientScene?, CadRenderOptions> drawTransients)
 {
     private readonly Direct2DStyleResourceCache _styleResources = styleResources;
     private readonly Direct2DRenderStatisticsCollector _statistics = statistics;
     private readonly Direct2DSelectionRenderer _selectionRenderer = selectionRenderer;
-    private readonly Action<ID2D1DeviceContext, CadDocument, CadViewport, CadRenderOptions, CadTransientScene?, CadHandleScene?> _drawScene = drawScene;
+    private readonly Action<ID2D1DeviceContext, CadDocument, CadViewport, CadRenderOptions, CadTransientScene?, CadHandleScene?, CadLayoutViewport, bool> _drawScene = drawScene;
+
+    // A redrawn region this small a share of what a viewport shows is drawn entity by entity: replaying a chunk
+    // rasterizes all of it, so a 120 x 80 pixel redraw replayed 65-97 chunks and took 18-74 ms.
+    private const double MaximumRetainedRegionShare = 0.125;
     private readonly Action<ID2D1DeviceContext, CadDocument, CadViewport, CadTransientScene?, CadRenderOptions> _drawTransients = drawTransients;
 
     public void DrawPaper(
@@ -65,6 +69,9 @@ internal sealed class Direct2DLayoutRenderer(
             if (options.DirtyWorldBounds is { IsEmpty: false } dirty &&
                 !layoutViewport.Bounds.Inflate(3.0 / Math.Max(paperViewport.Zoom, double.Epsilon)).Intersects(dirty))
                 continue;
+            var paperRegion = ResolvePaperRegion(paperViewport, layoutViewport, options);
+            if (paperRegion.IsEmpty)
+                continue;
 
             context.Transform = paperTransform;
             context.PushAxisAlignedClip(ToRawRect(layoutViewport.Bounds), AntialiasMode.PerPrimitive);
@@ -77,7 +84,10 @@ internal sealed class Direct2DLayoutRenderer(
                 var modelOptions = CreateModelViewportOptions(
                     options,
                     layoutViewport,
+                    paperRegion,
                     includeHiddenEntities: isActiveViewport);
+                var allowRetained = options.DirtyWorldBounds is not { IsEmpty: false } ||
+                    Area(paperRegion) > Area(ResolvePaperRegion(paperViewport, layoutViewport, null)) * MaximumRetainedRegionShare;
 
                 var entityStarted = Stopwatch.GetTimestamp();
                 try
@@ -88,7 +98,9 @@ internal sealed class Direct2DLayoutRenderer(
                         modelViewport,
                         modelOptions,
                         isActiveViewport ? transientScene : null,
-                        isActiveViewport ? handleScene : null);
+                        isActiveViewport ? handleScene : null,
+                        layoutViewport,
+                        allowRetained);
                 }
                 finally
                 {
@@ -139,6 +151,7 @@ internal sealed class Direct2DLayoutRenderer(
             var activeModelOptions = CreateModelViewportOptions(
                 options,
                 layoutViewport,
+                ResolvePaperRegion(paperViewport, layoutViewport, options),
                 drawGripHandles: true,
                 includeHiddenEntities: true);
 
@@ -209,9 +222,26 @@ internal sealed class Direct2DLayoutRenderer(
         return viewport;
     }
 
+    /// <summary>
+    /// The part of <paramref name="layoutViewport"/> to draw: what the paper view shows of it, within the redrawn region
+    /// if any. Culling to the whole viewport drew all of it however far the paper was zoomed in. Empty when
+    /// nothing of it is to be drawn.
+    /// </summary>
+    internal static CadRectD ResolvePaperRegion(
+        CadViewport paperViewport,
+        CadLayoutViewport layoutViewport,
+        CadRenderOptions? options)
+    {
+        var region = options?.DirtyWorldBounds is { IsEmpty: false } dirty ? dirty : paperViewport.VisibleWorldBounds;
+        return region.IsEmpty ? layoutViewport.Bounds : layoutViewport.Bounds.Intersection(region);
+    }
+
+    private static double Area(CadRectD bounds) => bounds.IsEmpty ? 0 : bounds.Width * bounds.Height;
+
     internal static CadRenderOptions CreateModelViewportOptions(
         CadRenderOptions options,
         CadLayoutViewport layoutViewport,
+        CadRectD paperRegion,
         bool drawGripHandles = false,
         bool includeHiddenEntities = true) => new()
         {
@@ -233,9 +263,7 @@ internal sealed class Direct2DLayoutRenderer(
             EntityBoundsCount = options.EntityBoundsCount,
             DirtyWorldBounds = CadLayoutViewportMapper.PaperToModelBounds(
                 layoutViewport,
-                options.DirtyWorldBounds is { IsEmpty: false } dirty
-                    ? dirty
-                    : layoutViewport.Bounds),
+                paperRegion.IsEmpty ? layoutViewport.Bounds : paperRegion),
             HiddenEntityIds = includeHiddenEntities
             ? options.HiddenEntityIds
             : CadRenderOptions.NoHiddenEntities

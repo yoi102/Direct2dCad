@@ -15,6 +15,7 @@ public sealed class Direct2DVectorPage : IDisposable
     private ID2D1CommandList? _commands;
     public nint DevicePointer => _resources.Device!.NativePointer;
     public nint CommandListPointer => _commands!.NativePointer;
+    internal CadRenderStatistics RenderStatistics => _renderer.RenderStatistics;
     public Direct2DVectorPage(CadDocument document, CadViewport viewport, CadRenderOptions options, CadOleRenderCallback? oleDrawCallback = null, CadScreenRect? outputClip = null)
     {
         var background = document.ViewSettings.BackgroundColor;
@@ -26,6 +27,8 @@ public sealed class Direct2DVectorPage : IDisposable
             _renderer.OleDrawCallback = oleDrawCallback;
             // The page is a recording handed to the print path; keep its strokes in world space.
             _renderer.DeviceSpaceLineStrokesEnabled = false;
+            // And its hatches as lines: pattern tiles are screen-resolution bitmaps.
+            _renderer.HatchPatternTilesEnabled = false;
             _commands = context.CreateCommandList(); context.Target = _commands;
             context.BeginDraw();
             try

@@ -72,7 +72,32 @@ public sealed class MicroEntityAggregationTests
         return (document, selected);
     }
 
-    private static Direct2DImageRenderHost Host(CadDocument document)
+    [Fact]
+    public void RegionsRedrawnAfterAParallelFrameKeepItsDensity()
+    {
+        // Parallel workers draw full frames without aggregation, but the flag left by an earlier aggregated frame
+        // (with a selection, which is never drawn in parallel) made the next redrawn region aggregate: a lighter
+        // patch.
+        var (document, selected) = Dust();
+        using var host = Host(document, parallel: true);
+        var handles = new CadHandleScene();
+        handles.Replace([new CadSelectionEntityReference(selected.Id, selected.Bounds, default,
+            new CadHandleStyle(CadColor.Red, CadColor.Red))]);
+        host.SetHandleScene(handles);
+        host.Render(CadRenderInvalidation.Full);
+        host.SetHandleScene(new CadHandleScene());
+        host.Render(CadRenderInvalidation.Full);
+        Assert.True(host.RenderStatistics.ParallelFrameCount > 0, "the frame was not drawn in parallel");
+        var full = host.CaptureBackBufferPixels();
+
+        host.SetRenderOptions(Options(parallel: false));
+        host.Render(CadRenderInvalidation.FromScreenRect(Region));
+
+        var different = CountDifferent(full, host.CaptureBackBufferPixels(), Region, exclude: null);
+        Assert.True(different <= Region.Width * Region.Height / 200, $"{different} pixels differ");
+    }
+
+    private static Direct2DImageRenderHost Host(CadDocument document, bool parallel = false)
     {
         var viewport = new CadViewport();
         viewport.SetSize(Width, Height);
@@ -81,16 +106,21 @@ public sealed class MicroEntityAggregationTests
         host.AttachImageSource(new ImageSource());
         host.SetSize(Width, Height);
         host.SetScene(document, viewport, prepareResourcesInBackground: false);
-        host.SetRenderOptions(new CadRenderOptions
-        {
-            DrawGrid = false,
-            DrawOrigin = false,
-            DrawGripHandles = false,
-            IsAntialiasingEnabled = false,
-            IsLevelOfDetailEnabled = true
-        });
+        host.SetRenderOptions(Options(parallel));
         return host;
     }
+
+    private static CadRenderOptions Options(bool parallel) => new()
+    {
+        DrawGrid = false,
+        DrawOrigin = false,
+        DrawGripHandles = false,
+        IsAntialiasingEnabled = false,
+        IsLevelOfDetailEnabled = true,
+        IsParallelRenderingEnabled = parallel,
+        ParallelRenderingWorkerCount = 2,
+        ParallelRenderingEntityThreshold = 2
+    };
 
     private static int CountDifferent(byte[] expected, byte[] actual, CadScreenRect region, CadScreenRect? exclude)
     {

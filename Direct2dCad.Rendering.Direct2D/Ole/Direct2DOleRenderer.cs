@@ -36,9 +36,17 @@ internal sealed class Direct2DOleRenderer(
     private readonly Dictionary<(CadOleRenderKey Key, int Width, int Height), DeferredTiles> _deferredTiles = [];
     private readonly List<DeferredTiles> _deferredBatch = [];
     private readonly List<CadOleRenderKey> _emptiedKeys = [];
-    // The size each object last failed to render at, so a failing OLE server is not asked again on every
-    // frame through the deferred queue.
-    private readonly Dictionary<CadOleRenderKey, (int Width, int Height)> _failedSizes = [];
+    // The sizes each object failed to render at, so a failing OLE server is not asked again through the
+    // deferred queue; one size per object let two failing sizes take turns. Cleared when it grows large.
+    private const int MaximumFailedSizes = 256;
+    private readonly HashSet<(CadOleRenderKey Key, int Width, int Height)> _failedSizes = [];
+    private readonly List<(CadOleRenderKey Key, int Width, int Height)> _staleFailedSizes = [];
+    private readonly List<Direct2DOleBitmapCache.Entry> _displacedEntries = [];
+    // Preparation steps in a row that built deferred bitmaps without the view changing: a safety net
+    // against frames and steps that keep undoing each other's work, which would refresh without end.
+    private const int MaximumDeferredCyclesPerView = 4;
+    private int _deferredCycles;
+    private (double Zoom, CadPointD Offset, double Width, double Height) _deferredView;
     private CadTransientScene? _reconciledTransientScene;
     private long _reconciledTransientVersion = -1;
     private bool _suppressDrawDuringFrame;
@@ -50,7 +58,15 @@ internal sealed class Direct2DOleRenderer(
 
     public CadOleReleaseCallback? ReleaseCallback { get; set; }
 
-    public void MarkFrameStart() => _cache.MarkFrameStart();
+    /// <summary>
+    /// Starts a frame: what earlier frames deferred is dropped (this frame asks again for what it still needs, at
+    /// the sizes it now shows), and tiles unused for a while are released.
+    /// </summary>
+    public void MarkFrameStart()
+    {
+        _deferredTiles.Clear();
+        _cache.MarkFrameStart();
+    }
 
     /// <summary>
     /// For a view over its cache budget: releases the bitmaps the current frame did not draw, and the render
@@ -84,6 +100,7 @@ internal sealed class Direct2DOleRenderer(
         _deferredBatch.Clear();
         _deferredBatch.AddRange(_deferredTiles.Values);
         _deferredTiles.Clear();
+        _deferredCycles++;
         if (resourceCache.DeviceContext is { } context && DrawCallback is not null)
         {
             foreach (var deferred in _deferredBatch)
@@ -112,6 +129,12 @@ internal sealed class Direct2DOleRenderer(
         if (context is null || DrawCallback is null)
             return;
 
+        var view = (viewport.Zoom, viewport.Offset, viewport.ViewWidth, viewport.ViewHeight);
+        if (view != _deferredView)
+        {
+            _deferredView = view;
+            _deferredCycles = 0;
+        }
         var transform = CreateViewportTransform(viewport);
         var orderedOleEntities = entityOrderCache.GetOrderedOleEntities(
             document,
@@ -457,7 +480,15 @@ internal sealed class Direct2DOleRenderer(
     private void Forget(CadOleRenderKey key)
     {
         _cache.Remove(key);
-        _failedSizes.Remove(key);
+        _staleFailedSizes.Clear();
+        foreach (var failed in _failedSizes)
+        {
+            if (failed.Key.Equals(key))
+                _staleFailedSizes.Add(failed);
+        }
+        foreach (var failed in _staleFailedSizes)
+            _failedSizes.Remove(failed);
+        _staleFailedSizes.Clear();
         foreach (var deferred in _deferredTiles.Keys)
         {
             if (deferred.Key.Equals(key))
@@ -469,6 +500,9 @@ internal sealed class Direct2DOleRenderer(
     {
         _cache.CompleteFrame();
         _suppressDrawDuringFrame = false;
+        // A frame that had everything it needed ends any run of deferred builds.
+        if (_deferredTiles.Count == 0)
+            _deferredCycles = 0;
     }
 
     public void Clear()
@@ -505,11 +539,11 @@ internal sealed class Direct2DOleRenderer(
             var visibleTiles = ResolveVisibleTiles(full, visible, active);
             if (TryPopulateTiles(context, key, bytes, active, visibleTiles))
             {
-                active.RetainTiles(visibleTiles);
-                _failedSizes.Remove(key);
+                active.MarkTilesUsed(visibleTiles, _cache.Frame);
+                _failedSizes.Remove((key, size.Width, size.Height));
             }
             else
-                _failedSizes[key] = size;
+                RecordFailure(key, size);
             return;
         }
 
@@ -518,13 +552,23 @@ internal sealed class Direct2DOleRenderer(
         if (!TryPopulateTiles(context, key, bytes, replacement, replacementTiles))
         {
             replacement.Dispose();
-            _failedSizes[key] = size;
+            RecordFailure(key, size);
             return;
         }
 
-        _failedSizes.Remove(key);
+        _failedSizes.Remove((key, size.Width, size.Height));
         // Preparation runs before the frame draws anything, so what the new bitmap displaces can go now.
-        SetCacheEntry(key, replacement)?.Dispose();
+        SetCacheEntry(key, replacement);
+        foreach (var displaced in _displacedEntries)
+            displaced.Dispose();
+        _displacedEntries.Clear();
+    }
+
+    private void RecordFailure(CadOleRenderKey key, (int Width, int Height) size)
+    {
+        if (_failedSizes.Count >= MaximumFailedSizes)
+            _failedSizes.Clear();
+        _failedSizes.Add((key, size.Width, size.Height));
     }
 
     private void Defer(
@@ -536,7 +580,8 @@ internal sealed class Direct2DOleRenderer(
         (int Width, int Height) size)
     {
         if (DrawCallback is null ||
-            _failedSizes.TryGetValue(key, out var failed) && failed == size)
+            _failedSizes.Contains((key, size.Width, size.Height)) ||
+            _deferredCycles >= MaximumDeferredCyclesPerView)
         {
             return;
         }
@@ -578,7 +623,8 @@ internal sealed class Direct2DOleRenderer(
                 return false;
             }
 
-            RetireDisplaced(SetCacheEntry(key, initial));
+            SetCacheEntry(key, initial);
+            RetireDisplaced();
             DrawTiles(context, full, initial, tiles, opacity);
             return false;
         }
@@ -589,7 +635,7 @@ internal sealed class Direct2DOleRenderer(
             if (ContainsAllTiles(active, tiles))
             {
                 DrawTiles(context, full, active, tiles, opacity);
-                active.RetainTiles(tiles);
+                active.MarkTilesUsed(tiles, _cache.Frame);
                 return false;
             }
 
@@ -602,7 +648,7 @@ internal sealed class Direct2DOleRenderer(
 
             _ = TryPopulateTiles(context, key, bytes, active, tiles);
             DrawTiles(context, full, active, tiles, opacity);
-            active.RetainTiles(tiles);
+            active.MarkTilesUsed(tiles, _cache.Frame);
             return false;
         }
 
@@ -634,15 +680,17 @@ internal sealed class Direct2DOleRenderer(
 
         // The displaced bitmap may already be drawn earlier in this frame (another layout viewport), so it
         // lives until the frame completes.
-        RetireDisplaced(SetCacheEntry(key, replacement));
+        SetCacheEntry(key, replacement);
+        RetireDisplaced();
         DrawTiles(context, full, replacement, replacementTiles, opacity);
         return false;
     }
 
-    private void RetireDisplaced(Direct2DOleBitmapCache.Entry? displaced)
+    private void RetireDisplaced()
     {
-        if (displaced is not null)
+        foreach (var displaced in _displacedEntries)
             _cache.Retire(displaced);
+        _displacedEntries.Clear();
     }
 
     private bool TryPopulateTiles(
@@ -667,7 +715,7 @@ internal sealed class Direct2DOleRenderer(
             var y = tileKey.Row * TilePixelSide;
             var width = Math.Min(TilePixelSide, entry.PixelWidth - x);
             var height = Math.Min(TilePixelSide, entry.PixelHeight - y);
-            entry.SetTile(tileKey, bitmap, checked((long)width * height * 4));
+            entry.SetTile(tileKey, bitmap, checked((long)width * height * 4), _cache.Frame);
             statistics.RecordOleTileBuild();
         }
         _cache.TrimToBudget(key);
@@ -799,14 +847,14 @@ internal sealed class Direct2DOleRenderer(
         return bytes;
     }
 
-    private Direct2DOleBitmapCache.Entry? SetCacheEntry(
+    // What the new entry displaces is left in _displacedEntries for the caller to dispose or retire.
+    private void SetCacheEntry(
         CadOleRenderKey key,
         Direct2DOleBitmapCache.Entry entry)
     {
-        var displaced = _cache.Set(key, entry);
+        _cache.Set(key, entry, _displacedEntries);
         if (key.IsTransient)
             _cachedTransientKeys.Add(key);
-        return displaced;
     }
 
     private readonly record struct DeferredTiles(
