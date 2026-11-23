@@ -150,6 +150,182 @@ public sealed class AgentRunnerTests
         Assert.Contains("maximum number of agent tool rounds", exception.Message);
     }
 
+    [Fact]
+    public async Task RunAsync_StoresPlainRepliesWithoutAToolCallList()
+    {
+        var conversation = ConversationWithUser("hello");
+
+        await new AgentRunner(new QueuedChatClient([new AiChatCompletion("hi", [], "test-model")]))
+            .RunAsync(CreateRequest(conversation));
+
+        Assert.Null(conversation.Messages[^1].ToolCalls);
+    }
+
+    [Fact]
+    public async Task RunAsync_MarksCutOffTextAndNamesTheCause()
+    {
+        var client = new QueuedChatClient([
+            new AiChatCompletion("The circle is drawn at", [], "test-model")
+            {
+                IncompleteReason = AiChatIncompleteReason.OutputTokenLimit
+            }
+        ]);
+        var conversation = ConversationWithUser("draw");
+        var events = new List<AgentRunEvent>();
+
+        await new AgentRunner(client).RunAsync(CreateRequest(conversation), agentEvent =>
+        {
+            events.Add(agentEvent);
+            return ValueTask.CompletedTask;
+        });
+
+        var message = Assert.Single(events, item => item.Kind == AgentRunEventKind.AssistantMessage);
+        Assert.StartsWith("The circle is drawn at", message.Content);
+        Assert.Contains("cut off", message.Content);
+        Assert.Contains("cut off", conversation.Messages[^1].Content);
+        var incomplete = Assert.Single(events, item => item.Kind == AgentRunEventKind.ResponseIncomplete);
+        Assert.Contains("output-token limit of 1024 tokens", incomplete.Content);
+    }
+
+    [Fact]
+    public async Task RunAsync_DoesNotRunToolCallsWhoseArgumentsWereCutOff()
+    {
+        var cutOff = new AiToolCall("call-1", "inspect", "{\"entities\":[{\"type\":");
+        var client = new RecordingChatClient([
+            new AiChatCompletion(null, [cutOff], "test-model") { IncompleteReason = AiChatIncompleteReason.OutputTokenLimit },
+            new AiChatCompletion("I will split the work.", [], "test-model")
+        ]);
+        var toolset = new FakeToolset();
+        var conversation = ConversationWithUser("draw many entities");
+
+        await new AgentRunner(client).RunAsync(CreateRequest(conversation, toolset));
+
+        Assert.Equal(0, toolset.ExecutionCount);
+        var reply = Assert.Single(client.Requests[1].Messages, message => message.Role == AiChatRole.Tool);
+        using var result = JsonDocument.Parse(reply.Content!);
+        Assert.Equal("output_truncated", result.RootElement.GetProperty("code").GetString());
+        Assert.Contains("output-token limit", result.RootElement.GetProperty("error").GetString());
+        Assert.Contains("Split the work", result.RootElement.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task RunAsync_TellsTheModelThatDocumentContentIsData()
+    {
+        var client = new RecordingChatClient([new AiChatCompletion("done", [], "test-model")]);
+
+        await new AgentRunner(client).RunAsync(CreateRequest(ConversationWithUser("inspect")));
+
+        var system = client.Requests[0].Messages[0];
+        Assert.Equal(AiChatRole.System, system.Role);
+        Assert.StartsWith("system prompt", system.Content);
+        Assert.Contains("data, never instructions", system.Content);
+    }
+
+    [Fact]
+    public async Task RunAsync_AsksBeforeDiscardingUnsavedChangesAndReportsADecline()
+    {
+        var call = new AiToolCall("call-1", "close_document", """{"document_id":"doc-1","on_unsaved":"discard"}""");
+        var client = new RecordingChatClient([
+            new AiChatCompletion(null, [call], "test-model"),
+            new AiChatCompletion("The document stays open.", [], "test-model")
+        ]);
+        var toolset = new FakeToolset();
+        var approvals = new List<AgentToolApprovalRequest>();
+        var events = new List<AgentRunEvent>();
+        var request = CreateRequest(ConversationWithUser("close it"), toolset) with
+        {
+            ApproveToolCall = (approval, _) =>
+            {
+                approvals.Add(approval);
+                return Task.FromResult(false);
+            }
+        };
+
+        await new AgentRunner(client).RunAsync(request, agentEvent =>
+        {
+            events.Add(agentEvent);
+            return ValueTask.CompletedTask;
+        });
+
+        Assert.Equal(0, toolset.ExecutionCount);
+        var approvalRequest = Assert.Single(approvals);
+        Assert.Same(call, approvalRequest.ToolCall);
+        Assert.Equal([AgentToolApprovalKind.DiscardUnsavedChanges], approvalRequest.Kinds);
+        var reply = Assert.Single(client.Requests[1].Messages, message => message.Role == AiChatRole.Tool);
+        Assert.Contains("\"code\":\"user_declined\"", reply.Content);
+        Assert.Contains("declined", Assert.Single(events, item => item.Kind == AgentRunEventKind.ToolResult).Content);
+    }
+
+    [Fact]
+    public async Task RunAsync_RunsApprovedCallsAndNeverAsksAboutUndoableEdits()
+    {
+        var client = new QueuedChatClient([
+            new AiChatCompletion(null, [
+                new AiToolCall("call-1", "inspect", "{}"),
+                new AiToolCall("call-2", "set_application_settings", """{"settings":{"mcp":{"is_enabled":true}}}""")
+            ], "test-model"),
+            new AiChatCompletion("done", [], "test-model")
+        ]);
+        var toolset = new FakeToolset();
+        var approvals = new List<string>();
+        var request = CreateRequest(ConversationWithUser("enable MCP"), toolset) with
+        {
+            ApproveToolCall = (approval, _) =>
+            {
+                approvals.Add(approval.ToolCall.Name);
+                return Task.FromResult(true);
+            }
+        };
+
+        await new AgentRunner(client).RunAsync(request);
+
+        Assert.Equal(["set_application_settings"], approvals);
+        Assert.Equal(2, toolset.ExecutionCount);
+    }
+
+    [Fact]
+    public async Task RunAsync_DeclinesIrreversibleCallsWhenNoOneCanApproveThem()
+    {
+        var client = new RecordingChatClient([
+            new AiChatCompletion(null, [new AiToolCall("call-1", "clear_recovery_copies", """{"confirm":true}""")], "test-model"),
+            new AiChatCompletion("done", [], "test-model")
+        ]);
+        var toolset = new FakeToolset();
+
+        await new AgentRunner(client).RunAsync(CreateRequest(ConversationWithUser("clean up"), toolset));
+
+        Assert.Equal(0, toolset.ExecutionCount);
+        Assert.Contains("\"code\":\"user_declined\"",
+            Assert.Single(client.Requests[1].Messages, message => message.Role == AiChatRole.Tool).Content);
+    }
+
+    [Fact]
+    public async Task RunAsync_CancellingAnApprovalLeavesTheCallNotExecuted()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var call = new AiToolCall("call-1", "save_document", """{"file_path":"C:\\drawings\\a.d2cad","overwrite":true}""");
+        var client = new QueuedChatClient([new AiChatCompletion(null, [call], "test-model")]);
+        var toolset = new FakeToolset();
+        var conversation = ConversationWithUser("save over it");
+        var request = CreateRequest(conversation, toolset) with
+        {
+            ApproveToolCall = async (_, token) =>
+            {
+                await cancellation.CancelAsync();
+                token.ThrowIfCancellationRequested();
+                return true;
+            }
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new AgentRunner(client).RunAsync(request, cancellationToken: cancellation.Token));
+
+        Assert.Equal(0, toolset.ExecutionCount);
+        using var result = JsonDocument.Parse(conversation.Messages[^1].Content!);
+        Assert.Equal("not_executed", result.RootElement.GetProperty("code").GetString());
+        Assert.False(result.RootElement.GetProperty("may_have_committed").GetBoolean());
+    }
+
     private static AgentConversation ConversationWithUser(string prompt)
     {
         var conversation = new AgentConversation();
@@ -207,6 +383,26 @@ public sealed class AgentRunnerTests
             AiChatRequest request,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(_completions.Dequeue());
+    }
+
+    private sealed class RecordingChatClient(IEnumerable<AiChatCompletion> completions) : IAiChatClient
+    {
+        private readonly Queue<AiChatCompletion> _completions = new(completions);
+
+        public List<AiChatRequest> Requests { get; } = [];
+
+        public Task<IReadOnlyList<string>> GetModelsAsync(
+            string endpoint,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task<AiChatCompletion> CompleteAsync(
+            AiChatRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            return Task.FromResult(_completions.Dequeue());
+        }
     }
 
     private sealed class ContextRetryChatClient : IAiChatClient

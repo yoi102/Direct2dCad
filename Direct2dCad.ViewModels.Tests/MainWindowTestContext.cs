@@ -22,13 +22,14 @@ internal sealed class MainWindowTestContext : IDisposable
     public IActiveEditorContext ActiveEditor { get; } = new ActiveEditorContext();
     public IDockLayoutService Layout { get; }
     public MainViewModel ViewModel { get; }
-    public ICadToolWorkspace CreateToolWorkspace() =>
-        new CadToolWorkspace(new WorkspaceServices(this), new TestEditorTabFactory(this), Dialogs, ActiveEditor);
+    // Extra services (such as a capture or print double) are offered to the workspace by type.
+    public ICadToolWorkspace CreateToolWorkspace(params object[] services) =>
+        new CadToolWorkspace(new WorkspaceServices(this, services), new TestEditorTabFactory(this), Dialogs, ActiveEditor);
 
-    private sealed class WorkspaceServices(MainWindowTestContext owner) : IServiceProvider
+    private sealed class WorkspaceServices(MainWindowTestContext owner, object[] services) : IServiceProvider
     {
         public object? GetService(Type serviceType) => serviceType == typeof(MainViewModel) ? owner.ViewModel :
-            serviceType == typeof(IDockLayoutService) ? owner.Layout : null;
+            serviceType == typeof(IDockLayoutService) ? owner.Layout : services.FirstOrDefault(serviceType.IsInstanceOfType);
     }
     private readonly List<(CadToolboxTestContext Context, EditorTabViewModel Tab)> _tabs = [];
     private readonly IToolbox[] _toolboxes;

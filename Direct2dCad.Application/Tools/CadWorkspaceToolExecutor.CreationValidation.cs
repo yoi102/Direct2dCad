@@ -216,9 +216,7 @@ public sealed partial class CadWorkspaceToolExecutor
             return;
         }
         var requestedPattern = OptionalString(arguments, "pattern") ?? "ANSI31";
-        var exists = document.HatchPatterns.Values.Any(pattern =>
-            string.Equals(pattern.Name, requestedPattern, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(pattern.Id.Value.ToString(CultureInfo.InvariantCulture), requestedPattern, StringComparison.Ordinal));
+        var exists = CadStyleManagementTools.FindPattern(document, requestedPattern) is not null;
         var isDefault = FillStyleCatalog.BuildFillStyleOptions(document).Any(option =>
             option.Kind == FillStyleOptionKind.Hatch &&
             (string.Equals(option.StyleName, requestedPattern, StringComparison.OrdinalIgnoreCase) ||
@@ -272,14 +270,17 @@ public sealed partial class CadWorkspaceToolExecutor
     private IReadOnlyList<string> ApplyCreationAppearance(
         CadDocumentToolExecutor executor,
         EntityId entityId,
-        JsonElement arguments)
+        JsonElement arguments,
+        bool applyLock = true)
     {
         var changed = new List<string>();
         var common = new JsonObject
         {
             ["entity_ids"] = new JsonArray(JsonValue.Create(entityId.Value))
         };
-        foreach (var field in CommonAppearanceFields)
+        // locked waits until everything else is applied: a locked entity refuses further edits, so locking
+        // it first made a valid call such as locked=true with a fill fail (the contract applies the lock last).
+        foreach (var field in CommonAppearanceFields.Where(field => field != "locked"))
         {
             if (arguments.TryGetProperty(field, out var value))
                 common[field] = JsonNode.Parse(value.GetRawText());
@@ -318,7 +319,23 @@ public sealed partial class CadWorkspaceToolExecutor
             }
         }
 
+        if (applyLock)
+            ApplyCreationLock(executor, entityId, arguments, changed);
         return changed;
+    }
+
+    private void ApplyCreationLock(CadDocumentToolExecutor executor, EntityId entityId, JsonElement arguments, List<string> changed)
+    {
+        if (!arguments.TryGetProperty("locked", out var locked))
+            return;
+        var properties = new JsonObject
+        {
+            ["entity_ids"] = new JsonArray(JsonValue.Create(entityId.Value)),
+            ["locked"] = JsonNode.Parse(locked.GetRawText())
+        };
+        using var document = JsonDocument.Parse(properties.ToJsonString());
+        SetEntityCommonProperties(executor, document.RootElement);
+        changed.Add("locked");
     }
 
     private IReadOnlyList<string> ApplyCreationProperties(
@@ -327,7 +344,7 @@ public sealed partial class CadWorkspaceToolExecutor
         string toolName,
         JsonElement arguments)
     {
-        var changed = ApplyCreationAppearance(executor, entityId, arguments).ToList();
+        var changed = ApplyCreationAppearance(executor, entityId, arguments, applyLock: false).ToList();
         var fields = toolName switch
         {
             "add_text" => new[] { "text_style", "font_family", "inverted", "inverted_margin_factor" },
@@ -336,7 +353,10 @@ public sealed partial class CadWorkspaceToolExecutor
         };
         var supplied = fields.Where(field => HasValue(arguments, field)).ToArray();
         if (supplied.Length == 0)
+        {
+            ApplyCreationLock(executor, entityId, arguments, changed);
             return changed;
+        }
 
         var properties = new JsonObject
         {
@@ -348,6 +368,7 @@ public sealed partial class CadWorkspaceToolExecutor
         using var document = JsonDocument.Parse(properties.ToJsonString());
         _ = CadEntitySpecificPropertyTools.Execute(executor, document.RootElement);
         changed.AddRange(supplied);
+        ApplyCreationLock(executor, entityId, arguments, changed);
         return changed;
     }
 }

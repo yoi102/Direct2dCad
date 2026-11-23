@@ -80,7 +80,7 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
                 ["rotation_degrees"] = Number("Counter-clockwise rotation in degrees"),
                 ["width_factor"] = new { type = "number", exclusiveMinimum = 0.0 },
                 ["character_spacing_factor"] = new { type = "number", minimum = 0.0 },
-                ["oblique_angle_degrees"] = Number("ShapeText oblique angle in degrees")
+                ["oblique_angle_degrees"] = CadObliqueAngle.Schema("ShapeText oblique angle in degrees")
             })),
         Tool("add_polyline", "Add a polyline from two or more CAD world-coordinate points.",
             new
@@ -200,7 +200,22 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
     internal T ExecuteAtomically<T>(Func<T> operation)
     {
         ObjectDisposedException.ThrowIf(session.IsDisposed, session);
-        return session.CadEditor.DocumentCommands.ExecuteAtomicBatch(batchId, operation);
+        var selection = session.CadEditor.Selection.EntityIds.ToArray();
+        try
+        {
+            return session.CadEditor.DocumentCommands.ExecuteAtomicBatch(batchId, operation);
+        }
+        catch
+        {
+            // The batch rolled back, so a selection the operation made (often of an entity it created and
+            // has now removed again) must go too: a failed call leaves the document exactly as it was.
+            if (!session.IsDisposed)
+            {
+                session.CadEditor.Selection.Replace(selection);
+                session.RequestRender();
+            }
+            throw;
+        }
     }
 
     internal void ExecuteCreationCommand(ICadCommand command)
@@ -394,9 +409,9 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
     private string MoveEntities(JsonElement arguments)
     {
         var ids = ResolveEntityIds(arguments, allowSelectionFallback: true);
-        var command = new MoveEntitiesCommand(ids, new CadVectorD(
-            RequiredDouble(arguments, "delta_x"),
-            RequiredDouble(arguments, "delta_y")));
+        var delta = new CadVectorD(RequiredDouble(arguments, "delta_x"), RequiredDouble(arguments, "delta_y"));
+        CadTransformFiniteGuard.EnsureTranslation("move_entities", ids.Select(GetEntityForTool), delta);
+        var command = new MoveEntitiesCommand(ids, delta);
         session.CadEditor.ExecuteInBatch(command, batchId);
         session.SelectEntities(ids);
         return Success(new { moved_entity_ids = ids.Select(id => id.Value).ToArray() });
@@ -422,23 +437,40 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
         var ids = ResolveEntityIds(arguments, allowSelectionFallback: false);
         var layerName = RequiredString(arguments, "layer");
         var targetLayer = ResolveLayer(layerName);
-        var command = new ChangeLayerCommand(ids, targetLayer);
-        session.CadEditor.ExecuteInBatch(command, batchId);
+        // Entities already on the target layer need no command; when none moves, no undo step is added.
+        var moving = ids.Where(id => session.CadEditor.Document.GetEntity(id).LayerId != targetLayer).ToArray();
+        if (moving.Length > 0)
+            session.CadEditor.ExecuteInBatch(new ChangeLayerCommand(moving, targetLayer), batchId);
         session.SelectEntities(ids);
-        return Success(new { entity_ids = ids.Select(id => id.Value).ToArray(), layer = ResolveLayerName(targetLayer) });
+        return Success(new
+        {
+            entity_ids = ids.Select(id => id.Value).ToArray(), layer = ResolveLayerName(targetLayer),
+            changed = moving.Length > 0, changed_count = moving.Length
+        });
     }
 
+    // An empty history is reported as a failure: claiming success would tell the caller a change was reverted.
+    // An unhealthy history still goes through Undo/Redo, which explain why they cannot run.
     private string Undo()
     {
+        var commands = session.CadEditor.DocumentCommands;
+        if (!commands.CanUndo && commands.IsHistoryHealthy)
+            return CodedError("nothing_to_undo", "Nothing to undo: the document has no command to undo. The drawing is unchanged.");
         session.CadEditor.UndoDocument();
         return Success(new { action = "undo" });
     }
 
     private string Redo()
     {
+        var commands = session.CadEditor.DocumentCommands;
+        if (!commands.CanRedo && commands.IsHistoryHealthy)
+            return CodedError("nothing_to_redo", "Nothing to redo: no undone command can be redone. The drawing is unchanged.");
         session.CadEditor.RedoDocument();
         return Success(new { action = "redo" });
     }
+
+    private static string CodedError(string code, string message) =>
+        Direct2dCad.AI.Contracts.CadJson.Serialize(new { success = false, code, error = message });
 
     private string ClearSelection()
     {
@@ -447,8 +479,11 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
         return SelectionResult();
     }
 
+    // Like undo and redo, an empty view history is an error: reporting success would claim a change.
     private string UndoView()
     {
+        if (!session.CadEditor.EditorCommands.CanUndo)
+            return CodedError("nothing_to_undo_view", "Nothing to undo_view: there is no viewport or selection action to undo. The view is unchanged.");
         session.CadEditor.UndoEditor();
         session.RequestRender();
         return SelectionResult(action: "undo_view");
@@ -456,6 +491,8 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
 
     private string RedoView()
     {
+        if (!session.CadEditor.EditorCommands.CanRedo)
+            return CodedError("nothing_to_redo_view", "Nothing to redo_view: no undone viewport or selection action can be redone. The view is unchanged.");
         session.CadEditor.RedoEditor();
         session.RequestRender();
         return SelectionResult(action: "redo_view");
@@ -555,6 +592,6 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
         ? "empty"
         : FormattableString.Invariant($"[{rect.MinX:0.###}, {rect.MinY:0.###}] to [{rect.MaxX:0.###}, {rect.MaxY:0.###}]");
 
-    private static string Success(object value) => Direct2dCad.AI.Contracts.CadJson.Serialize(new { success = true, result = value });
+    private static string Success(object value) => CadWorkspaceToolExecutor.SerializeSuccess(value);
     private static string Error(string message) => Direct2dCad.AI.Contracts.CadJson.Serialize(new { success = false, error = message });
 }

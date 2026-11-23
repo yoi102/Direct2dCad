@@ -13,7 +13,14 @@ public sealed class CreateBlockCommand : ICadCommand
     private readonly BlockId _ownerBlockId;
     private readonly LayerId _referenceLayerId;
     private readonly string _referenceName;
-    private readonly Dictionary<EntityId, BlockId> _originalOwners = [];
+    // Entities in their original draw order, with their index in the source owner block.
+    private (EntityId Id, int OwnerIndex)[]? _originalOrder;
+    // Index of each moved entity inside the block when undo took it out, so redo puts it
+    // back among entities that later commands added to the block.
+    private int[]? _blockIndices;
+    // Undo detaches the block instead of deleting it: entities that undone later commands
+    // left in it (erased, waiting for redo) must keep their ids.
+    private CadDetachedBlockDefinition? _detachedBlock;
     private BlockId? _createdBlockId;
     private EntityId? _createdReferenceId;
 
@@ -47,23 +54,27 @@ public sealed class CreateBlockCommand : ICadCommand
         CadCommandEntityAccess.EnsureEditable(document, _entityIds);
         CadEntityAccessPolicy.EnsureCanAddToLayer(document, _referenceLayerId);
 
-        if (_originalOwners.Count == 0)
+        foreach (var entityId in _entityIds)
         {
-            foreach (var entityId in _entityIds)
-            {
-                var entity = document.GetEntity(entityId);
-                if (!entity.OwnerBlockId.Equals(_ownerBlockId))
-                    throw new InvalidOperationException("All entities must belong to the active drawing space.");
-                _originalOwners.Add(entityId, entity.OwnerBlockId);
-            }
+            if (!document.GetEntity(entityId).OwnerBlockId.Equals(_ownerBlockId))
+                throw new InvalidOperationException("All entities must belong to the active drawing space.");
         }
+
+        _originalOrder ??= CaptureOriginalOrder(document);
 
         BlockId blockId;
         if (_createdBlockId is { } existingBlockId)
         {
             blockId = existingBlockId;
-            if (!document.Blocks.ContainsKey(blockId))
+            if (_detachedBlock is not null)
+            {
+                document.RestoreBlockDefinition(_detachedBlock);
+                _detachedBlock = null;
+            }
+            else if (!document.Blocks.ContainsKey(blockId))
+            {
                 document.RestoreBlockDefinition(blockId, _blockName, _basePoint);
+            }
         }
         else
         {
@@ -71,8 +82,9 @@ public sealed class CreateBlockCommand : ICadCommand
             _createdBlockId = blockId;
         }
 
-        foreach (var entityId in _entityIds)
-            document.MoveEntityToBlock(entityId, blockId);
+        // Keep the drawing's order inside the block, not the order the entities were selected in.
+        for (var index = 0; index < _originalOrder.Length; index++)
+            document.MoveEntityToBlock(_originalOrder[index].Id, blockId, _blockIndices?[index]);
 
         CadBlockReference reference;
         if (_createdReferenceId is { } referenceId &&
@@ -100,8 +112,15 @@ public sealed class CreateBlockCommand : ICadCommand
     public CadDocumentChangeSet Undo(CadDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
-        if (_createdBlockId is not { } blockId)
+        if (_createdBlockId is not { } blockId || _originalOrder is null)
             return CadDocumentChangeSet.Empty;
+
+        // Fail before changing anything if another live reference still uses the block.
+        if (document.GetBlockReferenceIds(blockId).Any(id => id != _createdReferenceId))
+        {
+            throw new InvalidOperationException(
+                $"Block definition is still referenced and cannot be removed: {_blockName}");
+        }
 
         if (_createdReferenceId is { } referenceId &&
             document.TryGetEntity(referenceId, out var reference) &&
@@ -110,9 +129,14 @@ public sealed class CreateBlockCommand : ICadCommand
             reference.Erase();
         }
 
-        foreach (var (entityId, ownerBlockId) in _originalOwners)
-            document.MoveEntityToBlock(entityId, ownerBlockId);
-        document.RemoveBlockDefinition(blockId);
+        var block = document.GetBlock(blockId);
+        _blockIndices = _originalOrder
+            .Select(item => IndexOf(block.EntityIds, item.Id))
+            .ToArray();
+        // Ascending original indices rebuild the owner's exact draw order.
+        foreach (var (entityId, ownerIndex) in _originalOrder)
+            document.MoveEntityToBlock(entityId, _ownerBlockId, ownerIndex);
+        _detachedBlock = document.DetachBlockDefinition(blockId);
         document.RefreshBlockReferenceBounds();
 
         return CreateChangeSet(
@@ -123,11 +147,38 @@ public sealed class CreateBlockCommand : ICadCommand
     private CadDocumentChangeSet CreateChangeSet(EntityId? referenceId, CadEntityChangeKind referenceKind)
     {
         var changes = _entityIds
-            .Select(id => new CadEntityChange(id, CadEntityChangeKind.Geometry | CadEntityChangeKind.Metadata))
+            .Select(id => new CadEntityChange(
+                id,
+                CadEntityChangeKind.Geometry | CadEntityChangeKind.Metadata | CadEntityChangeKind.DrawOrder))
             .ToList();
         if (referenceId is { } id)
             changes.Add(new CadEntityChange(id, referenceKind));
         return new CadDocumentChangeSet(changes) { AffectsDocumentStructure = true };
+    }
+
+    private (EntityId Id, int OwnerIndex)[] CaptureOriginalOrder(CadDocument document)
+    {
+        var selected = _entityIds.ToHashSet();
+        var ownerEntityIds = document.GetBlock(_ownerBlockId).EntityIds;
+        var order = new List<(EntityId Id, int OwnerIndex)>(_entityIds.Length);
+        for (var index = 0; index < ownerEntityIds.Count; index++)
+        {
+            if (selected.Contains(ownerEntityIds[index]))
+                order.Add((ownerEntityIds[index], index));
+        }
+
+        return order.ToArray();
+    }
+
+    private static int IndexOf(IReadOnlyList<EntityId> entityIds, EntityId entityId)
+    {
+        for (var index = 0; index < entityIds.Count; index++)
+        {
+            if (entityIds[index].Equals(entityId))
+                return index;
+        }
+
+        return entityIds.Count;
     }
 }
 

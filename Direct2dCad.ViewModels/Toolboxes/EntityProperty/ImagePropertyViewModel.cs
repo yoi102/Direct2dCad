@@ -136,10 +136,12 @@ public partial class ImagePropertyViewModel : EntityPropertyViewModel,
         }
 
         var opacity = Math.Clamp(value, 0.0, 1.0);
-        if (Math.Abs(image.Opacity - opacity) <= Epsilon)
-            return;
+        if (Math.Abs(image.Opacity - opacity) > Epsilon)
+            _documentViewModel.CadEditor.SetEntityOpacity(EntityId, opacity);
 
-        _documentViewModel.CadEditor.SetEntityOpacity(EntityId, opacity);
+        // An out-of-range entry was clamped; show the stored opacity, not the typed one.
+        if (opacity != value)
+            RefreshFromEntity();
     }
 
     partial void OnRotationDegreesChanged(double value)

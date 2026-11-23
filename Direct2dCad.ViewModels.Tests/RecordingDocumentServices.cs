@@ -46,7 +46,13 @@ internal sealed class RecordingDialogService : IDialogService
         return Task.FromResult(CloseResult);
     }
     public Task<GridSpacingPresetDialogResult?> ShowGridSpacingPresetDialogAsync(GridSpacingPresetDialogRequest request, string dialogIdentifier = ViewServiceIdentifiers.DocumentSettingsDialogHost) => Task.FromResult(GridResult);
-    public Task<CreateBlockDialogResult?> ShowCreateBlockDialogAsync(CreateBlockDialogRequest request, string dialogIdentifier = ViewServiceIdentifiers.RootDialogHost) => Task.FromResult<CreateBlockDialogResult?>(null);
+    public CreateBlockDialogResult? CreateBlockResult { get; set; }
+    public List<CreateBlockDialogRequest> CreateBlockRequests { get; } = [];
+    public Task<CreateBlockDialogResult?> ShowCreateBlockDialogAsync(CreateBlockDialogRequest request, string dialogIdentifier = ViewServiceIdentifiers.RootDialogHost)
+    {
+        CreateBlockRequests.Add(request);
+        return Task.FromResult(CreateBlockResult);
+    }
     public Task<AiAssistantSettingsDialogResult?> ShowAiAssistantSettingsDialogAsync(AiAssistantSettingsDialogRequest request, string dialogIdentifier = ViewServiceIdentifiers.RootDialogHost) => Task.FromResult<AiAssistantSettingsDialogResult?>(null);
     public void ShowDocumentSettingsDialog(IDocumentSettingsDialogViewModel viewModel) => DocumentSettings = viewModel;
     public void ShowUserSettingsDialog(IUserSettingsDialogViewModel viewModel) => UserSettings = viewModel;
@@ -76,7 +82,8 @@ internal sealed class RecordingFileDialogs : IFileDialogService
     public string? SaveAsD2cad(string fileName) => SavePath;
     public string? OpenD2cadFile() => OpenPath;
     public string? OpenFile() => null;
-    public string? OpenImageFile() => null;
+    public string? ImagePath { get; set; }
+    public string? OpenImageFile() => ImagePath;
 }
 
 internal sealed class RecordingDocumentWriter : ICadDocumentWriter

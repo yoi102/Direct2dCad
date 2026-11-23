@@ -68,11 +68,14 @@ public sealed class CadLayout
 
     public void SetPaperColor(CadColor color) => PaperColor = color;
 
-    internal void AddViewport(CadLayoutViewport viewport)
+    internal void AddViewport(CadLayoutViewport viewport, int? index = null)
     {
         if (_viewports.Any(item => item.Id.Equals(viewport.Id)))
             throw new InvalidOperationException($"Layout viewport already exists: {viewport.Id}");
-        _viewports.Add(viewport);
+        if (index is { } position)
+            _viewports.Insert(Math.Clamp(position, 0, _viewports.Count), viewport);
+        else
+            _viewports.Add(viewport);
     }
 
     internal bool RemoveViewport(LayoutViewportId viewportId) =>

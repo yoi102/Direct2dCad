@@ -29,6 +29,13 @@ public sealed class PasteEntitiesCommand : ICadCommand
     private readonly List<EntityId> _createdEntityIds = [];
     private readonly List<BlockId> _createdBlockIds = [];
     private readonly Dictionary<BlockId, CadDetachedBlockDefinition> _detachedBlockDefinitions = [];
+    // Table entries the paste added. Undo removes them and redo adds the same instances
+    // back, so their ids stay valid for the pasted entities and later commands.
+    private readonly List<CadLayer> _createdLayers = [];
+    private readonly List<CadStyle> _createdStyles = [];
+    private readonly List<CadHatchPatternDefinition> _createdHatchPatterns = [];
+    private readonly List<CadLineTypeDefinition> _createdLineTypes = [];
+    private bool _executed;
 
     public string Name => "Paste Entities";
     public IReadOnlyList<EntityId> CreatedEntityIds => _createdEntityIds;
@@ -55,56 +62,50 @@ public sealed class PasteEntitiesCommand : ICadCommand
             CadEntityAccessPolicy.EnsureCanAddToLayer(document, targetLayerId);
         _ = document.GetBlock(_ownerBlockId);
 
-        if (_createdEntityIds.Count > 0)
-        {
-            foreach (var blockId in _createdBlockIds)
-            {
-                if (_detachedBlockDefinitions.TryGetValue(blockId, out var definition))
-                    document.RestoreBlockDefinition(definition);
-            }
-            _detachedBlockDefinitions.Clear();
-
-            var restoredIds = new List<EntityId>();
-            foreach (var entityId in _createdEntityIds)
-            {
-                if (!document.TryGetEntity(entityId, out var entity) || entity is null)
-                    continue;
-
-                entity.Restore();
-                restoredIds.Add(entity.Id);
-            }
-
-            return CreateChangeSet(
-                restoredIds.Concat(GetCreatedBlockEntityIds(document)),
-                CreatedEntityChangeKinds,
-                _createdBlockIds.Count > 0);
-        }
+        if (_executed)
+            return Redo(document);
 
         var context = new PasteEntityContext(
             document,
             _snapshot.BlockDefinitions,
             _snapshot.SourceDocumentToken);
-        foreach (var item in _snapshot.Items)
+        try
         {
-            if (TryCreateEntity(
-                    context,
-                    item,
-                    _delta,
-                    _ownerBlockId,
-                    _targetLayerId,
-                    out var created) &&
-                created is not null)
+            foreach (var item in _snapshot.Items)
             {
-                _createdEntityIds.Add(created.Id);
+                if (TryCreateEntity(
+                        context,
+                        item,
+                        _delta,
+                        _ownerBlockId,
+                        _targetLayerId,
+                        out var created) &&
+                    created is not null)
+                {
+                    _createdEntityIds.Add(created.Id);
+                }
             }
+            context.RebindDimensions();
         }
-        context.RebindDimensions();
+        catch
+        {
+            // All or nothing: a failed paste records no history, so it must not leave
+            // half of its layers, styles, blocks or entities behind.
+            context.Rollback();
+            _createdEntityIds.Clear();
+            throw;
+        }
+
         _createdBlockIds.AddRange(context.CreatedBlockIds);
+        _createdLayers.AddRange(context.CreatedLayers);
+        _createdStyles.AddRange(context.CreatedStyles);
+        _createdHatchPatterns.AddRange(context.CreatedHatchPatterns);
+        _createdLineTypes.AddRange(context.CreatedLineTypes);
+        _executed = true;
 
         return CreateChangeSet(
             _createdEntityIds.Concat(GetCreatedBlockEntityIds(document)),
-            CreatedEntityChangeKinds,
-            _createdBlockIds.Count > 0);
+            CreatedEntityChangeKinds);
     }
 
     public CadDocumentChangeSet Undo(CadDocument document)
@@ -130,10 +131,83 @@ public sealed class PasteEntitiesCommand : ICadCommand
             detachedEntityIds.AddRange(detached.Entities.Select(entity => entity.Id));
         }
 
+        // Layers go first because a layer's default style counts as a use of that style,
+        // styles before the hatch patterns and line types they use. Anything still used by
+        // live content stays; redo only adds back what is missing.
+        for (var index = _createdLayers.Count - 1; index >= 0; index--)
+        {
+            var layerId = _createdLayers[index].Id;
+            if (document.Layers.ContainsKey(layerId) && !document.HasEntitiesOnLayer(layerId))
+                document.RemoveLayer(layerId);
+        }
+        for (var index = _createdStyles.Count - 1; index >= 0; index--)
+        {
+            var styleId = _createdStyles[index].Id;
+            if (document.Styles.ContainsKey(styleId) && document.GetLiveStyleReferenceCount(styleId) == 0)
+                document.RemoveStyleCore(styleId);
+        }
+        for (var index = _createdHatchPatterns.Count - 1; index >= 0; index--)
+        {
+            var patternId = _createdHatchPatterns[index].Id;
+            if (document.HatchPatterns.ContainsKey(patternId) && document.GetHatchPatternReferenceCount(patternId) == 0)
+                document.RemoveHatchPatternCore(patternId);
+        }
+        for (var index = _createdLineTypes.Count - 1; index >= 0; index--)
+        {
+            var lineTypeId = _createdLineTypes[index].Id;
+            if (document.LineTypes.ContainsKey(lineTypeId) && document.GetLineTypeReferenceCount(lineTypeId) == 0)
+                document.RemoveLineType(lineTypeId);
+        }
+
         return CreateChangeSet(
             erasedIds.Concat(detachedEntityIds),
-            CadEntityChangeKind.Deleted | CadEntityChangeKind.Visibility,
-            _createdBlockIds.Count > 0);
+            CadEntityChangeKind.Deleted | CadEntityChangeKind.Visibility);
+    }
+
+    private CadDocumentChangeSet Redo(CadDocument document)
+    {
+        // Check before changing anything. Entities pasted into a block used to vanish when an
+        // undo deleted that block; failing loudly beats silently dropping part of the paste.
+        foreach (var entityId in _createdEntityIds)
+        {
+            if (!document.TryGetEntity(entityId, out var entity) || entity is null)
+                throw new InvalidOperationException($"A pasted entity no longer exists, so the paste cannot be redone: {entityId}");
+        }
+
+        foreach (var lineType in _createdLineTypes)
+        {
+            if (!document.LineTypes.ContainsKey(lineType.Id))
+                document.AddLineTypeCore(lineType);
+        }
+        foreach (var pattern in _createdHatchPatterns)
+        {
+            if (!document.HatchPatterns.ContainsKey(pattern.Id))
+                document.AddHatchPatternCore(pattern);
+        }
+        foreach (var style in _createdStyles)
+        {
+            if (!document.Styles.ContainsKey(style.Id))
+                document.AddStyleCore(style);
+        }
+        foreach (var layer in _createdLayers)
+        {
+            if (!document.Layers.ContainsKey(layer.Id))
+                document.AddLayerCore(layer);
+        }
+
+        foreach (var blockId in _createdBlockIds)
+        {
+            if (_detachedBlockDefinitions.TryGetValue(blockId, out var definition))
+                document.RestoreBlockDefinition(definition);
+        }
+        _detachedBlockDefinitions.Clear();
+
+        foreach (var entityId in _createdEntityIds)
+            document.GetEntity(entityId).Restore();
+
+        return CreateChangeSet(
+            _createdEntityIds.Concat(GetCreatedBlockEntityIds(document)),
+            CreatedEntityChangeKinds);
     }
 
     private static bool TryCreateEntity(
@@ -276,6 +350,8 @@ public sealed class PasteEntitiesCommand : ICadCommand
         if (created is null)
             return false;
 
+        // Track it before anything below can throw, so a rollback also removes it.
+        context.TrackCreatedEntity(created);
         ApplyState(created, item.Entity.State);
         if(created is CadEllipse ellipseEntity && item.Entity is CadEllipseClipboardSnapshot ellipseSnapshot) ellipseEntity.SetRotation(ellipseSnapshot.RotationRadians);
         if(created is CadEllipseArc ellipseArcEntity && item.Entity is CadEllipseArcClipboardSnapshot ellipseArcSnapshot) ellipseArcEntity.SetRotation(ellipseArcSnapshot.RotationRadians);
@@ -295,16 +371,19 @@ public sealed class PasteEntitiesCommand : ICadCommand
             .ToArray();
     }
 
-    private static CadDocumentChangeSet CreateChangeSet(
-        IEnumerable<EntityId> entityIds,
-        CadEntityChangeKind kind,
-        bool structureChanged)
+    private CadDocumentChangeSet CreateChangeSet(IEnumerable<EntityId> entityIds, CadEntityChangeKind kind)
     {
         var ids = entityIds.Distinct().ToArray();
         var changes = ids.Length == 0
             ? CadDocumentChangeSet.Empty
             : CadDocumentChangeSet.ForEntities(ids, kind);
-        return structureChanged ? changes.WithDocumentStructureChanged() : changes;
+        if (_createdBlockIds.Count > 0)
+            changes = changes.WithDocumentStructureChanged();
+        if (_createdLayers.Count > 0)
+            changes = changes.WithTableChanges(CadDocumentTableChangeKind.LayerMetadata);
+        if (_createdStyles.Count > 0 || _createdHatchPatterns.Count > 0 || _createdLineTypes.Count > 0)
+            changes = changes.WithTableChanges(CadDocumentTableChangeKind.Styles);
+        return changes;
     }
 
     private static CadText CreateText(
@@ -355,11 +434,44 @@ public sealed class PasteEntitiesCommand : ICadCommand
             blockDefinitions.ToDictionary(snapshot => snapshot.SourceBlockId);
         private readonly Dictionary<BlockId, BlockId> _blockDefinitions = [];
         private readonly HashSet<BlockId> _resolvingBlockDefinitions = [];
+        // Every entity created so far, including those inside new block definitions.
+        private readonly List<EntityId> _createdEntityIds = [];
 
         public CadDocument Document { get; } = document;
+
+        private bool IsSameDocument =>
+            sourceDocumentToken != Guid.Empty &&
+            sourceDocumentToken == CadClipboardSnapshotFactory.GetDocumentToken(Document);
         public List<BlockId> CreatedBlockIds { get; } = [];
+        public List<CadLayer> CreatedLayers { get; } = [];
+        public List<CadStyle> CreatedStyles { get; } = [];
+        public List<CadHatchPatternDefinition> CreatedHatchPatterns { get; } = [];
+        public List<CadLineTypeDefinition> CreatedLineTypes { get; } = [];
         private readonly Dictionary<EntityId, CadEntity> _copies = [];
         private readonly List<(CadDimension Dimension, CadDimensionDefinition Source)> _dimensions = [];
+
+        public void TrackCreatedEntity(CadEntity created) => _createdEntityIds.Add(created.Id);
+
+        /// <summary>Removes everything this paste created, newest first.</summary>
+        public void Rollback()
+        {
+            for (var index = _createdEntityIds.Count - 1; index >= 0; index--)
+                Document.RemoveEntity(_createdEntityIds[index]);
+            for (var index = CreatedBlockIds.Count - 1; index >= 0; index--)
+            {
+                if (Document.Blocks.ContainsKey(CreatedBlockIds[index]))
+                    Document.RemoveBlockDefinition(CreatedBlockIds[index]);
+            }
+            for (var index = CreatedLayers.Count - 1; index >= 0; index--)
+                Document.RemoveLayer(CreatedLayers[index].Id);
+            for (var index = CreatedStyles.Count - 1; index >= 0; index--)
+                Document.RemoveStyleCore(CreatedStyles[index].Id);
+            for (var index = CreatedHatchPatterns.Count - 1; index >= 0; index--)
+                Document.RemoveHatchPatternCore(CreatedHatchPatterns[index].Id);
+            for (var index = CreatedLineTypes.Count - 1; index >= 0; index--)
+                Document.RemoveLineType(CreatedLineTypes[index].Id);
+            Document.RefreshBlockReferenceBounds();
+        }
 
         public void Record(CadClipboardEntityItem item, CadEntity created)
         {
@@ -389,9 +501,7 @@ public sealed class PasteEntitiesCommand : ICadCommand
             if (!_blockDefinitionSnapshots.TryGetValue(sourceBlockId, out var snapshot))
                 throw new InvalidOperationException($"Clipboard block definition is missing: {sourceBlockId}");
 
-            var isSameDocument = sourceDocumentToken != Guid.Empty &&
-                                 sourceDocumentToken == CadClipboardSnapshotFactory.GetDocumentToken(Document);
-            if (isSameDocument &&
+            if (IsSameDocument &&
                 Document.TryGetBlock(sourceBlockId, out var sourceDefinition) &&
                 sourceDefinition is not null)
             {
@@ -489,6 +599,7 @@ public sealed class PasteEntitiesCommand : ICadCommand
                 snapshot.Color,
                 snapshot.LineWeight);
             var layer = Document.GetLayer(layerId);
+            CreatedLayers.Add(layer);
             if (ResolveStyle(snapshot.DefaultGraphicStyle) is { } defaultGraphicStyleId)
                 Document.SetLayerDefaultGraphicStyle(layerId, defaultGraphicStyleId);
             layer.SetVisible(snapshot.IsVisible);
@@ -521,89 +632,148 @@ public sealed class PasteEntitiesCommand : ICadCommand
 
         private StyleId? ResolveGraphicStyle(CadGraphicStyleClipboardSnapshot snapshot)
         {
-            var existing = Document.Styles.Values
-                .OfType<CadGraphicStyle>()
-                .FirstOrDefault(x =>
-                    x.StrokeColor == snapshot.StrokeColor &&
-                    x.LineWeight == snapshot.LineWeight &&
-                    x.LineTypeId == snapshot.LineTypeId);
+            if (TryGetSourceStyle<CadGraphicStyle>(snapshot, out var source))
+                return source;
+
+            var lineTypeId = ResolveLineType(snapshot);
+            var existing = FindStyle<CadGraphicStyle>(snapshot.Name, x =>
+                x.StrokeColor == snapshot.StrokeColor &&
+                x.LineWeight == snapshot.LineWeight &&
+                x.LineTypeId == lineTypeId);
 
             return existing?.Id ??
-                   Document.CreateGraphicStyle(
+                   TrackStyle(Document.CreateGraphicStyle(
                        CreateUniqueStyleName(Document, snapshot.Name),
                        snapshot.StrokeColor,
                        snapshot.LineWeight,
-                       snapshot.LineTypeId);
+                       lineTypeId));
         }
 
         private StyleId? ResolveTextStyle(CadTextStyleClipboardSnapshot snapshot)
         {
-            var existing = Document.Styles.Values
-                .OfType<CadTextStyle>()
-                .FirstOrDefault(x =>
-                    string.Equals(x.FontFamily, snapshot.FontFamily, StringComparison.OrdinalIgnoreCase) &&
-                    x.TextHeight.Equals(snapshot.TextHeight) &&
-                    x.WidthFactor.Equals(snapshot.WidthFactor) &&
-                    x.ObliqueAngle.Equals(snapshot.ObliqueAngle) &&
-                    x.IsBold == snapshot.IsBold &&
-                    x.IsItalic == snapshot.IsItalic);
+            if (TryGetSourceStyle<CadTextStyle>(snapshot, out var source))
+                return source;
+
+            var existing = FindStyle<CadTextStyle>(snapshot.Name, x =>
+                string.Equals(x.FontFamily, snapshot.FontFamily, StringComparison.OrdinalIgnoreCase) &&
+                x.TextHeight.Equals(snapshot.TextHeight) &&
+                x.WidthFactor.Equals(snapshot.WidthFactor) &&
+                x.ObliqueAngle.Equals(snapshot.ObliqueAngle) &&
+                x.IsBold == snapshot.IsBold &&
+                x.IsItalic == snapshot.IsItalic);
 
             return existing?.Id ??
-                   Document.CreateTextStyle(
+                   TrackStyle(Document.CreateTextStyle(
                        CreateUniqueStyleName(Document, snapshot.Name),
                        snapshot.FontFamily,
                        snapshot.TextHeight,
                        snapshot.WidthFactor,
                        snapshot.ObliqueAngle,
                        snapshot.IsBold,
-                       snapshot.IsItalic);
+                       snapshot.IsItalic));
         }
 
         private StyleId? ResolveGradientFillStyle(CadGradientFillStyleClipboardSnapshot snapshot)
         {
-            var existing = Document.Styles.Values
-                .OfType<CadGradientFillStyle>()
-                .FirstOrDefault(x =>
-                    x.GradientKind == snapshot.GradientKind &&
-                    x.Stops.SequenceEqual(snapshot.Stops) &&
-                    x.GradientAngle.Equals(snapshot.GradientAngle) &&
-                    x.GradientScale.Equals(snapshot.GradientScale) &&
-                    x.GradientOrigin == snapshot.GradientOrigin &&
-                    x.IsCentered == snapshot.IsCentered);
+            if (TryGetSourceStyle<CadGradientFillStyle>(snapshot, out var source))
+                return source;
+
+            var existing = FindStyle<CadGradientFillStyle>(snapshot.Name, x =>
+                x.GradientKind == snapshot.GradientKind &&
+                x.Stops.SequenceEqual(snapshot.Stops) &&
+                x.GradientAngle.Equals(snapshot.GradientAngle) &&
+                x.GradientScale.Equals(snapshot.GradientScale) &&
+                x.GradientOrigin == snapshot.GradientOrigin &&
+                x.IsCentered == snapshot.IsCentered);
 
             return existing?.Id ??
-                   Document.CreateGradientFillStyle(
+                   TrackStyle(Document.CreateGradientFillStyle(
                        CreateUniqueStyleName(Document, snapshot.Name),
                        snapshot.GradientKind,
                        snapshot.Stops,
                        snapshot.GradientAngle,
                        snapshot.GradientScale,
                        snapshot.GradientOrigin,
-                       snapshot.IsCentered);
+                       snapshot.IsCentered));
         }
 
         private StyleId? ResolveHatchFillStyle(CadHatchFillStyleClipboardSnapshot snapshot)
         {
+            if (TryGetSourceStyle<CadHatchFillStyle>(snapshot, out var source))
+                return source;
+
             var patternId = ResolveHatchPattern(snapshot.Pattern);
-            var existing = Document.Styles.Values
-                .OfType<CadHatchFillStyle>()
-                .FirstOrDefault(x =>
-                    x.PatternId == patternId &&
-                    x.ForegroundColor == snapshot.ForegroundColor &&
-                    x.HatchScale.Equals(snapshot.HatchScale) &&
-                    x.HatchAngle.Equals(snapshot.HatchAngle) &&
-                    x.HatchOrigin == snapshot.HatchOrigin &&
-                    x.IsAnnotative == snapshot.IsAnnotative);
+            var existing = FindStyle<CadHatchFillStyle>(snapshot.Name, x =>
+                x.PatternId == patternId &&
+                x.ForegroundColor == snapshot.ForegroundColor &&
+                x.HatchScale.Equals(snapshot.HatchScale) &&
+                x.HatchAngle.Equals(snapshot.HatchAngle) &&
+                x.HatchOrigin == snapshot.HatchOrigin &&
+                x.IsAnnotative == snapshot.IsAnnotative);
 
             return existing?.Id ??
-                   Document.CreateHatchFillStyle(
+                   TrackStyle(Document.CreateHatchFillStyle(
                        CreateUniqueStyleName(Document, snapshot.Name),
                        patternId,
                        snapshot.ForegroundColor,
                        snapshot.HatchScale,
                        snapshot.HatchAngle,
                        snapshot.HatchOrigin,
-                       snapshot.IsAnnotative);
+                       snapshot.IsAnnotative));
+        }
+
+        // Within the copied document the style is still the right one, even if another
+        // style happens to look the same; matching by looks could switch the entity's style.
+        private bool TryGetSourceStyle<TStyle>(CadStyleClipboardSnapshot snapshot, out StyleId styleId)
+            where TStyle : CadStyle
+        {
+            if (IsSameDocument &&
+                snapshot.SourceStyleId is { } sourceId &&
+                Document.TryGetStyle(sourceId, out var style) &&
+                style is TStyle)
+            {
+                styleId = sourceId;
+                return true;
+            }
+
+            styleId = default;
+            return false;
+        }
+
+        // A style with the same name and looks wins over a look-alike with another name.
+        private TStyle? FindStyle<TStyle>(string name, Func<TStyle, bool> matches)
+            where TStyle : CadStyle
+        {
+            var candidates = Document.Styles.Values.OfType<TStyle>().Where(matches).ToArray();
+            return candidates.FirstOrDefault(x => string.Equals(x.Name, name?.Trim(), StringComparison.OrdinalIgnoreCase)) ??
+                   candidates.FirstOrDefault();
+        }
+
+        private StyleId TrackStyle(StyleId styleId)
+        {
+            CreatedStyles.Add(Document.Styles[styleId]);
+            return styleId;
+        }
+
+        // Line type ids are per document. Map the copied definition by name, creating it when
+        // the target has none; within the same document the original id is kept.
+        private LineTypeId ResolveLineType(CadGraphicStyleClipboardSnapshot snapshot)
+        {
+            if (snapshot.LineTypeId == LineTypeId.Continuous)
+                return LineTypeId.Continuous;
+            if (IsSameDocument && Document.LineTypes.ContainsKey(snapshot.LineTypeId))
+                return snapshot.LineTypeId;
+            if (snapshot.LineType is not { } definition)
+                return LineTypeId.Continuous;
+
+            var existing = Document.LineTypes.Values.FirstOrDefault(x =>
+                string.Equals(x.Name, definition.Name.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+                return existing.Id;
+
+            var lineTypeId = Document.CreateLineType(definition.Name, definition.DashPattern, definition.Description);
+            CreatedLineTypes.Add(Document.GetLineType(lineTypeId));
+            return lineTypeId;
         }
 
         private HatchPatternId ResolveHatchPattern(CadHatchPatternClipboardSnapshot snapshot)
@@ -624,6 +794,7 @@ public sealed class PasteEntitiesCommand : ICadCommand
                 CreateUniqueHatchPatternName(Document, snapshot.Name),
                 snapshot.Lines,
                 snapshot.Description);
+            CreatedHatchPatterns.Add(Document.GetHatchPattern(patternId));
             _hatchPatterns[snapshot] = patternId;
             return patternId;
         }

@@ -4,20 +4,24 @@ using Direct2dCad.AI.Contracts;
 // referencing the Codex app-server implementation (Direct2dCad.Agent.Codex).
 namespace Direct2dCad.Agent.Codex;
 
+// There is no context-window setting here: the app server manages its own thread context, and
+// the LM Studio window in the assistant settings does not describe Codex models.
 public sealed record CodexAgentOptions(
     string ExecutablePath,
     string Model,
     string ReasoningEffort,
     string ServiceTier,
-    string WorkingDirectory,
-    int ContextWindowTokens = AiAssistantSettings.DefaultContextWindowTokens);
+    string WorkingDirectory);
 
 public sealed record CodexAgentRunRequest(
     string Prompt,
     string WorkspaceContext,
     CodexAgentOptions Options,
     IAgentToolset? Toolset,
-    IReadOnlyList<AiChatContentPart>? ContentParts = null);
+    IReadOnlyList<AiChatContentPart>? ContentParts = null,
+    // Asked before a tool call that cannot be undone runs; see AgentToolApprovalPolicy. Without it
+    // such calls are declined.
+    Func<AgentToolApprovalRequest, CancellationToken, Task<bool>>? ApproveToolCall = null);
 
 public sealed record CodexAgentRunResult(
     string? Model,

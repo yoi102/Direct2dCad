@@ -92,7 +92,20 @@ public sealed record AiChatRequest(
 public sealed record AiChatCompletion(
     string? Content,
     IReadOnlyList<AiToolCall> ToolCalls,
-    string? Model);
+    string? Model)
+{
+    // Null when the model finished normally. Otherwise the text may stop mid-sentence and the last
+    // tool call's arguments may be cut off mid-JSON, so neither can be taken as the model's whole answer.
+    public AiChatIncompleteReason? IncompleteReason { get; init; }
+}
+
+public enum AiChatIncompleteReason
+{
+    // The server stopped because the reply reached max_tokens (finish_reason "length").
+    OutputTokenLimit,
+    // The response stream closed without its end marker or a finish reason.
+    StreamEnded
+}
 
 public interface IAiChatClient
 {

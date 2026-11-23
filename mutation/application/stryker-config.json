@@ -1,0 +1,21 @@
+{
+  "stryker-config": {
+    "project": "Direct2dCad.Application.csproj",
+    "test-projects": [ "../../Direct2dCad.Application.Tests/Direct2dCad.Application.Tests.csproj" ],
+    "configuration": "Debug",
+    "mutate": [
+      "**/Tools/*.cs",
+      "!**/Tools/CadToolCommandLineService*.cs",
+      "!**/Tools/CadAgentContract.cs",
+      "!**/Tools/CadToolActivityMessage.cs",
+      "!**/Tools/ICadTool*.cs"
+    ],
+    "test-case-filter": "FullyQualifiedName!~McpStdio&FullyQualifiedName!~McpLegacyCancellation&FullyQualifiedName!~McpSettingsToolFinishesItsResponse&FullyQualifiedName!~LaunchLockIsExclusive",
+    "coverage-analysis": "perTest",
+    "mutation-level": "Standard",
+    "concurrency": 12,
+    "additional-timeout": 5000,
+    "reporters": [ "Progress", "Html", "Json", "ClearText" ],
+    "thresholds": { "high": 80, "low": 60, "break": 0 }
+  }
+}

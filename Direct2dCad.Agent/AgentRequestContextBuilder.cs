@@ -121,64 +121,42 @@ internal static class AgentRequestContextBuilder
 
     private static void TrimHistoryToBudget(List<AiChatMessage> selected, int tokenBudget)
     {
-        while (selected.Count > 0 && selected.Sum(EstimateMessageTokens) > tokenBudget)
+        // Older turns go first, each one whole, so every exchange that remains is complete.
+        while (selected.Sum(EstimateMessageTokens) > tokenBudget)
         {
             var secondUser = selected.FindIndex(1, message => message.Role == AiChatRole.User && !message.IsToolResultAttachment);
-            if (secondUser > 0)
-            {
-                selected.RemoveRange(0, secondUser);
-                continue;
-            }
-
-            if (selected.Any(message => message.IsToolResultAttachment))
-            {
-                TrimMultimodalTurnToBudget(selected, tokenBudget);
+            if (secondUser <= 0)
                 break;
-            }
-
-            var assistant = selected.FindIndex(1, message => message.Role == AiChatRole.Assistant);
-            if (assistant >= 0)
-            {
-                RemoveAssistantExchange(selected, assistant);
-                continue;
-            }
-
-            var tool = selected.FindIndex(message => message.Role == AiChatRole.Tool);
-            if (tool >= 0)
-            {
-                selected.RemoveAt(tool);
-                continue;
-            }
-
-            var user = selected.FindIndex(message => message.Role == AiChatRole.User);
-            if (user < 0)
-            {
-                selected.RemoveAt(0);
-                continue;
-            }
-
-            selected[user] = TruncateMessageToTokenBudget(selected[user], tokenBudget);
-            break;
+            selected.RemoveRange(0, secondUser);
         }
+
+        if (selected.Sum(EstimateMessageTokens) > tokenBudget)
+            TrimCurrentTurnToBudget(selected, tokenBudget);
     }
 
-    private static void TrimMultimodalTurnToBudget(List<AiChatMessage> messages, int tokenBudget)
+    private static void TrimCurrentTurnToBudget(List<AiChatMessage> messages, int tokenBudget)
     {
-        // Retain the tool exchange and its screenshot together. Removing either can make the
-        // model evaluate a different document version or lose the user's current instruction.
+        // The current turn's tool calls and receipts record what has already run. Dropping them
+        // would let the model repeat committed edits, and dropping a screenshot or the user's
+        // instruction changes what it evaluates. Shorten the largest contents instead; each keeps
+        // room for an explicit truncation marker.
+        var markerTokens = EstimateTextTokens(TruncatedContentMarker) + 16;
         foreach (var index in Enumerable.Range(0, messages.Count)
                      .OrderByDescending(index => EstimateMessageTokens(messages[index])))
         {
             var overflow = messages.Sum(EstimateMessageTokens) - tokenBudget;
             if (overflow <= 0) return;
             var message = messages[index];
-            var minimum = EstimateMessageTokens(CreateCharacterBudgetMessage(message, 0));
-            var budget = Math.Max(minimum + 32, EstimateMessageTokens(message) - overflow);
+            var minimum = EstimateMessageTokens(CreateCharacterBudgetMessage(message, 0)) + markerTokens;
+            var budget = Math.Max(minimum, EstimateMessageTokens(message) - overflow);
             if (budget < EstimateMessageTokens(message))
                 messages[index] = TruncateMessageToTokenBudget(message, budget);
         }
-        if (messages.Sum(EstimateMessageTokens) > tokenBudget)
-            throw new InvalidOperationException("The tool image and its execution context cannot fit in the configured context window. Increase the context window or start a new conversation.");
+        // Text that still does not fit is left for the server to judge (its context error triggers a
+        // smaller retry). An image request fails here instead, before an incomplete request is sent.
+        if (messages.Sum(EstimateMessageTokens) > tokenBudget &&
+            messages.Any(message => (message.ContentParts ?? []).Any(part => part.Type == AiChatContentPartType.Image)))
+            throw new InvalidOperationException("The image input cannot fit in the configured context window together with the current request. Increase the context window, attach fewer images, or start a new conversation.");
     }
 
     private static void RemoveAssistantExchange(List<AiChatMessage> messages, int assistantIndex)

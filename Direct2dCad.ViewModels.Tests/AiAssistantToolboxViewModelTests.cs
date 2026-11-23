@@ -475,6 +475,180 @@ public sealed class AiAssistantToolboxViewModelTests
         Assert.True(viewModel.SendCommand.CanExecute(null));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ApproveToolCallAsync_ShowsThePendingCallUntilTheUserDecides(bool approve)
+    {
+        using var viewModel = CreateViewModel(new(), new(), new FakeCodexAgentClient());
+        var call = new AiToolCall("call-1", "close_document", """{"document_id":"doc-1","on_unsaved":"discard"}""");
+        var status = viewModel.ConnectionStatus;
+
+        var decision = viewModel.ApproveToolCallAsync(
+            new AgentToolApprovalRequest(call, [AgentToolApprovalKind.DiscardUnsavedChanges]),
+            CancellationToken.None);
+
+        Assert.False(decision.IsCompleted);
+        Assert.True(viewModel.HasPendingToolApproval);
+        Assert.True(viewModel.ApproveToolCallCommand.CanExecute(null));
+        Assert.True(viewModel.DeclineToolCallCommand.CanExecute(null));
+        var pending = viewModel.PendingToolApproval!;
+        Assert.Equal("close_document", pending.ToolName);
+        Assert.Contains(string.Format(Strings.AiApprovalRequiredFormat, "close_document"), pending.Description);
+        Assert.Contains(Strings.AiApprovalDiscardUnsavedChanges, pending.Description);
+        Assert.Contains("doc-1", pending.Description);
+        Assert.Equal(Strings.AiWaitingForApproval, viewModel.ConnectionStatus);
+
+        (approve ? viewModel.ApproveToolCallCommand : viewModel.DeclineToolCallCommand).Execute(null);
+
+        Assert.Equal(approve, await decision.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False(viewModel.HasPendingToolApproval);
+        Assert.False(viewModel.ApproveToolCallCommand.CanExecute(null));
+        Assert.Equal(status, viewModel.ConnectionStatus);
+    }
+
+    [Fact]
+    public async Task SendAsync_ShowsTheRunnersApprovalRequestAndStopCancelsIt()
+    {
+        var runner = new FakeAgentRunner
+        {
+            ApprovalCall = new AiToolCall("call-1", "clear_recovery_copies", """{"confirm":true}""")
+        };
+        using var viewModel = CreateViewModel(
+            new FakeFileDialogService(),
+            new FakeImageImportService(),
+            new FakeCodexAgentClient(),
+            agentRunner: runner);
+        viewModel.Provider = AiAssistantProvider.LmStudio;
+        viewModel.SelectedModel = "local-model";
+        viewModel.UserInput = "clean up recovery files";
+        var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(viewModel.PendingToolApproval) && viewModel.PendingToolApproval is not null)
+                shown.TrySetResult();
+        };
+
+        var send = viewModel.SendCommand.ExecuteAsync(null);
+        await shown.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Contains(Strings.AiApprovalClearRecoveryCopies, viewModel.PendingToolApproval!.Description);
+        viewModel.StopCommand.Execute(null);
+        await send.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Null(viewModel.PendingToolApproval);
+        Assert.Null(runner.ApprovalResult);
+        Assert.Equal(Strings.AiCancelled, viewModel.ConnectionStatus);
+    }
+
+    [Fact]
+    public async Task SendAsync_GivesCodexTheApprovalPrompt()
+    {
+        var codex = new FakeCodexAgentClient();
+        using var viewModel = CreateViewModel(new FakeFileDialogService(), new FakeImageImportService(), codex);
+        viewModel.UserInput = "close the drawing";
+
+        await viewModel.SendCommand.ExecuteAsync(null);
+
+        Assert.NotNull(codex.LastRequest!.ApproveToolCall);
+    }
+
+    [Theory]
+    [InlineData("timeout")]
+    [InlineData("closed")]
+    public async Task SendAsync_ReportsTimeoutsAndClosedDocumentsAsErrorsNotCancels(string failure)
+    {
+        Exception exception = failure == "timeout"
+            ? new TaskCanceledException(
+                "The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.",
+                new TimeoutException())
+            : new OperationCanceledException("The document was closed.");
+        using var viewModel = CreateViewModel(
+            new FakeFileDialogService(),
+            new FakeImageImportService(),
+            new FakeCodexAgentClient(),
+            agentRunner: new FakeAgentRunner { Exception = exception });
+        viewModel.Provider = AiAssistantProvider.LmStudio;
+        viewModel.SelectedModel = "local-model";
+        viewModel.UserInput = "inspect";
+
+        await viewModel.SendCommand.ExecuteAsync(null);
+
+        Assert.Equal(Strings.AiRequestFailed, viewModel.ConnectionStatus);
+        Assert.Contains(viewModel.Messages, message =>
+            message.Kind == AiChatItemKind.Error && message.Content == exception.Message);
+        Assert.DoesNotContain(viewModel.Messages, message => message.Content == Strings.AiCancelled);
+    }
+
+    [Fact]
+    public async Task SendAsync_ShowsAnIncompleteReplyAsAnError()
+    {
+        const string cause = "The model's reply was cut off: it reached the output-token limit of 1024 tokens.";
+        var runner = new FakeAgentRunner
+        {
+            Events = [
+                new AgentRunEvent(AgentRunEventKind.AssistantMessage, "The circle is\n[Reply cut off at the output-token limit.]"),
+                new AgentRunEvent(AgentRunEventKind.ResponseIncomplete, cause)
+            ]
+        };
+        using var viewModel = CreateViewModel(
+            new FakeFileDialogService(),
+            new FakeImageImportService(),
+            new FakeCodexAgentClient(),
+            agentRunner: runner);
+        viewModel.Provider = AiAssistantProvider.LmStudio;
+        viewModel.SelectedModel = "local-model";
+        viewModel.UserInput = "draw";
+
+        await viewModel.SendCommand.ExecuteAsync(null);
+
+        Assert.Contains(viewModel.Messages, message => message.Kind == AiChatItemKind.Error && message.Content == cause);
+    }
+
+    [Fact]
+    public async Task ClearConversation_StillClearsWhenTheCodexResetFails()
+    {
+        var codex = new FakeCodexAgentClient
+        {
+            ResetException = new TimeoutException("Codex app-server did not answer 'thread/unsubscribe' within 60 seconds.")
+        };
+        using var viewModel = CreateViewModel(new FakeFileDialogService(), new FakeImageImportService(), codex);
+        viewModel.Messages.Add(new AiChatItemViewModel(AiChatItemKind.User, "temporary"));
+
+        await viewModel.ClearConversationCommand.ExecuteAsync(null);
+
+        Assert.DoesNotContain(viewModel.Messages, message => message.Content == "temporary");
+        Assert.Contains(viewModel.Messages, message =>
+            message.Kind == AiChatItemKind.System && message.Content == Strings.AiConversationCleared);
+        Assert.Contains(viewModel.Messages, message =>
+            message.Kind == AiChatItemKind.Error && message.Content == codex.ResetException!.Message);
+        Assert.True(viewModel.ClearConversationCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task OpenSettingsAsync_AppliesSettingsWhenTheCodexResetFails()
+    {
+        var codex = new FakeCodexAgentClient { ResetException = new ObjectDisposedException("CodexAppServerClient") };
+        var dialog = new FakeDialogService
+        {
+            AiSettingsResult = new AiAssistantSettingsDialogResult(
+                new AiAssistantSettings { Provider = AiAssistantProvider.LmStudio, Model = "new-model" },
+                ["new-model"],
+                [])
+        };
+        using var viewModel = CreateViewModel(
+            new FakeFileDialogService(),
+            new FakeImageImportService(),
+            codex,
+            dialog: dialog);
+
+        await viewModel.OpenSettingsCommand.ExecuteAsync(null);
+
+        Assert.Equal("new-model", viewModel.SelectedModel);
+        Assert.Equal(string.Format(Strings.AiReadyModelFormat, "new-model"), viewModel.ConnectionStatus);
+        Assert.Contains(viewModel.Messages, message =>
+            message.Kind == AiChatItemKind.Error && message.Content == codex.ResetException!.Message);
+    }
+
     internal static AiAssistantToolboxViewModel CreateDisconnectedViewModel() =>
         CreateViewModel(new(), new(), new());
 
@@ -611,6 +785,9 @@ public sealed class AiAssistantToolboxViewModelTests
         public AgentRunRequest? LastRequest { get; private set; }
         public bool WaitForCancellation { get; set; }
         public TaskCompletionSource<bool>? Started { get; set; }
+        // When set, the run asks the request's approver about this call, as AgentRunner would.
+        public AiToolCall? ApprovalCall { get; set; }
+        public bool? ApprovalResult { get; private set; }
 
         public Task<AgentRunResult> RunAsync(
             AgentRunRequest request,
@@ -625,6 +802,12 @@ public sealed class AiAssistantToolboxViewModelTests
         {
             LastRequest = request;
             Started?.TrySetResult(true);
+            if (ApprovalCall is { } call && request.ApproveToolCall is { } approve)
+            {
+                ApprovalResult = await approve(
+                    new AgentToolApprovalRequest(call, AgentToolApprovalPolicy.Classify(call)),
+                    cancellationToken);
+            }
             if (WaitForCancellation)
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             foreach (var agentEvent in Events)
@@ -642,6 +825,7 @@ public sealed class AiAssistantToolboxViewModelTests
     {
         public CodexAgentRunRequest? LastRequest { get; private set; }
         public int ResetCount { get; private set; }
+        public Exception? ResetException { get; init; }
 
         public Task<IReadOnlyList<string>> GetModelsAsync(
             CodexAgentOptions options,
@@ -660,7 +844,7 @@ public sealed class AiAssistantToolboxViewModelTests
         public Task ResetConversationAsync(CancellationToken cancellationToken = default)
         {
             ResetCount++;
-            return Task.CompletedTask;
+            return ResetException is null ? Task.CompletedTask : Task.FromException(ResetException);
         }
     }
 

@@ -7,9 +7,10 @@ namespace Direct2dCad.Commands;
 public sealed class RotateEntitiesCommand : ICadCommand
 {
     private readonly EntityId[] _entityIds;
-    private readonly DimensionTransformState _dimensions = new();
     private readonly CadPointD _pivot;
     private readonly double _angleRadians;
+    // Rotating back by -angle drifts a little on every undo/redo; undo restores this instead.
+    private CadEntityGeometrySnapshot? _before;
 
     public RotateEntitiesCommand(IEnumerable<EntityId> entityIds, CadPointD pivot, double angleRadians)
     {
@@ -25,17 +26,28 @@ public sealed class RotateEntitiesCommand : ICadCommand
     public CadDocumentChangeSet Execute(CadDocument document)
     {
         Validate(document);
-        _dimensions.Capture(document, _entityIds);
-        foreach (var id in _entityIds)
-            CadEntityTransform.Rotate(document.GetEntity(id), _pivot, _angleRadians);
+        var before = _before ?? CadEntityGeometrySnapshot.Capture(document, _entityIds);
+        try
+        {
+            foreach (var id in _entityIds)
+                CadEntityTransform.Rotate(document.GetEntity(id), _pivot, _angleRadians);
+        }
+        catch
+        {
+            before.Restore(document);
+            throw;
+        }
+
+        _before = before;
         return ChangeSet(document);
     }
 
     public CadDocumentChangeSet Undo(CadDocument document)
     {
-        foreach (var id in _entityIds)
-            CadEntityTransform.Rotate(document.GetEntity(id), _pivot, -_angleRadians);
-        _dimensions.Restore(document);
+        if (_before is null)
+            return CadDocumentChangeSet.Empty;
+
+        _before.Restore(document);
         return ChangeSet(document);
     }
 
@@ -111,9 +123,10 @@ public sealed class ScaleEntitiesCommand : ICadCommand
 public sealed class MirrorEntitiesCommand : ICadCommand
 {
     private readonly EntityId[] _entityIds;
-    private readonly DimensionTransformState _dimensions = new();
     private readonly CadPointD _axisPoint;
     private readonly double _axisAngleRadians;
+    // Mirroring again is not bit-exact in floating point; undo restores this instead.
+    private CadEntityGeometrySnapshot? _before;
 
     public MirrorEntitiesCommand(IEnumerable<EntityId> entityIds, CadPointD axisPoint, double axisAngleRadians)
     {
@@ -131,15 +144,27 @@ public sealed class MirrorEntitiesCommand : ICadCommand
     public CadDocumentChangeSet Execute(CadDocument document)
     {
         Validate(document);
-        _dimensions.Capture(document, _entityIds);
-        Apply(document);
+        var before = _before ?? CadEntityGeometrySnapshot.Capture(document, _entityIds);
+        try
+        {
+            Apply(document);
+        }
+        catch
+        {
+            before.Restore(document);
+            throw;
+        }
+
+        _before = before;
         return ChangeSet(document);
     }
 
     public CadDocumentChangeSet Undo(CadDocument document)
     {
-        Apply(document);
-        _dimensions.Restore(document);
+        if (_before is null)
+            return CadDocumentChangeSet.Empty;
+
+        _before.Restore(document);
         return ChangeSet(document);
     }
 

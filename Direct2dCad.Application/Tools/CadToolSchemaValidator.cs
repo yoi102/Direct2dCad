@@ -61,6 +61,12 @@ internal static class CadToolSchemaValidator
                      string.Equals(EnumKey(constant.GetString()!), EnumKey(text), StringComparison.OrdinalIgnoreCase))
                 value = JsonValue.Create(constant.GetString());
         }
+        // A whole number written as 50.0 or 3e9 is an integer to the schema. Executors read integers with
+        // TryGetInt32/TryGetInt64, which refuse those spellings, so rewrite them as plain digits here.
+        if (value is JsonValue numeric && numeric.GetValueKind() == JsonValueKind.Number && AcceptsOnlyIntegers(schema) &&
+            numeric.TryGetValue<decimal>(out var whole) && decimal.Truncate(whole) == whole &&
+            whole is >= long.MinValue and <= long.MaxValue)
+            return JsonValue.Create((long)whole);
         if (value is JsonObject obj && schema.TryGetProperty("properties", out var properties))
         {
             var required = schema.TryGetProperty("required", out var fields)
@@ -93,6 +99,15 @@ internal static class CadToolSchemaValidator
                 foreach (var branch in branches.EnumerateArray()) value = Normalize(value, branch, coerceNumbers && !keepString);
             }
         return value;
+    }
+
+    private static bool AcceptsOnlyIntegers(JsonElement schema)
+    {
+        if (!schema.TryGetProperty("type", out var type)) return false;
+        var types = type.ValueKind == JsonValueKind.Array
+            ? type.EnumerateArray().Select(item => item.GetString()).ToArray()
+            : [type.GetString()];
+        return types.Contains("integer") && !types.Contains("number");
     }
 
     private static JsonNode? TryCoerceNumber(string text, JsonElement schema)
@@ -217,10 +232,14 @@ internal static class CadToolSchemaValidator
         if (schema.TryGetProperty("allOf", out var all))
             foreach (var branch in all.EnumerateArray())
                 if (FindError(value, branch, path, depth + 1) is { } error) return error;
-        if (schema.TryGetProperty("anyOf", out var any) && !any.EnumerateArray().Any(branch => FindError(value, branch, path, depth + 1) is null))
-            return $"{path}: does not match any allowed argument combination.";
-        if (schema.TryGetProperty("oneOf", out var one) && one.EnumerateArray().Count(branch => FindError(value, branch, path, depth + 1) is null) != 1)
-            return $"{path}: must match exactly one allowed argument combination.";
+        if (schema.TryGetProperty("anyOf", out var any) && NoBranchMatches(value, any, path, depth) is { } anyError)
+            return anyError;
+        if (schema.TryGetProperty("oneOf", out var one))
+        {
+            if (NoBranchMatches(value, one, path, depth) is { } oneError) return oneError;
+            if (one.EnumerateArray().Count(branch => FindError(value, branch, path, depth + 1) is null) != 1)
+                return $"{path}: must match exactly one allowed argument combination.";
+        }
         if (schema.TryGetProperty("not", out var not) && FindError(value, not, path, depth + 1) is null)
             return $"{path}: incompatible argument combination.";
         if (schema.TryGetProperty("if", out var condition))
@@ -231,6 +250,29 @@ internal static class CadToolSchemaValidator
         return null;
     }
 
+    /// <summary>
+    /// When no branch matches, names what is wrong instead of only saying so: the alternatives for an
+    /// at-least-one-of rule, otherwise the error of the branch that got furthest (a typo inside a
+    /// composite-path segment used to be reported as "$.segments[0]: does not match any ..." alone).
+    /// </summary>
+    private static string? NoBranchMatches(JsonElement value, JsonElement branches, string path, int depth)
+    {
+        var errors = new List<string>();
+        foreach (var branch in branches.EnumerateArray())
+        {
+            if (FindError(value, branch, path, depth + 1) is not { } error) return null;
+            errors.Add(error);
+        }
+        var alternatives = branches.EnumerateArray().Select(branch =>
+            branch.ValueKind == JsonValueKind.Object && branch.EnumerateObject().Count() == 1 &&
+            branch.TryGetProperty("required", out var names) && names.GetArrayLength() == 1 ? names[0].GetString() : null).ToArray();
+        if (alternatives.Length > 0 && alternatives.All(name => name is not null))
+            return $"{path}: requires at least one of {string.Join(", ", alternatives)}.";
+        // The deepest path is the branch that matched the most before failing.
+        var closest = errors.OrderByDescending(error => error.IndexOf(": ", StringComparison.Ordinal)).First();
+        return $"{path}: does not match any allowed argument combination; closest: {closest}";
+    }
+
     private static bool MatchesType(JsonElement value, string? type) => type switch
     {
         "object" => value.ValueKind == JsonValueKind.Object,
@@ -239,7 +281,9 @@ internal static class CadToolSchemaValidator
         "boolean" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
         "null" => value.ValueKind == JsonValueKind.Null,
         "number" => value.ValueKind == JsonValueKind.Number,
-        "integer" => value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number) && decimal.Truncate(number) == number,
+        // Tool integers are IDs, counts and offsets read as 64-bit values at most.
+        "integer" => value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number) && decimal.Truncate(number) == number &&
+            number is >= long.MinValue and <= long.MaxValue,
         _ => false
     };
 

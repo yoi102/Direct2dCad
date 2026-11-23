@@ -73,7 +73,7 @@ public sealed partial class CadDocumentToolExecutor
     private AddTextCommand CreateTextCommand(JsonElement arguments)
     {
         var text = RequiredString(arguments, "text");
-        var rotation = OptionalDouble(arguments, "rotation_degrees", 0) * Math.PI / 180.0;
+        var rotation = CadAngles.ToRadians(OptionalDouble(arguments, "rotation_degrees", 0));
         return new AddTextCommand(
             text,
             new CadPointD(RequiredDouble(arguments, "x"), RequiredDouble(arguments, "y")),
@@ -93,10 +93,12 @@ public sealed partial class CadDocumentToolExecutor
         RequiredString(arguments, "text"),
         new CadPointD(RequiredDouble(arguments, "x"), RequiredDouble(arguments, "y")),
         RequiredPositive(arguments, "height"),
-        OptionalDouble(arguments, "rotation_degrees", 0) * Math.PI / 180.0,
+        CadAngles.ToRadians(OptionalDouble(arguments, "rotation_degrees", 0)),
         OptionalPositive(arguments, "width_factor", CadStrokeFont.DefaultWidthFactor),
         OptionalNonNegative(arguments, "character_spacing_factor", CadStrokeFont.DefaultCharacterSpacingFactor),
-        OptionalDouble(arguments, "oblique_angle_degrees", 0) * Math.PI / 180.0,
+        CadObliqueAngle.ToRadians(arguments.TryGetProperty("oblique_angle_degrees", out _)
+            ? RequiredDouble(arguments, "oblique_angle_degrees")
+            : 0),
         ResolveLayer(arguments),
         name: ResolveName(arguments, "ShapeText"));
 
@@ -135,7 +137,7 @@ public sealed partial class CadDocumentToolExecutor
         return new AddArcCommand(
             new CadPointD(RequiredDouble(arguments, "center_x"), RequiredDouble(arguments, "center_y")),
             RequiredPositive(arguments, "radius"),
-            RequiredDouble(arguments, "start_angle_degrees") * Math.PI / 180.0,
+            CadAngles.ToRadians(RequiredDouble(arguments, "start_angle_degrees")),
             sweepDegrees * Math.PI / 180.0,
             ResolveLayer(arguments),
             name: ResolveName(arguments, "Arc"));
@@ -169,7 +171,7 @@ public sealed partial class CadDocumentToolExecutor
             new CadPointD(RequiredDouble(arguments, "center_x"), RequiredDouble(arguments, "center_y")),
             RequiredPositive(arguments, "radius_x"),
             RequiredPositive(arguments, "radius_y"),
-            RequiredDouble(arguments, "start_angle_degrees") * Math.PI / 180.0,
+            CadAngles.ToRadians(RequiredDouble(arguments, "start_angle_degrees")),
             sweepDegrees * Math.PI / 180.0,
             ResolveLayer(arguments),
             name: ResolveName(arguments, "EllipseArc"));

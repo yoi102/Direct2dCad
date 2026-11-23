@@ -137,12 +137,18 @@ public sealed class CadShapeText : CadEntity
         double characterSpacingFactor,
         double obliqueAngleRadians)
     {
+        // Validate before assigning so a rejected value leaves the text unchanged.
+        var checkedHeight = GuardPositive(height, nameof(height));
+        var checkedRotation = GuardFinite(rotationRadians, nameof(rotationRadians));
+        var checkedWidth = GuardPositive(widthFactor, nameof(widthFactor));
+        var checkedSpacing = GuardNonNegative(characterSpacingFactor, nameof(characterSpacingFactor));
+        var checkedOblique = GuardFinite(obliqueAngleRadians, nameof(obliqueAngleRadians));
         Position = position;
-        Height = GuardPositive(height, nameof(height));
-        RotationRadians = GuardFinite(rotationRadians, nameof(rotationRadians));
-        WidthFactor = GuardPositive(widthFactor, nameof(widthFactor));
-        CharacterSpacingFactor = GuardNonNegative(characterSpacingFactor, nameof(characterSpacingFactor));
-        ObliqueAngleRadians = GuardFinite(obliqueAngleRadians, nameof(obliqueAngleRadians));
+        Height = checkedHeight;
+        RotationRadians = checkedRotation;
+        WidthFactor = checkedWidth;
+        CharacterSpacingFactor = checkedSpacing;
+        ObliqueAngleRadians = checkedOblique;
         RebuildDerivedGeometry();
     }
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Direct2dCad.Db.Cad.Settings;
 
 namespace Direct2dCad.CommandLine;
@@ -19,12 +20,20 @@ public sealed class CadCommandLineService : ICadCommandLineService
     public IReadOnlyList<CadCommandLineDescriptor> Commands =>
         _registry.Handlers.Select(handler => handler.Descriptor).ToArray();
 
-    public CadCommandLineResult Execute(string commandLine, ICadCommandLineContext? context)
+    public CadCommandLineResult Execute(string? commandLine, ICadCommandLineContext? context)
     {
-        if (context is not null && double.TryParse(commandLine, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var scalar))
+        commandLine ??= string.Empty;
+        // Numbers use the invariant culture (a period for decimals), the same as dynamic input.
+        if (context is not null && double.TryParse(commandLine, NumberStyles.Float, CultureInfo.InvariantCulture, out var scalar))
             return context.SubmitScalarInput(scalar) ? Success("Value accepted.") : Failure(context.DrawingInputError ?? "This step does not accept that value.");
         if (context is not null && CadCommandLinePointParser.LooksLikePoint(commandLine))
+        {
+            // "12,5" is X,Y point syntax, not 12.5 with a decimal comma. When the step wants a
+            // number, using it as a point would silently do something else, so say so instead.
+            if (context.ExpectsScalarInput)
+                return Failure($"A number is expected, but \"{commandLine.Trim()}\" is point syntax (X,Y). Use a period for decimals, for example 12.5.");
             return ExecutePoint(commandLine, context);
+        }
 
         if (!CadCommandLineSyntax.TryTokenize(commandLine, out var tokens, out var syntaxError))
             return Failure(syntaxError!);
@@ -325,8 +334,10 @@ public sealed class CadCommandLineService : ICadCommandLineService
             return Failure(error ?? "Invalid point.");
         }
 
+        // Echo in the same invariant format the user types; a decimal comma would read as X,Y.
         return context.SubmitDrawingPoint(point)
-            ? Success($"Point accepted: {CadUnitConversion.FromMillimeters(point.X, context.Unit):G10},{CadUnitConversion.FromMillimeters(point.Y, context.Unit):G10}")
+            ? Success(string.Create(CultureInfo.InvariantCulture,
+                $"Point accepted: {CadUnitConversion.FromMillimeters(point.X, context.Unit):G10},{CadUnitConversion.FromMillimeters(point.Y, context.Unit):G10}"))
             : Failure(context.DrawingInputError ?? "The current tool does not accept point input.");
     }
 

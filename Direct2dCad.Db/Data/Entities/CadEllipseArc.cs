@@ -82,11 +82,16 @@ public sealed class CadEllipseArc : Curve
         double startAngleRadians,
         double sweepAngleRadians)
     {
+        // Validate before assigning so a rejected value leaves the arc unchanged.
+        var checkedRadiusX = GuardRadius(radiusX, nameof(radiusX));
+        var checkedRadiusY = GuardRadius(radiusY, nameof(radiusY));
+        var checkedStart = GuardAngle(startAngleRadians, nameof(startAngleRadians));
+        var checkedSweep = GuardSweepAngle(sweepAngleRadians);
         Center = center;
-        RadiusX = GuardRadius(radiusX, nameof(radiusX));
-        RadiusY = GuardRadius(radiusY, nameof(radiusY));
-        StartAngleRadians = GuardAngle(startAngleRadians, nameof(startAngleRadians));
-        SweepAngleRadians = GuardSweepAngle(sweepAngleRadians);
+        RadiusX = checkedRadiusX;
+        RadiusY = checkedRadiusY;
+        StartAngleRadians = checkedStart;
+        SweepAngleRadians = checkedSweep;
         RebuildDerivedGeometry();
     }
 

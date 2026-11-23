@@ -10,7 +10,9 @@ public sealed class SetEntityColorSourceCommand : ICadCommand
     private readonly EntityId[] _entityIds;
     private readonly CadColorSource _colorSource;
     private readonly Dictionary<EntityId, EntityColorLayerState> _previousStates = [];
-    private readonly HashSet<StyleId> _createdGraphicStyleIds = [];
+    // Styles made for entities that had none, by entity. Redo puts back the same
+    // instances, so their ids stay valid for commands recorded after this one.
+    private readonly Dictionary<EntityId, CadGraphicStyle> _createdGraphicStyles = [];
 
     public string Name => "Set Entity Color Source";
 
@@ -45,9 +47,16 @@ public sealed class SetEntityColorSourceCommand : ICadCommand
 
             if (_colorSource == CadColorSource.Explicit && GetGraphicStyleId(entity) is null)
             {
-                var styleId = CreateEntityGraphicStyleFromLayer(document, entity);
-                _createdGraphicStyleIds.Add(styleId);
-                SetGraphicStyleId(entity, styleId);
+                if (!_createdGraphicStyles.TryGetValue(entity.Id, out var style))
+                {
+                    style = (CadGraphicStyle)document.Styles[CreateEntityGraphicStyleFromLayer(document, entity)];
+                    _createdGraphicStyles[entity.Id] = style;
+                }
+                else if (!document.Styles.ContainsKey(style.Id))
+                {
+                    document.AddStyleCore(style);
+                }
+                SetGraphicStyleId(entity, style.Id);
             }
 
             entity.SetColorSource(_colorSource);
@@ -67,12 +76,14 @@ public sealed class SetEntityColorSourceCommand : ICadCommand
             entity.SetColorSource(state.ColorSource);
         }
 
-        foreach (var styleId in _createdGraphicStyleIds)
+        // Erased entities that still use a style only wait for a redo, which adds the style
+        // back first, so only live uses keep it.
+        foreach (var style in _createdGraphicStyles.Values)
         {
-            if (document.Styles.ContainsKey(styleId) &&
-                !document.Entities.Values.Any(entity => GetGraphicStyleId(entity) == styleId))
+            if (document.Styles.ContainsKey(style.Id) &&
+                document.GetLiveStyleReferenceCount(style.Id) == 0)
             {
-                document.RemoveStyleCore(styleId);
+                document.RemoveStyleCore(style.Id);
             }
         }
 
@@ -82,7 +93,7 @@ public sealed class SetEntityColorSourceCommand : ICadCommand
     private CadDocumentChangeSet CreateChangeSet(IEnumerable<EntityId> entityIds)
     {
         var result = CadDocumentChangeSet.ForEntities(entityIds, CadEntityChangeKind.Appearance);
-        return _createdGraphicStyleIds.Count == 0
+        return _createdGraphicStyles.Count == 0
             ? result
             : result.WithTableChanges(CadDocumentTableChangeKind.Styles);
     }

@@ -330,8 +330,15 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
 
     partial void OnLineWeightChanged(double? value)
     {
-        if (_isRefreshing || !SupportsStrokeAppearance || UseByLayerLineWeight != false || value is not > 0)
+        if (_isRefreshing || !SupportsStrokeAppearance || UseByLayerLineWeight != false)
             return;
+
+        // A weight must be positive and finite; show the current weights again instead.
+        if (value is not > 0 || !double.IsFinite(value.Value))
+        {
+            RefreshFromEntities();
+            return;
+        }
 
         _documentViewModel.CadEditor.SetEntityLineWeight(_entityIds, new CadLineWeight(value.Value));
     }
@@ -340,6 +347,13 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
     {
         if (_isRefreshing || !SupportsOpacity || value is null)
             return;
+
+        // The opacity command refuses NaN and infinity; show the current opacity again instead.
+        if (!double.IsFinite(value.Value))
+        {
+            RefreshFromEntities();
+            return;
+        }
 
         _documentViewModel.CadEditor.SetEntityOpacity(_entityIds, Math.Clamp(value.Value, 0, 1));
     }

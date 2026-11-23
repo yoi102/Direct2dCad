@@ -466,12 +466,17 @@ public sealed class CadWorkspaceToolExecutorTests
         Assert.Throws<ArgumentException>(() => ExecuteLayerTool(
             tools,
             "delete_layer",
-            """{ "layer": "Disposable", "delete_entities": false }"""));
+            """{ "layer": "Disposable", "delete_entities": false, "confirm": true }"""));
+        Assert.Throws<ArgumentException>(() => ExecuteLayerTool(
+            tools,
+            "delete_layer",
+            """{ "layer": "Disposable", "delete_entities": true }"""));
+        Assert.False(line.IsErased);
 
         ExecuteLayerTool(
             tools,
             "delete_layer",
-            """{ "layer": "Disposable", "delete_entities": true }""");
+            """{ "layer": "Disposable", "delete_entities": true, "confirm": true }""");
 
         Assert.False(document.TryGetLayer(layerId, out _));
         Assert.True(line.IsErased);

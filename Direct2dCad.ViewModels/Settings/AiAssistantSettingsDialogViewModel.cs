@@ -93,14 +93,18 @@ public partial class AiAssistantSettingsDialogViewModel : ObservableObject
     [ObservableProperty]
     public partial string ConnectionStatus { get; private set; } = string.Empty;
 
+    // A provider that never answers would otherwise leave the dialog busy, with OK disabled, for good.
+    internal TimeSpan ModelLoadTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
     [RelayCommand(CanExecute = nameof(CanRefreshModels))]
     private async Task RefreshModelsAsync()
     {
         IsBusy = true;
         ConnectionStatus = Localize("AiConnecting", "Connecting...");
+        using var timeout = new CancellationTokenSource(ModelLoadTimeout);
         try
         {
-            var models = await _loadModelsAsync(CreateSettings(), CancellationToken.None);
+            var models = await _loadModelsAsync(CreateSettings(), timeout.Token);
             var target = IsCodex ? CodexModels : LmStudioModels;
             ReplaceModels(target, models);
             if (IsCodex)
@@ -129,6 +133,12 @@ public partial class AiAssistantSettingsDialogViewModel : ObservableObject
                 : string.Format(
                     Localize("AiConnectedModelCountFormat", "Connected: {0} model(s)"),
                     target.Count);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            ConnectionStatus = string.Format(
+                Localize("AiConnectionTimedOutFormat", "No answer within {0} seconds."),
+                ModelLoadTimeout.TotalSeconds.ToString("0.#", System.Globalization.CultureInfo.CurrentCulture));
         }
         catch (Exception exception)
         {

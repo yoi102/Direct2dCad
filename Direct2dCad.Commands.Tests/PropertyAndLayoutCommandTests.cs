@@ -360,11 +360,12 @@ public sealed class PropertyAndLayoutCommandTests
 
         command.Undo(document);
         Assert.False(document.Layouts.ContainsKey(layoutId));
-        Assert.True(document.Blocks.ContainsKey(paperSpaceBlockId));
+        Assert.False(document.Blocks.ContainsKey(paperSpaceBlockId));
 
         command.Execute(document);
         Assert.Equal(layoutId, command.CreatedLayoutId);
         Assert.Equal(paperSpaceBlockId, document.GetLayout(layoutId).PaperSpaceBlockId);
+        Assert.True(document.Blocks.ContainsKey(paperSpaceBlockId));
     }
 
     [Fact]

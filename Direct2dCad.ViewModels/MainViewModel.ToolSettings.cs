@@ -29,7 +29,7 @@ public partial class MainViewModel
         return JsonSerializer.SerializeToElement(result, CadToolSettingsJsonContext.Default.JsonObject);
     }
 
-    internal JsonElement SetApplicationSettingsForTools(JsonElement patch, bool reset)
+    internal async Task<JsonElement> SetApplicationSettingsForToolsAsync(JsonElement patch, bool reset)
     {
         var settings = reset ? CadUserSettings.CreateDefault() : _userSettings.Clone();
         if (reset)
@@ -53,7 +53,27 @@ public partial class MainViewModel
         // Neither a patch nor a reset may remove or replace the token from inside the tools it protects.
         settings.Mcp.AccessToken = _userSettings.Mcp.AccessToken;
         settings.Normalize();
-        _userSettingsStore.Save(settings);
+
+        // A changed MCP port is bound before anything is saved. If it cannot be bound, the caller keeps its
+        // working listener and the saved settings still name the port that works.
+        var current = _userSettings.Mcp;
+        var mcpChanged = settings.Mcp.IsEnabled != current.IsEnabled || settings.Mcp.Port != current.Port;
+        if (_mcpService is not null && mcpChanged &&
+            await _mcpService.PrepareAsync(settings.Mcp.IsEnabled, settings.Mcp.Port, settings.Mcp.AccessToken) is { } error)
+        {
+            throw new InvalidOperationException(
+                $"MCP cannot listen on port {settings.Mcp.Port}: {error} The settings were not saved, and MCP keeps its current listener.");
+        }
+        try
+        {
+            _userSettingsStore.Save(settings);
+        }
+        catch when (_mcpService is not null && mcpChanged)
+        {
+            // Reapplying the settings in effect closes the listener bound for the ones that were not saved.
+            _ = _mcpService.ConfigureAsync(current.IsEnabled, current.Port, current.AccessToken);
+            throw;
+        }
         ApplyUserSettings(settings);
         return GetApplicationSettingsForTools();
     }

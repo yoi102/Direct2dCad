@@ -1344,6 +1344,36 @@
   <data name="AiImageTooLarge" xml:space="preserve">
     <value>画像が大きすぎるため添付できません。</value>
   </data>
+  <data name="AiApprovalRequiredFormat" xml:space="preserve">
+    <value>アシスタントが {0} を実行しようとしています。この操作は元に戻せません:</value>
+  </data>
+  <data name="AiApprovalDiscardUnsavedChanges" xml:space="preserve">
+    <value>ドキュメントを閉じるときに未保存の変更を破棄します。</value>
+  </data>
+  <data name="AiApprovalOverwriteFile" xml:space="preserve">
+    <value>既存のファイルを上書きします。</value>
+  </data>
+  <data name="AiApprovalReplaceWithCompatibleCopy" xml:space="preserve">
+    <value>開いている図面を互換コピーに置き換えます。未対応の内容は失われる場合があります。</value>
+  </data>
+  <data name="AiApprovalClearRecoveryCopies" xml:space="preserve">
+    <value>復元コピーを削除します。</value>
+  </data>
+  <data name="AiApprovalChangeApplicationSettings" xml:space="preserve">
+    <value>MCP サービスを含むアプリケーション設定を変更します。</value>
+  </data>
+  <data name="AiApprove" xml:space="preserve">
+    <value>承認</value>
+  </data>
+  <data name="AiDecline" xml:space="preserve">
+    <value>拒否</value>
+  </data>
+  <data name="AiWaitingForApproval" xml:space="preserve">
+    <value>承認を待っています...</value>
+  </data>
+  <data name="AiConnectionTimedOutFormat" xml:space="preserve">
+    <value>{0} 秒以内に応答がありませんでした。</value>
+  </data>
   <data name="GraphicsDeviceAutomaticHardware" xml:space="preserve">
     <value>自動（現在：ハードウェアアクセラレーション）</value>
   </data>

@@ -161,7 +161,27 @@ public sealed partial class CadDocumentToolExecutor
             ["max_y"] = Number("Bounds maximum Y for fit_bounds")
         },
         required = new[] { "operation" },
+        // Each operation's own inputs are required by the schema, so a missing one is a validation error
+        // that names it (zoom_entity without entity_id used to fail with "key not present").
+        allOf = new object[]
+        {
+            ViewportOperationRequires("zoom", "factor"),
+            ViewportOperationRequires("zoom_entity", "entity_id"),
+            ViewportOperationRequires("pan", "delta_x", "delta_y"),
+            ViewportOperationRequires("center", "x", "y"),
+            new
+            {
+                @if = new { properties = new { operation = new { @const = "fit_bounds" } }, required = new[] { "operation" } },
+                then = new { anyOf = new object[] { new { required = new[] { "entity_id" } }, new { required = new[] { "min_x", "min_y", "max_x", "max_y" } } } }
+            }
+        },
         additionalProperties = false
+    };
+
+    private static object ViewportOperationRequires(string operation, params string[] fields) => new
+    {
+        @if = new { properties = new { operation = new { @const = operation } }, required = new[] { "operation" } },
+        then = new { required = fields }
     };
 
     private static object GridPresetManagementSchema() => new
@@ -175,7 +195,8 @@ public sealed partial class CadDocumentToolExecutor
                 items = new { type = "string", format = "uuid" }, description = "Complete ordered preset IDs for operation=reorder." },
             ["name"] = String("Preset name"),
             ["spacing_x_millimeters"] = new { type = "number", minimum = CadGridSettings.MinimumSpacingMillimeters, maximum = CadGridSettings.MaximumSpacingMillimeters },
-            ["spacing_y_millimeters"] = new { type = "number", minimum = CadGridSettings.MinimumSpacingMillimeters, maximum = CadGridSettings.MaximumSpacingMillimeters },
+            ["spacing_y_millimeters"] = new { type = "number", minimum = CadGridSettings.MinimumSpacingMillimeters, maximum = CadGridSettings.MaximumSpacingMillimeters,
+                description = "Required for create unless link_axes is true." },
             ["link_axes"] = new { type = "boolean" }
         },
         required = new[] { "operation" },
@@ -183,6 +204,11 @@ public sealed partial class CadDocumentToolExecutor
         {
             new { @if = new { properties = new { operation = new { @const = "create" } } },
                 then = new { required = new[] { "name", "spacing_x_millimeters" } } },
+            // A new preset needs its Y spacing unless link_axes copies X; the executor has always
+            // required it, so the schema says so instead of letting the call fail after validation.
+            new { @if = new { properties = new { operation = new { @const = "create" } }, required = new[] { "operation" },
+                    not = new { properties = new { link_axes = new { @const = true } }, required = new[] { "link_axes" } } },
+                then = new { required = new[] { "spacing_y_millimeters" } } },
             new { @if = new { properties = new { operation = new { @const = "rename" } } },
                 then = new { required = new[] { "preset_id", "name" } } },
             new { @if = new { properties = new { operation = new { @const = "update" } } },
@@ -232,7 +258,7 @@ public sealed partial class CadDocumentToolExecutor
         type = "object",
         properties = new Dictionary<string, object>
         {
-            ["type"] = new { type = "string", description = "Entity type, such as Line, Circle, Polyline, Text, or BlockReference." },
+            ["type"] = new { type = "string", description = $"Entity type, case-insensitive: {string.Join(", ", CadEntityQuery.EntityTypeNames)}. Other values are rejected." },
             ["layer"] = String("Existing layer name or ID"),
             ["name_contains"] = String("Case-insensitive entity-name fragment"),
             ["visible"] = new { type = "boolean" },

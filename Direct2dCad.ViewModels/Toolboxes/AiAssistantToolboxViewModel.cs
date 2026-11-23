@@ -27,6 +27,9 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
     private readonly IFileDialogService _fileDialogService;
     private readonly IAsyncPublisher<CadToolActivityMessage>? _toolActivityPublisher;
     private readonly AgentConversation _conversation = new();
+    // Tool calls run one at a time on both paths; the gate keeps a second prompt from replacing the
+    // first should that ever change.
+    private readonly SemaphoreSlim _approvalGate = new(1, 1);
     private CancellationTokenSource? _requestCancellation;
     private CadDocumentViewModel? _documentViewModel;
     private readonly System.Text.StringBuilder _streamingText = new();
@@ -125,6 +128,15 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
     [ObservableProperty]
     public partial string ConnectionStatus { get; private set; } = Resource("AiDisconnected", "Not connected");
 
+    // A tool call that cannot be undone, waiting for the user in the panel.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPendingToolApproval))]
+    [NotifyCanExecuteChangedFor(nameof(ApproveToolCallCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DeclineToolCallCommand))]
+    public partial AiToolApprovalViewModel? PendingToolApproval { get; private set; }
+
+    public bool HasPendingToolApproval => PendingToolApproval is not null;
+
     public bool HasDocument => _documentViewModel is not null;
 
     public void Attach(CadDocumentViewModel? documentViewModel)
@@ -159,9 +171,26 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
         ReplaceModels(LmStudioModels, result.LmStudioModels);
         ReplaceModels(CodexModels, result.CodexModels);
         SaveSettings();
-        await _codexAgentClient.ResetConversationAsync();
+        var resetError = await ResetCodexConversationAsync();
         _conversation.Clear();
         UpdateConfiguredStatus();
+        if (resetError is not null)
+            AddError(resetError);
+    }
+
+    // The local conversation is cleared whatever happens here; a failed Codex reset only means the
+    // app-server thread could not be released cleanly, and the next turn starts a new one anyway.
+    private async Task<string?> ResetCodexConversationAsync()
+    {
+        try
+        {
+            await _codexAgentClient.ResetConversationAsync();
+            return null;
+        }
+        catch (Exception exception)
+        {
+            return exception.Message;
+        }
     }
 
     private bool CanOpenSettings() => !IsBusy;
@@ -262,8 +291,10 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
             else
                 await RunLmStudioAsync(requestPrompt, contentParts, toolset, cancellationToken);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            // Only the Stop command is a cancel. An HTTP timeout or a document closed under a tool
+            // also arrives as OperationCanceledException and is reported below as the failure it is.
             ConnectionStatus = Resource("AiCancelled", "Cancelled");
             Messages.Add(new AiChatItemViewModel(AiChatItemKind.System, ConnectionStatus));
         }
@@ -294,7 +325,8 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
                     _conversation,
                     ContextWindowTokens,
                     Temperature,
-                    EnableCadTools ? toolset : null),
+                    EnableCadTools ? toolset : null,
+                    ApproveToolCall: ApproveToolCallAsync),
                 ReportAgentEventAsync,
                 cancellationToken);
 
@@ -315,7 +347,8 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
                 toolset.CreateSystemPrompt(),
                 CreateCodexOptions(CreateSettings()),
                 EnableCadTools ? toolset : null,
-                contentParts),
+                contentParts,
+                ApproveToolCallAsync),
             ReportAgentEventAsync,
             cancellationToken);
         CompleteRun(
@@ -354,10 +387,72 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
 
     private bool CanStop() => IsBusy;
 
+    [RelayCommand(CanExecute = nameof(HasPendingToolApproval))]
+    private void ApproveToolCall() => PendingToolApproval?.Decide(approved: true);
+
+    [RelayCommand(CanExecute = nameof(HasPendingToolApproval))]
+    private void DeclineToolCall() => PendingToolApproval?.Decide(approved: false);
+
+    // Called by both agent paths, on this view model's thread, before a tool call that cannot be
+    // undone. The flags the model sets on such calls are no evidence that the user agreed.
+    internal async Task<bool> ApproveToolCallAsync(
+        AgentToolApprovalRequest request,
+        CancellationToken cancellationToken)
+    {
+        await _approvalGate.WaitAsync(cancellationToken);
+        try
+        {
+            var pending = new AiToolApprovalViewModel(request.ToolCall.Name, CreateApprovalDescription(request));
+            var status = ConnectionStatus;
+            PendingToolApproval = pending;
+            ConnectionStatus = Resource("AiWaitingForApproval", "Waiting for your approval...");
+            try
+            {
+                // Stop cancels the wait; the call then counts as not executed.
+                using var registration = cancellationToken.Register(() => pending.Cancel(cancellationToken));
+                return await pending.Decision;
+            }
+            finally
+            {
+                PendingToolApproval = null;
+                ConnectionStatus = status;
+            }
+        }
+        finally
+        {
+            _approvalGate.Release();
+        }
+    }
+
+    private static string CreateApprovalDescription(AgentToolApprovalRequest request)
+    {
+        var lines = new List<string>
+        {
+            string.Format(
+                Resource("AiApprovalRequiredFormat", "The assistant wants to run {0}, which cannot be undone:"),
+                request.ToolCall.Name)
+        };
+        lines.AddRange(request.Kinds.Select(kind => "• " + kind switch
+        {
+            AgentToolApprovalKind.DiscardUnsavedChanges =>
+                Resource("AiApprovalDiscardUnsavedChanges", "Discard unsaved changes when the document closes."),
+            AgentToolApprovalKind.OverwriteFile =>
+                Resource("AiApprovalOverwriteFile", "Write over an existing file."),
+            AgentToolApprovalKind.ReplaceWithCompatibleCopy =>
+                Resource("AiApprovalReplaceWithCompatibleCopy", "Replace the open drawing with a compatible copy that may lose unsupported content."),
+            AgentToolApprovalKind.ClearRecoveryCopies =>
+                Resource("AiApprovalClearRecoveryCopies", "Delete recovery copies."),
+            _ => Resource("AiApprovalChangeApplicationSettings", "Change application settings, including the MCP service.")
+        }));
+        // The arguments show which document, file or setting is affected.
+        lines.Add(Truncate(request.ToolCall.ArgumentsJson, 400));
+        return string.Join(Environment.NewLine, lines);
+    }
+
     [RelayCommand(CanExecute = nameof(CanClearConversation))]
     private async Task ClearConversationAsync()
     {
-        await _codexAgentClient.ResetConversationAsync();
+        var resetError = await ResetCodexConversationAsync();
         _conversation.Clear();
         Messages.Clear();
         Attachments.Clear();
@@ -365,6 +460,8 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
         Messages.Add(new AiChatItemViewModel(
             AiChatItemKind.System,
             Resource("AiConversationCleared", "Conversation cleared.")));
+        if (resetError is not null)
+            AddError(resetError);
     }
 
     private void ApplySettings(AiAssistantSettings settings)
@@ -440,8 +537,7 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
             settings.CodexModel,
             settings.CodexReasoningEffort,
             settings.CodexServiceTier,
-            Environment.CurrentDirectory,
-            settings.ContextWindowTokens);
+            Environment.CurrentDirectory);
 
     private ValueTask ReportAgentEventAsync(AgentRunEvent agentEvent)
     {
@@ -472,6 +568,10 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
                 if (agentEvent.ContextWindowTokens is { } contextWindowTokens)
                     ContextWindowTokens = contextWindowTokens;
                 ConnectionStatus = Resource("AiReducingContext", "Reducing conversation context and retrying...");
+                break;
+            case AgentRunEventKind.ResponseIncomplete when !string.IsNullOrWhiteSpace(agentEvent.Content):
+                EndStreaming();
+                AddError(agentEvent.Content);
                 break;
         }
 
@@ -543,12 +643,10 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
                 attachment.ContentType,
                 attachment.TextContent!);
 
-    private static string CreateToolResultSummary(string result)
-    {
-        if (result.Length <= 180)
-            return result;
-        return string.Concat(result.AsSpan(0, 177), "...");
-    }
+    private static string CreateToolResultSummary(string result) => Truncate(result, 180);
+
+    private static string Truncate(string text, int maximumLength) =>
+        text.Length <= maximumLength ? text : string.Concat(text.AsSpan(0, maximumLength - 3), "...");
 
     private static void ReplaceModels(
         ObservableCollection<string> target,
@@ -615,6 +713,27 @@ public sealed partial class AiChatItemViewModel : ObservableObject
 
     private static string Resource(string key, string fallback) =>
         Strings.ResourceManager.GetString(key, Strings.Culture) ?? fallback;
+}
+
+/// <summary>A tool call that cannot be undone, shown in the panel until the user decides.</summary>
+public sealed class AiToolApprovalViewModel
+{
+    private readonly TaskCompletionSource<bool> _decision = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal AiToolApprovalViewModel(string toolName, string description)
+    {
+        ToolName = toolName;
+        Description = description;
+    }
+
+    public string ToolName { get; }
+    public string Description { get; }
+
+    internal Task<bool> Decision => _decision.Task;
+
+    internal void Decide(bool approved) => _decision.TrySetResult(approved);
+
+    internal void Cancel(CancellationToken cancellationToken) => _decision.TrySetCanceled(cancellationToken);
 }
 
 public sealed record AiImageAttachmentViewModel(

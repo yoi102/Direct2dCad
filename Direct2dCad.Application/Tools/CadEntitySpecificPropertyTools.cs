@@ -194,9 +194,8 @@ internal static class CadEntitySpecificPropertyTools
             return null;
         }
 
-        var style = document.Styles.Values.OfType<CadTextStyle>().FirstOrDefault(candidate =>
-            candidate.Name.Equals(value, StringComparison.OrdinalIgnoreCase) ||
-            candidate.Id.Value.ToString(CultureInfo.InvariantCulture).Equals(value, StringComparison.Ordinal));
+        var style = CadNamedItemLookup.Find(document.Styles.Values.OfType<CadTextStyle>(), value,
+            candidate => candidate.Name, candidate => candidate.Id.Value, "Text style");
         return style?.Id ?? throw new ArgumentException($"Text style not found: {value}");
     }
 

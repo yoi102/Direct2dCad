@@ -152,7 +152,7 @@ public sealed class McpUserSettingsTests
         Assert.True(settings.GetProperty("is_enabled").GetBoolean());
         Assert.Equal(5279, settings.GetProperty("port").GetInt32());
         using var patch = JsonDocument.Parse("{\"mcp\":{\"is_enabled\":false,\"port\":5280}}");
-        context.ViewModel.SetApplicationSettingsForTools(patch.RootElement, false);
+        await context.ViewModel.SetApplicationSettingsForToolsAsync(patch.RootElement, false);
         Assert.Equal((false, 5280), service.Configurations.Last());
         Assert.Equal(savedBeforeStartup + 1, context.Settings.Saved.Count);
         Assert.Equal(5280, context.Settings.Saved.Last().Mcp.Port);
@@ -219,10 +219,10 @@ public sealed class McpUserSettingsTests
 
         // A tool reset or patch keeps the token: the agent cannot switch authentication off.
         using var reset = JsonDocument.Parse("{}");
-        context.ViewModel.SetApplicationSettingsForTools(reset.RootElement, true);
+        await context.ViewModel.SetApplicationSettingsForToolsAsync(reset.RootElement, true);
         Assert.Equal("cli-token", service.AccessTokens.Last());
         using var patch = JsonDocument.Parse("{\"mcp\":{\"access_token\":\"\"}}");
-        context.ViewModel.SetApplicationSettingsForTools(patch.RootElement, false);
+        await context.ViewModel.SetApplicationSettingsForToolsAsync(patch.RootElement, false);
         Assert.Equal("cli-token", service.AccessTokens.Last());
     }
 
@@ -236,7 +236,7 @@ public sealed class McpUserSettingsTests
 
         // Any other preference saved during the session keeps the stored MCP section.
         using var theme = JsonDocument.Parse("{\"general\":{\"is_dark_theme\":false}}");
-        context.ViewModel.SetApplicationSettingsForTools(theme.RootElement, false);
+        await context.ViewModel.SetApplicationSettingsForToolsAsync(theme.RootElement, false);
         var saved = context.Settings.Saved.Last();
         Assert.False(saved.General.IsDarkTheme);
         Assert.False(saved.Mcp.IsEnabled);
@@ -247,19 +247,54 @@ public sealed class McpUserSettingsTests
 
         // A reset restores preferences without switching off the caller's listener or storing it.
         using var reset = JsonDocument.Parse("{}");
-        context.ViewModel.SetApplicationSettingsForTools(reset.RootElement, true);
+        await context.ViewModel.SetApplicationSettingsForToolsAsync(reset.RootElement, true);
         Assert.Equal((true, 5279), service.Configurations.Last());
         Assert.False(context.Settings.Saved.Last().Mcp.IsEnabled);
         Assert.Empty(context.Settings.Saved.Last().Mcp.AccessToken);
 
         // Changing MCP itself is deliberate: it is saved and replaces the launch values.
         using var port = JsonDocument.Parse("{\"mcp\":{\"port\":5290}}");
-        context.ViewModel.SetApplicationSettingsForTools(port.RootElement, false);
+        await context.ViewModel.SetApplicationSettingsForToolsAsync(port.RootElement, false);
         Assert.Equal((true, 5290), service.Configurations.Last());
         Assert.True(context.Settings.Saved.Last().Mcp.IsEnabled);
         Assert.Equal(5290, context.Settings.Saved.Last().Mcp.Port);
-        context.ViewModel.SetApplicationSettingsForTools(theme.RootElement, false);
+        await context.ViewModel.SetApplicationSettingsForToolsAsync(theme.RootElement, false);
         Assert.Equal(5290, context.Settings.Saved.Last().Mcp.Port);
+    }
+
+    [Fact]
+    public async Task ToolPortChangeThatCannotBeBoundIsNotSavedAndKeepsTheListener()
+    {
+        var service = new RecordingMcpService();
+        using var context = new MainWindowTestContext(mcpService: service);
+        await context.ViewModel.InitializeMcpAsync(5279);
+        var saved = context.Settings.Saved.Count;
+        var configurations = service.Configurations.Count;
+        service.PrepareError = "address already in use";
+        using var port = JsonDocument.Parse("{\"mcp\":{\"port\":5290}}");
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            context.ViewModel.SetApplicationSettingsForToolsAsync(port.RootElement, false));
+
+        Assert.Contains("5290", error.Message);
+        Assert.Contains("address already in use", error.Message);
+        Assert.Equal((true, 5290), service.Prepared.Last());
+        Assert.Equal(saved, context.Settings.Saved.Count);
+        Assert.Equal(configurations, service.Configurations.Count);
+        Assert.Equal(5279, context.ViewModel.GetApplicationSettingsForTools()
+            .GetProperty("settings").GetProperty("mcp").GetProperty("port").GetInt32());
+
+        // Once the port can be bound the change is saved and applied.
+        service.PrepareError = null;
+        await context.ViewModel.SetApplicationSettingsForToolsAsync(port.RootElement, false);
+        Assert.Equal(5290, context.Settings.Saved.Last().Mcp.Port);
+        Assert.Equal((true, 5290), service.Configurations.Last());
+
+        // A change that leaves MCP alone binds nothing.
+        var prepared = service.Prepared.Count;
+        using var theme = JsonDocument.Parse("{\"general\":{\"is_dark_theme\":true}}");
+        await context.ViewModel.SetApplicationSettingsForToolsAsync(theme.RootElement, false);
+        Assert.Equal(prepared, service.Prepared.Count);
     }
 
     [Fact]
@@ -335,12 +370,19 @@ public sealed class McpUserSettingsTests
         public CadMcpStatus Status { get; private set; } = new(CadMcpState.Stopped);
         public event EventHandler? StatusChanged { add => _changed += value; remove => _changed -= value; }
         public List<(bool Enabled, int Port)> Configurations { get; } = [];
+        public List<(bool Enabled, int Port)> Prepared { get; } = [];
         public List<string?> AccessTokens { get; } = [];
+        public string? PrepareError { get; set; }
         public Task ConfigureAsync(bool enabled, int port, string? accessToken = null)
         {
             Configurations.Add((enabled, port));
             AccessTokens.Add(accessToken);
             return Task.CompletedTask;
+        }
+        public Task<string?> PrepareAsync(bool enabled, int port, string? accessToken = null)
+        {
+            Prepared.Add((enabled, port));
+            return Task.FromResult(PrepareError);
         }
         public void SetStatus(CadMcpStatus status)
         {

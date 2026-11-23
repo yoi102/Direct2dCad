@@ -29,9 +29,8 @@ public sealed partial class CadWorkspaceToolExecutor
     {
         if (IsNone(value))
             return null;
-        var style = document.Styles.Values.OfType<CadGraphicStyle>().FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, value, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(candidate.Id.Value.ToString(CultureInfo.InvariantCulture), value, StringComparison.Ordinal));
+        var style = CadNamedItemLookup.Find(document.Styles.Values.OfType<CadGraphicStyle>(), value,
+            candidate => candidate.Name, candidate => candidate.Id.Value, "Graphic style");
         return style?.Id ?? throw new ArgumentException($"Graphic style not found: {value}");
     }
 
@@ -67,7 +66,7 @@ public sealed partial class CadWorkspaceToolExecutor
             var kind = ParseGradientKind(arguments);
             var stops = ParseGradientStops(arguments);
             var gradientScale = OptionalPositive(arguments, "gradient_scale", 1.0);
-            var gradientAngle = OptionalFinite(arguments, "gradient_angle_degrees", 0.0) * Math.PI / 180.0;
+            var gradientAngle = CadAngles.ToRadians(OptionalFinite(arguments, "gradient_angle_degrees", 0.0));
             var gradientOrigin = new CadPointD(
                 OptionalFinite(arguments, "gradient_origin_x", 0.0),
                 OptionalFinite(arguments, "gradient_origin_y", 0.0));
@@ -99,7 +98,7 @@ public sealed partial class CadWorkspaceToolExecutor
         var requestedPattern = OptionalString(arguments, "pattern") ?? "ANSI31";
         var pattern = ResolveHatchPattern(executor, document, options, requestedPattern, color);
         var scale = OptionalPositive(arguments, "scale", 1.0);
-        var angle = OptionalFinite(arguments, "angle_degrees", 0.0) * Math.PI / 180.0;
+        var angle = CadAngles.ToRadians(OptionalFinite(arguments, "angle_degrees", 0.0));
         var origin = new CadPointD(
             OptionalFinite(arguments, "origin_x", 0.0),
             OptionalFinite(arguments, "origin_y", 0.0));
@@ -127,9 +126,8 @@ public sealed partial class CadWorkspaceToolExecutor
 
     private static StyleId ResolveExistingFillStyle(CadDocument document, string value)
     {
-        var style = document.Styles.Values.OfType<CadFillStyle>().FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, value, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(candidate.Id.Value.ToString(CultureInfo.InvariantCulture), value, StringComparison.Ordinal));
+        var style = CadNamedItemLookup.Find(document.Styles.Values.OfType<CadFillStyle>(), value,
+            candidate => candidate.Name, candidate => candidate.Id.Value, "Fill style");
         return style?.Id ?? throw new ArgumentException($"Fill style not found: {value}");
     }
 
@@ -140,9 +138,7 @@ public sealed partial class CadWorkspaceToolExecutor
         string requestedPattern,
         CadColor color)
     {
-        var existing = document.HatchPatterns.Values.FirstOrDefault(pattern =>
-            string.Equals(pattern.Name, requestedPattern, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(pattern.Id.Value.ToString(CultureInfo.InvariantCulture), requestedPattern, StringComparison.Ordinal));
+        var existing = CadStyleManagementTools.FindPattern(document, requestedPattern);
         if (existing is not null)
             return existing;
 

@@ -133,7 +133,7 @@ public sealed partial class CadWorkspaceToolExecutor
                 "transfer_entities" => TransferEntities(root),
                 "get_file_revision" => GetFileRevision(root),
                 "get_application_settings" => Success(_workspace.GetApplicationSettings()),
-                "set_application_settings" => Success(_workspace.SetApplicationSettings(root.GetProperty("settings"), OptionalBool(root, "reset", false))),
+                "set_application_settings" => await SetApplicationSettingsAsync(root, cancellationToken),
                 "get_agent_capabilities" => GetAgentCapabilities(root),
                 "boolean_regions" => await BooleanRegionsAsync(root, cancellationToken),
                 "capture_view" => await CaptureViewAsync(root, cancellationToken),
@@ -207,6 +207,25 @@ public sealed partial class CadWorkspaceToolExecutor
         default_document_id = _defaultDocumentId
     });
 
+    /// <summary>
+    /// Applies settings through the host and reports whether the stored preferences changed: a patch
+    /// with the current values (or a reset of defaults) succeeded without saying it changed nothing.
+    /// </summary>
+    private async Task<string> SetApplicationSettingsAsync(JsonElement arguments, CancellationToken cancellationToken)
+    {
+        JsonElement? before = null;
+        try { before = _workspace.GetApplicationSettings(); }
+        catch (NotSupportedException) { }
+        var after = await _workspace.SetApplicationSettingsAsync(
+            arguments.GetProperty("settings"), OptionalBool(arguments, "reset", false), cancellationToken);
+        if (before is not { ValueKind: JsonValueKind.Object } previous || after.ValueKind != JsonValueKind.Object)
+            return Success(after);
+        static JsonElement Preferences(JsonElement value) => value.TryGetProperty("settings", out var settings) ? settings : value;
+        var result = JsonNode.Parse(after.GetRawText())!.AsObject();
+        result["changed"] = !JsonElement.DeepEquals(Preferences(previous), Preferences(after));
+        return Success(result);
+    }
+
     private string GetAgentCapabilities(JsonElement arguments)
     {
         var includeExamples = OptionalBool(arguments, "include_examples", true);
@@ -228,7 +247,7 @@ public sealed partial class CadWorkspaceToolExecutor
     private async Task<string> OpenDocumentAsync(JsonElement arguments, CancellationToken cancellationToken)
     {
         var document = await _workspace.OpenDocumentAsync(
-            RequiredString(arguments, "file_path"),
+            RequiredAbsolutePath(arguments, "file_path"),
             cancellationToken);
         _defaultDocumentId = document.DocumentId;
         return Success(new { document = DocumentDto(document) });
@@ -237,9 +256,11 @@ public sealed partial class CadWorkspaceToolExecutor
     private string ActivateDocument(JsonElement arguments)
     {
         var documentId = RequiredString(arguments, "document_id");
+        // Re-activating the active tab is allowed; changed=false tells the caller nothing switched.
+        var changed = _workspace.GetActiveDocument()?.DocumentId != documentId;
         _workspace.ActivateDocument(documentId);
         _defaultDocumentId = documentId;
-        return Success(new { document = DocumentDto(_workspace.GetRequiredDocument(documentId)) });
+        return Success(new { changed, document = DocumentDto(_workspace.GetRequiredDocument(documentId)) });
     }
 
     private string RenameDocument(JsonElement arguments)
@@ -256,7 +277,7 @@ public sealed partial class CadWorkspaceToolExecutor
         var document = ResolveDocument(arguments);
         var saved = await _workspace.SaveDocumentAsync(
             document.DocumentId,
-            OptionalString(arguments, "file_path"),
+            OptionalAbsolutePath(arguments, "file_path"),
             SaveOptions(arguments),
             cancellationToken);
         var result = new
@@ -274,7 +295,7 @@ public sealed partial class CadWorkspaceToolExecutor
     {
         var document = ResolveDocument(arguments);
         var closed = await _workspace.CloseDocumentAsync(document.DocumentId,
-            new(OptionalString(arguments, "on_unsaved") ?? "ask", OptionalString(arguments, "file_path"),
+            new(OptionalString(arguments, "on_unsaved") ?? "ask", OptionalAbsolutePath(arguments, "file_path"),
                 OptionalBool(arguments, "overwrite", false), OptionalString(arguments, "expected_sha256")), cancellationToken);
         if (closed)
         {
@@ -301,7 +322,26 @@ public sealed partial class CadWorkspaceToolExecutor
         var executor = GetExecutor(document);
 
         if (!CreationToolNames.Contains(toolCall.Name))
-            return AddDocumentId(executor.ExecuteValidated(toolCall), document.DocumentId);
+        {
+            // Undo and redo move through history themselves and cannot run inside a batch.
+            if (toolCall.Name is "undo" or "redo")
+                return AddDocumentId(executor.ExecuteValidated(toolCall), document.DocumentId);
+            // The document tools report failures as error results, including ones raised after a first
+            // command (or while writing the result). Running them in one atomic batch and turning an
+            // error result into a rollback keeps "error" meaning "nothing changed".
+            try
+            {
+                return AddDocumentId(executor.ExecuteAtomically(() =>
+                {
+                    var text = executor.ExecuteValidated(toolCall);
+                    return IsErrorResult(text) ? throw new ToolErrorResult(text) : text;
+                }), document.DocumentId);
+            }
+            catch (ToolErrorResult failure)
+            {
+                return AddDocumentId(failure.Result, document.DocumentId);
+            }
+        }
 
         var (createdEntityId, changedFields) = executor.ExecuteAtomically(
             () => ExecuteCreationTool(executor, toolCall.Name, arguments));
@@ -311,6 +351,18 @@ public sealed partial class CadWorkspaceToolExecutor
             created_entity_id = createdEntityId.Value,
             applied_appearance = changedFields
         });
+    }
+
+    private static bool IsErrorResult(string result)
+    {
+        using var json = JsonDocument.Parse(result);
+        return json.RootElement.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False;
+    }
+
+    /// <summary>Carries a document tool's error result out of its batch so the batch rolls back.</summary>
+    private sealed class ToolErrorResult(string result) : Exception("The tool reported an error.")
+    {
+        public string Result { get; } = result;
     }
 
     private async Task<string> QueryEntitiesAsync(string name,JsonElement arguments,CancellationToken token)
@@ -327,20 +379,38 @@ public sealed partial class CadWorkspaceToolExecutor
     {
         var items = CadBulkCreationTools.Parse(arguments);
 
-        foreach (var item in items)
+        for (var index = 0; index < items.Count; index++)
         {
-            if (item.ToolName == "add_composite_path")
-                _ = CadCompositePathTools.Parse(item.Arguments);
-            else
-                executor.ValidateCreationTool(item.ToolName, item.Arguments);
-            ValidateCreationProperties(item.ToolName, item.Arguments, executor);
+            var item = items[index];
+            try
+            {
+                if (item.ToolName == "add_composite_path")
+                    _ = CadCompositePathTools.Parse(item.Arguments);
+                else
+                    executor.ValidateCreationTool(item.ToolName, item.Arguments);
+                ValidateCreationProperties(item.ToolName, item.Arguments, executor);
+            }
+            catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+            {
+                throw ItemFailure(index, item, exception);
+            }
         }
 
         var created = new List<object>(items.Count);
         var createdIds = new List<EntityId>(items.Count);
-        foreach (var item in items)
+        for (var index = 0; index < items.Count; index++)
         {
-            var (entityId, appearance) = ExecuteCreationTool(executor, item.ToolName, item.Arguments);
+            var item = items[index];
+            (EntityId EntityId, IReadOnlyList<string> Appearance) creation;
+            try
+            {
+                creation = ExecuteCreationTool(executor, item.ToolName, item.Arguments);
+            }
+            catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+            {
+                throw ItemFailure(index, item, exception);
+            }
+            var (entityId, appearance) = creation;
             createdIds.Add(entityId);
             created.Add(new
             {
@@ -353,6 +423,11 @@ public sealed partial class CadWorkspaceToolExecutor
         executor.Session.SelectEntities(createdIds);
         return new { count = created.Count, created_entities = created };
     }
+
+    // Names the failing item, so a caller fixing a 200-item batch knows which one to change. The batch is
+    // atomic, so items created before the failure are rolled back too.
+    private static ArgumentException ItemFailure(int index, CadBulkCreationItem item, Exception exception) =>
+        new($"entities[{index}] ({item.ToolName[4..]}): {exception.Message} Nothing was created.", exception);
 
     private (EntityId EntityId, IReadOnlyList<string> Appearance) ExecuteCreationTool(
         CadDocumentToolExecutor executor,
@@ -416,8 +491,9 @@ public sealed partial class CadWorkspaceToolExecutor
     {
         var document = ResolveDocument(arguments);
         var executor = GetExecutor(document);
-        var result = executor.ExecuteAtomically(() => operation(executor, arguments));
-        return Success(new { document_id = document.DocumentId, result });
+        // The result is written inside the batch: a value that cannot be serialized (an infinite
+        // measurement, say) then rolls the change back instead of reporting an error over a change.
+        return executor.ExecuteAtomically(() => Success(new { document_id = document.DocumentId, result = operation(executor, arguments) }));
     }
 
     private string InsertImage(JsonElement arguments, bool fromClipboard)
@@ -427,7 +503,7 @@ public sealed partial class CadWorkspaceToolExecutor
 
         var image = fromClipboard
             ? _imageImportService.LoadFromClipboard() ?? throw new InvalidOperationException("The clipboard does not contain an image.")
-            : _imageImportService.LoadFromFile(Path.GetFullPath(RequiredString(arguments, "file_path")));
+            : _imageImportService.LoadFromFile(Path.GetFullPath(RequiredAbsolutePath(arguments, "file_path")));
         if (image.PixelWidth <= 0 || image.PixelHeight <= 0 || image.Stride <= 0 || image.Pixels.Length == 0)
             throw new InvalidDataException("The image importer returned empty pixel data.");
 
@@ -450,7 +526,7 @@ public sealed partial class CadWorkspaceToolExecutor
                 OptionalInt(documentArguments, "z_index", 0),
                 OptionalBool(documentArguments, "visible", true),
                 OptionalUnitInterval(documentArguments, "opacity", 1.0),
-                OptionalFinite(documentArguments, "rotation_degrees", 0) * Math.PI / 180.0);
+                CadAngles.ToRadians(OptionalFinite(documentArguments, "rotation_degrees", 0)));
             executor.ExecuteCreationCommand(command);
             var entityId = command.CreatedEntityId ??
                            throw new InvalidOperationException("The image entity was not created.");
@@ -761,6 +837,24 @@ public sealed partial class CadWorkspaceToolExecutor
         "start_cap", "end_cap", "dash_cap", "dash_style", "line_join"
     ];
 
-    private static string Success(object value) => Direct2dCad.AI.Contracts.CadJson.Serialize(new { success = true, result = value });
+    private static string Success(object value) => SerializeSuccess(value);
+
+    /// <summary>
+    /// Writes a success result. JSON has no infinity or NaN, so a result holding one (a measurement of
+    /// points near the largest double, say) cannot be written; the caller then gets an error in tool
+    /// terms instead of the serializer's message, and a surrounding batch rolls back.
+    /// </summary>
+    internal static string SerializeSuccess(object value)
+    {
+        try
+        {
+            return Direct2dCad.AI.Contracts.CadJson.Serialize(new { success = true, result = value });
+        }
+        catch (ArgumentException exception)
+        {
+            throw new ArgumentException("The result would contain a number that overflowed to infinity: the coordinates or " +
+                "measurements are too large. Use values within about ±1e307.", exception);
+        }
+    }
     private static string Error(string message) => Direct2dCad.AI.Contracts.CadJson.Serialize(new { success = false, error = message });
 }

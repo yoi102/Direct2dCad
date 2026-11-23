@@ -29,18 +29,22 @@ internal static class CadGraphicStyleTools
             ? (LineTypeId?)ParseLineTypeId(document, arguments)
             : (LineTypeId?)null;
 
-        var changed = new List<string>();
-        if (color is not null) changed.Add("color");
-        if (lineWeight is not null) changed.Add("line_weight");
-        if (lineTypeId is not null) changed.Add("line_type_id");
-        if (changed.Count == 0)
+        if (color is null && lineWeight is null && lineTypeId is null)
             throw new ArgumentException("At least one graphic style property must be supplied.");
 
-        executor.ExecuteCommand(new SetGraphicStylePropertiesCommand(style.Id, color, lineWeight, lineTypeId));
+        // Only fields that differ count as changed. Values equal to the current ones used to add an
+        // undo step that changed nothing while the result listed them as changed.
+        var changed = new List<string>();
+        if (color is { } newColor && newColor != style.StrokeColor) changed.Add("color");
+        if (lineWeight is { } newWeight && !newWeight.Equals(style.LineWeight)) changed.Add("line_weight");
+        if (lineTypeId is { } newLineType && newLineType != style.LineTypeId) changed.Add("line_type_id");
+        if (changed.Count > 0)
+            executor.ExecuteCommand(new SetGraphicStylePropertiesCommand(style.Id, color, lineWeight, lineTypeId));
         return new
         {
             graphic_style_id = style.Id.Value,
             graphic_style = style.Name,
+            changed = changed.Count > 0,
             changed_fields = changed,
             color = color is { } parsedColor ? ColorText(parsedColor) : null,
             line_weight = (object?) (lineWeight is { } parsedWeight
@@ -52,9 +56,8 @@ internal static class CadGraphicStyleTools
 
     private static CadGraphicStyle ResolveStyle(CadDocument document, string value)
     {
-        var style = document.Styles.Values.OfType<CadGraphicStyle>().FirstOrDefault(candidate =>
-            candidate.Name.Equals(value, StringComparison.OrdinalIgnoreCase) ||
-            candidate.Id.Value.ToString(CultureInfo.InvariantCulture).Equals(value, StringComparison.Ordinal));
+        var style = CadNamedItemLookup.Find(document.Styles.Values.OfType<CadGraphicStyle>(), value,
+            candidate => candidate.Name, candidate => candidate.Id.Value, "Graphic style");
         return style ?? throw new ArgumentException($"Graphic style not found: {value}");
     }
 

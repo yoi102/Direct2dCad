@@ -7,9 +7,9 @@ public readonly record struct CadCommandLinePoint(double X, double Y);
 
 public static class CadCommandLinePointParser
 {
-    public static bool LooksLikePoint(string value)
+    public static bool LooksLikePoint(string? value)
     {
-        var text = value.Trim();
+        var text = value?.Trim() ?? string.Empty;
         return text.StartsWith('@') || text.Length > 0 &&
             (char.IsDigit(text[0]) || text[0] is '-' or '+' or '.') && (text.Contains(',') || text.Contains('<'));
     }
@@ -74,7 +74,10 @@ public static class CadCommandLinePointParser
             !TryParseNumber(parts[1], out var angleDegrees))
         {
             point = default;
-            error = "Polar point format must be @distance<angle.";
+            // Name the form the user typed: absolute "distance<angle" or relative "@distance<angle".
+            error = isRelative
+                ? "Polar point format must be @distance<angle."
+                : "Polar point format must be distance<angle.";
             return false;
         }
 

@@ -50,7 +50,7 @@ internal sealed class CadScaleGeometryPlan(CadEntity[] before, CadEntity[] after
         }
     }
 
-    private static CadEntity Copy(CadEntity e)
+    internal static CadEntity Copy(CadEntity e)
     {
         CadEntity copy = e switch
         {
@@ -80,7 +80,7 @@ internal sealed class CadScaleGeometryPlan(CadEntity[] before, CadEntity[] after
         return copy;
     }
 
-    private static void CopyTo(CadEntity source, CadEntity target)
+    internal static void CopyTo(CadEntity source, CadEntity target)
     {
         switch (source, target)
         {
@@ -107,7 +107,8 @@ internal sealed class CadScaleGeometryPlan(CadEntity[] before, CadEntity[] after
             case (CadBlockReference s, CadBlockReference t):
                 t.SetPosition(s.Position); t.SetRotation(s.RotationRadians); t.SetScale(s.ScaleX, s.ScaleY); t.SetResolvedBounds(s.Bounds); break;
             case (CadDimension s, CadDimension t):
-                t.SetDefinition(s.Definition); t.SetLineWeightState(s.LineWeight, s.UseLayerLineWeight); break;
+                t.SetDefinition(s.Definition); t.RestoreAssociationState(s.AssociationState);
+                t.SetLineWeightState(s.LineWeight, s.UseLayerLineWeight); break;
             default: throw new InvalidOperationException("Mismatched scale geometry.");
         }
     }

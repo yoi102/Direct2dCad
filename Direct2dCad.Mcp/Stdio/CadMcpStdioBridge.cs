@@ -82,7 +82,8 @@ public static class CadMcpStdioBridge
         var executable = Environment.ProcessPath ?? throw new InvalidOperationException("The executable path is unknown.");
         try
         {
-            RunAsync(input, output, options, new CadMcpInstanceLauncher(executable), Log, stop.Token)
+            var launcher = new CadMcpInstanceLauncher(executable, options.LaunchTimeout + TimeSpan.FromSeconds(30));
+            RunAsync(input, output, options, launcher, Log, stop.Token)
                 .GetAwaiter().GetResult();
             return 0;
         }

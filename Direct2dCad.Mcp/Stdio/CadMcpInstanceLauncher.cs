@@ -24,11 +24,20 @@ internal interface ICadLaunchedInstance : IDisposable
     int ExitCode { get; }
 }
 
-internal sealed partial class CadMcpInstanceLauncher(string executablePath) : ICadMcpInstanceLauncher
+internal sealed partial class CadMcpInstanceLauncher(string executablePath, TimeSpan? launchLockTimeout = null) : ICadMcpInstanceLauncher
 {
+    /// <summary>
+    /// How long a bridge waits for another one that is starting the app. The holder keeps the lock while it
+    /// waits up to the launch timeout for the app to answer, so the wait allows that plus a margin.
+    /// </summary>
+    internal static readonly TimeSpan DefaultLaunchLockTimeout = CadMcpStdioOptions.DefaultLaunchTimeout + TimeSpan.FromSeconds(30);
+
     private static readonly SemaphoreSlim LocalLaunchLock = new(1, 1);
+    private static readonly TimeSpan LockPollInterval = TimeSpan.FromMilliseconds(200);
 
     public string ExecutablePath { get; } = executablePath;
+
+    public TimeSpan LaunchLockTimeout { get; } = launchLockTimeout ?? DefaultLaunchLockTimeout;
 
     public bool IsInstanceRunning()
     {
@@ -59,33 +68,77 @@ internal sealed partial class CadMcpInstanceLauncher(string executablePath) : IC
 
     public async Task<IDisposable> AcquireLaunchLockAsync(int port, CancellationToken cancellationToken)
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            await LocalLaunchLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-            return new Releaser(() => LocalLaunchLock.Release());
-        }
+        if (OperatingSystem.IsWindows())
+            return await AcquireNamedLockAsync(LaunchLockName(port), LaunchLockTimeout, cancellationToken).ConfigureAwait(false);
 
-        // A semaphore, unlike a mutex, may be released from whichever thread the await resumes on.
-        var semaphore = new Semaphore(1, 1, $@"Local\Direct2dCad.Mcp.Launch.{port}");
-        try
-        {
-            await Task.Run(() =>
-            {
-                while (!semaphore.WaitOne(TimeSpan.FromMilliseconds(200)))
-                    cancellationToken.ThrowIfCancellationRequested();
-            }, cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            semaphore.Dispose();
-            throw;
-        }
-        return new Releaser(() =>
-        {
-            semaphore.Release();
-            semaphore.Dispose();
-        });
+        if (!await LocalLaunchLock.WaitAsync(LaunchLockTimeout, cancellationToken).ConfigureAwait(false))
+            throw LockTimeout(LaunchLockTimeout);
+        return new Releaser(() => LocalLaunchLock.Release());
     }
+
+    internal static string LaunchLockName(int port) => $@"Local\Direct2dCad.Mcp.Launch.{port}";
+
+    /// <summary>
+    /// Takes a named mutex shared by every bridge for the port. Windows passes a mutex whose owner ended
+    /// without releasing it (a bridge that was killed while launching) to the next waiter as abandoned, so
+    /// one dead bridge cannot block the others; a semaphore would stay taken for ever. The wait is still
+    /// bounded in case the holder hangs. A mutex can only be released by the thread that owns it, and an
+    /// await may resume on any thread, so a dedicated thread takes, holds and releases it.
+    /// </summary>
+    internal static Task<IDisposable> AcquireNamedLockAsync(string name, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var acquired = new TaskCompletionSource<IDisposable>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            var owned = false;
+            try
+            {
+                using var mutex = new Mutex(false, name);
+                var deadline = DateTime.UtcNow + timeout;
+                while (!owned)
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        acquired.TrySetCanceled(cancellationToken);
+                        return;
+                    }
+                    var remaining = deadline - DateTime.UtcNow;
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        acquired.TrySetException(LockTimeout(timeout));
+                        return;
+                    }
+                    try
+                    {
+                        owned = mutex.WaitOne(remaining < LockPollInterval ? remaining : LockPollInterval);
+                    }
+                    catch (AbandonedMutexException)
+                    {
+                        // The previous holder ended without releasing; the wait succeeded and the lock is ours.
+                        owned = true;
+                    }
+                }
+                acquired.TrySetResult(new Releaser(() => released.TrySetResult()));
+                released.Task.Wait();
+                mutex.ReleaseMutex();
+            }
+            catch (Exception exception)
+            {
+                acquired.TrySetException(exception);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "Direct2dCad MCP launch lock"
+        };
+        thread.Start();
+        return acquired.Task;
+    }
+
+    private static TimeoutException LockTimeout(TimeSpan timeout) => new(
+        $"Another Direct2dCad MCP bridge has been starting the app for more than {timeout.TotalSeconds:0} s. " +
+        "Try again once it has finished, or end the bridge process that is stuck.");
 
     public ICadLaunchedInstance Launch(int port, string? accessToken)
     {
@@ -144,17 +197,51 @@ internal sealed partial class CadMcpInstanceLauncher(string executablePath) : IC
                 started = CreateProcess(ExecutablePath, line, 0, 0, false, flags, 0,
                     Path.GetDirectoryName(ExecutablePath), startup, out information);
             if (!started)
-                throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Could not start {ExecutablePath}.");
+            {
+                var error = Marshal.GetLastPInvokeError();
+                // Keep the system's reason (for example "The system cannot find the file specified").
+                throw new Win32Exception(error, $"Could not start {ExecutablePath}: {new Win32Exception(error).Message}");
+            }
         }
+        CloseHandle(information.Thread);
+        // The creation handle stays open as long as the wrapper: it keeps the id from being reused, and it
+        // is where the exit code comes from, because Process cannot report the exit code of a process it
+        // did not start ("Process was not started by this object").
+        var processHandle = new Microsoft.Win32.SafeHandles.SafeProcessHandle(information.Process, ownsHandle: true);
         try
         {
-            // The open process handle keeps the id from being reused until Process has its own handle.
-            return new LaunchedProcess(Process.GetProcessById(information.ProcessId));
+            return AttachToStartedProcess(information.ProcessId,
+                () => GetExitCodeProcess(processHandle.DangerousGetHandle(), out var exitCode) ? unchecked((int)exitCode) : -1,
+                processHandle);
         }
-        finally
+        catch
         {
-            CloseHandle(information.Thread);
-            CloseHandle(information.Process);
+            processHandle.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Wraps a process the bridge just started. One that already exited is no longer listed, so Process
+    /// cannot open it by id; it is reported as exited with the code read from its creation handle, and the
+    /// caller explains the failed startup instead of failing with "process is not running".
+    /// </summary>
+    internal static ICadLaunchedInstance AttachToStartedProcess(int processId, Func<int> readExitCode, IDisposable? creationHandle = null)
+    {
+        try
+        {
+            return new LaunchedProcess(Process.GetProcessById(processId), readExitCode, creationHandle);
+        }
+        catch (ArgumentException)
+        {
+            try
+            {
+                return new ExitedProcess(processId, readExitCode());
+            }
+            finally
+            {
+                creationHandle?.Dispose();
+            }
         }
     }
 
@@ -208,12 +295,31 @@ internal sealed partial class CadMcpInstanceLauncher(string executablePath) : IC
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool CloseHandle(nint handle);
 
-    private sealed class LaunchedProcess(Process process) : ICadLaunchedInstance
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetExitCodeProcess(nint process, out uint exitCode);
+
+    private sealed class LaunchedProcess(Process process, Func<int>? readExitCode = null, IDisposable? creationHandle = null)
+        : ICadLaunchedInstance
     {
         public int ProcessId => process.Id;
         public bool HasExited => process.HasExited;
-        public int ExitCode => process.ExitCode;
-        public void Dispose() => process.Dispose();
+        // A process found by id has no exit code in Process; read it from the creation handle instead.
+        public int ExitCode => readExitCode?.Invoke() ?? process.ExitCode;
+
+        public void Dispose()
+        {
+            process.Dispose();
+            creationHandle?.Dispose();
+        }
+    }
+
+    private sealed class ExitedProcess(int processId, int exitCode) : ICadLaunchedInstance
+    {
+        public int ProcessId => processId;
+        public bool HasExited => true;
+        public int ExitCode => exitCode;
+        public void Dispose() { }
     }
 
     private sealed class Releaser(Action release) : IDisposable

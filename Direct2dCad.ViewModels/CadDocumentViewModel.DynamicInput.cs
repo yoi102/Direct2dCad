@@ -67,7 +67,8 @@ public sealed class CadDynamicInputField : ObservableObject
         {
             if (reset) IsLocked = false;
             var digits = Math.Clamp(precision, 0, 12);
-            Text = value.ToString(digits == 0 ? "0" : "0." + new string('#', digits), CultureInfo.CurrentCulture);
+            // Invariant like the command line, where "12,5" means the point X=12, Y=5.
+            Text = value.ToString(digits == 0 ? "0" : "0." + new string('#', digits), CultureInfo.InvariantCulture);
         }
         finally { _refreshing = false; }
     }
@@ -239,8 +240,8 @@ public partial class CadDocumentViewModel
         {
             var field = DynamicInputFields[i];
             if (!field.IsLocked) continue;
-            if (!(double.TryParse(field.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out values[i]) ||
-                double.TryParse(field.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out values[i])) || !double.IsFinite(values[i]))
+            // Same invariant parsing as the command line, so a value means the same in both.
+            if (!double.TryParse(field.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out values[i]) || !double.IsFinite(values[i]))
                 return false;
         }
         double World(double value) => CadUnitConversion.ToMillimeters(value, DocumentUnit);

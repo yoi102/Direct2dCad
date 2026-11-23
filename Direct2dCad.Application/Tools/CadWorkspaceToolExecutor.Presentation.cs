@@ -34,8 +34,14 @@ public sealed partial class CadWorkspaceToolExecutor
             paper[key] = new { type = "number", minimum = 0 };
         paper["color"] = StringSchema("Paper color, #RRGGBB or #AARRGGBB");
         Add("set_layout_paper", "Set paper size, margins and color with undo. Omitted values are preserved; margins must leave positive printable area.", paper, ["layout_id"]);
-        Add("activate_space", "Switch editable space. model needs no IDs; paper requires layout_id; viewport requires layout_id and viewport_id. Clears transient drawing and selection.",
-            Properties(("space", new { type = "string", @enum = new[] { "model", "paper", "viewport" } }), ("layout_id", Id()), ("viewport_id", Id())), ["space"]);
+        // The IDs each space needs are part of the schema, so a missing one is a validation error.
+        tools.Add(Tool("activate_space", "Switch editable space. model needs no IDs; paper requires layout_id; viewport requires layout_id and viewport_id. Clears transient drawing and selection.",
+            ObjectSchema(Properties(("space", new { type = "string", @enum = new[] { "model", "paper", "viewport" } }), ("layout_id", Id()), ("viewport_id", Id())), ["space"],
+                allOf:
+                [
+                    new { @if = new { properties = new { space = new { @const = "paper" } }, required = new[] { "space" } }, then = new { required = new[] { "layout_id" } } },
+                    new { @if = new { properties = new { space = new { @const = "viewport" } }, required = new[] { "space" } }, then = new { required = new[] { "layout_id", "viewport_id" } } }
+                ])));
         Dictionary<string, object> ViewportProperties(bool update)
         {
             var fields = Properties(("layout_id", Id()), ("x", NumberSchema("Paper left in mm")), ("y", NumberSchema("Paper bottom in mm")),
@@ -67,7 +73,12 @@ public sealed partial class CadWorkspaceToolExecutor
                             ["entity_id"] = Id(), ["feature"] = new { type = "string", @enum = Enum.GetNames<CadReferenceFeature>() },
                             ["angle_degrees"] = NumberSchema("CirclePoint angle; only valid for CirclePoint"),
                             ["vertex_index"] = new { type = "integer", minimum = 0 }
-                        }, required = new[] { "entity_id", "feature" }, additionalProperties = false
+                        }, required = new[] { "entity_id", "feature" }, additionalProperties = false,
+                        allOf = new object[]
+                        {
+                            new { @if = new { properties = new { feature = new { @const = "PolylineVertex" } }, required = new[] { "feature" } },
+                                then = new { required = new[] { "vertex_index" } } }
+                        }
                     } })), required = new[] { "entity_id" }, additionalProperties = false,
                 oneOf = new[] { new { required = new[] { "source_entity_id" } }, new { required = new[] { "references" } } }
             }));
@@ -90,9 +101,15 @@ public sealed partial class CadWorkspaceToolExecutor
             return new { layout_id = command.CreatedLayoutId!.Value.Value };
         }
         var layout = document.GetLayout(new LayoutId(args.GetProperty("layout_id").GetInt64()));
+        var changed = true;
         switch (name)
         {
-            case "rename_layout": executor.ExecuteCommand(new RenameLayoutCommand(layout.Id, RequiredString(args, "name"))); break;
+            case "rename_layout":
+                // Renaming to the current name changes nothing: no undo step, and the result says so.
+                var layoutName = RequiredString(args, "name");
+                changed = layoutName != layout.Name;
+                if (changed) executor.ExecuteCommand(new RenameLayoutCommand(layout.Id, layoutName));
+                break;
             case "delete_layout":
                 if (document.Layouts.Count <= 1) throw new InvalidOperationException("The last layout cannot be deleted.");
                 executor.ExecuteCommand(new DeleteLayoutCommand(layout.Id));
@@ -111,7 +128,7 @@ public sealed partial class CadWorkspaceToolExecutor
                 var add = new AddLayoutViewportCommand(layout.Id,
                     CadRectD.FromXYWH(args.GetProperty("x").GetDouble(), args.GetProperty("y").GetDouble(), args.GetProperty("width").GetDouble(), args.GetProperty("height").GetDouble()),
                     new(args.GetProperty("model_center_x").GetDouble(), args.GetProperty("model_center_y").GetDouble()),
-                    args.GetProperty("scale").GetDouble(), PresentationNumber(args, "rotation_degrees", 0) * Math.PI / 180);
+                    args.GetProperty("scale").GetDouble(), CadAngles.ToRadians(PresentationNumber(args, "rotation_degrees", 0)));
                 executor.ExecuteCommand(add);
                 return new { layout_id = layout.Id.Value, viewport_id = add.CreatedViewportId!.Value.Value };
             case "delete_layout_viewport":
@@ -125,19 +142,32 @@ public sealed partial class CadWorkspaceToolExecutor
                 var changesView = args.EnumerateObject().Any(p => p.Name is not ("document_id" or "layout_id" or "viewport_id" or "visible" or "locked"));
                 if (viewport.IsLocked && changesView && OptionalBool(args, "locked", true))
                     throw new InvalidOperationException("Unlock the viewport before changing its view.");
+                // Omitted values keep the stored ones exactly. Rebuilding the frame from x/y/width/height and
+                // the rotation through degrees changed their last bits, so an unrelated edit moved them.
+                var frame = new[] { "x", "y", "width", "height" }.Any(field => args.TryGetProperty(field, out _))
+                    ? CadRectD.FromXYWH(PresentationNumber(args, "x", viewport.Bounds.MinX), PresentationNumber(args, "y", viewport.Bounds.MinY),
+                        PresentationNumber(args, "width", viewport.Bounds.Width), PresentationNumber(args, "height", viewport.Bounds.Height))
+                    : viewport.Bounds;
+                var rotation = args.TryGetProperty("rotation_degrees", out _)
+                    ? CadAngles.ToRadians(PresentationNumber(args, "rotation_degrees", 0))
+                    : viewport.RotationRadians;
                 var target = new CadLayoutViewportSnapshot(
-                    CadRectD.FromXYWH(PresentationNumber(args, "x", viewport.Bounds.MinX), PresentationNumber(args, "y", viewport.Bounds.MinY),
-                        PresentationNumber(args, "width", viewport.Bounds.Width), PresentationNumber(args, "height", viewport.Bounds.Height)),
+                    frame,
                     new(PresentationNumber(args, "model_center_x", viewport.ModelCenter.X), PresentationNumber(args, "model_center_y", viewport.ModelCenter.Y)),
-                    PresentationNumber(args, "scale", viewport.Scale), PresentationNumber(args, "rotation_degrees", viewport.RotationRadians * 180 / Math.PI) * Math.PI / 180,
+                    PresentationNumber(args, "scale", viewport.Scale), rotation,
                     OptionalBool(args, "visible", viewport.IsVisible), OptionalBool(args, "locked", viewport.IsLocked));
-                executor.ExecuteCommand(new SetLayoutViewportCommand(layout.Id, viewport.Id, target));
+                // Values equal to the current ones change nothing and must not add an undo step.
+                changed = target != CadLayoutViewportSnapshot.From(viewport);
+                if (changed)
+                    executor.ExecuteCommand(new SetLayoutViewportCommand(layout.Id, viewport.Id, target));
                 if (!target.IsVisible && session.ActiveLayoutId == layout.Id && session.ActiveLayoutViewportId == viewport.Id) session.ExitLayoutViewport();
                 break;
             default: throw new ArgumentException($"Unknown presentation tool: {name}");
         }
         session.RequestRender();
-        return LayoutsDto(session);
+        var result = Direct2dCad.AI.Contracts.CadJson.SerializeToNode(LayoutsDto(session))!.AsObject();
+        result["changed"] = changed;
+        return result;
     }
 
     private string ActivateSpace(JsonElement args)
@@ -145,6 +175,7 @@ public sealed partial class CadWorkspaceToolExecutor
         var document = ResolveDocument(args);
         var session = document.Session;
         var space = RequiredString(args, "space");
+        var before = (session.ActiveLayoutId, session.ActiveLayoutViewportId, session.EditingBlockId);
         if (space == "model")
         {
             if (args.TryGetProperty("layout_id", out _) || args.TryGetProperty("viewport_id", out _))
@@ -153,15 +184,21 @@ public sealed partial class CadWorkspaceToolExecutor
         }
         else
         {
-            var layout = session.CadEditor.Document.GetLayout(new(args.GetProperty("layout_id").GetInt64()));
+            if (!args.TryGetProperty("layout_id", out var layoutId))
+                throw new ArgumentException($"{space} space requires layout_id.");
+            var layout = session.CadEditor.Document.GetLayout(new(layoutId.GetInt64()));
             if (space == "paper" && args.TryGetProperty("viewport_id", out _))
                 throw new ArgumentException("Paper space does not accept viewport_id.");
+            if (space == "viewport" && !args.TryGetProperty("viewport_id", out _))
+                throw new ArgumentException("viewport space requires viewport_id.");
             CadLayoutViewport? viewport = space == "viewport" ? layout.GetViewport(new(args.GetProperty("viewport_id").GetInt64())) : null;
             if (viewport is { IsVisible: false }) throw new InvalidOperationException("A hidden viewport cannot be activated.");
             session.ActivateLayout(layout.Id);
             if (viewport is not null) session.ActivateLayoutViewport(viewport.Id);
         }
-        return Success(new { document_id = document.DocumentId, result = LayoutsDto(session) });
+        // Activating the space that is already active is allowed; changed=false says nothing moved.
+        var changed = before != (session.ActiveLayoutId, session.ActiveLayoutViewportId, session.EditingBlockId);
+        return Success(new { document_id = document.DocumentId, changed, result = LayoutsDto(session) });
     }
 
     private static object LayoutsDto(ICadToolDocumentSession session) => new
@@ -215,14 +252,20 @@ public sealed partial class CadWorkspaceToolExecutor
                 throw new ArgumentException("angle_degrees is only valid for CirclePoint.");
             if (item.TryGetProperty("vertex_index", out _) && feature != CadReferenceFeature.PolylineVertex)
                 throw new ArgumentException("vertex_index is only valid for PolylineVertex.");
-            var parameter = feature == CadReferenceFeature.PolylineVertex ? item.GetProperty("vertex_index").GetInt32() :
-                PresentationNumber(item, "angle_degrees", 0) * Math.PI / 180;
+            // A vertex reference needs its index; reading it unchecked failed with "key not present".
+            var parameter = feature == CadReferenceFeature.PolylineVertex
+                ? item.TryGetProperty("vertex_index", out var vertex) ? vertex.GetInt32() : throw new ArgumentException("references: vertex_index is required for PolylineVertex.") :
+                CadAngles.ToRadians(PresentationNumber(item, "angle_degrees", 0));
             return Anchor(executor.GetEntityForTool(new(item.GetProperty("entity_id").GetInt64())), feature, parameter);
         }).ToArray();
         var definition = dimension.Definition with { Anchors = anchors };
         definition.Validate();
-        executor.ExecuteCommand(new SetDimensionCommand(dimension.Id, definition));
-        return new { entity_id = dimension.Id.Value, association = dimension.AssociationState.ToString(), measurement = dimension.Measurement, text = dimension.DisplayText };
+        // Rebinding to the references it already has changes nothing: no undo step, and the result says so.
+        // Compared by value, because the anchors are an array.
+        var changed = CadJson.Serialize(definition) != CadJson.Serialize(dimension.Definition);
+        if (changed)
+            executor.ExecuteCommand(new SetDimensionCommand(dimension.Id, definition));
+        return new { entity_id = dimension.Id.Value, association = dimension.AssociationState.ToString(), measurement = dimension.Measurement, text = dimension.DisplayText, changed };
     }
 
     private async Task<string> CaptureViewAsync(JsonElement args, CancellationToken token)

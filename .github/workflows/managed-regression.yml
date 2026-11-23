@@ -17,7 +17,7 @@ jobs:
           global-json-file: global.json
       - name: Build and run managed regression
         shell: pwsh
-        run: ./scripts/testing/Run-Regression.ps1 -Configuration Release -ResultsDirectory ./TestResults/ci
+        run: ./scripts/testing/Run-Regression.ps1 -Configuration Release -CollectCoverage -ResultsDirectory ./TestResults/ci
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

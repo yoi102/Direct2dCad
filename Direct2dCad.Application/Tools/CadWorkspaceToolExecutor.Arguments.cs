@@ -25,7 +25,7 @@ namespace Direct2dCad.Application.Tools;
 
 public sealed partial class CadWorkspaceToolExecutor
 {
-    private static CadGradientStop[] ParseGradientStops(JsonElement arguments)
+    internal static CadGradientStop[] ParseGradientStops(JsonElement arguments)
     {
         if (!arguments.TryGetProperty("stops", out var value) || value.ValueKind != JsonValueKind.Array)
             throw new ArgumentException("stops is required for gradient fill and must be an array.");
@@ -126,6 +126,19 @@ public sealed partial class CadWorkspaceToolExecutor
         return value.GetString()!.Trim();
     }
 
+    // File paths must be absolute, as the schemas and the command line say. A relative path would resolve
+    // against the application's working directory, which the caller can neither see nor control.
+    private static string RequiredAbsolutePath(JsonElement element, string name) =>
+        AbsolutePath(RequiredString(element, name), name);
+
+    private static string? OptionalAbsolutePath(JsonElement element, string name) =>
+        OptionalString(element, name) is { } path ? AbsolutePath(path, name) : null;
+
+    private static string AbsolutePath(string path, string name) =>
+        Path.IsPathFullyQualified(path)
+            ? path
+            : throw new ArgumentException($"{name} must be an absolute path (for example C:\\Drawings\\plan.d2cad), not '{path}'.");
+
     private static EntityId RequiredEntityId(JsonElement element)
     {
         if (!element.TryGetProperty("entity_id", out var value) ||
@@ -158,10 +171,15 @@ public sealed partial class CadWorkspaceToolExecutor
             ? value.GetString()!.Trim()
             : null;
 
-    private static int OptionalInt(JsonElement element, string name, int fallback) =>
-        element.TryGetProperty(name, out var value) && value.TryGetInt32(out var result)
+    // A supplied value that is not a 32-bit integer is an error rather than a silent default.
+    private static int OptionalInt(JsonElement element, string name, int fallback)
+    {
+        if (!element.TryGetProperty(name, out var value))
+            return fallback;
+        return value.TryGetInt32(out var result)
             ? result
-            : fallback;
+            : throw new ArgumentException($"{name} must be a whole number from {int.MinValue} to {int.MaxValue}.");
+    }
 
     private static bool OptionalBool(JsonElement element, string name, bool fallback)
     {

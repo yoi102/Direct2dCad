@@ -1,0 +1,14 @@
+{
+  "stryker-config": {
+    "project": "Direct2dCad.Commands.csproj",
+    "test-projects": [ "../../Direct2dCad.Commands.Tests/Direct2dCad.Commands.Tests.csproj" ],
+    "configuration": "Debug",
+    "mutate": [ "**/*.cs" ],
+    "coverage-analysis": "perTest",
+    "mutation-level": "Standard",
+    "concurrency": 12,
+    "additional-timeout": 5000,
+    "reporters": [ "Progress", "Html", "Json", "ClearText" ],
+    "thresholds": { "high": 80, "low": 60, "break": 0 }
+  }
+}

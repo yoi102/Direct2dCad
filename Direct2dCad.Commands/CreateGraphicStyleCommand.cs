@@ -46,9 +46,11 @@ public sealed class CreateGraphicStyleCommand : ICadCommand
 
     public CadDocumentChangeSet Undo(CadDocument document)
     {
+        // Entities that later commands created with this style are erased by their own undo
+        // and keep the style id; redo adds this same style back before restoring them.
         if (_createdStyle is not null &&
             document.Styles.ContainsKey(_createdStyle.Id) &&
-            document.GetStyleReferenceCount(_createdStyle.Id) == 0)
+            document.GetLiveStyleReferenceCount(_createdStyle.Id) == 0)
         {
             document.RemoveStyleCore(_createdStyle.Id);
         }

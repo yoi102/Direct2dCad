@@ -1,6 +1,9 @@
 param(
     [Parameter(Mandatory)] [string[]] $ResultsDirectory,
-    [string] $OutputDirectory
+    [string] $OutputDirectory,
+    # A JSON object mapping assembly names to their minimum line coverage percentage. Floors sit a
+    # little below the measured values, so they stop coverage from dropping without demanding more.
+    [string] $FloorsFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -81,3 +84,20 @@ if ($OutputDirectory) {
 }
 Write-Output 'Executable line coverage; generated files excluded; external UI process not instrumented.'
 $projectSummary | Format-Table -AutoSize
+
+if ($FloorsFile) {
+    $floors = Get-Content -LiteralPath $FloorsFile -Raw | ConvertFrom-Json
+    $failures = @()
+    foreach ($floor in $floors.PSObject.Properties) {
+        $project = $projectSummary | Where-Object Project -eq $floor.Name
+        # A floor with no data fails too: a removed or skipped test project must not pass silently.
+        if (!$project) { $failures += "$($floor.Name): no coverage data"; continue }
+        if ([double]$project.Percent -lt [double]$floor.Value) {
+            $failures += "$($floor.Name): $($project.Percent)% is below its floor of $($floor.Value)%"
+        }
+    }
+    if ($failures.Count -gt 0) {
+        throw "Line coverage fell below its floor:`n  $($failures -join "`n  ")"
+    }
+    Write-Output "Coverage floors met for $(@($floors.PSObject.Properties).Count) assemblies."
+}

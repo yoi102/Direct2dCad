@@ -99,13 +99,16 @@ public sealed partial class CadWorkspaceToolExecutor
             changed.Add("locked");
         }
 
-        if (targetLayerId is { } layerId)
+        // Fields whose supplied value every entity already has are skipped: they used to add undo steps
+        // that changed nothing while changed_fields claimed a change. (color and graphic_style live in
+        // per-type style data and are always applied.)
+        if (targetLayerId is { } layerId && entities.Any(entity => entity.LayerId != layerId))
         {
             executor.ExecuteCommand(new ChangeLayerCommand(ids, layerId));
             changed.Add("layer");
         }
 
-        if (entityName is not null)
+        if (entityName is not null && entities[0].Name != entityName)
         {
             executor.ExecuteCommand(new RenameEntityCommand(ids[0], entityName));
             changed.Add("name");
@@ -123,38 +126,41 @@ public sealed partial class CadWorkspaceToolExecutor
             changed.Add("color");
         }
 
-        if (colorSource is { } parsedColorSource)
+        // An explicit color also makes the source explicit, so the source is only skipped without a color.
+        if (colorSource is { } parsedColorSource && (color is not null || entities.Any(entity => entity.ColorSource != parsedColorSource)))
         {
             executor.ExecuteCommand(new SetEntityColorSourceCommand(ids, parsedColorSource));
             changed.Add("color_source");
         }
 
-        if (lineWeight is { } parsedLineWeight)
+        if (lineWeight is { } parsedLineWeight && entities.Any(entity => parsedLineWeight.IsByLayer
+                ? !entity.UseLayerLineWeight
+                : entity.UseLayerLineWeight || entity.LineWeight != parsedLineWeight))
         {
             executor.ExecuteCommand(new SetEntityLineWeightCommand(ids, parsedLineWeight));
             changed.Add("line_weight");
         }
 
-        if (zIndex is { } parsedZIndex)
+        if (zIndex is { } parsedZIndex && entities.Any(entity => entity.ZIndex != parsedZIndex))
         {
             executor.ExecuteCommand(new SetEntityZIndexCommand(ids, parsedZIndex));
             changed.Add("z_index");
         }
 
-        if (visible is { } parsedVisibility)
+        if (visible is { } parsedVisibility && entities.Any(entity => entity.IsVisible != parsedVisibility))
         {
             executor.ExecuteCommand(new SetEntityVisibilityCommand(ids, parsedVisibility));
             changed.Add("visible");
         }
 
-        if (locked == true || (locked == false && !changed.Contains("locked")))
+        if (locked == true && entities.Any(entity => !entity.IsLocked))
         {
-            executor.ExecuteCommand(new SetEntityLockedCommand(ids, locked.Value));
+            executor.ExecuteCommand(new SetEntityLockedCommand(ids, true));
             changed.Add("locked");
         }
 
         executor.Session.SelectEntities(ids);
-        return new { entity_ids = ids.Select(id => id.Value).ToArray(), changed_fields = changed };
+        return new { entity_ids = ids.Select(id => id.Value).ToArray(), changed = changed.Count > 0, changed_fields = changed };
     }
 
     private object SetEntityFill(
@@ -168,15 +174,31 @@ public sealed partial class CadWorkspaceToolExecutor
 
         ValidateFillArguments(document, arguments);
         var fillStyleId = ResolveFillStyle(executor, arguments);
-        executor.ExecuteCommand(new SetEntityFillStyleCommand(ids, fillStyleId));
+        // Entities that already use the fill need no command; when none changes, no undo step is added.
+        var changed = ids.Select(document.GetEntity).Any(entity => FillStyleOf(entity) != fillStyleId);
+        if (changed)
+            executor.ExecuteCommand(new SetEntityFillStyleCommand(ids, fillStyleId));
         executor.Session.SelectEntities(ids);
         return new
         {
             entity_ids = ids.Select(id => id.Value).ToArray(),
             fill_style_id = fillStyleId?.Value,
-            mode = RequiredString(arguments, "mode")
+            mode = RequiredString(arguments, "mode"),
+            changed
         };
     }
+
+    private static StyleId? FillStyleOf(CadEntity entity) => entity switch
+    {
+        CadCircle circle => circle.FillStyleId,
+        CadEllipse ellipse => ellipse.FillStyleId,
+        CadRectangle rectangle => rectangle.FillStyleId,
+        CadPolyline polyline => polyline.FillStyleId,
+        CadSpline spline => spline.FillStyleId,
+        CadCompositePath path => path.FillStyleId,
+        CadRegion region => region.FillStyleId,
+        _ => null
+    };
 
     private object SetEntityStrokeStyle(
         CadDocumentToolExecutor executor,
@@ -198,6 +220,7 @@ public sealed partial class CadWorkspaceToolExecutor
         if (changedFields.Length == 0)
             throw new ArgumentException("At least one stroke style property must be supplied.");
 
+        var changed = false;
         foreach (var entity in entities)
         {
             var current = entity.StrokeStyle;
@@ -207,10 +230,13 @@ public sealed partial class CadWorkspaceToolExecutor
                 OptionalEnum(arguments, "dash_cap", current.DashCap),
                 OptionalEnum(arguments, "dash_style", current.DashStyle),
                 OptionalEnum(arguments, "line_join", current.LineJoin));
+            // An entity that already has the style needs no command (and no undo step).
+            if (style == current) continue;
             executor.ExecuteCommand(new SetEntityStrokeStyleCommand([entity.Id], style));
+            changed = true;
         }
 
         executor.Session.SelectEntities(ids);
-        return new { entity_ids = ids.Select(id => id.Value).ToArray(), changed_fields = changedFields };
+        return new { entity_ids = ids.Select(id => id.Value).ToArray(), changed, changed_fields = changed ? changedFields : [] };
     }
 }

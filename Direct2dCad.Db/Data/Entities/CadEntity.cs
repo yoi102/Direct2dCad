@@ -55,7 +55,9 @@ public abstract class CadEntity : IEquatable<CadEntity>
     public void SetLineWeightState(CadLineWeight? lineWeight, bool useLayerLineWeight)
     {
         LineWeight = lineWeight is { IsByLayer: true } ? null : lineWeight;
-        UseLayerLineWeight = useLayerLineWeight || LineWeight is null;
+        // No weight with useLayerLineWeight false is a real state: the entity takes the
+        // weight of its graphic style. Only an explicit by-layer weight forces the layer.
+        UseLayerLineWeight = useLayerLineWeight || lineWeight is { IsByLayer: true };
     }
 
     public void SetUseLayerColor(bool useLayerColor) =>

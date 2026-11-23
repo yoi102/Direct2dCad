@@ -145,8 +145,10 @@ public sealed class CreateFillStyleCommand : ICadCommand
         if (_createdStyle is null)
             return CadDocumentChangeSet.Empty;
 
+        // Erased entities that use this style belong to undone later commands; their redo
+        // runs after this command's redo has added the same style back.
         if (document.Styles.ContainsKey(_createdStyle.Id) &&
-            !document.Entities.Values.Any(entity => HasFillStyle(entity, _createdStyle.Id)))
+            document.GetLiveStyleReferenceCount(_createdStyle.Id) == 0)
             document.RemoveStyleCore(_createdStyle.Id);
 
         return CadDocumentChangeSet.Empty.WithTableChanges(CadDocumentTableChangeKind.Styles);
@@ -156,18 +158,6 @@ public sealed class CreateFillStyleCommand : ICadCommand
         value > 0 && double.IsFinite(value)
             ? value
             : throw new ArgumentOutOfRangeException(name, "Value must be finite and greater than zero.");
-
-    private static bool HasFillStyle(CadEntity entity, StyleId styleId) => entity switch
-    {
-        CadCircle circle => circle.FillStyleId == styleId,
-        CadEllipse ellipse => ellipse.FillStyleId == styleId,
-        CadRectangle rectangle => rectangle.FillStyleId == styleId,
-        CadPolyline polyline => polyline.FillStyleId == styleId,
-        CadSpline spline => spline.FillStyleId == styleId,
-        CadCompositePath path => path.FillStyleId == styleId,
-        CadRegion path => path.FillStyleId == styleId,
-        _ => false
-    };
 
     private enum FillStyleKind
     {

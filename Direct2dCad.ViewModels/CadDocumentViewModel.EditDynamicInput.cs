@@ -86,8 +86,8 @@ public partial class CadDocumentViewModel
         {
             var field = DynamicInputFields[index];
             if (!field.IsLocked) continue;
-            if (!(double.TryParse(field.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out values[index]) ||
-                  double.TryParse(field.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out values[index])) ||
+            // Same invariant parsing as the command line, so a value means the same in both.
+            if (!double.TryParse(field.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out values[index]) ||
                 !double.IsFinite(values[index]) ||
                 field.Key is "EditRows" or "EditColumns" or "EditCount" &&
                     (values[index] != Math.Truncate(values[index]) || values[index] is < int.MinValue or > int.MaxValue))

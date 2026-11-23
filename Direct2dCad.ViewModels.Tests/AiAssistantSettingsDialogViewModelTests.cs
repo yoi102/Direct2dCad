@@ -151,6 +151,31 @@ public sealed class AiAssistantSettingsDialogViewModelTests
     }
 
     [Fact]
+    public async Task RefreshModelsAsync_GivesUpOnAProviderThatNeverAnswers()
+    {
+        var viewModel = new AiAssistantSettingsDialogViewModel(new AiAssistantSettingsDialogRequest(
+            new AiAssistantSettings { Provider = AiAssistantProvider.Codex },
+            [],
+            [],
+            async (_, token) =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return [];
+            }))
+        {
+            ModelLoadTimeout = TimeSpan.FromMilliseconds(100)
+        };
+
+        await viewModel.RefreshModelsCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(viewModel.IsBusy);
+        Assert.True(viewModel.RefreshModelsCommand.CanExecute(null));
+        Assert.Equal(
+            string.Format(Strings.AiConnectionTimedOutFormat, 0.1.ToString("0.#", System.Globalization.CultureInfo.CurrentCulture)),
+            viewModel.ConnectionStatus);
+    }
+
+    [Fact]
     public void CreateResult_ReturnsNormalizedSettingsAndCurrentModelLists()
     {
         var viewModel = CreateViewModel();

@@ -10,6 +10,9 @@ public sealed class CreateLayoutCommand(
     double paperHeight = 297) : ICadCommand
 {
     private CadLayout? _layout;
+    // The layout's own paper-space block, removed on undo together with the entities that
+    // undone later commands left in it, so redo restores the same block and entity ids.
+    private CadDetachedBlockDefinition? _detachedPaperSpace;
     public string Name => "Create Layout";
     public LayoutId? CreatedLayoutId => _layout?.Id;
 
@@ -23,6 +26,11 @@ public sealed class CreateLayoutCommand(
         }
         else
         {
+            if (_detachedPaperSpace is not null)
+            {
+                document.RestoreBlockDefinition(_detachedPaperSpace);
+                _detachedPaperSpace = null;
+            }
             document.RestoreLayout(_layout);
         }
 
@@ -34,6 +42,7 @@ public sealed class CreateLayoutCommand(
         if (_layout is null)
             return CadDocumentChangeSet.Empty;
         document.DetachLayout(_layout.Id);
+        _detachedPaperSpace = document.DetachUnusedPaperSpaceBlock(_layout.PaperSpaceBlockId);
         return CadDocumentChangeSet.Empty.WithLayoutStructureChanged();
     }
 }
@@ -193,12 +202,15 @@ public sealed class RemoveLayoutViewportCommand(
     LayoutViewportId viewportId) : ICadCommand
 {
     private CadLayoutViewport? _viewport;
+    // The list order is the sheet's draw order, so undo puts the viewport back in its slot.
+    private int _index;
     public string Name => "Remove Layout Viewport";
 
     public CadDocumentChangeSet Execute(CadDocument document)
     {
         var layout = document.GetLayout(layoutId);
         _viewport = layout.GetViewport(viewportId);
+        _index = IndexOf(layout, viewportId);
         document.RemoveLayoutViewport(layoutId, viewportId);
         return CadDocumentChangeSet.Empty.WithLayoutStructureChanged();
     }
@@ -208,8 +220,19 @@ public sealed class RemoveLayoutViewportCommand(
         if (_viewport is null)
             return CadDocumentChangeSet.Empty;
 
-        document.RestoreLayoutViewport(layoutId, _viewport);
+        document.RestoreLayoutViewport(layoutId, _viewport, _index);
         return CadDocumentChangeSet.Empty.WithLayoutStructureChanged();
+    }
+
+    private static int IndexOf(CadLayout layout, LayoutViewportId id)
+    {
+        for (var index = 0; index < layout.Viewports.Count; index++)
+        {
+            if (layout.Viewports[index].Id.Equals(id))
+                return index;
+        }
+
+        return layout.Viewports.Count;
     }
 }
 

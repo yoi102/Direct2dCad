@@ -33,8 +33,90 @@ public sealed class CodexTurnLifecycleTests
         tool.Release.TrySetResult();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run.WaitAsync(Timeout));
         Assert.False(tool.Committed);
-        Assert.DoesNotContain(events, e => e.Kind == AgentRunEventKind.ToolResult);
-        Assert.False((await server.Replies.Reader.ReadAsync().AsTask().WaitAsync(Timeout)).GetProperty("result").GetProperty("success").GetBoolean());
+        // The tool had started and stopped without a receipt, so Codex and the user both learn
+        // that its outcome is unknown, as AgentRunner reports it.
+        var result = (await server.Replies.Reader.ReadAsync().AsTask().WaitAsync(Timeout)).GetProperty("result");
+        Assert.False(result.GetProperty("success").GetBoolean());
+        var text = result.GetProperty("contentItems")[0].GetProperty("text").GetString()!;
+        Assert.Contains("\"code\":\"execution_interrupted\"", text);
+        Assert.Contains("\"may_have_committed\":true", text);
+        Assert.Contains(events, e => e.Kind == AgentRunEventKind.ToolResult && e.Content == text);
+    }
+
+    [Fact]
+    public async Task CancellationAfterAToolCommitted_SendsItsReceiptAndShowsIt()
+    {
+        using var server = new Server();
+        var tool = new CommittingTool();
+        server.StartTurn = (id, n) => { server.Reply(id, new { turn = new { id = $"turn-{n}" } }); server.Tool(100, "turn-1"); };
+        using var client = new CodexAppServerClient(new Factory(server));
+        using var cancellation = new CancellationTokenSource();
+        var events = new ConcurrentQueue<AgentRunEvent>();
+        var run = client.RunAsync(Request(tool), e => { events.Enqueue(e); return ValueTask.CompletedTask; }, cancellation.Token);
+        await tool.Started.Task.WaitAsync(Timeout);
+        cancellation.Cancel();
+        await server.Interrupted.Task.WaitAsync(Timeout);
+        tool.Release.TrySetResult();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run.WaitAsync(Timeout));
+        var result = (await server.Replies.Reader.ReadAsync().AsTask().WaitAsync(Timeout)).GetProperty("result");
+        Assert.True(result.GetProperty("success").GetBoolean());
+        Assert.Contains("\"entity_id\":7", result.GetProperty("contentItems")[0].GetProperty("text").GetString());
+        Assert.Contains(events, e => e.Kind == AgentRunEventKind.ToolResult && e.Content!.Contains("\"entity_id\":7"));
+    }
+
+    [Fact]
+    public async Task UnansweredInitialize_TimesOutAndReleasesTheClientForTheNextAttempt()
+    {
+        using var silent = new Server { AnswerInitialize = false };
+        using var healthy = new Server();
+        var factory = new Factory(silent, healthy);
+        using var client = new CodexAppServerClient(factory) { RequestTimeout = TimeSpan.FromMilliseconds(300) };
+
+        var exception = await Assert.ThrowsAsync<TimeoutException>(() => client.GetModelsAsync(Options).WaitAsync(Timeout));
+
+        Assert.Contains("'initialize'", exception.Message);
+        Assert.True(silent.Disposed);
+        Assert.Equal(["test-model"], await client.GetModelsAsync(Options).WaitAsync(Timeout));
+    }
+
+    [Fact]
+    public async Task UnansweredUnsubscribe_DoesNotBlockResetAndTheNextTurnStartsANewThread()
+    {
+        using var first = new Server { AnswerUnsubscribe = false };
+        using var second = new Server();
+        foreach (var server in new[] { first, second })
+            server.StartTurn = (id, n) => { server.Reply(id, new { turn = new { id = $"turn-{n}" } }); server.Complete($"turn-{n}"); };
+        using var client = new CodexAppServerClient(new Factory(first, second)) { RequestTimeout = TimeSpan.FromMilliseconds(300) };
+
+        await client.RunAsync(Request()).WaitAsync(Timeout);
+        await client.ResetConversationAsync().WaitAsync(Timeout);
+        await client.RunAsync(Request()).WaitAsync(Timeout);
+
+        Assert.Equal(1, first.ThreadStarts);
+        Assert.Equal(1, second.ThreadStarts);
+    }
+
+    [Fact]
+    public async Task AppServerOutput_IsParsedOffTheCallersSynchronizationContext()
+    {
+        using var server = new Server();
+        using var client = new CodexAppServerClient(new Factory(server));
+        var context = new CodexAppServerClientTests.NeverRunSynchronizationContext();
+        Task<IReadOnlyList<string>> models;
+        var original = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(context);
+        try
+        {
+            models = client.GetModelsAsync(Options);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(original);
+        }
+
+        Assert.Equal(["test-model"], await models.WaitAsync(Timeout));
+        Assert.Equal(0, context.Posts);
     }
 
     [Theory]
@@ -165,6 +247,17 @@ public sealed class CodexTurnLifecycleTests
         }
     }
 
+    // Ignores cancellation: by the time it returns, its edit has committed.
+    private sealed class CommittingTool : CountingTool
+    {
+        public TaskCompletionSource Started = Signal(), Release = Signal();
+        public override async Task<string> ExecuteAsync(AiToolCall call, CancellationToken token)
+        {
+            Started.TrySetResult(); await Release.Task;
+            return """{"success":true,"entity_id":7}""";
+        }
+    }
+
     private class CountingTool : IAgentToolset
     {
         public int Count;
@@ -186,13 +279,16 @@ public sealed class CodexTurnLifecycleTests
         public Action<long, int>? StartTurn;
         private int _turns;
         public int Initializations;
+        public int ThreadStarts;
+        public bool AnswerInitialize = true;
+        public bool AnswerUnsubscribe = true;
         public bool Disposed;
         public JsonElement InterruptParams;
         public TaskCompletionSource Interrupted = Signal();
         public Channel<JsonElement> Replies = Channel.CreateUnbounded<JsonElement>();
         public async Task<string?> ReadLineAsync(CancellationToken token)
         {
-            try { return await _incoming.Reader.ReadAsync(token); } catch (ChannelClosedException) { return null; }
+            try { return await _incoming.Reader.ReadAsync(token).ConfigureAwait(false); } catch (ChannelClosedException) { return null; }
         }
         public Task WriteLineAsync(string line, CancellationToken token)
         {
@@ -204,13 +300,13 @@ public sealed class CodexTurnLifecycleTests
             if (!root.TryGetProperty("method", out var method)) { Replies.Writer.TryWrite(root.Clone()); return Task.CompletedTask; }
             switch (method.GetString())
             {
-                case "initialize": Initializations++; Reply(id, new { }); break;
-                case "thread/unsubscribe": Reply(id, new { }); break;
+                case "initialize": Initializations++; if (AnswerInitialize) Reply(id, new { }); break;
+                case "thread/unsubscribe": if (AnswerUnsubscribe) Reply(id, new { }); break;
                 case "turn/interrupt":
                     InterruptParams = root.GetProperty("params").Clone();
                     Assert.False(string.IsNullOrWhiteSpace(InterruptParams.GetProperty("turnId").GetString()));
                     Reply(id, new { }); Interrupted.TrySetResult(); break;
-                case "thread/start": Reply(id, new { thread = new { id = "thread-1" } }); break;
+                case "thread/start": ThreadStarts++; Reply(id, new { thread = new { id = "thread-1" } }); break;
                 case "turn/start": StartTurn!(id, ++_turns); break;
                 case "model/list": Reply(id, new { data = new[] { new { model = "test-model" } } }); break;
             }

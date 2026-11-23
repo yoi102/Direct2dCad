@@ -1,0 +1,22 @@
+{
+  "Direct2dCad.Agent": 96,
+  "Direct2dCad.Agent.Codex": 87,
+  "Direct2dCad.AI.Contracts": 90,
+  "Direct2dCad.AI.LmStudio": 94,
+  "Direct2dCad.Application": 93,
+  "Direct2dCad.ChangeTracking": 99,
+  "Direct2dCad.Client.Common": 97,
+  "Direct2dCad.CommandLine": 90,
+  "Direct2dCad.Commands": 96,
+  "Direct2dCad.Db": 90,
+  "Direct2dCad.Editor": 85,
+  "Direct2dCad.HitTesting": 82,
+  "Direct2dCad.Indexing": 93,
+  "Direct2dCad.IO": 95,
+  "Direct2dCad.Mcp": 84,
+  "Direct2dCad.Rendering": 83,
+  "Direct2dCad.Rendering.Handles": 95,
+  "Direct2dCad.Rendering.Transient": 66,
+  "Direct2dCad.ViewModels": 84,
+  "Direct2dCad.ViewModels.Services": 90
+}

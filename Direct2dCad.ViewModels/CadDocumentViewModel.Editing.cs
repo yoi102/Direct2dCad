@@ -326,7 +326,7 @@ public partial class CadDocumentViewModel
         if (DynamicInputFields.FirstOrDefault(field => field.Key == "Angle" && field.IsLocked) is { } angle)
         {
             if (!double.TryParse(angle.Text, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.CurrentCulture, out var degrees) || !double.IsFinite(degrees))
+                    System.Globalization.CultureInfo.InvariantCulture, out var degrees) || !double.IsFinite(degrees))
             {
                 StepInputError = "Enter a finite dynamic-input angle.";
                 return false;

@@ -141,6 +141,17 @@ public sealed partial class HeadlessToolExecutionTests
             CaptureHandler?.Invoke(id, size, token) ?? throw new NotSupportedException("View capture is unavailable in this host.");
         public Task<bool> PrintDocumentAsync(string id, CancellationToken token) =>
             PrintHandler?.Invoke(id, token) ?? throw new NotSupportedException("Printing is unavailable in this host.");
+        public Func<string, string, CadToolSaveOptions, CancellationToken, Task<bool>>? CompatibleCopyHandler { get; set; }
+        public Task<bool> SaveCompatibleCopyAsync(string id, string path, CadToolSaveOptions options, CancellationToken token) =>
+            CompatibleCopyHandler?.Invoke(id, path, options, token) ?? throw new NotSupportedException("Compatible copies are unavailable in this host.");
+        public Func<string?, CancellationToken, Task>? ClearRecoveryHandler { get; set; }
+        public Task ClearRecoveryCopiesAsync(string? sourceDocumentId, CancellationToken token) =>
+            ClearRecoveryHandler?.Invoke(sourceDocumentId, token) ?? throw new NotSupportedException("Recovery copies are unavailable in this host.");
+        public void SetFilePath(string id, string path)
+        {
+            var index = _documents.FindIndex(document => document.DocumentId == id);
+            _documents[index] = _documents[index] with { FilePath = path };
+        }
         private readonly List<CadToolWorkspaceDocument> _documents = [];
         private string? _active;
         public IReadOnlyList<CadToolWorkspaceDocument> GetDocuments() => _documents.Select(d => d with { IsActive = d.DocumentId == _active }).ToArray();

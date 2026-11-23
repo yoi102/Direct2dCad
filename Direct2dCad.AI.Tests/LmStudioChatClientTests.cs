@@ -487,6 +487,107 @@ public sealed class LmStudioChatClientTests
         Assert.Contains("model unloaded", exception.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task CompleteAsync_OmitsToolCallsOnPlainAssistantTurns()
+    {
+        using var handler = new StubHttpMessageHandler(_ => JsonResponse(
+            """{"choices":[{"message":{"content":"ok"}}]}"""));
+        var client = new LmStudioChatClient(new HttpClient(handler));
+
+        await client.CompleteAsync(new AiChatRequest(
+            "http://localhost:1234/v1",
+            "local-model",
+            [
+                AiChatMessage.User("hello"),
+                AiChatMessage.Assistant("hi", []),
+                AiChatMessage.Assistant(null, [new AiToolCall("call-1", "undo", "{}")]),
+                AiChatMessage.Tool("call-1", "{\"success\":true}"),
+                AiChatMessage.User("thanks")
+            ],
+            []));
+
+        using var body = JsonDocument.Parse(handler.LastRequestBody);
+        var messages = body.RootElement.GetProperty("messages");
+        Assert.False(messages[1].TryGetProperty("tool_calls", out _));
+        Assert.Equal(1, messages[2].GetProperty("tool_calls").GetArrayLength());
+    }
+
+    [Theory]
+    [InlineData("length", AiChatIncompleteReason.OutputTokenLimit)]
+    [InlineData("stop", null)]
+    public async Task CompleteAsync_ReadsTheFinishReasonOfAJsonResponse(string finishReason, AiChatIncompleteReason? expected)
+    {
+        using var handler = new StubHttpMessageHandler(_ => JsonResponse(
+            $$"""{"choices":[{"message":{"content":"partial"},"finish_reason":"{{finishReason}}"}]}"""));
+        var client = new LmStudioChatClient(new HttpClient(handler));
+
+        var completion = await client.CompleteAsync(new AiChatRequest(
+            "http://localhost:1234/v1", "local-model", [AiChatMessage.User("hello")], []));
+
+        Assert.Equal(expected, completion.IncompleteReason);
+    }
+
+    [Fact]
+    public async Task CompleteAsync_StreamStoppedAtTheLengthLimitIsIncomplete()
+    {
+        const string events =
+            """
+            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"add_entities","arguments":"{\"entities\":[{\"type\":"}}]}}]}
+
+            data: {"choices":[{"delta":{},"finish_reason":"length"}]}
+
+            data: [DONE]
+
+            """;
+        using var handler = new StubHttpMessageHandler(_ => EventStreamResponse(events));
+        var client = new LmStudioChatClient(new HttpClient(handler));
+
+        var completion = await client.CompleteAsync(new AiChatRequest(
+            "http://localhost:1234/v1", "local-model", [AiChatMessage.User("draw")], [],
+            OnContentDelta: _ => ValueTask.CompletedTask));
+
+        Assert.Equal(AiChatIncompleteReason.OutputTokenLimit, completion.IncompleteReason);
+        Assert.Equal("{\"entities\":[{\"type\":", Assert.Single(completion.ToolCalls).ArgumentsJson);
+    }
+
+    [Fact]
+    public async Task CompleteAsync_StreamThatEndsWithoutDoneOrFinishReasonIsIncomplete()
+    {
+        const string events =
+            """
+            data: {"choices":[{"delta":{"content":"The circle is drawn at"}}]}
+
+            """;
+        using var handler = new StubHttpMessageHandler(_ => EventStreamResponse(events));
+        var client = new LmStudioChatClient(new HttpClient(handler));
+
+        var completion = await client.CompleteAsync(new AiChatRequest(
+            "http://localhost:1234/v1", "local-model", [AiChatMessage.User("draw")], [],
+            OnContentDelta: _ => ValueTask.CompletedTask));
+
+        Assert.Equal(AiChatIncompleteReason.StreamEnded, completion.IncompleteReason);
+        Assert.Equal("The circle is drawn at", completion.Content);
+    }
+
+    [Fact]
+    public async Task CompleteAsync_StreamWithAFinishReasonButNoDoneIsComplete()
+    {
+        // Some compatible servers omit the end marker after the model has finished.
+        const string events =
+            """
+            data: {"choices":[{"delta":{"content":"Done."},"finish_reason":"stop"}]}
+            """;
+        using var handler = new StubHttpMessageHandler(_ => EventStreamResponse(events));
+        var client = new LmStudioChatClient(new HttpClient(handler));
+
+        var completion = await client.CompleteAsync(new AiChatRequest(
+            "http://localhost:1234/v1", "local-model", [AiChatMessage.User("draw")], [],
+            OnContentDelta: _ => ValueTask.CompletedTask));
+
+        Assert.Null(completion.IncompleteReason);
+        Assert.Equal("Done.", completion.Content);
+    }
+
     private static HttpResponseMessage EventStreamResponse(string events) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(events, Encoding.UTF8, "text/event-stream")

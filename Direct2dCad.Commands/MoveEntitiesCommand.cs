@@ -8,6 +8,8 @@ public sealed class MoveEntitiesCommand : ICadCommand
 {
     private readonly EntityId[] _entityIds;
     private readonly CadVectorD _delta;
+    // Moving back by -delta is not exact in floating point; undo restores this instead.
+    private CadEntityGeometrySnapshot? _before;
 
     public string Name => "Move Entities";
 
@@ -22,26 +24,32 @@ public sealed class MoveEntitiesCommand : ICadCommand
 
     public CadDocumentChangeSet Execute(CadDocument document)
     {
+        ArgumentNullException.ThrowIfNull(document);
         CadCommandEntityAccess.EnsureEditable(document, _entityIds);
-        Move(document, _delta);
+        var before = _before ?? CadEntityGeometrySnapshot.Capture(document, _entityIds);
+        try
+        {
+            foreach (var entityId in _entityIds)
+                CadEntityTransform.Translate(document.GetEntity(entityId), _delta);
+        }
+        catch
+        {
+            before.Restore(document);
+            throw;
+        }
+
+        _before = before;
         return ChangeSet(document);
     }
 
     public CadDocumentChangeSet Undo(CadDocument document)
     {
-        Move(document, -_delta);
-        return ChangeSet(document);
-    }
-
-    private void Move(CadDocument document, CadVectorD delta)
-    {
         ArgumentNullException.ThrowIfNull(document);
+        if (_before is null)
+            return CadDocumentChangeSet.Empty;
 
-        foreach (var entityId in _entityIds)
-        {
-            var entity = document.GetEntity(entityId);
-            CadEntityTransform.Translate(entity, delta);
-        }
+        _before.Restore(document);
+        return ChangeSet(document);
     }
 
     private CadDocumentChangeSet ChangeSet(CadDocument document)

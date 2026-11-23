@@ -159,6 +159,38 @@
                          Margin="0,0,0,5"
                          IsIndeterminate="True"
                          Visibility="{Binding IsBusy, Converter={StaticResource BooleanToVisibilityConverter}}" />-->
+            <Border Grid.Row="0"
+                    Margin="0,0,0,6"
+                    Padding="9,7"
+                    CornerRadius="6"
+                    Background="#20FFA000"
+                    BorderBrush="#80FFA000"
+                    BorderThickness="1"
+                    AutomationProperties.AutomationId="AiToolApproval"
+                    Visibility="{Binding HasPendingToolApproval, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <StackPanel>
+                    <TextBox Padding="0"
+                             BorderThickness="0"
+                             Background="Transparent"
+                             IsReadOnly="True"
+                             IsReadOnlyCaretVisible="False"
+                             MaxHeight="160"
+                             VerticalScrollBarVisibility="Auto"
+                             Text="{Binding PendingToolApproval.Description, Mode=OneWay}"
+                             TextWrapping="Wrap" />
+                    <StackPanel Margin="0,6,0,0"
+                                HorizontalAlignment="Right"
+                                Orientation="Horizontal">
+                        <Button Margin="0,0,6,0"
+                                Command="{Binding DeclineToolCallCommand}"
+                                Content="{I18N {x:Static r:LangKeys.AiDecline}}"
+                                Style="{StaticResource MaterialDesignFlatButton}" />
+                        <Button Command="{Binding ApproveToolCallCommand}"
+                                Content="{I18N {x:Static r:LangKeys.AiApprove}}"
+                                Style="{StaticResource MaterialDesignFlatButton}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
             <Grid Grid.Row="1">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />

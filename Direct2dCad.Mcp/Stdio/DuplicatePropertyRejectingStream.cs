@@ -13,13 +13,27 @@ namespace Direct2dCad.Mcp.Stdio;
 /// Any other line passes through unchanged. Lines are split on CR as well as LF, as the SDK's
 /// reader does, so a bare CR cannot hide a second message inside a line this filter accepted.
 /// </remarks>
-internal sealed class DuplicatePropertyRejectingStream(Stream inner, Action<string>? log = null) : Stream
+internal sealed class DuplicatePropertyRejectingStream(
+    Stream inner,
+    Action<string>? log = null,
+    int maximumLineBytes = DuplicatePropertyRejectingStream.DefaultMaximumLineBytes) : Stream
 {
+    /// <summary>
+    /// The HTTP listener's default request body limit (Kestrel's 30,000,000 bytes). A longer message could
+    /// not be forwarded anyway, and a client that never sends a newline must not make the bridge buffer
+    /// without end.
+    /// </summary>
+    internal const int DefaultMaximumLineBytes = 30_000_000;
+
     private static readonly JsonDocumentOptions Strict = new() { AllowDuplicateProperties = false };
     private static readonly JsonDocumentOptions Lenient = new() { AllowDuplicateProperties = true };
 
     private readonly byte[] _chunk = new byte[16 * 1024];
     private readonly MemoryStream _line = new();
+    private readonly int _maximumLineBytes = maximumLineBytes > 0
+        ? maximumLineBytes
+        : throw new ArgumentOutOfRangeException(nameof(maximumLineBytes));
+    private bool _lineTooLong;
     private byte[] _ready = [];
     private int _readyOffset;
     private bool _endOfInput;
@@ -66,19 +80,44 @@ internal sealed class DuplicatePropertyRejectingStream(Stream inner, Action<stri
                 {
                     if (_chunk[index] is not ((byte)'\n' or (byte)'\r'))
                         continue;
-                    _line.Write(_chunk, start, index - start);
+                    AppendToLine(start, index - start);
                     FlushLine(lines);
                     start = index + 1;
                 }
-                _line.Write(_chunk, start, read - start);
+                AppendToLine(start, read - start);
             }
             _ready = lines.ToArray();
             _readyOffset = 0;
         }
     }
 
+    /// <summary>Buffers line bytes up to the limit; the rest of an overlong line is dropped as it arrives.</summary>
+    private void AppendToLine(int start, int count)
+    {
+        var room = _maximumLineBytes - (int)_line.Length;
+        if (count > room)
+        {
+            _lineTooLong = true;
+            count = Math.Max(0, room);
+        }
+        _line.Write(_chunk, start, count);
+    }
+
     private void FlushLine(MemoryStream output)
     {
+        if (_lineTooLong)
+        {
+            // The start of the message is kept, which usually holds its id, so the client gets an error
+            // for that request instead of waiting for an answer that never comes.
+            if (RejectOverlong(_line.ToArray()) is { } rejection)
+            {
+                output.Write(rejection);
+                output.WriteByte((byte)'\n');
+            }
+            _lineTooLong = false;
+            _line.SetLength(0);
+            return;
+        }
         if (_line.Length == 0)
             return;
         if (Filter(_line.ToArray()) is { } accepted)
@@ -87,6 +126,46 @@ internal sealed class DuplicatePropertyRejectingStream(Stream inner, Action<stri
             output.WriteByte((byte)'\n');
         }
         _line.SetLength(0);
+    }
+
+    private byte[]? RejectOverlong(byte[] start)
+    {
+        var id = FindTopLevelId(start);
+        if (id is null)
+        {
+            log?.Invoke($"Dropped a JSON-RPC message longer than {_maximumLineBytes} bytes; its id was not in the first part.");
+            return null;
+        }
+        log?.Invoke($"Rejected JSON-RPC request {id}: the message is longer than {_maximumLineBytes} bytes.");
+        return Encoding.UTF8.GetBytes($$"""{"id":{{id}},"error":"message too long":}""");
+    }
+
+    /// <summary>Reads the id of a top-level JSON object from its first bytes, without needing the rest.</summary>
+    private static string? FindTopLevelId(byte[] start)
+    {
+        var reader = new Utf8JsonReader(start, isFinalBlock: false, state: default);
+        try
+        {
+            while (reader.Read())
+            {
+                if (reader.CurrentDepth != 1 || reader.TokenType != JsonTokenType.PropertyName || !reader.ValueTextEquals("id"u8))
+                    continue;
+                if (!reader.Read())
+                    return null;
+                return reader.TokenType switch
+                {
+                    JsonTokenType.Number => Encoding.UTF8.GetString(reader.ValueSpan),
+                    // JsonEncodedText quotes the id like the serializer did, without the reflection-based
+                    // serializer that trimming and native AOT warn about.
+                    JsonTokenType.String => "\"" + JsonEncodedText.Encode(reader.GetString()!).ToString() + "\"",
+                    _ => null
+                };
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        return null;
     }
 
     /// <summary>Returns the line to forward, a replacement, or null to drop it.</summary>

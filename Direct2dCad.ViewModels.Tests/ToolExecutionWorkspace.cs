@@ -43,6 +43,8 @@ internal sealed class ToolExecutionWorkspace : ICadToolWorkspace, IDisposable
     public Task<bool> SaveDocumentAsync(string documentId, string? filePath, CancellationToken cancellationToken) =>
         AllowSave ? ((EditorTabViewModel)GetRequiredDocument(documentId).Host).SaveToFileForWorkspaceToolAsync(filePath ?? "test.d2cad", cancellationToken)
             : Task.FromResult(false);
+    public Task<bool> SaveCompatibleCopyAsync(string documentId, string filePath, CadToolSaveOptions options, CancellationToken cancellationToken) =>
+        ((EditorTabViewModel)GetRequiredDocument(documentId).Host).SaveCompatibleCopyForToolAsync(filePath, options, cancellationToken);
     public Task<bool> CloseDocumentAsync(string documentId)
     {
         if (!AllowClose) return Task.FromResult(false);

@@ -9,7 +9,7 @@ internal static class CadEntityQueryProtocol
     {
         var properties = new Dictionary<string, object>
         {
-            ["expected_document_version"]=new{type="integer",description="Use the document_version from the previous page. Rejects changed documents instead of mixing pages."},
+            ["expected_document_version"]=new{type="integer",description="Use the document_version from the previous page. It changes with the drawing, the active space, the block being edited and, for selected_only, the selection; a changed one is rejected (code stale_document_version) instead of mixing pages."},
             ["scope"] = new
             {
                 type = "string",
@@ -161,7 +161,7 @@ internal static class CadEntityQueryProtocol
             @enum = new[] { "id", "name", "type", "layer", "z_index", "length", "width", "height", "bounds_area" }
         };
         properties["sort_direction"] = new { type = "string", @enum = new[] { "ascending", "descending" } };
-        properties["offset"] = new { type = "integer", minimum = 0 };
+        properties["offset"] = new { type = "integer", minimum = 0, maximum = int.MaxValue };
         properties["limit"] = new { type = "integer", minimum = 1, maximum = maximumListedEntities };
     }
 
@@ -187,10 +187,16 @@ internal static class CadEntityQueryProtocol
             ? value.GetString()!.Trim()
             : null;
 
-    private static int OptionalInt(JsonElement element, string name, int fallback) =>
-        element.TryGetProperty(name, out var value) && value.TryGetInt32(out var result)
+    // A supplied value that is not a 32-bit integer is an error. Falling back to the default would return
+    // the first page again with has_more=true, and a paging caller would loop on it.
+    private static int OptionalInt(JsonElement element, string name, int fallback)
+    {
+        if (!element.TryGetProperty(name, out var value))
+            return fallback;
+        return value.TryGetInt32(out var result)
             ? result
-            : fallback;
+            : throw new ArgumentException($"{name} must be a whole number from {int.MinValue} to {int.MaxValue}.");
+    }
 
     private static int? OptionalNullableInt(JsonElement element, string name)
     {

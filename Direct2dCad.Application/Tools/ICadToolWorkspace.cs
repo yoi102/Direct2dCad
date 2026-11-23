@@ -53,6 +53,12 @@ public interface ICadToolWorkspace
         throw new NotSupportedException("Application settings are unavailable in this host.");
     System.Text.Json.JsonElement SetApplicationSettings(System.Text.Json.JsonElement settings, bool reset) =>
         throw new NotSupportedException("Application settings are unavailable in this host.");
+    /// <summary>
+    /// Asynchronous form used by the tools, so a host can bind a changed MCP port before it saves the
+    /// settings. Hosts without such work keep the synchronous method.
+    /// </summary>
+    Task<System.Text.Json.JsonElement> SetApplicationSettingsAsync(System.Text.Json.JsonElement settings, bool reset, CancellationToken cancellationToken) =>
+        Task.FromResult(SetApplicationSettings(settings, reset));
     bool SupportsViewCapture => false;
     bool SupportsPrinting => false;
     Task<CadToolImage> CaptureViewAsync(string documentId, int maximumSize, CancellationToken cancellationToken) =>

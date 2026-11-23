@@ -273,7 +273,8 @@ public partial class PolylinePropertyViewModel : EntityPropertyViewModel,
         if (insertAfter < 0)
             insertAfter = Vertices.Count - 1;
 
-        var point = CreateInsertedPoint(insertAfter);
+        // The neighbours are display values, while CreateVertex expects a model point.
+        var point = ToModelPoint(CreateInsertedPoint(insertAfter));
         var vertex = CreateVertex(insertAfter + 1, point);
         Vertices.Insert(insertAfter + 1, vertex);
         ReindexVertices();
@@ -363,8 +364,9 @@ public partial class PolylinePropertyViewModel : EntityPropertyViewModel,
 
         for (var i = 0; i < points.Count; i++)
         {
+            // Written as !(<=) so a NaN typed into a vertex counts as a mismatch and is replaced.
             if (vertices[i].Index != i ||
-                vertices[i].ToPoint().DistanceSquaredTo(points[i]) > Epsilon)
+                !(vertices[i].ToPoint().DistanceSquaredTo(points[i]) <= Epsilon))
             {
                 return false;
             }

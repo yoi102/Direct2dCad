@@ -13,6 +13,11 @@ public interface ICadCommandLineContext
     CadCommandLinePoint? LastInputPoint { get; }
     CadUnit Unit => CadUnit.Millimeter;
     string? DrawingInputError => null;
+    /// <summary>
+    /// True when the current step takes a number (a distance or radius) as its typed input.
+    /// Typed "X,Y" text is then reported as an error instead of being used as a point.
+    /// </summary>
+    bool ExpectsScalarInput => false;
 
     void SetToolMode(CadCommandLineDrawingMode mode);
     bool TrySetToolMode(CadCommandLineDrawingMode mode)

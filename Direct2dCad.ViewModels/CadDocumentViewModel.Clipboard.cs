@@ -124,10 +124,21 @@ public partial class CadDocumentViewModel
         if (!EnsureLayerAcceptsEntities(PasteTargetLayerId))
             return false;
 
-        var createdIds = _paste.Commit(
-            CreateClipboardInteractionService(),
-            target,
-            PasteTargetLayerId);
+        IReadOnlyList<EntityId> createdIds;
+        try
+        {
+            createdIds = _paste.Commit(
+                CreateClipboardInteractionService(),
+                target,
+                PasteTargetLayerId);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // For example a block pasted into its own definition. The paste is atomic, so the
+            // document is unchanged; report it and keep the preview for another try or Escape.
+            _snackbarService.Enqueue(ex.Message, level: CadMessageLevel.Error);
+            return false;
+        }
         if (createdIds.Count > 0)
         {
             CadEditor.Selection.Replace(createdIds.Where(entityId =>
@@ -249,7 +260,10 @@ public partial class CadDocumentViewModel
         var maxWorldSide = visible.IsEmpty
             ? Math.Max(maxPixelSide, 1)
             : Math.Max(Math.Min(visible.Width, visible.Height) * 0.35, 1.0);
-        var scale = maxWorldSide / maxPixelSide;
+        // Grow the whole picture until its short side reaches the 1 mm minimum; raising each side on
+        // its own would stretch a small or zoomed-in image into a square.
+        var minPixelSide = Math.Max(Math.Min(image.PixelWidth, image.PixelHeight), 1);
+        var scale = Math.Max(maxWorldSide / maxPixelSide, 1.0 / minPixelSide);
         var width = Math.Max(image.PixelWidth * scale, 1.0);
         var height = Math.Max(image.PixelHeight * scale, 1.0);
 

@@ -37,6 +37,13 @@ internal sealed class CadMcpStdioUpstream(
             {
                 return Failure(exception.Message);
             }
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                // Starting the app can fail in many ways (CreateProcess, a lost process, a launch lock held
+                // too long). The SDK would turn any of them into a bare "An error occurred", so report the cause.
+                log($"Could not reach Direct2dCad at {Endpoint}: {exception}");
+                return Failure($"Could not start or reach Direct2dCad for {request.Name}: {exception.GetBaseException().Message}");
+            }
 
             try
             {

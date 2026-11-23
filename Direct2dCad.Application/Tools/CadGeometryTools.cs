@@ -19,7 +19,7 @@ internal static class CadGeometryTools
                 ["document_id"] = DocumentIdSchema(),
                 ["entity_id"] = EntityIdSchema()
             }, ["entity_id"])),
-        Tool("set_entity_geometry", "Replace one entity's exact geometry with an undoable command. Supply all geometry fields for its type.",
+        Tool("set_entity_geometry", "Replace one entity's exact geometry with an undoable command. Supply the geometry fields for its type; an omitted rectangle corner radius, spline closed flag or shape-text factor keeps its current value.",
             GeometryMutationSchema()),
         Tool("transform_entities", "Move, rotate, uniformly scale, or mirror entities as one undoable document batch.",
             TransformSchema()),
@@ -85,9 +85,7 @@ internal static class CadGeometryTools
         var entities = ids.Select(executor.Session.CadEditor.Document.GetEntity).ToArray();
         ICadCommand command = operation switch
         {
-            "move" => new MoveEntitiesCommand(ids, new CadVectorD(
-                RequiredDouble(arguments, "delta_x"),
-                RequiredDouble(arguments, "delta_y"))),
+            "move" => CreateMoveCommand(ids, entities, arguments),
             "rotate" => CreateRotateCommand(ids, entities, arguments),
             "scale" => CreateScaleCommand(ids, entities, arguments),
             "mirror" => CreateMirrorCommand(ids, entities, arguments),
@@ -106,10 +104,9 @@ internal static class CadGeometryTools
     private static object DuplicateEntities(CadDocumentToolExecutor executor, JsonElement arguments)
     {
         var ids = executor.ResolveEntityIdsForTool(arguments, allowSelectionFallback: true);
-        var command = new DuplicateEntitiesCommand(
-            ids,
-            new CadVectorD(RequiredDouble(arguments, "delta_x"), RequiredDouble(arguments, "delta_y")),
-            executor.Session.CadEditor.ActiveOwnerBlockId);
+        var delta = new CadVectorD(RequiredDouble(arguments, "delta_x"), RequiredDouble(arguments, "delta_y"));
+        CadTransformFiniteGuard.EnsureTranslation("duplicate_entities", ids.Select(executor.GetEntityForTool), delta);
+        var command = new DuplicateEntitiesCommand(ids, delta, executor.Session.CadEditor.ActiveOwnerBlockId);
         executor.ExecuteCommand(command);
         var createdIds = command.CreatedEntityIds.ToArray();
         executor.Session.SelectEntities(createdIds);
@@ -141,11 +138,11 @@ internal static class CadGeometryTools
             RequiredPositive(arguments, "radius_y"),
             RequiredDouble(arguments, "start_angle_degrees") / DegreesPerRadian,
             RequiredSweep(arguments, "sweep_angle_degrees") / DegreesPerRadian)],
-        CadRectangle => CreateRectangleGeometryCommands(entity.Id, arguments),
+        CadRectangle rectangle => CreateRectangleGeometryCommands(rectangle, arguments),
         CadPolyline => [new SetPolylineGeometryCommand(entity.Id,
             CadDocumentToolExecutor.RequiredPoints(arguments, "points", 2), RequiredBool(arguments, "closed"))],
-        CadSpline => [new SetSplineGeometryCommand(entity.Id,
-            CadSplineTools.Parse(arguments))],
+        CadSpline spline => [new SetSplineGeometryCommand(entity.Id,
+            CadSplineTools.Parse(arguments, closedWhenOmitted: spline.Closed))],
         CadCompositePath => CreateCompositePathGeometryCommands(entity.Id, arguments),
         CadText => [new SetTextGeometryCommand(entity.Id,
             RequiredPoint(arguments, "position"),
@@ -157,7 +154,9 @@ internal static class CadGeometryTools
             RequiredDouble(arguments, "rotation_degrees") / DegreesPerRadian,
             OptionalPositive(arguments, "width_factor", shapeText.WidthFactor),
             OptionalNonNegative(arguments, "character_spacing_factor", shapeText.CharacterSpacingFactor),
-            OptionalDouble(arguments, "oblique_angle_degrees", shapeText.ObliqueAngleRadians * DegreesPerRadian) / DegreesPerRadian)],
+            arguments.TryGetProperty("oblique_angle_degrees", out _)
+                ? CadObliqueAngle.ToRadians(RequiredDouble(arguments, "oblique_angle_degrees"))
+                : shapeText.ObliqueAngleRadians)],
         CadImage =>
         [
             new SetImageBoundsCommand(entity.Id, RequiredRect(arguments, "frame_bounds")),
@@ -172,12 +171,14 @@ internal static class CadGeometryTools
         _ => throw new NotSupportedException($"Exact geometry editing is not supported for {entity.GetType().Name}.")
     };
 
-    private static IReadOnlyList<ICadCommand> CreateRectangleGeometryCommands(EntityId id, JsonElement arguments)
+    private static IReadOnlyList<ICadCommand> CreateRectangleGeometryCommands(CadRectangle rectangle, JsonElement arguments)
     {
         var bounds = RequiredRect(arguments, "bounds");
-        var radiusX = OptionalNonNegative(arguments, "corner_radius_x", 0);
-        var radiusY = OptionalNonNegative(arguments, "corner_radius_y", radiusX);
-        return [new SetRectangleGeometryCommand(id, bounds), new SetRectangleCornerRadiusCommand(id, radiusX, radiusY)];
+        // Omitted radii keep the current rounding. A lone corner_radius_x still sets both, as it always has.
+        var hasRadiusX = arguments.TryGetProperty("corner_radius_x", out _);
+        var radiusX = OptionalNonNegative(arguments, "corner_radius_x", rectangle.CornerRadiusX);
+        var radiusY = OptionalNonNegative(arguments, "corner_radius_y", hasRadiusX ? radiusX : rectangle.CornerRadiusY);
+        return [new SetRectangleGeometryCommand(rectangle.Id, bounds), new SetRectangleCornerRadiusCommand(rectangle.Id, radiusX, radiusY)];
     }
 
     private static IReadOnlyList<ICadCommand> CreateCompositePathGeometryCommands(EntityId id, JsonElement arguments)
@@ -384,6 +385,16 @@ internal static class CadGeometryTools
         };
     }
 
+    private static MoveEntitiesCommand CreateMoveCommand(
+        EntityId[] ids,
+        IReadOnlyList<CadEntity> entities,
+        JsonElement arguments)
+    {
+        var delta = new CadVectorD(RequiredDouble(arguments, "delta_x"), RequiredDouble(arguments, "delta_y"));
+        CadTransformFiniteGuard.EnsureTranslation("transform_entities", entities, delta);
+        return new MoveEntitiesCommand(ids, delta);
+    }
+
     private static RotateEntitiesCommand CreateRotateCommand(
         EntityId[] ids,
         IReadOnlyList<CadEntity> entities,
@@ -392,7 +403,9 @@ internal static class CadGeometryTools
         var angle = RequiredDouble(arguments, "angle_degrees") / DegreesPerRadian;
         foreach (var entity in entities)
             CadEntityTransformRules.EnsureRotationSupported(entity, angle);
-        return new RotateEntitiesCommand(ids, RequiredCoordinatePair(arguments, "pivot"), angle);
+        var pivot = RequiredCoordinatePair(arguments, "pivot");
+        CadTransformFiniteGuard.EnsureRotation("transform_entities", entities, pivot, angle);
+        return new RotateEntitiesCommand(ids, pivot, angle);
     }
 
     private static ScaleEntitiesCommand CreateScaleCommand(
@@ -403,7 +416,9 @@ internal static class CadGeometryTools
         var factor = RequiredPositive(arguments, "factor");
         foreach (var entity in entities)
             CadEntityTransformRules.EnsureScaleSupported(entity, factor);
-        return new ScaleEntitiesCommand(ids, RequiredCoordinatePair(arguments, "pivot"), factor);
+        var pivot = RequiredCoordinatePair(arguments, "pivot");
+        CadTransformFiniteGuard.EnsureScale("transform_entities", entities, pivot, factor);
+        return new ScaleEntitiesCommand(ids, pivot, factor);
     }
 
     private static MirrorEntitiesCommand CreateMirrorCommand(
@@ -414,7 +429,9 @@ internal static class CadGeometryTools
         var angle = RequiredDouble(arguments, "axis_angle_degrees") / DegreesPerRadian;
         foreach (var entity in entities)
             CadEntityTransformRules.EnsureMirrorSupported(entity, angle);
-        return new MirrorEntitiesCommand(ids, RequiredCoordinatePair(arguments, "axis"), angle);
+        var axis = RequiredCoordinatePair(arguments, "axis");
+        CadTransformFiniteGuard.EnsureMirror("transform_entities", entities, axis, angle);
+        return new MirrorEntitiesCommand(ids, axis, angle);
     }
 
     private static object TransformSchema()
@@ -465,7 +482,8 @@ internal static class CadGeometryTools
         ConditionalRequiredForProperty("EllipseArc", "entity_type", "center", "radius_x", "radius_y", "start_angle_degrees", "sweep_angle_degrees"),
         ConditionalRequiredForProperty("Rectangle", "entity_type", "bounds"),
         ConditionalRequiredForProperty("Polyline", "entity_type", "points", "closed"),
-        ConditionalRequiredForProperty("Spline", "entity_type", "closed"),
+        // closed may be omitted for a spline: the current closure is kept.
+        ConditionalRequiredForProperty("Spline", "entity_type"),
         ConditionalRequiredForProperty("CompositePath", "entity_type", "start", "segments", "closed"),
         ConditionalRequiredForProperty("Text", "entity_type", "position", "height", "rotation_degrees"),
         ConditionalRequiredForProperty("ShapeText", "entity_type", "position", "height", "rotation_degrees"),
@@ -518,7 +536,7 @@ internal static class CadGeometryTools
         ["rotation_degrees"] = Number("Counter-clockwise rotation"),
         ["width_factor"] = new { type = "number", exclusiveMinimum = 0.0 },
         ["character_spacing_factor"] = new { type = "number", minimum = 0.0 },
-        ["oblique_angle_degrees"] = Number("Shape-text oblique angle"),
+        ["oblique_angle_degrees"] = CadObliqueAngle.Schema("Shape-text oblique angle"),
         ["scale_x"] = Number("Non-zero block X scale"),
         ["scale_y"] = Number("Non-zero block Y scale")
     };

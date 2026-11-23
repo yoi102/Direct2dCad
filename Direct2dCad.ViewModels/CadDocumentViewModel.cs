@@ -919,6 +919,8 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
         if (IsBooleanTool) SetToolMode(CadCanvasToolMode.Select);
         EndDimensionPropertyEdit();
         CadEditor.Undo();
+        // The change handler only runs while the canvas is attached, so check here as well.
+        EnsureBlockInteractionStillValid();
         RefreshDimensionContext(force: true);
     }
 
@@ -927,6 +929,7 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
         if (IsBooleanTool) SetToolMode(CadCanvasToolMode.Select);
         EndDimensionPropertyEdit();
         CadEditor.Redo();
+        EnsureBlockInteractionStillValid();
         RefreshDimensionContext(force: true);
     }
 
@@ -1752,6 +1755,7 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
         var documentInvalidation = CreateDocumentInvalidation(e);
         _paste.InvalidatePreviewTemplate();
         EnsureActiveLayoutViewportStillExists();
+        EnsureBlockInteractionStillValid();
         if (e.AffectsDocumentStructure || (e.TableChanges & CadDocumentTableChangeKind.BlockMetadata) != 0)
             OnPropertyChanged(nameof(EditingBlockName));
         if ((e.AffectsDocumentStructure || e.AffectsLayerAccess) &&

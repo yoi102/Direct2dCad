@@ -95,20 +95,25 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
 
         if (string.IsNullOrWhiteSpace(name))
         {
-            RefreshLayers(layer.LayerId);
+            RestoreLayerItems(layer.LayerId);
             return;
         }
 
         var currentLayer = _documentViewModel.CadEditor.Document.GetLayer(layer.LayerId);
         if (string.Equals(currentLayer.Name, name.Trim(), StringComparison.Ordinal))
+        {
+            // Only surrounding spaces differ; show the stored name rather than the typed text.
+            if (!string.Equals(currentLayer.Name, name, StringComparison.Ordinal))
+                RestoreLayerItems(layer.LayerId);
             return;
+        }
 
         if (_documentViewModel.CadEditor.Document.Layers.Values.Any(x =>
                 !x.Id.Equals(layer.LayerId) &&
                 string.Equals(x.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)))
         {
             _snackbarService.Enqueue(Strings.LayerNameAlreadyExists, level: CadMessageLevel.Warning);
-            RefreshLayers(layer.LayerId);
+            RestoreLayerItems(layer.LayerId);
             return;
         }
 
@@ -139,7 +144,11 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
         var lineWeight = ResolveLayerLineWeight(layer.LineWeight);
         var currentLayer = _documentViewModel.CadEditor.Document.GetLayer(layer.LayerId);
         if (currentLayer.Color == layer.Color && currentLayer.LineWeight == lineWeight)
+        {
+            // An invalid weight resolves to the current one; replace it on screen.
+            RestoreLayerItems(layer.LayerId);
             return;
+        }
 
         ExecuteAndRefresh(
             () => _documentViewModel.CadEditor.SetLayerAppearance(
@@ -365,14 +374,28 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
 
     private void ExecuteAndRefresh(Action execute, LayerId? selectedLayerId)
     {
+        var executed = false;
         try
         {
             execute();
+            executed = true;
         }
         finally
         {
-            RefreshLayers(selectedLayerId);
+            if (executed)
+                RefreshLayers(selectedLayerId);
+            else
+                RestoreLayerItems(selectedLayerId);
         }
+    }
+
+    // The edited item already shows the user's value. When the document does not take it, the
+    // layer version is unchanged and a normal refresh would skip, leaving the rejected value
+    // on screen, so force the items back to the document's state.
+    private void RestoreLayerItems(LayerId? selectedLayerId)
+    {
+        _lastRefreshVersion = -1;
+        RefreshLayers(selectedLayerId);
     }
 
     private static string CreateUniqueLayerName(CadDocument document)

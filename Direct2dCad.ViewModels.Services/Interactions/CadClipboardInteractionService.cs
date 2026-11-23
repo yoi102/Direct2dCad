@@ -39,6 +39,9 @@ internal readonly struct CadClipboardInteractionService(
             : null;
         var blockDefinitions = clipboard.BlockDefinitions.ToDictionary(
             definition => definition.SourceBlockId);
+        var lineTypes = new PastePreviewLineTypeResolver(
+            editor.Document,
+            CadClipboardSnapshotFactory.IsFromDocument(clipboard, editor.Document));
         foreach (var item in clipboard.Items)
         {
             AddPreviewItem(
@@ -48,6 +51,7 @@ internal readonly struct CadClipboardInteractionService(
                 targetLayer,
                 editor.Document,
                 blockDefinitions,
+                lineTypes,
                 [],
                 parentStyle: null);
         }
@@ -69,6 +73,7 @@ internal readonly struct CadClipboardInteractionService(
         CadLayer? targetLayer,
         CadDocument document,
         IReadOnlyDictionary<BlockId, CadBlockDefinitionClipboardSnapshot> blockDefinitions,
+        PastePreviewLineTypeResolver lineTypes,
         HashSet<BlockId> visitingBlocks,
         PastePreviewBlockStyleContext? parentStyle)
     {
@@ -80,7 +85,7 @@ internal readonly struct CadClipboardInteractionService(
             return;
         }
 
-        var style = CreatePreviewStyle(item, effectiveLayer, document, parentStyle);
+        var style = CreatePreviewStyle(item, effectiveLayer, document, lineTypes, parentStyle);
         switch (item.Entity)
         {
             case CadDimensionClipboardSnapshot dimension:
@@ -96,6 +101,7 @@ internal readonly struct CadClipboardInteractionService(
                     style,
                     document,
                     blockDefinitions,
+                    lineTypes,
                     visitingBlocks,
                     new PastePreviewBlockStyleContext(effectiveLayer, style.StrokeColor));
                 break;
@@ -223,6 +229,7 @@ internal readonly struct CadClipboardInteractionService(
         CadTransientStyle style,
         CadDocument document,
         IReadOnlyDictionary<BlockId, CadBlockDefinitionClipboardSnapshot> blockDefinitions,
+        PastePreviewLineTypeResolver lineTypes,
         HashSet<BlockId> visitingBlocks,
         PastePreviewBlockStyleContext blockStyle)
     {
@@ -244,6 +251,7 @@ internal readonly struct CadClipboardInteractionService(
                     null,
                     document,
                     blockDefinitions,
+                    lineTypes,
                     visitingBlocks,
                     blockStyle);
             }
@@ -266,6 +274,7 @@ internal readonly struct CadClipboardInteractionService(
         CadClipboardEntityItem item,
         PastePreviewLayerContext effectiveLayer,
         CadDocument document,
+        PastePreviewLineTypeResolver lineTypes,
         PastePreviewBlockStyleContext? parentStyle)
     {
         var graphic = item.GraphicStyle as CadGraphicStyleClipboardSnapshot;
@@ -282,14 +291,9 @@ internal readonly struct CadClipboardInteractionService(
         CadStrokeStyle? strokeStyle = item.Entity.State.StrokeStyle == CadStrokeStyle.Default
             ? null
             : item.Entity.State.StrokeStyle;
-        CadLineTypeDefinition? lineType = null;
-        if (strokeStyle is null &&
-            graphic is not null &&
-            graphic.LineTypeId != LineTypeId.Continuous &&
-            document.LineTypes.TryGetValue(graphic.LineTypeId, out var resolvedLineType))
-        {
-            lineType = resolvedLineType;
-        }
+        var lineType = strokeStyle is null && graphic is not null
+            ? lineTypes.Resolve(graphic)
+            : null;
 
         return new CadTransientStyle(
             strokeColor,
@@ -400,6 +404,42 @@ internal readonly struct CadClipboardInteractionService(
             CadLayer layer,
             CadLayerClipboardSnapshot fallbackSnapshot) =>
             new(layer, fallbackSnapshot);
+    }
+
+    // Line type ids only mean something in the document they were copied from. The preview
+    // resolves them exactly as PasteEntitiesCommand does; otherwise a paste from another
+    // document previews whatever unrelated line type happens to share the raw id.
+    private sealed class PastePreviewLineTypeResolver(CadDocument document, bool isSameDocument)
+    {
+        private readonly Dictionary<string, CadLineTypeDefinition> _pending =
+            new(StringComparer.OrdinalIgnoreCase);
+        private CadDocument? _scratchDocument;
+
+        public CadLineTypeDefinition? Resolve(CadGraphicStyleClipboardSnapshot graphic)
+        {
+            if (graphic.LineTypeId == LineTypeId.Continuous)
+                return null;
+            if (isSameDocument && document.LineTypes.TryGetValue(graphic.LineTypeId, out var original))
+                return original;
+            if (graphic.LineType is not { } definition)
+                return null;
+
+            var name = definition.Name.Trim();
+            var existing = document.LineTypes.Values.FirstOrDefault(x =>
+                string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+                return existing;
+            if (_pending.TryGetValue(name, out var pending))
+                return pending;
+
+            // The paste will create this line type. Build the same definition in a private
+            // document, because a preview must never change the target document.
+            _scratchDocument ??= CadDocument.Create("paste preview");
+            var id = _scratchDocument.CreateLineType(name, definition.DashPattern, definition.Description);
+            pending = _scratchDocument.GetLineType(id);
+            _pending[name] = pending;
+            return pending;
+        }
     }
 
     private readonly record struct PastePreviewBlockStyleContext(

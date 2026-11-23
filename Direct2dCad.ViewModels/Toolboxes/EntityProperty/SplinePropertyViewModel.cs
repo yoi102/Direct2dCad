@@ -231,7 +231,8 @@ public partial class SplinePropertyViewModel : EntityPropertyViewModel,
         if (insertAfter < 0)
             insertAfter = FitPoints.Count - 1;
 
-        var point = CreateInsertedPoint(insertAfter);
+        // The neighbours are display values, while CreateFitPoint expects a model point.
+        var point = ToModelPoint(CreateInsertedPoint(insertAfter));
         var fitPoint = CreateFitPoint(insertAfter + 1, point);
         FitPoints.Insert(insertAfter + 1, fitPoint);
         ReindexFitPoints();
@@ -321,8 +322,9 @@ public partial class SplinePropertyViewModel : EntityPropertyViewModel,
 
         for (var i = 0; i < points.Count; i++)
         {
+            // Written as !(<=) so a NaN typed into a fit point counts as a mismatch and is replaced.
             if (fitPoints[i].Index != i ||
-                fitPoints[i].ToPoint().DistanceSquaredTo(points[i]) > Epsilon)
+                !(fitPoints[i].ToPoint().DistanceSquaredTo(points[i]) <= Epsilon))
             {
                 return false;
             }

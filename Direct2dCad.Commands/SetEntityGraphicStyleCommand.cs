@@ -29,10 +29,20 @@ public sealed class SetEntityGraphicStyleCommand : ICadCommand
         _previousGraphicStyles.Clear();
         ValidateGraphicStyle(document);
 
-        foreach (var entityId in _entityIds)
+        // Check every entity before changing any: an image or dimension in the selection
+        // must not leave the entities before it restyled with no history entry.
+        var entities = _entityIds
+            .Select(document.GetEntity)
+            .ToArray();
+        foreach (var entity in entities)
         {
-            var entity = document.GetEntity(entityId);
-            _previousGraphicStyles[entityId] = GetGraphicStyleId(entity);
+            if (!CadEntityCapabilities.SupportsGraphicStyle(entity))
+                throw new NotSupportedException($"Entity type has no graphic style: {entity.GetType().Name}");
+        }
+
+        foreach (var entity in entities)
+        {
+            _previousGraphicStyles[entity.Id] = GetGraphicStyleId(entity);
             SetGraphicStyleId(entity, _graphicStyleId);
         }
 

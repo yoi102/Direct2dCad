@@ -1579,6 +1579,36 @@
   <data name="AiImageTooLarge" xml:space="preserve">
     <value>The image is too large to attach.</value>
   </data>
+  <data name="AiApprovalRequiredFormat" xml:space="preserve">
+    <value>The assistant wants to run {0}, which cannot be undone:</value>
+  </data>
+  <data name="AiApprovalDiscardUnsavedChanges" xml:space="preserve">
+    <value>Discard unsaved changes when the document closes.</value>
+  </data>
+  <data name="AiApprovalOverwriteFile" xml:space="preserve">
+    <value>Write over an existing file.</value>
+  </data>
+  <data name="AiApprovalReplaceWithCompatibleCopy" xml:space="preserve">
+    <value>Replace the open drawing with a compatible copy that may lose unsupported content.</value>
+  </data>
+  <data name="AiApprovalClearRecoveryCopies" xml:space="preserve">
+    <value>Delete recovery copies.</value>
+  </data>
+  <data name="AiApprovalChangeApplicationSettings" xml:space="preserve">
+    <value>Change application settings, including the MCP service.</value>
+  </data>
+  <data name="AiApprove" xml:space="preserve">
+    <value>Approve</value>
+  </data>
+  <data name="AiDecline" xml:space="preserve">
+    <value>Decline</value>
+  </data>
+  <data name="AiWaitingForApproval" xml:space="preserve">
+    <value>Waiting for your approval...</value>
+  </data>
+  <data name="AiConnectionTimedOutFormat" xml:space="preserve">
+    <value>No answer within {0} seconds.</value>
+  </data>
   <data name="GraphicsDeviceAutomaticHardware" xml:space="preserve">
     <value>Automatic (current: hardware acceleration)</value>
   </data>

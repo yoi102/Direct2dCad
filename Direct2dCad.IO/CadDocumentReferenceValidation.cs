@@ -43,22 +43,53 @@ internal static class CadDocumentReferenceValidation
         foreach(var entity in document.Entities.Values)
         {
             token.ThrowIfCancellationRequested();
-            switch(entity)
-            {
-                case CadLine e:Require(e.GraphicStyleId);break;
-                case CadCircle e:Require(e.GraphicStyleId);Require(e.FillStyleId);break;
-                case CadEllipse e:Require(e.GraphicStyleId);Require(e.FillStyleId);break;
-                case CadEllipseArc e:Require(e.GraphicStyleId);break;
-                case CadArc e:Require(e.GraphicStyleId);break;
-                case CadRectangle e:Require(e.GraphicStyleId);Require(e.FillStyleId);break;
-                case CadPolyline e:Require(e.GraphicStyleId);Require(e.FillStyleId);break;
-                case CadSpline e:Require(e.GraphicStyleId);Require(e.FillStyleId);break;
-                case CadRegion e:Require(e.GraphicStyleId);Require(e.FillStyleId);break;
-                case CadCompositePath e:Require(e.GraphicStyleId);Require(e.FillStyleId);break;
-                case CadText e:Require(e.GraphicStyleId);Require(e.TextStyleId);break;
-                case CadShapeText e:Require(e.GraphicStyleId);break;
-                case CadBlockReference e:Require(e.GraphicStyleId);break;
-            }
+            foreach(var id in StyleIds(entity)) Require(id);
         }
     }
+
+    /// <summary>
+    /// True when the entity's layer, owner block, block definition and styles all exist, so a
+    /// saved copy of it loads again. Undo can leave erased entities that point at a layer,
+    /// style or block it removed; redo puts those back first, but a saved file cannot.
+    /// </summary>
+    internal static bool HasResolvableReferences(CadDocument document, CadEntity entity) =>
+        document.TryGetLayer(entity.LayerId, out _) &&
+        document.TryGetBlock(entity.OwnerBlockId, out _) &&
+        (entity is not CadBlockReference reference || document.TryGetBlock(reference.DefinitionBlockId, out _)) &&
+        StyleIds(entity).All(id => id is not { } value || document.TryGetStyle(value, out _));
+
+    /// <summary>
+    /// True when the entity's owner block is written to the file. System blocks are not
+    /// stored themselves: model space and the default paper space always exist, and a
+    /// layout's paper space comes back with its layout. A deleted layout keeps its paper
+    /// space in memory only so undo can restore it; entities in it would make the file
+    /// fail to load, so they are not saved.
+    /// </summary>
+    internal static bool IsOwnerSaved(CadDocument document, CadEntity entity)
+    {
+        if (!document.TryGetBlock(entity.OwnerBlockId, out var owner) || owner is null)
+            return false;
+        return !owner.IsSystem ||
+               owner.Id == Direct2dCad.Db.BlockId.ModelSpace ||
+               owner.Id == Direct2dCad.Db.BlockId.PaperSpace ||
+               document.Layouts.Values.Any(layout => layout.PaperSpaceBlockId == owner.Id);
+    }
+
+    private static IEnumerable<Direct2dCad.Db.StyleId?> StyleIds(CadEntity entity) => entity switch
+    {
+        CadLine e => [e.GraphicStyleId],
+        CadCircle e => [e.GraphicStyleId, e.FillStyleId],
+        CadEllipse e => [e.GraphicStyleId, e.FillStyleId],
+        CadEllipseArc e => [e.GraphicStyleId],
+        CadArc e => [e.GraphicStyleId],
+        CadRectangle e => [e.GraphicStyleId, e.FillStyleId],
+        CadPolyline e => [e.GraphicStyleId, e.FillStyleId],
+        CadSpline e => [e.GraphicStyleId, e.FillStyleId],
+        CadRegion e => [e.GraphicStyleId, e.FillStyleId],
+        CadCompositePath e => [e.GraphicStyleId, e.FillStyleId],
+        CadText e => [e.GraphicStyleId, e.TextStyleId],
+        CadShapeText e => [e.GraphicStyleId],
+        CadBlockReference e => [e.GraphicStyleId],
+        _ => []
+    };
 }

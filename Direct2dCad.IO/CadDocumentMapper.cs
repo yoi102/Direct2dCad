@@ -19,7 +19,20 @@ internal static class CadDocumentMapper
     internal static ILookup<Type, CadEntity> IndexEntities(CadDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
-        return document.Entities.Values.ToLookup(static entity => entity.GetType());
+        return document.Entities.Values
+            .Where(entity => IsSaved(document, entity))
+            .ToLookup(static entity => entity.GetType());
+    }
+
+    /// <summary>
+    /// Erased entities are saved as undo payloads, except ones that point at a layer, style
+    /// or block that undo has removed: those would make the whole file fail to load, and
+    /// only the in-memory redo that adds the table entry back could ever restore them.
+    /// </summary>
+    internal static bool IsSaved(CadDocument document, CadEntity entity)
+    {
+        return CadDocumentReferenceValidation.IsOwnerSaved(document, entity) &&
+               (!entity.IsErased || CadDocumentReferenceValidation.HasResolvableReferences(document, entity));
     }
 
     internal static CadDocumentSection ToDocumentSection(CadDocument document)
@@ -176,8 +189,26 @@ internal static class CadDocumentMapper
                     Kind = block.Kind,
                     IsReadOnly = block.IsReadOnly
                 })
+                .ToList(),
+            EntityOrders = document.Blocks.Values
+                .Where(block => block.EntityIds.Count > 1)
+                .OrderBy(block => block.Id.Value)
+                .Select(block => new CadBlockEntityOrderData
+                {
+                    BlockId = block.Id.Value,
+                    EntityIds = block.EntityIds.Select(id => id.Value).ToArray()
+                })
                 .ToList()
         };
+    }
+
+    /// <summary>Puts every block's entities back in the saved draw order once all are loaded.</summary>
+    internal static void ApplyBlockEntityOrders(CadDocument document, CadBlocksSection section)
+    {
+        foreach (var order in section.EntityOrders ?? [])
+            document.RestoreBlockEntityOrderForStorage(
+                new BlockId(order.BlockId),
+                order.EntityIds.Select(id => new EntityId(id)));
     }
 
     internal static CadLinesSection ToLinesSection(ILookup<Type, CadEntity> entities)
@@ -693,6 +724,10 @@ internal static class CadDocumentMapper
 
     private static void ApplyLayers(CadDocument document, CadLayerSection section,CancellationToken cancellationToken=default)
     {
+        // The default layer may be deleted while another layer remains; it must stay deleted.
+        if (section.Layers.Count > 0 && section.Layers.All(layer => layer.Id != LayerId.Default.Value))
+            document.RemoveDefaultLayerForStorage();
+
         foreach (var layerData in section.Layers)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -730,8 +765,15 @@ internal static class CadDocumentMapper
         {
             cancellationToken.ThrowIfCancellationRequested();
             var lineType = FromData(lineTypeData);
-            if (!document.LineTypes.ContainsKey(lineType.Id))
-                document.AddLineTypeCore(lineType);
+            if (document.LineTypes.TryGetValue(lineType.Id, out var builtIn))
+            {
+                // Every new document already has the built-in Continuous line type; keep the
+                // name and description the drawing saved for it, as for the default style.
+                builtIn.Rename(lineType.Name);
+                builtIn.SetDescription(lineType.Description);
+                continue;
+            }
+            document.AddLineTypeCore(lineType);
         }
 
         // Files written before custom line types were persisted may still carry

@@ -59,8 +59,16 @@ foreach ($project in $projects) {
     if ($LASTEXITCODE -ne 0) { $failed += $project.BaseName }
 }
 
+$coverageFailure = $null
 if ($CollectCoverage) {
-    & (Join-Path $PSScriptRoot 'Get-CoverageSummary.ps1') -ResultsDirectory $ResultsDirectory -OutputDirectory $ResultsDirectory
+    # The floors were measured without the Windows integration and UI projects, so the default run meets
+    # them on its own; including those projects only raises coverage.
+    try {
+        & (Join-Path $PSScriptRoot 'Get-CoverageSummary.ps1') -ResultsDirectory $ResultsDirectory -OutputDirectory $ResultsDirectory `
+            -FloorsFile (Join-Path $PSScriptRoot 'coverage-floors.json')
+    }
+    catch { $coverageFailure = $_.Exception.Message }
 }
 Write-Output "Results: $ResultsDirectory"
 if ($failed.Count -gt 0) { throw "Failed test projects: $($failed -join ', ')" }
+if ($coverageFailure) { throw $coverageFailure }

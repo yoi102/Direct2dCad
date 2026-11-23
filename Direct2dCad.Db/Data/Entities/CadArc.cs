@@ -112,10 +112,14 @@ public sealed class CadArc : Curve
         double startAngleRadians,
         double sweepAngleRadians)
     {
+        // Validate before assigning so a rejected value leaves the arc unchanged.
+        var checkedRadius = GuardRadius(radius);
+        var checkedStart = GuardAngle(startAngleRadians, nameof(startAngleRadians));
+        var checkedSweep = GuardSweepAngle(sweepAngleRadians);
         Center = center;
-        Radius = GuardRadius(radius);
-        StartAngleRadians = GuardAngle(startAngleRadians, nameof(startAngleRadians));
-        SweepAngleRadians = GuardSweepAngle(sweepAngleRadians);
+        Radius = checkedRadius;
+        StartAngleRadians = checkedStart;
+        SweepAngleRadians = checkedSweep;
         RebuildDerivedGeometry();
     }
 

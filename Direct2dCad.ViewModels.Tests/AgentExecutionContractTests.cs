@@ -159,7 +159,7 @@ public sealed class AgentExecutionContractTests
         Assert.Single(two.GetViewModel().CadEditor.Document.Entities);
         await Execute(executor, "rename_document", new { name = "Renamed" });
         Assert.Equal("Renamed", ((EditorTabViewModel)two.Host).DocumentName);
-        await Execute(executor, "save_document", new { file_path = "saved.d2cad" });
+        await Execute(executor, "save_document", new { file_path = Path.GetFullPath("saved.d2cad") });
         Assert.False(((EditorTabViewModel)two.Host).IsModified);
         workspace.AllowClose = false;
         var cancelled = await Execute(executor, "close_document", new { }, success: false);

@@ -28,9 +28,12 @@ public sealed partial class HeadlessToolExecutionTests
         occupied.Start();
         var second = ((IPEndPoint)occupied.LocalEndpoint).Port;
         await service.ConfigureAsync(true, second);
-        Assert.Equal(CadMcpState.Failed, service.Status.State);
-        Assert.NotEmpty(service.Status.Error!);
-        Assert.Null(service.Status.Endpoint);
+        // The new port is bound first, so an occupied one leaves the working listener running and says why.
+        Assert.Equal(CadMcpState.Running, service.Status.State);
+        Assert.Equal(first, service.Status.Endpoint!.Port);
+        Assert.Contains($"port {second}", service.Status.Error!);
+        await using (var stillConnected = await ConnectMcpAsync(service.Status.Endpoint, "2025-11-25", timeout.Token))
+            Assert.NotEmpty(await stillConnected.ListToolsAsync(cancellationToken: timeout.Token));
         occupied.Stop();
         await service.ConfigureAsync(true, second);
         Assert.Equal(second, service.Status.Endpoint!.Port);

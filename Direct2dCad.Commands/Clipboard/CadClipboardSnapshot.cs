@@ -178,13 +178,34 @@ public sealed record CadOleObjectClipboardSnapshot(
     Guid RenderId,
     double Opacity = 1.0) : CadEntityClipboardSnapshot(State);
 
-public abstract record CadStyleClipboardSnapshot(string Name);
+public abstract record CadStyleClipboardSnapshot(string Name)
+{
+    /// <summary>
+    /// Id of the style in the document it was copied from. A paste into that same document
+    /// keeps using it, so Duplicate, Paste and Array never switch an entity to a look-alike style.
+    /// </summary>
+    public StyleId? SourceStyleId { get; init; }
+}
 
 public sealed record CadGraphicStyleClipboardSnapshot(
     string Name,
     CadColor StrokeColor,
     CadLineWeight LineWeight,
-    LineTypeId LineTypeId) : CadStyleClipboardSnapshot(Name);
+    LineTypeId LineTypeId) : CadStyleClipboardSnapshot(Name)
+{
+    /// <summary>
+    /// The line type itself. <see cref="LineTypeId"/> only means something in the source
+    /// document, so a paste elsewhere maps this definition by name and creates it if missing.
+    /// Null for snapshots built without it (the snapshot is never serialized, but callers may
+    /// still construct one by hand); then the raw id is trusted only within the same document.
+    /// </summary>
+    public CadLineTypeClipboardSnapshot? LineType { get; init; }
+}
+
+public sealed record CadLineTypeClipboardSnapshot(
+    string Name,
+    string Description,
+    IReadOnlyList<double> DashPattern);
 
 public sealed record CadTextStyleClipboardSnapshot(
     string Name,
@@ -226,6 +247,17 @@ public static class CadClipboardSnapshotFactory
     {
         ArgumentNullException.ThrowIfNull(document);
         return DocumentTokens.GetValue(document, static _ => new DocumentToken(Guid.NewGuid())).Value;
+    }
+
+    /// <summary>
+    /// True when <paramref name="snapshot"/> was copied from <paramref name="document"/>. A paste
+    /// preview needs this to resolve per-document ids (such as line types) the way the paste does.
+    /// </summary>
+    public static bool IsFromDocument(CadClipboardSnapshot snapshot, CadDocument document)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return snapshot.SourceDocumentToken != Guid.Empty &&
+               snapshot.SourceDocumentToken == GetDocumentToken(document);
     }
 
     public static CadClipboardSnapshot? Create(CadDocument document, IEnumerable<EntityId> entityIds)
@@ -482,13 +514,18 @@ public static class CadClipboardSnapshotFactory
             return null;
         }
 
-        return style switch
+        CadStyleClipboardSnapshot? snapshot = style switch
         {
             CadGraphicStyle graphic => new CadGraphicStyleClipboardSnapshot(
                 graphic.Name,
                 graphic.StrokeColor,
                 graphic.LineWeight,
-                graphic.LineTypeId),
+                graphic.LineTypeId)
+            {
+                LineType = document.LineTypes.TryGetValue(graphic.LineTypeId, out var lineType)
+                    ? new CadLineTypeClipboardSnapshot(lineType.Name, lineType.Description, lineType.DashPattern.ToArray())
+                    : null
+            },
             CadTextStyle text => new CadTextStyleClipboardSnapshot(
                 text.Name,
                 text.FontFamily,
@@ -519,6 +556,8 @@ public static class CadClipboardSnapshotFactory
                     hatch.IsAnnotative),
             _ => null
         };
+
+        return snapshot is null ? null : snapshot with { SourceStyleId = style.Id };
     }
 
     private static StyleId? ResolveGraphicStyleId(CadEntity entity)

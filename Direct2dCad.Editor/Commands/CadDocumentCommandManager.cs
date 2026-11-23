@@ -13,6 +13,7 @@ public sealed class CadDocumentCommandManager
     private Exception? _historyRecoveryFailure;
     private Guid? _atomicBatchId;
     private CadCommandActivity? _atomicActivity;
+    private readonly List<CadDocumentChangeSet> _atomicResults = [];
 
     public event EventHandler<CadDocumentChangeSet>? DocumentChanged;
     public event EventHandler<CadCommandActivity>? Activity;
@@ -64,6 +65,8 @@ public sealed class CadDocumentCommandManager
         RecordExecuted(command, batchId);
         if (_atomicBatchId is null)
             TrimHistory();
+        else
+            _atomicResults.Add(result);
         _changes.Publish(result);
         PublishActivity(command.Name, CadCommandActivityKind.Execute, 1, result.DocumentChanged);
         return result;
@@ -108,11 +111,13 @@ public sealed class CadDocumentCommandManager
                     MarkHistoryUnhealthy(recoveryFailure);
                     throw;
                 }
+                RemoveRolledBackCreations(_atomicResults);
             }
             throw;
         }
         finally
         {
+            _atomicResults.Clear();
             _atomicBatchId = null;
             var activity = _atomicActivity;
             _atomicActivity = null;
@@ -164,6 +169,7 @@ public sealed class CadDocumentCommandManager
                 }
             }
 
+            RemoveRolledBackCreations(results);
             throw;
         }
 
@@ -355,6 +361,24 @@ public sealed class CadDocumentCommandManager
                 new AggregateException(originalException, restoreException));
             MarkHistoryUnhealthy(failure);
             throw failure;
+        }
+    }
+
+    /// <summary>
+    /// Undoing a creation only erases the entity, so redo can bring back the same id. A
+    /// rolled-back batch is never redone, so its new entities would stay in the document
+    /// (and in saved files) as orphans; remove them so a failed operation leaves no trace.
+    /// </summary>
+    private void RemoveRolledBackCreations(IEnumerable<CadDocumentChangeSet> executedResults)
+    {
+        foreach (var change in executedResults.SelectMany(result => result.EntityChanges))
+        {
+            if ((change.Kind & CadEntityChangeKind.Created) != 0 &&
+                _document.TryGetEntity(change.EntityId, out var entity) &&
+                entity is { IsErased: true })
+            {
+                _document.RemoveEntity(change.EntityId);
+            }
         }
     }
 

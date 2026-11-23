@@ -76,6 +76,7 @@ public sealed partial class CadDocumentStorage
         var references=new List<CadEntity>(document.Entities.Count);
         foreach(var entity in document.Entities.Values)
         {
+            if(!CadDocumentMapper.IsSaved(document, entity)) continue;
             references.Add(entity);
             if((references.Count & 127)==0) await CheckpointAsync();
         }

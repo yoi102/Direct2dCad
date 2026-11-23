@@ -8,6 +8,17 @@ namespace Direct2dCad.IO.FileFormat.Sections;
 public sealed class CadBlocksSection
 {
     [Key(0)] public List<CadBlockDefinitionData> Blocks { get; set; } = [];
+
+    // Draw order inside each block, model and paper space included. Entities are stored
+    // per type, so without this the order would be lost. Older files have none.
+    [Key(1)] public List<CadBlockEntityOrderData>? EntityOrders { get; set; }
+}
+
+[MessagePackObject]
+public sealed class CadBlockEntityOrderData
+{
+    [Key(0)] public long BlockId { get; set; }
+    [Key(1)] public long[] EntityIds { get; set; } = [];
 }
 
 [MessagePackObject]

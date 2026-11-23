@@ -72,7 +72,7 @@ public sealed partial class CadWorkspaceToolExecutor
             editor.ActiveOwnerBlockId,
             new CadPointD(RequiredFinite(arguments, "x"), RequiredFinite(arguments, "y")),
             layerId,
-            OptionalFinite(arguments, "rotation_degrees", 0) * Math.PI / 180.0,
+            CadAngles.ToRadians(OptionalFinite(arguments, "rotation_degrees", 0)),
             OptionalNonZero(arguments, "scale_x", 1),
             OptionalNonZero(arguments, "scale_y", 1),
             OptionalString(arguments, "name") ?? definition.Name);
@@ -116,8 +116,11 @@ public sealed partial class CadWorkspaceToolExecutor
         var block = ResolveBlock(document, RequiredString(arguments, "block"));
         var name = RequiredString(arguments, "new_name");
         var oldName = block.Name;
-        executor.ExecuteCommand(new RenameBlockCommand(block.Id, name));
-        return new { block_id = block.Id.Value, old_name = oldName, new_name = document.GetBlock(block.Id).Name };
+        // Renaming to the current name changes nothing: no undo step, and the result says so.
+        var changed = name != oldName;
+        if (changed)
+            executor.ExecuteCommand(new RenameBlockCommand(block.Id, name));
+        return new { block_id = block.Id.Value, old_name = oldName, new_name = document.GetBlock(block.Id).Name, changed };
     }
 
     private static object SetBlockBasePoint(CadDocumentToolExecutor executor, JsonElement arguments)
@@ -156,8 +159,10 @@ public sealed partial class CadWorkspaceToolExecutor
     private string ExitBlockEdit(JsonElement arguments)
     {
         var document = ResolveDocument(arguments);
+        // Leaving when no block is being edited is harmless, but the result must not suggest it did something.
+        var changed = document.Session.IsEditingBlock;
         document.Session.ExitBlockEditing();
         _defaultDocumentId = document.DocumentId;
-        return Success(new { document_id = document.DocumentId, editing = false });
+        return Success(new { document_id = document.DocumentId, editing = false, changed });
     }
 }

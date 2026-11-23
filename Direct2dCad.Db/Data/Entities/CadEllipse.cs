@@ -61,9 +61,12 @@ public sealed class CadEllipse : Curve
 
     public void SetGeometry(CadPointD center, double radiusX, double radiusY)
     {
+        // Validate before assigning so a rejected value leaves the ellipse unchanged.
+        var checkedRadiusX = GuardRadius(radiusX, nameof(radiusX));
+        var checkedRadiusY = GuardRadius(radiusY, nameof(radiusY));
         Center = center;
-        RadiusX = GuardRadius(radiusX, nameof(radiusX));
-        RadiusY = GuardRadius(radiusY, nameof(radiusY));
+        RadiusX = checkedRadiusX;
+        RadiusY = checkedRadiusY;
     }
 
     public void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;

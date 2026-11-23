@@ -57,7 +57,7 @@ internal static class CadStyleManagementTools
                 ["font_family"] = StringSchema("Installed font family"),
                 ["text_height"] = new { type = "number", exclusiveMinimum = 0.0 },
                 ["width_factor"] = new { type = "number", exclusiveMinimum = 0.0 },
-                ["oblique_angle_degrees"] = new { type = "number" },
+                ["oblique_angle_degrees"] = CadObliqueAngle.Schema("Text style oblique angle in degrees"),
                 ["bold"] = new { type = "boolean" },
                 ["italic"] = new { type = "boolean" }
             }, ["name", "font_family"])),
@@ -195,8 +195,12 @@ internal static class CadStyleManagementTools
         var document = executor.Session.CadEditor.Document;
         var lineType = ResolveLineType(document, RequiredString(arguments, "line_type"));
         var oldName = lineType.Name;
-        executor.ExecuteCommand(new RenameLineTypeCommand(lineType.Id, RequiredString(arguments, "new_name")));
-        return new { line_type_id = lineType.Id.Value, old_name = oldName, new_name = document.GetLineType(lineType.Id).Name };
+        var newName = RequiredString(arguments, "new_name");
+        // Renaming to the current name changes nothing: no undo step, and the result says so.
+        var changed = newName != oldName;
+        if (changed)
+            executor.ExecuteCommand(new RenameLineTypeCommand(lineType.Id, newName));
+        return new { line_type_id = lineType.Id.Value, old_name = oldName, new_name = document.GetLineType(lineType.Id).Name, changed };
     }
 
     private static object DeleteLineType(CadDocumentToolExecutor executor, JsonElement arguments)
@@ -214,9 +218,11 @@ internal static class CadStyleManagementTools
     private static object CreateGraphicStyle(CadDocumentToolExecutor executor, JsonElement arguments)
     {
         var document = executor.Session.CadEditor.Document;
+        var name = RequiredString(arguments, "name");
+        EnsureStyleNameIsFree(document, name);
         var lineTypeId = OptionalLong(arguments, "line_type_id", LineTypeId.Continuous.Value);
         var command = new CreateGraphicStyleCommand(
-            RequiredString(arguments, "name"),
+            name,
             CadWorkspaceToolExecutor.ParseColor(RequiredString(arguments, "color")),
             ParseLineWeight(arguments, 0.25),
             new LineTypeId(lineTypeId));
@@ -227,22 +233,36 @@ internal static class CadStyleManagementTools
 
     private static object CreateTextStyle(CadDocumentToolExecutor executor, JsonElement arguments)
     {
+        var name = RequiredString(arguments, "name");
+        EnsureStyleNameIsFree(executor.Session.CadEditor.Document, name);
         var command = new CreateTextStyleCommand(
-            RequiredString(arguments, "name"),
+            name,
             RequiredString(arguments, "font_family"),
             OptionalPositive(arguments, "text_height", 1),
             OptionalPositive(arguments, "width_factor", 1),
-            OptionalFinite(arguments, "oblique_angle_degrees", 0) * Math.PI / 180.0,
+            CadObliqueAngle.ToRadians(OptionalFinite(arguments, "oblique_angle_degrees", 0)),
             OptionalBool(arguments, "bold", false),
             OptionalBool(arguments, "italic", false));
         executor.ExecuteCommand(command);
         return new { style_id = command.CreatedStyleId!.Value.Value };
     }
 
+    // The same fields set_entity_fill refuses for each mode; accepting and then ignoring them would hide a mistake.
+    private static readonly Dictionary<string, string[]> FillFieldsNotAccepted = new(StringComparer.Ordinal)
+    {
+        ["solid"] = ["pattern", "scale", "angle_degrees", "origin_x", "origin_y", "annotative", "gradient_kind", "stops", "centered"],
+        ["hatch"] = ["gradient_kind", "stops", "centered"],
+        ["gradient"] = ["color", "pattern", "annotative"]
+    };
+
     private static object CreateFillStyle(CadDocumentToolExecutor executor, JsonElement arguments)
     {
         var mode = RequiredString(arguments, "mode").ToLowerInvariant();
         var name = RequiredString(arguments, "name");
+        if (FillFieldsNotAccepted.TryGetValue(mode, out var notAccepted) &&
+            notAccepted.Where(field => arguments.TryGetProperty(field, out var value) && value.ValueKind != JsonValueKind.Null).ToArray() is { Length: > 0 } supplied)
+            throw new ArgumentException($"Fill mode '{mode}' does not accept: {string.Join(", ", supplied)}.");
+        EnsureStyleNameIsFree(executor.Session.CadEditor.Document, name);
         var command = mode switch
         {
             "solid" => CreateFillStyleCommand.Solid(name, CadWorkspaceToolExecutor.ParseColor(RequiredString(arguments, "color"))),
@@ -266,23 +286,22 @@ internal static class CadStyleManagementTools
             pattern.Id,
             CadWorkspaceToolExecutor.ParseColor(RequiredString(arguments, "color")),
             OptionalPositive(arguments, "scale", 1),
-            OptionalFinite(arguments, "angle_degrees", 0) * Math.PI / 180.0,
+            CadAngles.ToRadians(OptionalFinite(arguments, "angle_degrees", 0)),
             new CadPointD(OptionalFinite(arguments, "origin_x", 0), OptionalFinite(arguments, "origin_y", 0)),
             OptionalBool(arguments, "annotative", false));
     }
 
     private static CreateFillStyleCommand CreateGradientCommand(string name, JsonElement arguments)
     {
-        var stops = RequiredArray(arguments, "stops").EnumerateArray().Select(item => new CadGradientStop(
-            RequiredFinite(item, "offset"),
-            CadWorkspaceToolExecutor.ParseColor(RequiredString(item, "color")))).ToArray();
+        // Same rule as set_entity_fill: stops are sorted and must span offsets 0 to 1.
+        var stops = CadWorkspaceToolExecutor.ParseGradientStops(arguments);
         return CreateFillStyleCommand.Gradient(
             name,
             string.Equals(OptionalString(arguments, "gradient_kind") ?? "linear", "radial", StringComparison.OrdinalIgnoreCase)
                 ? CadGradientKind.Radial
                 : CadGradientKind.Linear,
             stops,
-            OptionalFinite(arguments, "angle_degrees", 0) * Math.PI / 180.0,
+            CadAngles.ToRadians(OptionalFinite(arguments, "angle_degrees", 0)),
             OptionalPositive(arguments, "scale", 1),
             new CadPointD(OptionalFinite(arguments, "origin_x", 0), OptionalFinite(arguments, "origin_y", 0)),
             OptionalBool(arguments, "centered", true));
@@ -301,8 +320,11 @@ internal static class CadStyleManagementTools
                     ? dash.EnumerateArray().Select(RequiredFinite).ToArray()
                     : null);
         }).ToArray();
+        var name = RequiredString(arguments, "name");
+        var document = executor.Session.CadEditor.Document;
+        CadNamedItemLookup.EnsureNameIsFree(document.HatchPatterns.Values, name, pattern => pattern.Name, pattern => pattern.Id.Value, "hatch pattern");
         var command = new CreateHatchPatternCommand(
-            RequiredString(arguments, "name"),
+            name,
             lines,
             OptionalString(arguments, "description") ?? string.Empty);
         executor.ExecuteCommand(command);
@@ -314,8 +336,12 @@ internal static class CadStyleManagementTools
         var document = executor.Session.CadEditor.Document;
         var style = ResolveStyle(document, RequiredString(arguments, "style"));
         var oldName = style.Name;
-        executor.ExecuteCommand(new RenameStyleCommand(style.Id, RequiredString(arguments, "new_name")));
-        return new { style_id = style.Id.Value, old_name = oldName, new_name = document.Styles[style.Id].Name };
+        var newName = RequiredString(arguments, "new_name");
+        // Renaming to the current name changes nothing: no undo step, and the result says so.
+        var changed = newName != oldName;
+        if (changed)
+            executor.ExecuteCommand(new RenameStyleCommand(style.Id, newName));
+        return new { style_id = style.Id.Value, old_name = oldName, new_name = document.Styles[style.Id].Name, changed };
     }
 
     private static object DeleteStyle(CadDocumentToolExecutor executor, JsonElement arguments)
@@ -367,16 +393,18 @@ internal static class CadStyleManagementTools
     };
 
     private static CadStyle ResolveStyle(CadDocument document, string value) =>
-        document.Styles.Values.FirstOrDefault(style =>
-            style.Name.Equals(value, StringComparison.OrdinalIgnoreCase) ||
-            style.Id.Value.ToString(CultureInfo.InvariantCulture) == value)
+        CadNamedItemLookup.Find(document.Styles.Values, value, style => style.Name, style => style.Id.Value, "Style")
         ?? throw new KeyNotFoundException($"Style not found: {value}");
 
+    internal static CadHatchPatternDefinition? FindPattern(CadDocument document, string value) =>
+        CadNamedItemLookup.Find(document.HatchPatterns.Values, value, pattern => pattern.Name, pattern => pattern.Id.Value, "Hatch pattern");
+
     private static CadHatchPatternDefinition ResolvePattern(CadDocument document, string value) =>
-        document.HatchPatterns.Values.FirstOrDefault(pattern =>
-            pattern.Name.Equals(value, StringComparison.OrdinalIgnoreCase) ||
-            pattern.Id.Value.ToString(CultureInfo.InvariantCulture) == value)
-        ?? throw new KeyNotFoundException($"Hatch pattern not found: {value}");
+        FindPattern(document, value) ?? throw new KeyNotFoundException($"Hatch pattern not found: {value}");
+
+    // Every style kind shares one name table, as the document's rename check does.
+    private static void EnsureStyleNameIsFree(CadDocument document, string name) =>
+        CadNamedItemLookup.EnsureNameIsFree(document.Styles.Values, name, style => style.Name, style => style.Id.Value, "style");
 
     private static void EnsureLineTypeExists(CadDocument document, CreateGraphicStyleCommand command, long lineTypeId)
     {
@@ -385,9 +413,7 @@ internal static class CadStyleManagementTools
     }
 
     private static CadLineTypeDefinition ResolveLineType(CadDocument document, string value) =>
-        document.LineTypes.Values.FirstOrDefault(lineType =>
-            lineType.Name.Equals(value, StringComparison.OrdinalIgnoreCase) ||
-            lineType.Id.Value.ToString(CultureInfo.InvariantCulture) == value)
+        CadNamedItemLookup.Find(document.LineTypes.Values, value, lineType => lineType.Name, lineType => lineType.Id.Value, "Line type")
         ?? throw new KeyNotFoundException($"Line type not found: {value}");
 
     [SupportedOSPlatform("windows")]

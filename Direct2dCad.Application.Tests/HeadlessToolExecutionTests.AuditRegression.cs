@@ -55,6 +55,8 @@ public sealed partial class HeadlessToolExecutionTests
         var definition = doc.CreateBlockDefinition("Tiny", default);
         var block = doc.AddBlockReference(definition, new(100, 100), scaleX: 1e-8, scaleY: 1e-8);
         var executor = new CadWorkspaceToolExecutor(workspace);
+        // document_version is the paging token from a query, not the raw change counter.
+        var version = (await Execute(executor, "list_entities", new { })).GetProperty("result").GetProperty("document_version").GetInt64();
         await Execute(executor, "transform_entities", new
         { entity_ids = new[] { line.Id.Value, block.Id.Value }, operation = "scale", pivot_x = 0, pivot_y = 0, factor = 0.01 }, false);
         Assert.Equal(new CadPointD(100, 100), line.Start);
@@ -62,7 +64,7 @@ public sealed partial class HeadlessToolExecutionTests
         Assert.Equal(1e-8, block.ScaleX);
         Assert.False(session.CadEditor.DocumentCommands.CanUndo);
         Assert.Equal(0, session.CadEditor.DocumentChangeVersion);
-        var query = await Execute(executor, "list_entities", new { expected_document_version = 0 });
+        var query = await Execute(executor, "list_entities", new { expected_document_version = version });
         Assert.Contains("100", query.ToString());
     }
 

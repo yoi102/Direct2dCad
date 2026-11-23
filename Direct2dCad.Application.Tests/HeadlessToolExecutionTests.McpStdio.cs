@@ -389,7 +389,7 @@ public sealed partial class HeadlessToolExecutionTests
         public System.Collections.Concurrent.ConcurrentQueue<string> Log { get; } = new();
 
         public static async Task<StdioBridge> StartAsync(
-            CadMcpStdioOptions options, FakeLauncher launcher, CancellationToken cancellationToken)
+            CadMcpStdioOptions options, ICadMcpInstanceLauncher launcher, CancellationToken cancellationToken)
         {
             var bridge = new StdioBridge();
             bridge._run = CadMcpStdioBridge.RunAsync(bridge._input.Reader.AsStream(), bridge._output.Writer.AsStream(),
@@ -416,6 +416,7 @@ public sealed partial class HeadlessToolExecutionTests
 
         public bool InstanceRunning { get; init; }
         public bool ExitImmediately { get; init; }
+        public Exception? LockFailure { get; init; }
         public Action<int, string?>? OnLaunch { get; init; }
         public int LaunchCount => Volatile.Read(ref _launchCount);
         public int LockCount => Volatile.Read(ref _lockCount);
@@ -426,7 +427,9 @@ public sealed partial class HeadlessToolExecutionTests
         public Task<IDisposable> AcquireLaunchLockAsync(int port, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _lockCount);
-            return Task.FromResult<IDisposable>(new MemoryStream());
+            return LockFailure is { } failure
+                ? Task.FromException<IDisposable>(failure)
+                : Task.FromResult<IDisposable>(new MemoryStream());
         }
 
         public ICadLaunchedInstance Launch(int port, string? accessToken)

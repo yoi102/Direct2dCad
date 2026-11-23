@@ -27,19 +27,31 @@ internal static class CadTextStyleTools
         var widthFactor = OptionalPositive(arguments, "width_factor");
         var hasObliqueAngle = HasValue(arguments, "oblique_angle_degrees");
         var obliqueAngle = hasObliqueAngle
-            ? OptionalFinite(arguments, "oblique_angle_degrees") * Math.PI / 180.0
+            ? CadObliqueAngle.ToRadians(OptionalFinite(arguments, "oblique_angle_degrees"))
             : 0.0;
         var isBold = OptionalBool(arguments, "bold");
         var isItalic = OptionalBool(arguments, "italic");
 
-        if (fontFamily is not null) changed.Add("font_family");
-        if (textHeight is not null) changed.Add("text_height");
-        if (widthFactor is not null) changed.Add("width_factor");
-        if (hasObliqueAngle) changed.Add("oblique_angle_degrees");
-        if (isBold is not null) changed.Add("bold");
-        if (isItalic is not null) changed.Add("italic");
-        if (changed.Count == 0)
+        if (fontFamily is null && textHeight is null && widthFactor is null && !hasObliqueAngle && isBold is null && isItalic is null)
             throw new ArgumentException("At least one text style property must be supplied.");
+
+        // Only fields that differ count as changed. Values equal to the current ones used to add an
+        // undo step that changed nothing while the result listed them as changed.
+        if (fontFamily is not null && fontFamily != style.FontFamily) changed.Add("font_family");
+        if (textHeight is not null && textHeight != style.TextHeight) changed.Add("text_height");
+        if (widthFactor is not null && widthFactor != style.WidthFactor) changed.Add("width_factor");
+        if (hasObliqueAngle && obliqueAngle != style.ObliqueAngle) changed.Add("oblique_angle_degrees");
+        if (isBold is not null && isBold != style.IsBold) changed.Add("bold");
+        if (isItalic is not null && isItalic != style.IsItalic) changed.Add("italic");
+        if (changed.Count == 0)
+            return new
+            {
+                text_style_id = style.Id.Value,
+                text_style = style.Name,
+                changed = false,
+                changed_fields = changed,
+                affected_entity_ids = Array.Empty<long>()
+            };
 
         var command = new SetTextStylePropertiesCommand(
             style.Id,
@@ -63,6 +75,7 @@ internal static class CadTextStyleTools
         {
             text_style_id = style.Id.Value,
             text_style = style.Name,
+            changed = true,
             changed_fields = changed,
             affected_entity_ids = affectedEntityIds
         };
@@ -70,11 +83,8 @@ internal static class CadTextStyleTools
 
     private static CadTextStyle ResolveStyle(CadDocument document, string value)
     {
-        var style = document.Styles.Values
-            .OfType<CadTextStyle>()
-            .FirstOrDefault(candidate =>
-                candidate.Name.Equals(value, StringComparison.OrdinalIgnoreCase) ||
-                candidate.Id.Value.ToString(CultureInfo.InvariantCulture).Equals(value, StringComparison.Ordinal));
+        var style = CadNamedItemLookup.Find(document.Styles.Values.OfType<CadTextStyle>(), value,
+            candidate => candidate.Name, candidate => candidate.Id.Value, "Text style");
         return style ?? throw new ArgumentException($"Text style not found: {value}");
     }
 
@@ -88,7 +98,7 @@ internal static class CadTextStyleTools
             font_family = new { type = "string", minLength = 1 },
             text_height = new { type = "number", exclusiveMinimum = 0.0 },
             width_factor = new { type = "number", exclusiveMinimum = 0.0 },
-            oblique_angle_degrees = new { type = "number", description = "Text style oblique angle in degrees" },
+            oblique_angle_degrees = CadObliqueAngle.Schema("Text style oblique angle in degrees"),
             bold = new { type = "boolean" },
             italic = new { type = "boolean" }
         },

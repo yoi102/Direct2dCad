@@ -50,7 +50,8 @@ public sealed partial class CadDocumentToolExecutor
             }
             case "zoom_entity":
             {
-                var bounds = ResolveEntityBounds(arguments.GetProperty("entity_id"));
+                var bounds = ResolveEntityBounds(arguments.TryGetProperty("entity_id", out var entityId)
+                    ? entityId : throw new ArgumentException("entity_id is required for zoom_entity."));
                 editor.Execute(new FitViewportBoundsCommand(
                     bounds,
                     OptionalNonNegative(arguments, "padding", 32)));
@@ -342,13 +343,19 @@ public sealed partial class CadDocumentToolExecutor
                 throw new ArgumentException("operation must be list, create, rename, update, reorder, or delete.");
         }
 
+        // An update or reorder that leaves every preset as it was changes nothing: no undo step.
+        var changed = !presets.SequenceEqual(grid.SpacingPresets);
         var target = CloneViewSettings(document.ViewSettings);
         target.Grid.ReplaceSpacingPresets(presets, grid.MajorSpacingPresetId, grid.MinorSpacingPresetId);
-        session.CadEditor.ExecuteInBatch(new SetViewSettingsCommand(target), batchId);
-        session.RequestRender();
+        if (changed)
+        {
+            session.CadEditor.ExecuteInBatch(new SetViewSettingsCommand(target), batchId);
+            session.RequestRender();
+        }
         return Success(new
         {
             operation,
+            changed,
             presets = target.Grid.SpacingPresets.Select(GridPresetDto).ToArray(),
             major_preset_id = target.Grid.MajorSpacingPresetId,
             minor_preset_id = target.Grid.MinorSpacingPresetId
@@ -377,7 +384,8 @@ public sealed partial class CadDocumentToolExecutor
     private static int FindGridPresetIndex(IReadOnlyList<CadGridSpacingPreset> presets, Guid id)
     {
         var index = presets.ToList().FindIndex(preset => preset.Id == id);
-        return index >= 0 ? index : throw new ArgumentException("Grid preset was not found.");
+        // Name the argument and the value, so the caller knows which ID to look up again.
+        return index >= 0 ? index : throw new ArgumentException($"preset_id {id}: no grid preset has this ID. Use operation=list to see the presets.");
     }
 
     private static Guid ParseGuid(JsonElement element, string name)

@@ -13,6 +13,12 @@ public interface IAgentToolset
 
 public sealed class AgentConversation
 {
+    // Images stay in the current turn and the one before it, as far back as a follow-up usually
+    // refers. Older data URLs would otherwise hold megabytes for the whole session; the model keeps
+    // a short note that an image was there.
+    internal const int ImageRetentionTurns = 2;
+    internal const string RemovedImagePlaceholder = "[An earlier image was removed from the conversation history.]";
+
     private readonly List<AiChatMessage> _messages = [];
 
     public IReadOnlyList<AiChatMessage> Messages => _messages;
@@ -23,12 +29,39 @@ public sealed class AgentConversation
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(content);
         _messages.Add(AiChatMessage.User(content, contentParts));
+        RemoveImagesBeforeRecentTurns();
     }
 
     public void Clear() => _messages.Clear();
 
+    // A plain reply keeps no tool-call list at all, so it is never sent as "tool_calls": [].
     internal void AddAssistant(AiChatCompletion completion) =>
-        _messages.Add(AiChatMessage.Assistant(completion.Content, completion.ToolCalls));
+        _messages.Add(AiChatMessage.Assistant(
+            completion.Content,
+            completion.ToolCalls.Count == 0 ? null : completion.ToolCalls));
+
+    private void RemoveImagesBeforeRecentTurns()
+    {
+        var turnsSeen = 0;
+        for (var index = _messages.Count - 1; index >= 0; index--)
+        {
+            var message = _messages[index];
+            if (turnsSeen >= ImageRetentionTurns && message.ContentParts is { } parts &&
+                parts.Any(part => part.Type == AiChatContentPartType.Image))
+            {
+                _messages[index] = message with
+                {
+                    ContentParts = parts
+                        .Select(part => part.Type == AiChatContentPartType.Image
+                            ? AiChatContentPart.TextPart(RemovedImagePlaceholder)
+                            : part)
+                        .ToArray()
+                };
+            }
+            if (message.Role == AiChatRole.User && !message.IsToolResultAttachment)
+                turnsSeen++;
+        }
+    }
 
     internal AiToolResultContent AddToolResult(AiToolCall toolCall, string result)
     {
@@ -53,7 +86,10 @@ public sealed record AgentRunRequest(
     int ContextWindowTokens,
     double Temperature,
     IAgentToolset? Toolset = null,
-    int MaximumToolRounds = 12);
+    int MaximumToolRounds = 12,
+    // Asked before a tool call that cannot be undone runs; see AgentToolApprovalPolicy. Without it
+    // such calls are declined.
+    Func<AgentToolApprovalRequest, CancellationToken, Task<bool>>? ApproveToolCall = null);
 
 public enum AgentRunEventKind
 {
@@ -62,7 +98,9 @@ public enum AgentRunEventKind
     ContextReduced,
     // A piece of assistant text that is still being generated. The AssistantMessage that follows
     // carries the complete text; ContextReduced means the partial text was discarded for a retry.
-    AssistantDelta
+    AssistantDelta,
+    // The model's reply stopped before it was complete. Content names the cause for the user.
+    ResponseIncomplete
 }
 
 public sealed record AgentRunEvent(

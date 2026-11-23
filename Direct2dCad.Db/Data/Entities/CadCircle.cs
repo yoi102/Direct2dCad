@@ -40,8 +40,10 @@ public sealed class CadCircle : Curve
 
     public void SetGeometry(CadPointD center, double radius)
     {
+        // Validate before assigning so a rejected value leaves the circle unchanged.
+        var checkedRadius = GuardRadius(radius);
         Center = center;
-        Radius = GuardRadius(radius);
+        Radius = checkedRadius;
     }
 
     private static double GuardRadius(double radius)

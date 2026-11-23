@@ -20,7 +20,7 @@ internal sealed class CadToolboxTestContext : IDisposable
     public LayersToolboxViewModel Layers { get; }
     public CadTestPlatform Platform { get; } = new();
 
-    public CadToolboxTestContext()
+    public CadToolboxTestContext(ICadClipboardStore? clipboardStore = null)
     {
         var services = new ServiceCollection();
         services.AddMessagePipe();
@@ -32,7 +32,7 @@ internal sealed class CadToolboxTestContext : IDisposable
         services.AddSingleton<ISnackbarService>(platform);
         _provider = services.BuildServiceProvider();
         Document = ActivatorUtilities.CreateInstance<CadDocumentViewModel>(
-            _provider, new CadClipboardStore());
+            _provider, clipboardStore ?? new CadClipboardStore());
         Search = new EntitySearchToolboxViewModel(platform, platform,
             _provider.GetRequiredService<ISubscriber<CadDocumentInteractionStateChangedMessage>>());
         Properties = new EntityPropertiesToolboxViewModel(platform, platform,
@@ -49,9 +49,10 @@ internal sealed class CadToolboxTestContext : IDisposable
 
     public T GetService<T>() where T : notnull => _provider.GetRequiredService<T>();
 
-    public EditorTabViewModel CreateEditorTab(RecordingDialogService dialog, IFileDialogService files, ICadDocumentWriter writer) =>
+    public EditorTabViewModel CreateEditorTab(RecordingDialogService dialog, IFileDialogService files, ICadDocumentWriter writer,
+        Direct2dCad.ViewModels.Services.Platform.Printing.ICadPrintService? printService = null) =>
         new(Document, new RecordingSettingsStore(), new RecordingWorkspaceStore(), null!, files, dialog,
-            _provider.GetRequiredService<ISnackbarService>(), null!,
+            _provider.GetRequiredService<ISnackbarService>(), printService!,
             _provider.GetRequiredService<ISubscriber<CadDocumentViewSettingsChangedMessage>>(),
             _provider.GetRequiredService<ISubscriber<CadSelectionFilterChangedMessage>>(),
             _provider.GetRequiredService<ISubscriber<CadDocumentInteractionStateChangedMessage>>(),
@@ -88,10 +89,17 @@ internal sealed class CadTestPlatform : IToolboxLayoutSettingsStore, IToolboxIco
     public object Assistant => string.Empty;
     public object Messages => string.Empty;
     public CadImageImportData LoadFromFile(string filePath) => throw new NotSupportedException();
-    CadImageImportData? IImageImportService.LoadFromClipboard() => null;
+    // What the system clipboard holds for paste tests; a set Exception makes reading it fail.
+    public CadImageImportData? ClipboardImage { get; set; }
+    public string? ClipboardText { get; set; }
+    public CadOleImportData? ClipboardOle { get; set; }
+    public Exception? ClipboardFailure { get; set; }
+    // Snackbar messages, kept so tests can assert what the user was told.
+    public List<(object Content, CadMessageLevel Level)> SnackbarMessages { get; } = [];
+    CadImageImportData? IImageImportService.LoadFromClipboard() => ClipboardFailure is { } failure ? throw failure : ClipboardImage;
     public string CreatePngDataUrl(CadImageImportData image) => throw new NotSupportedException();
-    string? IClipboardTextService.LoadFromClipboard() => null;
-    CadOleImportData? IOleHostService.LoadFromClipboard() => null;
+    string? IClipboardTextService.LoadFromClipboard() => ClipboardFailure is { } failure ? throw failure : ClipboardText;
+    CadOleImportData? IOleHostService.LoadFromClipboard() => ClipboardFailure is { } failure ? throw failure : ClipboardOle;
     public CadOleDrawData? DrawOleObject(Guid sessionId, CadOleDrawRequest request) => null;
     public void BeginEdit(Guid sessionId, EntityId entityId, byte[] oleBytes, string objectName) { }
     public void EndEditSession(Guid sessionId, EntityId entityId) { }
@@ -100,10 +108,12 @@ internal sealed class CadTestPlatform : IToolboxLayoutSettingsStore, IToolboxIco
     public void ReleaseTransientRenderSession(Guid sessionId, Guid renderId) { }
     public void ReleaseRenderSessions(Guid sessionId) { }
     public void Enqueue(object content, TimeSpan? durationOverride = null, bool promote = false,
-        bool neverConsiderToBeDuplicate = false, CadMessageLevel level = CadMessageLevel.Information) { }
+        bool neverConsiderToBeDuplicate = false, CadMessageLevel level = CadMessageLevel.Information) =>
+        SnackbarMessages.Add((content, level));
     public void EnqueueInAll(object content, TimeSpan? durationOverride = null, bool promote = false,
-        bool neverConsiderToBeDuplicate = false, CadMessageLevel level = CadMessageLevel.Information) { }
+        bool neverConsiderToBeDuplicate = false, CadMessageLevel level = CadMessageLevel.Information) =>
+        SnackbarMessages.Add((content, level));
     public void Enqueue(object identifier, object content, TimeSpan? durationOverride = null,
         bool promote = false, bool neverConsiderToBeDuplicate = false,
-        CadMessageLevel level = CadMessageLevel.Information) { }
+        CadMessageLevel level = CadMessageLevel.Information) => SnackbarMessages.Add((content, level));
 }

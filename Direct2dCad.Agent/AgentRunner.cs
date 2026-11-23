@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Direct2dCad.AI.Contracts;
 
 namespace Direct2dCad.Agent;
@@ -16,12 +15,14 @@ public sealed class AgentRunner(IAiChatClient chatClient) : IAgentRunner
         IReadOnlyList<AiToolDefinition> selectedTools = SelectInitialTools(request);
         var deltas = reportEvent is null ? null : new AssistantDeltaRelay(reportEvent, SynchronizationContext.Current);
         var contextWindowTokens = NormalizeContextWindow(request.ContextWindowTokens);
+        var systemPrompt = $"{request.SystemPrompt.TrimEnd()}\n\n{AgentToolApprovalPolicy.ModelInstructions}";
 
         for (var round = 0; round < request.MaximumToolRounds; round++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var completion = await CompleteWithContextRetryAsync(
+            var attempt = await CompleteWithContextRetryAsync(
                 request,
+                systemPrompt,
                 selectedTools,
                 contextWindowTokens,
                 reportEvent,
@@ -29,45 +30,68 @@ public sealed class AgentRunner(IAiChatClient chatClient) : IAgentRunner
                 cancellationToken);
             deltas?.Reset();
             cancellationToken.ThrowIfCancellationRequested();
-            contextWindowTokens = completion.ContextWindowTokens;
+            contextWindowTokens = attempt.ContextWindowTokens;
+            var completion = attempt.Completion;
+            if (completion.IncompleteReason is { } incomplete)
+                completion = completion with { Content = MarkCutOff(completion.Content, incomplete) };
 
-            request.Conversation.AddAssistant(completion.Completion);
+            request.Conversation.AddAssistant(completion);
             var images = new List<(string ToolName, IReadOnlyList<AiChatContentPart> Parts)>();
             var replied = 0;
             var executing = false;
             Exception? failure = null;
             try
             {
-                if (!string.IsNullOrWhiteSpace(completion.Completion.Content))
+                if (!string.IsNullOrWhiteSpace(completion.Content))
                 {
                     await ReportAsync(reportEvent, new AgentRunEvent(
-                        AgentRunEventKind.AssistantMessage, completion.Completion.Content.Trim()));
+                        AgentRunEventKind.AssistantMessage, completion.Content.Trim()));
+                }
+                if (completion.IncompleteReason is { } reason)
+                {
+                    await ReportAsync(reportEvent, new AgentRunEvent(
+                        AgentRunEventKind.ResponseIncomplete, DescribeIncomplete(reason, attempt.MaxOutputTokens)));
                 }
 
-                if (completion.Completion.ToolCalls.Count == 0)
+                if (completion.ToolCalls.Count == 0)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    return new AgentRunResult(completion.Completion.Model, contextWindowTokens,
-                        string.IsNullOrWhiteSpace(completion.Completion.Content));
+                    return new AgentRunResult(completion.Model, contextWindowTokens,
+                        string.IsNullOrWhiteSpace(completion.Content));
                 }
 
                 if (request.Toolset is null)
                     throw new InvalidOperationException("The model requested tools, but no agent toolset is available.");
 
-                foreach (var toolCall in completion.Completion.ToolCalls)
+                foreach (var toolCall in completion.ToolCalls)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    executing = true;
                     string result;
-                    if (toolCall.Name == AgentToolDiscovery.Name)
+                    if (completion.IncompleteReason is { } cutOff && !AgentToolReceipts.IsJsonObject(toolCall.ArgumentsJson))
                     {
+                        // Running the fragment would only fail validation, and the model would send
+                        // the same oversized call again. Tell it why, so it can split the work.
+                        result = AgentToolReceipts.OutputCutOff(cutOff, attempt.MaxOutputTokens);
+                    }
+                    else if (toolCall.Name == AgentToolDiscovery.Name)
+                    {
+                        executing = true;
                         var discovered = AgentToolDiscovery.Execute(request.Toolset, toolCall.ArgumentsJson);
                         result = discovered.Result;
                         selectedTools = new[] { AgentToolDiscovery.Definition }.Concat(discovered.Tools).Concat(selectedTools)
                             .DistinctBy(tool => tool.Name).ToArray();
                     }
-                    else result = await request.Toolset.ExecuteAsync(toolCall, cancellationToken);
-                    if (cancellationToken.IsCancellationRequested && !HasExecutionReceipt(result))
+                    else if (await AgentToolApprovalPolicy.RequestApprovalAsync(
+                                 toolCall, request.ApproveToolCall, cancellationToken) is { } declined)
+                    {
+                        result = declined;
+                    }
+                    else
+                    {
+                        executing = true;
+                        result = await request.Toolset.ExecuteAsync(toolCall, cancellationToken);
+                    }
+                    if (cancellationToken.IsCancellationRequested && !AgentToolReceipts.HasExecutionReceipt(result))
                         cancellationToken.ThrowIfCancellationRequested();
                     // A returned receipt is an execution fact even when cancellation raced with it.
                     var content = request.Conversation.AddToolResult(toolCall, result);
@@ -84,20 +108,12 @@ public sealed class AgentRunner(IAiChatClient chatClient) : IAgentRunner
             {
                 // Keep completed receipts and finish the protocol exchange, without executing
                 // pending calls. An interrupted call can have committed before throwing.
-                for (var i = replied; i < completion.Completion.ToolCalls.Count; i++)
+                var cancelled = failure is OperationCanceledException;
+                for (var i = replied; i < completion.ToolCalls.Count; i++)
                 {
-                    var interrupted = executing && i == replied;
-                    request.Conversation.AddToolResult(completion.Completion.ToolCalls[i], Direct2dCad.AI.Contracts.CadJson.Serialize(new
-                    {
-                        success = false,
-                        code = interrupted ? "execution_interrupted" : "not_executed",
-                        outcome = interrupted ? "unknown" : "not_executed",
-                        may_have_committed = interrupted,
-                        error = interrupted
-                            ? "Tool execution was interrupted. Inspect the document before retrying; its outcome is unknown."
-                            : "This tool call was not executed because the exchange ended early.",
-                        reason = failure is OperationCanceledException ? "cancelled" : "failed"
-                    }));
+                    request.Conversation.AddToolResult(completion.ToolCalls[i], executing && i == replied
+                        ? AgentToolReceipts.Interrupted(cancelled)
+                        : AgentToolReceipts.NotExecuted(cancelled));
                 }
                 // Providers require contiguous tool replies before image-bearing user messages.
                 foreach (var item in images) request.Conversation.AddToolImages(item.ToolName, item.Parts);
@@ -107,22 +123,23 @@ public sealed class AgentRunner(IAiChatClient chatClient) : IAgentRunner
         throw new InvalidOperationException("The model exceeded the maximum number of agent tool rounds.");
     }
 
-    private static bool HasExecutionReceipt(string result)
-    {
-        // Arbitrary late text cannot prove a committed operation. CAD tools return
-        // an explicit JSON success/failure receipt that must survive cancellation.
-        try
-        {
-            using var json = JsonDocument.Parse(result);
-            return json.RootElement.ValueKind == JsonValueKind.Object &&
-                json.RootElement.TryGetProperty("success", out var success) &&
-                success.ValueKind is JsonValueKind.True or JsonValueKind.False;
-        }
-        catch (JsonException) { return false; }
-    }
+    // The streamed text already showed the reply; the stored and final text say where it stopped,
+    // so neither the user nor the model takes the fragment for a whole answer.
+    private static string? MarkCutOff(string? content, AiChatIncompleteReason reason) =>
+        string.IsNullOrWhiteSpace(content)
+            ? content
+            : content.TrimEnd() + (reason == AiChatIncompleteReason.OutputTokenLimit
+                ? "\n[Reply cut off at the output-token limit.]"
+                : "\n[Reply cut off: the response stream ended early.]");
+
+    private static string DescribeIncomplete(AiChatIncompleteReason reason, int maxOutputTokens) =>
+        reason == AiChatIncompleteReason.OutputTokenLimit
+            ? $"The model's reply was cut off: it reached the output-token limit of {maxOutputTokens} tokens."
+            : "The model's reply is incomplete: the server closed the response stream before the model finished.";
 
     private async Task<CompletionAttempt> CompleteWithContextRetryAsync(
         AgentRunRequest request,
+        string systemPrompt,
         IReadOnlyList<AiToolDefinition> selectedTools,
         int contextWindowTokens,
         Func<AgentRunEvent, ValueTask>? reportEvent,
@@ -133,7 +150,7 @@ public sealed class AgentRunner(IAiChatClient chatClient) : IAgentRunner
         {
             var aggressive = attempt > 0;
             var context = AgentRequestContextBuilder.Build(
-                request.SystemPrompt,
+                systemPrompt,
                 request.Conversation.Messages,
                 selectedTools,
                 contextWindowTokens,
@@ -150,7 +167,7 @@ public sealed class AgentRunner(IAiChatClient chatClient) : IAgentRunner
                         context.MaxOutputTokens,
                         deltas is null ? null : deltas.OnDelta),
                     cancellationToken);
-                return new CompletionAttempt(completion, contextWindowTokens);
+                return new CompletionAttempt(completion, contextWindowTokens, context.MaxOutputTokens);
             }
             catch (AiContextWindowExceededException exception) when (attempt == 0)
             {
@@ -279,5 +296,6 @@ public sealed class AgentRunner(IAiChatClient chatClient) : IAgentRunner
 
     private sealed record CompletionAttempt(
         AiChatCompletion Completion,
-        int ContextWindowTokens);
+        int ContextWindowTokens,
+        int MaxOutputTokens);
 }

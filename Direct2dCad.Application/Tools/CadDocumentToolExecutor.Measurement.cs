@@ -120,11 +120,11 @@ public sealed partial class CadDocumentToolExecutor
         {
             case CadCircle circle:
                 start = circle.Center + new CadVectorD(
-                    circle.Radius * Math.Cos(RequiredDouble(arguments, "start_angle_degrees") * Math.PI / 180.0),
-                    circle.Radius * Math.Sin(RequiredDouble(arguments, "start_angle_degrees") * Math.PI / 180.0));
+                    circle.Radius * Math.Cos(CadAngles.ToRadians(RequiredDouble(arguments, "start_angle_degrees"))),
+                    circle.Radius * Math.Sin(CadAngles.ToRadians(RequiredDouble(arguments, "start_angle_degrees"))));
                 end = circle.Center + new CadVectorD(
-                    circle.Radius * Math.Cos(RequiredDouble(arguments, "end_angle_degrees") * Math.PI / 180.0),
-                    circle.Radius * Math.Sin(RequiredDouble(arguments, "end_angle_degrees") * Math.PI / 180.0));
+                    circle.Radius * Math.Cos(CadAngles.ToRadians(RequiredDouble(arguments, "end_angle_degrees"))),
+                    circle.Radius * Math.Sin(CadAngles.ToRadians(RequiredDouble(arguments, "end_angle_degrees"))));
                 break;
             case CadArc arc:
                 start = arc.StartPoint;

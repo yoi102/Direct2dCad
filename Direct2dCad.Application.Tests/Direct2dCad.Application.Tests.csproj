@@ -7,5 +7,7 @@
     <Using Include="Xunit" />
     <ProjectReference Include="..\Direct2dCad.Application\Direct2dCad.Application.csproj" />
     <ProjectReference Include="..\Direct2dCad.Mcp\Direct2dCad.Mcp.csproj" />
+    <!-- Built first so the launcher tests can start it in place of the desktop app; not referenced as code. -->
+    <ProjectReference Include="..\Direct2dCad.Mcp.LaunchProbe\Direct2dCad.Mcp.LaunchProbe.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

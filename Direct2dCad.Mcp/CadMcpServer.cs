@@ -129,11 +129,11 @@ public sealed class CadMcpServer : IAsyncDisposable
                 }
                 catch (JsonException)
                 {
+                    context.Request.Body.Position = 0;
+                    var (id, duplicate) = await DescribeRejectedRequestAsync(context.Request.Body, context.RequestAborted);
                     context.Response.StatusCode = StatusCodes.Status400BadRequest;
                     context.Response.ContentType = "application/json";
-                    await context.Response.WriteAsync(
-                        """{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Request JSON must be valid and contain unique property names."}}""",
-                        context.RequestAborted);
+                    await context.Response.WriteAsync(RejectedRequestResponse(id, duplicate), context.RequestAborted);
                     return;
                 }
                 context.Request.Body.Position = 0;
@@ -141,6 +141,59 @@ public sealed class CadMcpServer : IAsyncDisposable
             await next(context);
         });
         _application.MapMcp("/mcp");
+    }
+
+    /// <summary>
+    /// For a body refused for duplicate property names, finds the request id and the first repeated
+    /// property. A response with id null cannot be matched to its request by the client, and a message
+    /// that does not name the property leaves the caller guessing which argument was sent twice. Both
+    /// stay null when the body is not JSON at all.
+    /// </summary>
+    internal static async Task<(string? Id, string? Duplicate)> DescribeRejectedRequestAsync(Stream body, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var document = await JsonDocument.ParseAsync(body,
+                new JsonDocumentOptions { AllowDuplicateProperties = true }, cancellationToken).ConfigureAwait(false);
+            var root = document.RootElement;
+            var id = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("id", out var value) &&
+                     value.ValueKind is JsonValueKind.Number or JsonValueKind.String
+                ? value.GetRawText()
+                : null;
+            return (id, FindDuplicateProperty(root, "$"));
+        }
+        catch (JsonException)
+        {
+            return (null, null);
+        }
+    }
+
+    private static string? FindDuplicateProperty(JsonElement value, string path)
+    {
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in value.EnumerateObject())
+                if (!names.Add(property.Name)) return path + "." + property.Name;
+            foreach (var property in value.EnumerateObject())
+                if (FindDuplicateProperty(property.Value, path + "." + property.Name) is { } nested) return nested;
+        }
+        else if (value.ValueKind == JsonValueKind.Array)
+        {
+            var index = 0;
+            foreach (var item in value.EnumerateArray())
+                if (FindDuplicateProperty(item, $"{path}[{index++}]") is { } nested) return nested;
+        }
+        return null;
+    }
+
+    internal static string RejectedRequestResponse(string? id, string? duplicate)
+    {
+        var message = duplicate is null
+            ? "Request JSON must be valid and contain unique property names."
+            : $"Request JSON must contain unique property names: {duplicate} appears more than once.";
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + (id ?? "null") + ",\"error\":{\"code\":-32700,\"message\":\"" +
+               JsonEncodedText.Encode(message).ToString() + "\"}}";
     }
 
     public Uri Endpoint => new(new Uri(_application.Urls.Single()), "/mcp");

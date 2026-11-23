@@ -9,9 +9,13 @@ namespace Direct2dCad.Agent.Codex;
 public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
 {
     private const string CadToolNamespace = "direct2dcad";
-    private const int NormalSafetyTokens = 640;
-    private const int EstimatedThreadOverheadTokens = 256;
+    // Only one turn's own input is capped, so a huge attachment is truncated with a marker instead
+    // of failing the turn. The thread is not budgeted here: the app server compacts its own history,
+    // and the CAD tools are registered with deferLoading, so their schemas are not loaded up front.
+    private const int MaximumTurnInputTokens = 128 * 1024;
     private const string TruncatedContentMarker = "\n[content truncated to fit the model context window]";
+    private static readonly TimeSpan ReplyTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan UnsubscribeTimeout = TimeSpan.FromSeconds(10);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly ICodexAppServerTransportFactory _transportFactory;
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
@@ -20,7 +24,6 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
     private ActiveTurn? _activeTurn;
     private string? _threadId;
     private string? _threadKey;
-    private int _estimatedThreadTokens;
     private long _nextRequestId;
     private int _runInProgress;
     private bool _disposed;
@@ -28,10 +31,14 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
     public CodexAppServerClient() : this(new CodexAppServerTransportFactory()) { }
     internal CodexAppServerClient(ICodexAppServerTransportFactory transportFactory) => _transportFactory = transportFactory;
 
+    // Bounds every app-server request. A server that never answers would otherwise keep its caller
+    // waiting forever, often while holding the lifecycle gate that every other call needs.
+    internal TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(60);
+
     public async Task<IReadOnlyList<string>> GetModelsAsync(CodexAgentOptions options, CancellationToken cancellationToken = default)
     {
-        var connection = await EnsureConnectedAsync(options, cancellationToken);
-        var response = await SendRequestAsync(connection, "model/list", new { limit = 100, includeHidden = false }, cancellationToken);
+        var connection = await EnsureConnectedAsync(options, cancellationToken).ConfigureAwait(false);
+        var response = await SendRequestAsync(connection, "model/list", new { limit = 100, includeHidden = false }, cancellationToken).ConfigureAwait(false);
         if (!response.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
             return [];
         return data.EnumerateArray()
@@ -45,16 +52,19 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Prompt);
+        // CAD tools, approvals and events run on the caller's context (the UI thread). Protocol work
+        // does not, so the context is captured before the first await leaves it.
+        var synchronizationContext = SynchronizationContext.Current;
         if (Interlocked.CompareExchange(ref _runInProgress, 1, 0) != 0)
             throw new InvalidOperationException("A Codex turn is already running.");
         ActiveTurn? active = null;
         var completed = false;
         try
         {
-            var connection = await EnsureConnectedAsync(request.Options, cancellationToken);
-            await EnsureThreadAsync(request, connection, cancellationToken);
-            active = new ActiveTurn(connection, _threadId!, request.Toolset, reportEvent,
-                SynchronizationContext.Current, cancellationToken);
+            var connection = await EnsureConnectedAsync(request.Options, cancellationToken).ConfigureAwait(false);
+            await EnsureThreadAsync(request, connection, cancellationToken).ConfigureAwait(false);
+            active = new ActiveTurn(connection, _threadId!, request.Toolset, request.ApproveToolCall, reportEvent,
+                synchronizationContext, cancellationToken);
             _activeTurn = active;
             active.NotificationPump = PumpTurnNotificationsAsync(active);
             using var registration = active.Token.Register(() => active.Completion.TrySetCanceled(active.Token));
@@ -69,43 +79,12 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
                    {request.Prompt}
                    </user_request>
                    """;
-            var contextWindow = Math.Clamp(
-                request.Options.ContextWindowTokens,
-                AiAssistantSettings.MinimumContextWindowTokens,
-                AiAssistantSettings.MaximumContextWindowTokens);
-            var maxOutputTokens = Math.Clamp(contextWindow / 8, 512, 2048);
-            var contextReduced = false;
-            var inputTokens = EstimateInputTokens(prompt, request.ContentParts);
-            var freshThreadBudget = Math.Max(
-                1024,
-                contextWindow - EstimatedThreadOverheadTokens - maxOutputTokens - NormalSafetyTokens);
-            if (_estimatedThreadTokens > 0 &&
-                inputTokens <= freshThreadBudget &&
-                _estimatedThreadTokens + inputTokens + maxOutputTokens + NormalSafetyTokens > contextWindow)
-            {
-                await ResetThreadAsync(connection, cancellationToken);
-                await EnsureThreadAsync(request, connection, cancellationToken);
-                active.ThreadId = _threadId!;
-                contextReduced = true;
-            }
-
-            var availableTokens = Math.Max(
-                1024,
-                contextWindow - _estimatedThreadTokens - maxOutputTokens - NormalSafetyTokens);
-            var limitedInput = inputTokens > availableTokens
-                ? LimitInputToTokenBudget(prompt, request.ContentParts, availableTokens)
+            var inputTooLarge = EstimateInputTokens(prompt, request.ContentParts) > MaximumTurnInputTokens;
+            var limitedInput = inputTooLarge
+                ? LimitInputToTokenBudget(prompt, request.ContentParts, MaximumTurnInputTokens)
                 : (Prompt: prompt, ContentParts: request.ContentParts);
-            inputTokens = EstimateInputTokens(limitedInput.Prompt, limitedInput.ContentParts);
-            contextReduced |= inputTokens < EstimateInputTokens(prompt, request.ContentParts);
-            _estimatedThreadTokens += inputTokens + maxOutputTokens;
-            if (contextReduced)
-            {
-                await ReportAsync(
-                    active,
-                    new AgentRunEvent(
-                        AgentRunEventKind.ContextReduced,
-                        ContextWindowTokens: contextWindow));
-            }
+            if (inputTooLarge)
+                await ReportAsync(active, new AgentRunEvent(AgentRunEventKind.ContextReduced)).ConfigureAwait(false);
 
             var turnResult = await SendRequestAsync(connection, "turn/start", new
             {
@@ -113,13 +92,13 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
                 input = CreateTurnInput(limitedInput.Prompt, limitedInput.ContentParts),
                 model = NullIfWhiteSpace(request.Options.Model),
                 effort = NormalizeReasoningEffort(request.Options.ReasoningEffort)
-            }, active.Token);
+            }, active.Token).ConfigureAwait(false);
             if (!turnResult.TryGetProperty("turn", out var turn) ||
                 !turn.TryGetProperty("id", out var turnId) || string.IsNullOrWhiteSpace(turnId.GetString()))
                 throw new InvalidOperationException("Codex app-server did not return a turn id.");
             active.TurnId = turnId.GetString();
             active.Ready.TrySetResult(true);
-            await active.Completion.Task;
+            await active.Completion.Task.ConfigureAwait(false);
             active.Token.ThrowIfCancellationRequested();
             completed = true;
             return new CodexAgentRunResult(NullIfWhiteSpace(request.Options.Model), active.AssistantMessageCount == 0);
@@ -132,13 +111,13 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
                 if (!completed && !active.ProviderFinished && active.Connection.IsAlive)
                 {
                     if (active.TurnId is { } turnId)
-                        await InterruptTurnAsync(active.Connection, active.ThreadId, turnId);
+                        await InterruptTurnAsync(active.Connection, active.ThreadId, turnId).ConfigureAwait(false);
                     else
                         FailConnection(active.Connection, new InvalidOperationException("The turn was cancelled before its id was received."));
                 }
                 // Keep the run gate closed until every accepted CAD request has actually exited.
-                await active.DrainToolsAsync();
-                await active.NotificationPump;
+                await active.DrainToolsAsync().ConfigureAwait(false);
+                await active.NotificationPump.ConfigureAwait(false);
                 Interlocked.CompareExchange(ref _activeTurn, null, active);
                 active.Dispose();
             }
@@ -251,37 +230,32 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
         return (int)Math.Ceiling(ascii / 3.6 + (text.Length - ascii) / 1.25);
     }
 
-    private static int EstimateThreadTokens(IReadOnlyList<AiToolDefinition> definitions) =>
-        EstimatedThreadOverheadTokens + definitions.Sum(definition =>
-            20 +
-            EstimateTextTokens(definition.Name) +
-            EstimateTextTokens(definition.Description) +
-            EstimateTextTokens(definition.Parameters.GetRawText()));
-
     public async Task ResetConversationAsync(CancellationToken cancellationToken = default)
     {
         if (Volatile.Read(ref _runInProgress) != 0)
             throw new InvalidOperationException("Cannot reset a conversation while a Codex turn is running.");
-        await ResetThreadAsync(_connection, cancellationToken);
-    }
-
-    private async Task ResetThreadAsync(Connection? connection, CancellationToken cancellationToken)
-    {
-        await _lifecycleGate.WaitAsync(cancellationToken);
-        try { await ResetThreadCoreAsync(connection, cancellationToken); }
+        await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try { await ResetThreadCoreAsync(_connection, cancellationToken).ConfigureAwait(false); }
         finally { _lifecycleGate.Release(); }
     }
 
     private async Task ResetThreadCoreAsync(Connection? connection, CancellationToken cancellationToken)
     {
-        if (_threadId is not null && connection is { IsAlive: true })
-        {
-            try { await SendRequestAsync(connection, "thread/unsubscribe", new { threadId = _threadId }, cancellationToken); }
-            catch (InvalidOperationException) { }
-        }
+        // Forget the thread first: whatever happens to the best-effort unsubscribe below, the next
+        // turn must start a fresh thread rather than continue the old one.
+        var threadId = _threadId;
         _threadId = null;
         _threadKey = null;
-        _estimatedThreadTokens = 0;
+        if (threadId is null || connection is not { IsAlive: true })
+            return;
+        using var timeout = new CancellationTokenSource(UnsubscribeTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        try { await SendRequestAsync(connection, "thread/unsubscribe", new { threadId }, linked.Token).ConfigureAwait(false); }
+        catch (Exception exception) when (exception is InvalidOperationException or TimeoutException ||
+                                          exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            // The ephemeral thread is gone from this client either way; the server drops it with the connection.
+        }
     }
 
     public void Dispose()
@@ -297,7 +271,7 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var key = $"{options.ExecutablePath.Trim()}|{NormalizeServiceTier(options.ServiceTier)}";
-        await _lifecycleGate.WaitAsync(cancellationToken);
+        await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -309,7 +283,6 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
             _connection = connection;
             _threadId = null;
             _threadKey = null;
-            _estimatedThreadTokens = 0;
             connection.ReadLoop = ReadLoopAsync(connection);
             try
             {
@@ -317,8 +290,8 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
                 {
                     clientInfo = new { name = "direct2dcad", title = "Direct2dCad", version = "1.0" },
                     capabilities = new { experimentalApi = true }
-                }, cancellationToken);
-                await WriteMessageAsync(connection, new { method = "initialized", @params = new { } }, cancellationToken);
+                }, cancellationToken).ConfigureAwait(false);
+                await WriteMessageAsync(connection, new { method = "initialized", @params = new { } }, cancellationToken).ConfigureAwait(false);
                 return connection;
             }
             catch (Exception exception) { FailConnection(connection, exception); throw; }
@@ -334,15 +307,14 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
             request.Options.Model,
             effort = NormalizeReasoningEffort(request.Options.ReasoningEffort),
             cwd = NormalizeWorkingDirectory(request.Options.WorkingDirectory),
-            contextWindow = Math.Clamp(request.Options.ContextWindowTokens, AiAssistantSettings.MinimumContextWindowTokens, AiAssistantSettings.MaximumContextWindowTokens),
             definitions
         });
-        await _lifecycleGate.WaitAsync(cancellationToken);
+        await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             connection.Token.ThrowIfCancellationRequested();
             if (_threadId is not null && _threadKey == key) return;
-            await ResetThreadCoreAsync(connection, cancellationToken);
+            await ResetThreadCoreAsync(connection, cancellationToken).ConfigureAwait(false);
             var response = await SendRequestAsync(connection, "thread/start", new
             {
                 model = NullIfWhiteSpace(request.Options.Model),
@@ -353,33 +325,45 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
                 developerInstructions = "You are the CAD assistant embedded in Direct2dCad. " +
                     "Use the provided dynamic CAD tools for every document inspection or modification. " +
                     "Do not use shell or file editing tools to change CAD documents. " +
-                    "Never claim an operation succeeded before its CAD tool result confirms it.",
+                    "Never claim an operation succeeded before its CAD tool result confirms it. " +
+                    AgentToolApprovalPolicy.ModelInstructions,
                 dynamicTools = definitions.Select(definition => new
                 {
                     name = definition.Name, @namespace = CadToolNamespace,
                     description = definition.Description, inputSchema = definition.Parameters, deferLoading = true
                 }).ToArray()
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
             if (!response.TryGetProperty("thread", out var thread) || !thread.TryGetProperty("id", out var id) ||
                 string.IsNullOrWhiteSpace(id.GetString()))
                 throw new InvalidOperationException("Codex app-server did not return a thread id.");
             _threadId = id.GetString();
             _threadKey = key;
-            _estimatedThreadTokens = EstimateThreadTokens(definitions);
         }
         finally { _lifecycleGate.Release(); }
     }
 
     private async Task<JsonElement> SendRequestAsync(Connection connection, string method, object parameters, CancellationToken cancellationToken)
     {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, connection.Token);
+        using var timeout = new CancellationTokenSource(RequestTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, connection.Token, timeout.Token);
         var id = Interlocked.Increment(ref _nextRequestId);
         var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         connection.Pending[id] = completion;
         try
         {
-            await WriteMessageAsync(connection, new { method, id, @params = parameters }, linked.Token);
-            return await completion.Task.WaitAsync(linked.Token);
+            await WriteMessageAsync(connection, new { method, id, @params = parameters }, linked.Token).ConfigureAwait(false);
+            return await completion.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested &&
+                                                 !cancellationToken.IsCancellationRequested &&
+                                                 !connection.Token.IsCancellationRequested)
+        {
+            // A timeout is a server failure, not a user cancel. The server that stopped answering is
+            // closed, so the next request starts a fresh one.
+            var exception = new TimeoutException(
+                $"Codex app-server did not answer '{method}' within {RequestTimeout.TotalSeconds:0.#} seconds.");
+            FailConnection(connection, exception);
+            throw exception;
         }
         finally { connection.Pending.TryRemove(id, out _); }
     }
@@ -387,8 +371,8 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
     private async Task WriteMessageAsync(Connection connection, object message, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, connection.Token);
-        await _writeGate.WaitAsync(linked.Token);
-        try { await connection.Transport.WriteLineAsync(Direct2dCad.AI.Contracts.CadJson.Serialize(message, JsonOptions), linked.Token); }
+        await _writeGate.WaitAsync(linked.Token).ConfigureAwait(false);
+        try { await connection.Transport.WriteLineAsync(Direct2dCad.AI.Contracts.CadJson.Serialize(message, JsonOptions), linked.Token).ConfigureAwait(false); }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             FailConnection(connection, exception);
@@ -401,7 +385,9 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
     {
         try
         {
-            while (await connection.Transport.ReadLineAsync(connection.Token) is { } line)
+            // Parsing and dispatch stay off the caller's (UI) thread; tool calls and events are
+            // marshalled back to it explicitly.
+            while (await connection.Transport.ReadLineAsync(connection.Token).ConfigureAwait(false) is { } line)
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 using var document = JsonDocument.Parse(line);
@@ -456,50 +442,105 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
     {
         try
         {
-            await active.Ready.Task.WaitAsync(active.Token);
-            if (message.GetProperty("method").GetString() != "item/tool/call")
-                throw new InvalidOperationException("Unsupported server request.");
-            var parameters = message.GetProperty("params");
-            if (!MatchesTurn(active, parameters, nestedTurn: false))
-                throw new InvalidOperationException("The CAD tool request belongs to another thread or turn.");
-            if (!parameters.TryGetProperty("namespace", out var ns) || ns.GetString() != CadToolNamespace)
-                throw new InvalidOperationException("Unsupported dynamic tool namespace.");
-            if (active.Toolset is null) throw new InvalidOperationException("CAD tools are disabled.");
-            var name = parameters.GetProperty("tool").GetString() ?? throw new InvalidOperationException("Missing CAD tool name.");
-            var callId = parameters.GetProperty("callId").GetString() ?? throw new InvalidOperationException("Missing CAD tool call id.");
-            var arguments = parameters.TryGetProperty("arguments", out var args) ? args.GetRawText() : "{}";
-            await active.ToolGate.WaitAsync(active.Token);
+            (string ToolName, string Result) outcome;
+            try { outcome = await RunToolCallAsync(active, message).ConfigureAwait(false); }
+            catch (Exception exception)
+            {
+                await ReplyToolFailureAsync(active.Connection, id, $"Tool execution failed: {exception.Message}").ConfigureAwait(false);
+                return;
+            }
+            await SendToolResultAsync(active, id, outcome.ToolName, outcome.Result).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // The receipt was already written, or its failed write closed the connection.
+        }
+        finally { finished.TrySetResult(); }
+    }
+
+    // Throws only while nothing has run. Once the CAD tool has started, the result is its receipt,
+    // or an interrupted receipt when it ended without one, exactly as AgentRunner reports it.
+    private static async Task<(string ToolName, string Result)> RunToolCallAsync(ActiveTurn active, JsonElement message)
+    {
+        await active.Ready.Task.WaitAsync(active.Token).ConfigureAwait(false);
+        if (message.GetProperty("method").GetString() != "item/tool/call")
+            throw new InvalidOperationException("Unsupported server request.");
+        var parameters = message.GetProperty("params");
+        if (!MatchesTurn(active, parameters, nestedTurn: false))
+            throw new InvalidOperationException("The CAD tool request belongs to another thread or turn.");
+        if (!parameters.TryGetProperty("namespace", out var ns) || ns.GetString() != CadToolNamespace)
+            throw new InvalidOperationException("Unsupported dynamic tool namespace.");
+        if (active.Toolset is not { } toolset) throw new InvalidOperationException("CAD tools are disabled.");
+        var name = parameters.GetProperty("tool").GetString() ?? throw new InvalidOperationException("Missing CAD tool name.");
+        var callId = parameters.GetProperty("callId").GetString() ?? throw new InvalidOperationException("Missing CAD tool call id.");
+        var arguments = parameters.TryGetProperty("arguments", out var args) ? args.GetRawText() : "{}";
+        var call = new AiToolCall(callId, name, arguments);
+        await active.ToolGate.WaitAsync(active.Token).ConfigureAwait(false);
+        try
+        {
+            active.Token.ThrowIfCancellationRequested();
+            // The approval prompt is UI, so it runs on the caller's context like the tool itself.
+            if (await InvokeAsync(active.SynchronizationContext, () =>
+                    AgentToolApprovalPolicy.RequestApprovalAsync(call, active.ApproveToolCall, active.Token))
+                    .ConfigureAwait(false) is { } declined)
+                return (name, declined);
+
+            var started = false;
             try
             {
-                active.Token.ThrowIfCancellationRequested();
                 var result = await InvokeAsync(active.SynchronizationContext, () =>
                 {
                     active.Token.ThrowIfCancellationRequested();
-                    return active.Toolset.ExecuteAsync(new AiToolCall(callId, name, arguments), active.Token);
-                });
-                active.Token.ThrowIfCancellationRequested();
-                var content = AiToolResultContent.Parse(result);
-                await ReportAsync(active, new AgentRunEvent(AgentRunEventKind.ToolResult, content.Text, name));
-                var items = new List<object> { new { type = "inputText", text = content.Text } };
-                items.AddRange(content.Images.Select(image => new { type = "inputImage", imageUrl = image.DataUrl }));
-                await WriteMessageAsync(active.Connection, new { id, result = new { contentItems = items, success = IsSuccessfulToolResult(content.Text) } }, active.Token);
+                    started = true;
+                    return toolset.ExecuteAsync(call, active.Token);
+                }).ConfigureAwait(false);
+                // Only an explicit receipt proves what happened once the turn was cancelled.
+                return (name, active.Token.IsCancellationRequested && !AgentToolReceipts.HasExecutionReceipt(result)
+                    ? AgentToolReceipts.Interrupted(cancelled: true)
+                    : result);
             }
-            finally { active.ToolGate.Release(); }
+            catch (Exception exception) when (started)
+            {
+                // The call began and may have committed before it threw.
+                return (name, AgentToolReceipts.Interrupted(exception is OperationCanceledException));
+            }
         }
-        catch (Exception exception) { await ReplyToolFailureAsync(active.Connection, id, $"Tool execution failed: {exception.Message}"); }
-        finally { finished.TrySetResult(); }
+        finally { active.ToolGate.Release(); }
+    }
+
+    private async Task SendToolResultAsync(ActiveTurn active, long id, string toolName, string result)
+    {
+        var content = AiToolResultContent.Parse(result);
+        try
+        {
+            // Shown even when the turn was cancelled meanwhile: a committed edit must stay visible.
+            await ReportAsync(active, new AgentRunEvent(AgentRunEventKind.ToolResult, content.Text, toolName),
+                afterCancellation: true).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Sent even after a cancellation, so the thread records what really happened.
+            var items = new List<object> { new { type = "inputText", text = content.Text } };
+            items.AddRange(content.Images.Select(image => new { type = "inputImage", imageUrl = image.DataUrl }));
+            using var timeout = new CancellationTokenSource(ReplyTimeout);
+            await WriteMessageAsync(active.Connection, new
+            {
+                id,
+                result = new { contentItems = items, success = IsSuccessfulToolResult(content.Text) }
+            }, timeout.Token).ConfigureAwait(false);
+        }
     }
 
     private async Task ReplyMethodNotFoundAsync(Connection connection, long id, string? method)
     {
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var timeout = new CancellationTokenSource(ReplyTimeout);
             await WriteMessageAsync(connection, new
             {
                 id,
                 error = new { code = -32601, message = $"Direct2dCad does not handle '{method ?? "(none)"}' requests." }
-            }, timeout.Token);
+            }, timeout.Token).ConfigureAwait(false);
         }
         catch (Exception) { /* Connection failure already invalidates its pending requests. */ }
     }
@@ -508,11 +549,11 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
     {
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var timeout = new CancellationTokenSource(ReplyTimeout);
             await WriteMessageAsync(connection, new { id, result = new
             {
                 contentItems = new[] { new { type = "inputText", text = message } }, success = false
-            } }, timeout.Token);
+            } }, timeout.Token).ConfigureAwait(false);
         }
         catch (Exception) { /* Connection failure already invalidates its pending requests. */ }
     }
@@ -522,8 +563,8 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
         try
         {
             // Notifications can precede the turn/start reply. Buffer them without blocking the reader.
-            await active.Ready.Task.WaitAsync(active.Token);
-            await foreach (var (method, message) in active.Notifications.Reader.ReadAllAsync(active.Token))
+            await active.Ready.Task.WaitAsync(active.Token).ConfigureAwait(false);
+            await foreach (var (method, message) in active.Notifications.Reader.ReadAllAsync(active.Token).ConfigureAwait(false))
             {
                 if (!message.TryGetProperty("params", out var parameters) ||
                     !MatchesTurn(active, parameters, method == "turn/completed")) continue;
@@ -531,7 +572,7 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
                     item.TryGetProperty("type", out var type) && type.GetString() == "agentMessage" &&
                     item.TryGetProperty("text", out var text) && !string.IsNullOrWhiteSpace(text.GetString()))
                 {
-                    await ReportAsync(active, new AgentRunEvent(AgentRunEventKind.AssistantMessage, text.GetString()!.Trim()));
+                    await ReportAsync(active, new AgentRunEvent(AgentRunEventKind.AssistantMessage, text.GetString()!.Trim())).ConfigureAwait(false);
                     active.AssistantMessageCount++;
                 }
                 else if (method == "turn/completed")
@@ -564,8 +605,8 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
     {
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await SendRequestAsync(connection, "turn/interrupt", new { threadId, turnId }, timeout.Token);
+            using var timeout = new CancellationTokenSource(ReplyTimeout);
+            await SendRequestAsync(connection, "turn/interrupt", new { threadId, turnId }, timeout.Token).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -574,16 +615,16 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
         }
     }
 
-    private static async Task ReportAsync(ActiveTurn active, AgentRunEvent agentEvent)
+    private static async Task ReportAsync(ActiveTurn active, AgentRunEvent agentEvent, bool afterCancellation = false)
     {
-        active.Token.ThrowIfCancellationRequested();
+        if (!afterCancellation) active.Token.ThrowIfCancellationRequested();
         if (active.ReportEvent is null) return;
         await InvokeAsync(active.SynchronizationContext, async () =>
         {
-            active.Token.ThrowIfCancellationRequested();
+            if (!afterCancellation) active.Token.ThrowIfCancellationRequested();
             await active.ReportEvent(agentEvent);
             return true;
-        });
+        }).ConfigureAwait(false);
     }
 
     private static Task<T> InvokeAsync<T>(SynchronizationContext? synchronizationContext, Func<Task<T>> action)
@@ -663,16 +704,18 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
         private readonly CancellationTokenSource _cancellation;
         private bool _stopping;
         public ActiveTurn(Connection connection, string threadId, IAgentToolset? toolset,
+            Func<AgentToolApprovalRequest, CancellationToken, Task<bool>>? approveToolCall,
             Func<AgentRunEvent, ValueTask>? reportEvent, SynchronizationContext? synchronizationContext, CancellationToken token)
         {
-            Connection = connection; ThreadId = threadId; Toolset = toolset;
+            Connection = connection; ThreadId = threadId; Toolset = toolset; ApproveToolCall = approveToolCall;
             ReportEvent = reportEvent; SynchronizationContext = synchronizationContext;
             _cancellation = CancellationTokenSource.CreateLinkedTokenSource(token, connection.Token);
         }
         public Connection Connection { get; }
-        public string ThreadId { get; set; }
+        public string ThreadId { get; }
         public string? TurnId { get; set; }
         public IAgentToolset? Toolset { get; }
+        public Func<AgentToolApprovalRequest, CancellationToken, Task<bool>>? ApproveToolCall { get; }
         public Func<AgentRunEvent, ValueTask>? ReportEvent { get; }
         public SynchronizationContext? SynchronizationContext { get; }
         public CancellationToken Token => _cancellation.Token;

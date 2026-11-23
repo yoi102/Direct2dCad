@@ -24,6 +24,7 @@ internal sealed class CodexAppServerTransportFactory : ICodexAppServerTransportF
 internal sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
 {
     private const int MaximumErrorLines = 20;
+    private static readonly TimeSpan ErrorDrainTimeout = TimeSpan.FromSeconds(1);
 
     private readonly Process _process;
     private readonly Task _errorPump;
@@ -39,8 +40,17 @@ internal sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
         _errorPump = PumpErrorsAsync(_process.StandardError);
     }
 
-    public Task<string?> ReadLineAsync(CancellationToken cancellationToken) =>
-        _process.StandardOutput.ReadLineAsync(cancellationToken).AsTask();
+    public async Task<string?> ReadLineAsync(CancellationToken cancellationToken)
+    {
+        var line = await _process.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+        if (line is null)
+        {
+            // stdout closed, usually because the process exited. Let stderr drain first, so the
+            // failure reported next includes what the process printed before it went away.
+            await WaitForErrorOutputAsync(cancellationToken).ConfigureAwait(false);
+        }
+        return line;
+    }
 
     public async Task WriteLineAsync(string line, CancellationToken cancellationToken)
     {
@@ -48,13 +58,13 @@ internal sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
         {
             await _process.StandardInput.WriteLineAsync(
                 line.AsMemory(),
-                cancellationToken);
-            await _process.StandardInput.FlushAsync(cancellationToken);
+                cancellationToken).ConfigureAwait(false);
+            await _process.StandardInput.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (IOException exception)
         {
             if (_process.HasExited)
-                await _errorPump.WaitAsync(TimeSpan.FromSeconds(1), cancellationToken);
+                await WaitForErrorOutputAsync(cancellationToken).ConfigureAwait(false);
 
             var details = GetErrorSummary();
             var exitCode = _process.HasExited ? _process.ExitCode.ToString() : "running";
@@ -78,7 +88,7 @@ internal sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
             _process.StandardInput.Close();
             if (!_process.HasExited)
                 _process.Kill(entireProcessTree: true);
-            _errorPump.Wait(TimeSpan.FromSeconds(1));
+            _errorPump.Wait(ErrorDrainTimeout);
         }
         catch (InvalidOperationException)
         {
@@ -89,11 +99,19 @@ internal sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
         }
     }
 
+    private async Task WaitForErrorOutputAsync(CancellationToken cancellationToken)
+    {
+        try { await _errorPump.WaitAsync(ErrorDrainTimeout, cancellationToken).ConfigureAwait(false); }
+        catch (TimeoutException) { /* Report whatever has been read so far. */ }
+    }
+
     private async Task PumpErrorsAsync(StreamReader reader)
     {
         try
         {
-            while (await reader.ReadLineAsync() is { } line)
+            // Runs off the thread that started the process: Dispose waits for this pump, and a UI
+            // thread blocked in Dispose could never run a continuation queued back to it.
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
                 if (string.IsNullOrWhiteSpace(line))
                     continue;

@@ -73,6 +73,9 @@ public sealed partial class CadDocumentToolExecutor
             new(EditNumber(args,"x"),EditNumber(args,"y")), CadDimensionStyles.Get("ISO", doc.DocumentSettings.Unit)));
         var command=new AddDimensionCommand(definition,session.DrawingLayerId,session.CadEditor.ActiveOwnerBlockId);
         ExecuteCommand(command);var d=(CadDimension)doc.GetEntity(command.CreatedEntityId!.Value);
+        // Finite anchors can still be too far apart to measure; the batch rolls the dimension back.
+        if (!double.IsFinite(d.Measurement))
+            throw new ArgumentException("anchors: the measured distance overflows to infinity, so no dimension was added. Use coordinates within about ±1e307.");
         return Success(new{entity_id=d.Id.Value,measurement=d.Measurement,text=d.DisplayText,association=d.AssociationState.ToString()});
     }
 
@@ -85,17 +88,24 @@ public sealed partial class CadDocumentToolExecutor
             throw new ArgumentException("Supply at least one dimension property.");
         var definition = ApplyDimensionProperties(args, dimension.Definition);
         definition.Validate();
-        ExecuteCommand(new SetDimensionCommand(dimension.Id, definition));
+        // Values equal to the current ones change nothing and must not add an undo step.
+        // Compared by value: the definition holds arrays, which record equality compares by reference.
+        var changed = Direct2dCad.AI.Contracts.CadJson.Serialize(definition) != Direct2dCad.AI.Contracts.CadJson.Serialize(dimension.Definition);
+        if (changed)
+            ExecuteCommand(new SetDimensionCommand(dimension.Id, definition));
         return Success(new { entity_id = dimension.Id.Value, measurement = dimension.Measurement,
-            text = dimension.DisplayText, association = dimension.AssociationState.ToString() });
+            text = dimension.DisplayText, association = dimension.AssociationState.ToString(), changed });
     }
 
     private string DetachDimension(JsonElement args)
     {
         var dimension = RequireDimension(args);
-        ExecuteCommand(new SetDimensionCommand(dimension.Id, dimension.Definition with
-        { Anchors = dimension.Definition.Anchors.Select(a => a with { Reference = null }).ToArray() }));
-        return Success(new { entity_id = dimension.Id.Value, association = dimension.AssociationState.ToString() });
+        // A dimension without references is already detached: no undo step, and the result says so.
+        var changed = dimension.Definition.Anchors.Any(anchor => anchor.Reference is not null);
+        if (changed)
+            ExecuteCommand(new SetDimensionCommand(dimension.Id, dimension.Definition with
+            { Anchors = dimension.Definition.Anchors.Select(a => a with { Reference = null }).ToArray() }));
+        return Success(new { entity_id = dimension.Id.Value, association = dimension.AssociationState.ToString(), changed });
     }
 
     private CadDimension RequireDimension(JsonElement args) =>
@@ -126,7 +136,10 @@ public sealed partial class CadDocumentToolExecutor
         return original with { Style = style, Placement = hasX ? new(EditNumber(args,"x"), EditNumber(args,"y")) : original.Placement,
             AnnotationScale = DimensionNumber(args,"annotation_scale",original.AnnotationScale),
             TextOverride = args.TryGetProperty("text_override",out var text) ? text.GetString() : original.TextOverride,
-            LinearRotationRadians = DimensionNumber(args,"rotation_degrees",original.LinearRotationRadians * 180 / Math.PI) * Math.PI / 180 };
+            // An omitted rotation keeps the stored radians; the round trip through degrees changed their last bits.
+            LinearRotationRadians = args.TryGetProperty("rotation_degrees", out _)
+                ? CadAngles.ToRadians(DimensionNumber(args,"rotation_degrees",0))
+                : original.LinearRotationRadians };
     }
 
     private static double DimensionNumber(JsonElement args, string key, double fallback)

@@ -14,6 +14,8 @@ public sealed class SetTextGeometryCommand : ICadCommand
     private CadPointD? _previousPosition;
     private double? _previousHeight;
     private double? _previousRotationRadians;
+    // SetHeight throws away the renderer's measured text bounds; undo puts them back.
+    private CadRectD? _previousMeasuredLocalBounds;
 
     public string Name => "Set Text Geometry";
 
@@ -33,9 +35,13 @@ public sealed class SetTextGeometryCommand : ICadCommand
     {
         CadCommandEntityAccess.EnsureEditable(document, _entityId);
         var text = GetText(document);
+        // Check every value before changing anything, so a bad height or rotation cannot
+        // leave the text moved with no history entry to undo it.
+        Validate(_position, _height, _rotationRadians);
         _previousPosition = text.Position;
         _previousHeight = text.Height;
         _previousRotationRadians = text.RotationRadians;
+        _previousMeasuredLocalBounds = text.RequiresBoundsMeasurement ? null : text.LocalBounds;
         Apply(text, _position, _height, _rotationRadians);
         return CadDocumentChangeSet.ForEntity(
             _entityId,
@@ -47,16 +53,31 @@ public sealed class SetTextGeometryCommand : ICadCommand
         if (_previousPosition is null || _previousHeight is null || _previousRotationRadians is null)
             return CadDocumentChangeSet.Empty;
 
-        Apply(GetText(document), _previousPosition.Value, _previousHeight.Value, _previousRotationRadians.Value);
+        var text = GetText(document);
+        Apply(text, _previousPosition.Value, _previousHeight.Value, _previousRotationRadians.Value);
+        if (_previousMeasuredLocalBounds is { } bounds)
+            text.SetLocalBounds(bounds);
         return CadDocumentChangeSet.ForEntity(
             _entityId,
             CadEntityChangeKind.Geometry | CadEntityChangeKind.Rotation);
     }
 
+    private static void Validate(CadPointD position, double height, double rotationRadians)
+    {
+        if (!double.IsFinite(position.X) || !double.IsFinite(position.Y))
+            throw new ArgumentOutOfRangeException(nameof(position), "Text position must be finite.");
+        if (!double.IsFinite(height) || height <= 0)
+            throw new ArgumentOutOfRangeException(nameof(height), "Text height must be finite and greater than zero.");
+        if (!double.IsFinite(rotationRadians))
+            throw new ArgumentOutOfRangeException(nameof(rotationRadians), "Text rotation must be finite.");
+    }
+
     private static void Apply(CadText text, CadPointD position, double height, double rotationRadians)
     {
         text.SetPosition(position);
-        text.SetHeight(height);
+        // Changing only position or rotation keeps the measured bounds, which do not depend on them.
+        if (!height.Equals(text.Height))
+            text.SetHeight(height);
         text.SetRotation(rotationRadians);
     }
 

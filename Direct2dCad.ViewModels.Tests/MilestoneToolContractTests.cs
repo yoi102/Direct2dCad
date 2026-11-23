@@ -20,7 +20,9 @@ public sealed class MilestoneToolContractTests
             var result=await ToolExecutionWorkspace.Execute(e,"open_dxf",new{file_path=path});Assert.Equal(1,result.GetProperty("result").GetProperty("imported").GetInt32());Assert.Equal(2,w.GetDocuments().Count);
             var id=w.GetActiveDocument()!.DocumentId;var target=w.GetActiveDocument()!.GetViewModel();
             target.CadEditor.Document.AddDimension(new(CadDimensionKind.Aligned,[new(default),new(new(100,0))],new(50,10),new()));
-            var losses=await ToolExecutionWorkspace.Execute(e,"export_dxf",new{file_path=path,document_id=id,overwrite=true});Assert.False(losses.GetProperty("result").GetProperty("exported").GetBoolean());
+            // Nothing is written without allow_loss, so the call fails and lists the losses.
+            var losses=await ToolExecutionWorkspace.Execute(e,"export_dxf",new{file_path=path,document_id=id,overwrite=true},success:false);
+            Assert.Equal("export_loss_not_allowed",losses.GetProperty("code").GetString());Assert.False(losses.GetProperty("result").GetProperty("exported").GetBoolean());
         }
         finally{File.Delete(path);}
     }

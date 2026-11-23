@@ -9,8 +9,11 @@ public sealed class SetEntityColorCommand : ICadCommand
 {
     private readonly EntityId[] _entityIds;
     private readonly CadColor _color;
-    private readonly Dictionary<EntityId, StyleId?> _previousGraphicStyles = [];
-    private CadGraphicStyle? _createdGraphicStyle;
+    private readonly Dictionary<EntityId, PreviousColorState> _previousStates = [];
+    // One style per line type and weight found in the selection, so recolouring keeps
+    // each entity's dashes and width. Redo reuses the same style instances and ids.
+    private readonly List<CadGraphicStyle> _createdGraphicStyles = [];
+    private readonly Dictionary<EntityId, CadGraphicStyle> _assignedStyles = [];
 
     public string Name => "Set Entity Color";
 
@@ -27,7 +30,7 @@ public sealed class SetEntityColorCommand : ICadCommand
     {
         ArgumentNullException.ThrowIfNull(document);
         CadCommandEntityAccess.EnsureEditable(document, _entityIds);
-        _previousGraphicStyles.Clear();
+        _previousStates.Clear();
 
         var entities = _entityIds
             .Select(document.GetEntity)
@@ -35,12 +38,15 @@ public sealed class SetEntityColorCommand : ICadCommand
         foreach (var entity in entities)
             EnsureSupportsGraphicStyle(entity);
 
-        EnsureGraphicStyle(document);
+        EnsureGraphicStyles(document, entities);
 
         foreach (var entity in entities)
         {
-            _previousGraphicStyles[entity.Id] = GetGraphicStyleId(entity);
-            SetGraphicStyleId(entity, _createdGraphicStyle!.Id);
+            _previousStates[entity.Id] = new PreviousColorState(GetGraphicStyleId(entity), entity.ColorSource);
+            SetGraphicStyleId(entity, _assignedStyles[entity.Id].Id);
+            // A ByLayer or ByBlock entity ignores its own style colour, so the new colour
+            // would not show; picking a colour makes the entity's colour explicit.
+            entity.SetColorSource(CadColorSource.Explicit);
         }
 
         return CreateChangeSet(_entityIds);
@@ -50,34 +56,83 @@ public sealed class SetEntityColorCommand : ICadCommand
     {
         ArgumentNullException.ThrowIfNull(document);
 
-        foreach (var (entityId, styleId) in _previousGraphicStyles)
-            SetGraphicStyleId(document.GetEntity(entityId), styleId);
-
-        if (_createdGraphicStyle is not null &&
-            document.Styles.ContainsKey(_createdGraphicStyle.Id) &&
-            !document.Entities.Values.Any(entity => GetGraphicStyleId(entity) == _createdGraphicStyle.Id))
+        foreach (var (entityId, state) in _previousStates)
         {
-            document.RemoveStyleCore(_createdGraphicStyle.Id);
+            var entity = document.GetEntity(entityId);
+            SetGraphicStyleId(entity, state.GraphicStyleId);
+            entity.SetColorSource(state.ColorSource);
         }
 
-        return CreateChangeSet(_previousGraphicStyles.Keys);
+        foreach (var style in _createdGraphicStyles)
+        {
+            if (document.Styles.ContainsKey(style.Id) &&
+                document.GetLiveStyleReferenceCount(style.Id) == 0)
+            {
+                document.RemoveStyleCore(style.Id);
+            }
+        }
+
+        return CreateChangeSet(_previousStates.Keys);
     }
 
-    private void EnsureGraphicStyle(CadDocument document)
+    private void EnsureGraphicStyles(CadDocument document, IReadOnlyList<CadEntity> entities)
     {
-        if (_createdGraphicStyle is null)
+        if (_assignedStyles.Count > 0)
+        {
+            foreach (var style in _createdGraphicStyles)
+            {
+                if (!document.TryGetStyle(style.Id, out _))
+                    document.AddStyleCore(style);
+            }
+            return;
+        }
+
+        // Plan every style before creating any, so a failure leaves the document unchanged.
+        var plan = entities.ToDictionary(
+            entity => entity.Id,
+            entity => ResolveLineTypeAndWeight(document, entity));
+        var stylesByKey = new Dictionary<(LineTypeId LineTypeId, CadLineWeight LineWeight), CadGraphicStyle>();
+        foreach (var key in plan.Values.Distinct())
         {
             var styleId = document.CreateGraphicStyle(
-                $"Color {_color.R},{_color.G},{_color.B},{_color.A}",
+                CreateStyleName(document, key.LineTypeId, key.LineWeight),
                 _color,
-                CadLineWeight.ByLayer,
-                LineTypeId.Continuous);
-            _createdGraphicStyle = (CadGraphicStyle)document.Styles[styleId];
+                key.LineWeight,
+                key.LineTypeId);
+            var style = (CadGraphicStyle)document.Styles[styleId];
+            stylesByKey[key] = style;
+            _createdGraphicStyles.Add(style);
         }
-        else if (!document.TryGetStyle(_createdGraphicStyle.Id, out _))
-        {
-            document.AddStyleCore(_createdGraphicStyle);
-        }
+
+        foreach (var (entityId, key) in plan)
+            _assignedStyles[entityId] = stylesByKey[key];
+    }
+
+    // The renderer takes line type and style weight from the entity's own style, or from
+    // the layer's default style when the entity has none. Keep whichever is in effect.
+    private static (LineTypeId LineTypeId, CadLineWeight LineWeight) ResolveLineTypeAndWeight(
+        CadDocument document,
+        CadEntity entity)
+    {
+        var styleId = GetGraphicStyleId(entity) ??
+                      (document.TryGetLayer(entity.LayerId, out var layer) ? layer?.DefaultGraphicStyleId : null);
+        return styleId is { } id &&
+               document.TryGetStyle(id, out var style) &&
+               style is CadGraphicStyle graphic &&
+               document.LineTypes.ContainsKey(graphic.LineTypeId)
+            ? (graphic.LineTypeId, graphic.LineWeight)
+            : (LineTypeId.Continuous, CadLineWeight.ByLayer);
+    }
+
+    private string CreateStyleName(CadDocument document, LineTypeId lineTypeId, CadLineWeight lineWeight)
+    {
+        var name = $"Color {_color.R},{_color.G},{_color.B},{_color.A}";
+        if (lineTypeId == LineTypeId.Continuous && lineWeight.IsByLayer)
+            return name;
+        var weight = lineWeight.IsByLayer
+            ? "ByLayer"
+            : lineWeight.Value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        return $"{name} {document.GetLineType(lineTypeId).Name} {weight}";
     }
 
     private CadDocumentChangeSet CreateChangeSet(IEnumerable<EntityId> entityIds) =>
@@ -160,4 +215,6 @@ public sealed class SetEntityColorCommand : ICadCommand
 
         throw new NotSupportedException($"Entity type has no graphic style: {entity.GetType().Name}");
     }
+
+    private readonly record struct PreviousColorState(StyleId? GraphicStyleId, CadColorSource ColorSource);
 }

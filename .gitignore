@@ -148,6 +148,8 @@ coverage*.xml
 coverage*.info
 # Keep deterministic input fixtures for the coverage-summary regression.
 !scripts/testing/fixtures/coverage/**/coverage.cobertura.xml
+# The coverage floors are checked in, unlike coverage output.
+!scripts/testing/coverage-floors.json
 
 # Visual Studio code coverage results
 *.coverage
@@ -475,3 +477,6 @@ FodyWeavers.xsd
 *.trx
 *.dmp
 *.etl
+
+# Stryker.NET mutation testing output (configs live in mutation/)
+StrykerOutput/

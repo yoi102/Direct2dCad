@@ -157,8 +157,8 @@ internal sealed class CadToolWorkspace(
     public System.Text.Json.JsonElement GetApplicationSettings() =>
         serviceProvider.GetRequiredService<MainViewModel>().GetApplicationSettingsForTools();
 
-    public System.Text.Json.JsonElement SetApplicationSettings(System.Text.Json.JsonElement settings, bool reset) =>
-        serviceProvider.GetRequiredService<MainViewModel>().SetApplicationSettingsForTools(settings, reset);
+    public Task<System.Text.Json.JsonElement> SetApplicationSettingsAsync(System.Text.Json.JsonElement settings, bool reset, CancellationToken cancellationToken) =>
+        serviceProvider.GetRequiredService<MainViewModel>().SetApplicationSettingsForToolsAsync(settings, reset);
 
     public async Task<CadToolWorkspaceDocument> OpenDocumentAsync(
         string filePath,

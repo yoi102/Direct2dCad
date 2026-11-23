@@ -19,12 +19,11 @@ public sealed class CommandManagerFailureTests
         Assert.Throws<InvalidOperationException>(() =>
             editor.ExecuteRange([successful, failing]));
 
-        var line = Assert.IsType<CadLine>(
-            editor.Document.GetEntity(Assert.IsType<EntityId>(successful.CreatedEntityId)));
-        Assert.True(line.IsErased);
+        // The rolled-back batch is never redone, so its new line is removed, not left erased.
+        Assert.False(editor.Document.Entities.ContainsKey(Assert.IsType<EntityId>(successful.CreatedEntityId)));
         Assert.False(editor.DocumentCommands.CanUndo);
         Assert.False(editor.DocumentCommands.CanRedo);
-        Assert.True(editor.Document.Entities.Values.All(entity => entity.IsErased));
+        Assert.Empty(editor.Document.Entities);
     }
 
     [Fact]

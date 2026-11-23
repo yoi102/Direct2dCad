@@ -321,6 +321,7 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
         CadDocumentReferenceValidation.ValidateKnownReferences(document, cancellationToken);
         document.RefreshBlockReferenceBounds(cancellationToken);
         CadDimensionStorage.Restore(document, dimensions, cancellationToken);
+        CadDocumentMapper.ApplyBlockEntityOrders(document, blocks);
         if (payloads.Keys.Any(kind => !Enum.IsDefined(kind)))
             document.SetCompatibilityReadOnly("This drawing contains sections not supported by this version. Open read-only or save a compatible copy.");
         return document;

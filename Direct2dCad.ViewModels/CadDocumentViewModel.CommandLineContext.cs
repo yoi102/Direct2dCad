@@ -123,6 +123,12 @@ public partial class CadDocumentViewModel
 
     string? ICadCommandLineContext.DrawingInputError => string.IsNullOrEmpty(StepInputError) ? null : StepInputError;
 
+    // Once Fillet/Chamfer has its curves, typed input sets the size; a point there carries no
+    // information and would just commit with the current size, so "12,5" is a mistyped 12.5.
+    // Offset's side step is different: a typed point picks the side.
+    bool ICadCommandLineContext.ExpectsScalarInput =>
+        HasCornerParameters && !IsPastePreviewActive && EditPromptKey == "EditConfirmCorner";
+
     bool ICadCommandLineContext.CompleteCurrentDrawing() => CompleteCurrentDrawing().Handled && string.IsNullOrEmpty(StepInputError);
 
     CadCommandLineRenderStatistics? ICadCommandLineContext.GetRenderStatistics()

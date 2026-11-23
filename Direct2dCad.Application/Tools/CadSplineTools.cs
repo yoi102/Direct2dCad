@@ -5,9 +5,13 @@ namespace Direct2dCad.Application.Tools;
 
 internal static class CadSplineTools
 {
-    internal static CadSplineGeometry Parse(JsonElement arguments)
+    /// <param name="closedWhenOmitted">
+    /// The closure to use when the caller omits closed: open for a new spline, the current closure when
+    /// editing one, so changing only the points never reopens a closed spline.
+    /// </param>
+    internal static CadSplineGeometry Parse(JsonElement arguments, bool closedWhenOmitted = false)
     {
-        var closed = arguments.TryGetProperty("closed", out var c) && c.GetBoolean();
+        var closed = arguments.TryGetProperty("closed", out var c) ? c.GetBoolean() : closedWhenOmitted;
         if (!arguments.TryGetProperty("control_points", out _))
         {
             if (new[] { "degree", "knots", "weights", "periodic" }.Any(k => arguments.TryGetProperty(k, out _)))

@@ -105,6 +105,16 @@ public sealed class CadDimension : CadEntity
         SetLineWeight(new CadLineWeight(definition.Style.LineWeight));
     }
 
+    // Setting a definition assumes its references resolve. Undo puts back a captured state
+    // exactly, a broken association included, without waiting for the next refresh.
+    internal void RestoreAssociationState(CadAssociationState state)
+    {
+        if (AssociationState == state)
+            return;
+        AssociationState = state;
+        Rebuild();
+    }
+
     public bool RefreshAssociation(CadDocument document)
     {
         var state = Definition.Anchors.Any(a => a.Reference is not null) ? CadAssociationState.Valid : CadAssociationState.Detached;

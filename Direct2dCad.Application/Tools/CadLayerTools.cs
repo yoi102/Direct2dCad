@@ -34,7 +34,7 @@ internal sealed class CadLayerTools(
                 ["layer"] = LayerSchema(),
                 ["new_name"] = StringSchema("New unique layer name")
             }, ["layer", "new_name"])),
-        Tool("delete_layer", "Delete a layer and all entities on it with an undoable command. A document must retain at least one layer.",
+        Tool("delete_layer", "Delete a layer and all entities on it with an undoable command. Requires delete_entities=true and confirm=true. A document must retain at least one layer.",
             ObjectSchema(new Dictionary<string, object>
             {
                 ["document_id"] = DocumentIdSchema(),
@@ -44,8 +44,14 @@ internal sealed class CadLayerTools(
                     type = "boolean",
                     @const = true,
                     description = "Must be true to explicitly confirm deletion of every entity on the layer"
+                },
+                ["confirm"] = new
+                {
+                    type = "boolean",
+                    @const = true,
+                    description = "Must be true to confirm the deletion, as for delete_entities"
                 }
-            }, ["layer", "delete_entities"])),
+            }, ["layer", "delete_entities", "confirm"])),
         Tool("set_layer_properties", "Set layer appearance, visibility, lock, frozen state, or drawing priority with undoable commands. Omitted properties are preserved.",
             ObjectSchema(new Dictionary<string, object>
             {
@@ -109,8 +115,14 @@ internal sealed class CadLayerTools(
     private object RenameLayer(JsonElement arguments)
     {
         var layer = ResolveLayer(RequiredString(arguments, "layer"));
-        executeCommand(new RenameLayerCommand(layer.Id, RequiredString(arguments, "new_name")));
-        return LayerDto(document.GetLayer(layer.Id));
+        var newName = RequiredString(arguments, "new_name");
+        // Renaming to the current name changes nothing: no undo step, and the result says so.
+        var changed = newName != layer.Name;
+        if (changed)
+            executeCommand(new RenameLayerCommand(layer.Id, newName));
+        var result = Direct2dCad.AI.Contracts.CadJson.SerializeToNode(LayerDto(document.GetLayer(layer.Id)))!.AsObject();
+        result["changed"] = changed;
+        return result;
     }
 
     private object DeleteLayer(JsonElement arguments)
@@ -120,6 +132,8 @@ internal sealed class CadLayerTools(
                            value.GetBoolean();
         if (!confirmation)
             throw new ArgumentException("delete_entities must be true to confirm deletion of entities on the layer.");
+        if (!arguments.TryGetProperty("confirm", out var confirm) || confirm.ValueKind != JsonValueKind.True)
+            throw new ArgumentException("delete_layer requires confirm=true.");
 
         var layer = ResolveLayer(RequiredString(arguments, "layer"));
         var entityCount = document.GetEntityCountOnLayer(layer.Id);
@@ -145,6 +159,9 @@ internal sealed class CadLayerTools(
         if (!hasColor && !hasLineWeight && !hasVisible && !hasLocked && !hasFrozen && !hasPriority)
             throw new ArgumentException("At least one layer property must be supplied.");
 
+        // Each group runs only when a value differs: values equal to the current ones used to add undo
+        // steps that changed nothing.
+        var changed = false;
         if (hasColor || hasLineWeight)
         {
             var color = hasColor
@@ -153,31 +170,40 @@ internal sealed class CadLayerTools(
             var lineWeight = hasLineWeight
                 ? ParseLineWeight(arguments.GetProperty("line_weight"))
                 : layer.LineWeight;
-            executeCommand(new SetLayerAppearanceCommand(layer.Id, color, lineWeight));
+            if (color != layer.Color || lineWeight != layer.LineWeight)
+            {
+                executeCommand(new SetLayerAppearanceCommand(layer.Id, color, lineWeight));
+                changed = true;
+            }
         }
 
         if (hasVisible || hasLocked || hasFrozen)
         {
-            executeCommand(new SetLayerStateCommand(
-                layer.Id,
-                hasVisible ? RequiredBoolean(arguments, "visible") : layer.IsVisible,
-                hasLocked ? RequiredBoolean(arguments, "locked") : layer.IsLocked,
-                hasFrozen ? RequiredBoolean(arguments, "frozen") : layer.IsFrozen));
+            var visible = hasVisible ? RequiredBoolean(arguments, "visible") : layer.IsVisible;
+            var locked = hasLocked ? RequiredBoolean(arguments, "locked") : layer.IsLocked;
+            var frozen = hasFrozen ? RequiredBoolean(arguments, "frozen") : layer.IsFrozen;
+            if (visible != layer.IsVisible || locked != layer.IsLocked || frozen != layer.IsFrozen)
+            {
+                executeCommand(new SetLayerStateCommand(layer.Id, visible, locked, frozen));
+                changed = true;
+            }
         }
 
         if (hasPriority)
         {
-            var priorities = new Dictionary<LayerId, int>(
-                document.DocumentSettings.LayerDrawingPriority.Priorities)
+            var priority = RequiredInt(arguments, "drawing_priority");
+            var current = document.DocumentSettings.LayerDrawingPriority;
+            if (!current.Priorities.TryGetValue(layer.Id, out var existing) || existing != priority)
             {
-                [layer.Id] = RequiredInt(arguments, "drawing_priority")
-            };
-            executeCommand(new SetLayerDrawingPrioritiesCommand(
-                priorities,
-                document.DocumentSettings.LayerDrawingPriority.DefaultPriority));
+                var priorities = new Dictionary<LayerId, int>(current.Priorities) { [layer.Id] = priority };
+                executeCommand(new SetLayerDrawingPrioritiesCommand(priorities, current.DefaultPriority));
+                changed = true;
+            }
         }
 
-        return LayerDto(document.GetLayer(layer.Id));
+        var result = Direct2dCad.AI.Contracts.CadJson.SerializeToNode(LayerDto(document.GetLayer(layer.Id)))!.AsObject();
+        result["changed"] = changed;
+        return result;
     }
 
     private object ReorderLayers(JsonElement arguments)

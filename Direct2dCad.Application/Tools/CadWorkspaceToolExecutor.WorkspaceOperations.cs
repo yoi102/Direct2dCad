@@ -23,7 +23,7 @@ public sealed partial class CadWorkspaceToolExecutor
 
     private static string GetFileRevision(JsonElement arguments)
     {
-        var revision = CadFileRevision.Capture(RequiredString(arguments, "file_path"));
+        var revision = CadFileRevision.Capture(RequiredAbsolutePath(arguments, "file_path"));
         return Success(new { file_path = revision.FullPath, exists = revision.Exists, length = revision.Length, sha256 = revision.Hash });
     }
 
@@ -51,7 +51,14 @@ public sealed partial class CadWorkspaceToolExecutor
 
     private async Task<string> OpenRecoveryCopyAsync(JsonElement arguments, CancellationToken cancellationToken)
     {
-        var document = await _workspace.OpenRecoveryCopyAsync(RequiredString(arguments, "recovery_id"), cancellationToken);
+        var recoveryId = RequiredString(arguments, "recovery_id");
+        // The host's own error does not say which argument was wrong; check the listed copies first.
+        IReadOnlyList<CadToolRecoveryEntry>? copies = null;
+        try { copies = _workspace.ListRecoveryCopies(); }
+        catch (NotSupportedException) { }
+        if (copies is not null && copies.All(entry => entry.RecoveryId != recoveryId))
+            throw new ArgumentException($"recovery_id '{recoveryId}' does not match any recovery copy. Use list_recovery_copies to see them.");
+        var document = await _workspace.OpenRecoveryCopyAsync(recoveryId, cancellationToken);
         _defaultDocumentId = document.DocumentId;
         return Success(new { document = DocumentDto(document) });
     }
@@ -59,15 +66,32 @@ public sealed partial class CadWorkspaceToolExecutor
     private async Task<string> ClearRecoveryCopiesAsync(JsonElement arguments, CancellationToken cancellationToken)
     {
         if (!OptionalBool(arguments, "confirm", false)) throw new ArgumentException("confirm=true is required.");
-        await _workspace.ClearRecoveryCopiesAsync(OptionalString(arguments, "source_document_id"), cancellationToken);
-        return Success(new { cleared = true });
+        var source = OptionalString(arguments, "source_document_id");
+        var before = CountRecoveryCopies(source);
+        await _workspace.ClearRecoveryCopiesAsync(source, cancellationToken);
+        // cleared=true used to be reported even when no copy matched the source; report what was removed.
+        // A host that cannot list its copies cannot say how many went, so the count is then omitted.
+        var count = before - CountRecoveryCopies(source);
+        return Success(new { cleared = count is null or > 0, cleared_count = count });
+    }
+
+    private int? CountRecoveryCopies(string? source)
+    {
+        try
+        {
+            return _workspace.ListRecoveryCopies().Count(entry => source is null || entry.SourceDocumentId == source);
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
     }
 
     private async Task<string> SaveCompatibleCopyAsync(JsonElement arguments, CancellationToken cancellationToken)
     {
         if (!OptionalBool(arguments, "allow_loss", false)) throw new ArgumentException("allow_loss=true is required for a compatible copy.");
         var document = ResolveDocument(arguments);
-        var saved = await _workspace.SaveCompatibleCopyAsync(document.DocumentId, RequiredString(arguments, "file_path"),
+        var saved = await _workspace.SaveCompatibleCopyAsync(document.DocumentId, RequiredAbsolutePath(arguments, "file_path"),
             SaveOptions(arguments) with { Interactive = false }, cancellationToken);
         return saved ? Success(new { saved, document = DocumentDto(_workspace.GetRequiredDocument(document.DocumentId)) })
             : Error("Compatible copy did not complete.");
@@ -98,9 +122,9 @@ public sealed partial class CadWorkspaceToolExecutor
                     item.Layer.IsDefault ? layer.Id == LayerId.Default : string.Equals(layer.Name, item.Layer.Name, StringComparison.OrdinalIgnoreCase));
                 if (destinationLayer is not null) CadEntityAccessPolicy.EnsureCanAddToLayer(target.Session.CadEditor.Document, destinationLayer.Id);
             }
-        var command = new PasteEntitiesCommand(snapshot,
-            new CadVectorD(OptionalFinite(arguments, "delta_x", 0), OptionalFinite(arguments, "delta_y", 0)),
-            targetLayer, target.Session.CadEditor.ActiveOwnerBlockId);
+        var delta = new CadVectorD(OptionalFinite(arguments, "delta_x", 0), OptionalFinite(arguments, "delta_y", 0));
+        CadTransformFiniteGuard.EnsureTranslation("transfer_entities", ids.Select(sourceExecutor.GetEntityForTool), delta);
+        var command = new PasteEntitiesCommand(snapshot, delta, targetLayer, target.Session.CadEditor.ActiveOwnerBlockId);
 
         object Paste()
         {

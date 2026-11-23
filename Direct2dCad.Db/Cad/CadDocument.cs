@@ -384,8 +384,11 @@ public sealed partial class CadDocument : IEquatable<CadDocument>
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         AddBlockCore(snapshot.Definition);
+        // An erased entity is an undo tombstone waiting for redo. The block it references may
+        // itself be detached until a later redo restores it (a block created while editing
+        // another block), so only live entities must have their references in place.
         foreach (var entity in snapshot.Entities)
-            AddEntityCore(entity);
+            AddEntityCore(entity, validateReferences: !entity.IsErased);
         RefreshBlockReferenceBounds();
     }
 
@@ -451,7 +454,14 @@ public sealed partial class CadDocument : IEquatable<CadDocument>
             throw new InvalidOperationException($"Read-only block cannot be removed: {block.Name}");
     }
 
-    public void MoveEntityToBlock(EntityId entityId, BlockId targetBlockId)
+    public void MoveEntityToBlock(EntityId entityId, BlockId targetBlockId) =>
+        MoveEntityToBlock(entityId, targetBlockId, insertIndex: null);
+
+    /// <summary>
+    /// Moves an entity into another block at a given position in its draw order.
+    /// Undo uses this to put entities back where they were instead of on top.
+    /// </summary>
+    public void MoveEntityToBlock(EntityId entityId, BlockId targetBlockId, int? insertIndex)
     {
         ValidateBlock(targetBlockId);
 
@@ -471,7 +481,10 @@ public sealed partial class CadDocument : IEquatable<CadDocument>
             EnsureBlockReferenceDoesNotCreateCycle(targetBlockId, blockReference.DefinitionBlockId);
 
         oldBlock.RemoveEntity(entityId);
-        newBlock.AddEntity(entityId);
+        if (insertIndex is { } index)
+            newBlock.InsertEntity(index, entityId);
+        else
+            newBlock.AddEntity(entityId);
         entity.ChangeOwnerInternal(targetBlockId);
     }
 
@@ -577,11 +590,41 @@ public sealed partial class CadDocument : IEquatable<CadDocument>
             throw new KeyNotFoundException($"Layout viewport not found: {viewportId}");
     }
 
-    public void RestoreLayoutViewport(LayoutId layoutId, CadLayoutViewport viewport)
+    public void RestoreLayoutViewport(LayoutId layoutId, CadLayoutViewport viewport) =>
+        RestoreLayoutViewport(layoutId, viewport, index: null);
+
+    /// <summary>
+    /// Puts a removed viewport back. With an index it returns to its old place in the
+    /// viewport list, which is also its draw order on the sheet.
+    /// </summary>
+    public void RestoreLayoutViewport(LayoutId layoutId, CadLayoutViewport viewport, int? index)
     {
         ArgumentNullException.ThrowIfNull(viewport);
-        GetLayout(layoutId).AddViewport(viewport);
+        GetLayout(layoutId).AddViewport(viewport, index);
         _ids.RegisterExisting(viewport.Id);
+    }
+
+    /// <summary>
+    /// Removes the paper-space block of a layout that has already been detached, keeping
+    /// the block's entities with the returned snapshot. Undo of Create Layout uses it so the
+    /// block does not stay behind, and redo brings back the same block and entity ids.
+    /// </summary>
+    public CadDetachedBlockDefinition DetachUnusedPaperSpaceBlock(BlockId blockId)
+    {
+        var block = GetBlock(blockId);
+        if (blockId.Equals(BlockId.ModelSpace) || blockId.Equals(BlockId.PaperSpace) || !block.IsSystem)
+            throw new InvalidOperationException($"Block is not a layout paper-space block: {block.Name}");
+        if (_layouts.Values.Any(layout => layout.PaperSpaceBlockId.Equals(blockId)))
+            throw new InvalidOperationException($"Paper-space block is still used by a layout: {block.Name}");
+
+        var entities = block.EntityIds.Select(GetEntity).ToArray();
+        foreach (var entity in entities)
+        {
+            _entities.Remove(entity.Id);
+            UnindexEntity(entity);
+        }
+        _blocks.Remove(blockId);
+        return new CadDetachedBlockDefinition(block, entities);
     }
 
     public CadLayout GetLayout(LayoutId layoutId) =>
@@ -609,6 +652,12 @@ public sealed partial class CadDocument : IEquatable<CadDocument>
     internal void ResetLayoutsForStorage()
     {
         _layouts.Clear();
+    }
+
+    internal void RestoreBlockEntityOrderForStorage(BlockId blockId, IEnumerable<EntityId> savedOrder)
+    {
+        if (_blocks.TryGetValue(blockId, out var block))
+            block.RestoreEntityOrder(savedOrder);
     }
 
     internal void EnsurePaperSpaceBlockForStorage(BlockId blockId, string name)
@@ -798,6 +847,17 @@ public sealed partial class CadDocument : IEquatable<CadDocument>
     {
         var count = _layers.Values.Count(layer => layer.DefaultGraphicStyleId == styleId);
         count += _entities.Values.Count(entity => ReferencesStyle(entity, styleId));
+        return count;
+    }
+
+    /// <summary>
+    /// Counts layers and entities that are not erased and use the style. Erased entities only
+    /// wait for a redo, which brings the style back first, so undo may remove a style they use.
+    /// </summary>
+    public int GetLiveStyleReferenceCount(StyleId styleId)
+    {
+        var count = _layers.Values.Count(layer => layer.DefaultGraphicStyleId == styleId);
+        count += _entities.Values.Count(entity => !entity.IsErased && ReferencesStyle(entity, styleId));
         return count;
     }
 
@@ -1526,6 +1586,15 @@ public sealed partial class CadDocument : IEquatable<CadDocument>
         _ids.RegisterExisting(layer.Id);
     }
 
+    // Loading starts from a new document, which always has the default layer. A drawing may
+    // have deleted it; drop it before the saved layers are added (one may reuse its name).
+    internal void RemoveDefaultLayerForStorage()
+    {
+        if (_entityIdsByLayer.TryGetValue(LayerId.Default, out var entityIds) && entityIds.Count > 0)
+            throw new InvalidOperationException("The default layer can only be dropped before entities are loaded.");
+        _layers.Remove(LayerId.Default);
+    }
+
     internal void EnsureCapacityForImport(
         int layerCount,
         int blockCount,
@@ -1596,14 +1665,17 @@ public sealed partial class CadDocument : IEquatable<CadDocument>
         _ids.RegisterExisting(lineType.Id);
     }
 
-    internal void AddEntityCore(CadEntity entity)
+    internal void AddEntityCore(CadEntity entity) => AddEntityCore(entity, validateReferences: true);
+
+    private void AddEntityCore(CadEntity entity, bool validateReferences)
     {
         ArgumentNullException.ThrowIfNull(entity);
 
         if (_entities.ContainsKey(entity.Id))
             throw new InvalidOperationException($"Entity already exists: {entity.Id}");
 
-        ValidateEntityReferences(entity);
+        if (validateReferences)
+            ValidateEntityReferences(entity);
 
         if (!_blocks.TryGetValue(entity.OwnerBlockId, out var ownerBlock))
             throw new InvalidOperationException($"Owner block does not exist: {entity.OwnerBlockId}");

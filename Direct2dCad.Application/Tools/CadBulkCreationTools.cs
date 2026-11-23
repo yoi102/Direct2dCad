@@ -231,7 +231,7 @@ internal static class CadBulkCreationTools
         ["rotation_degrees"] = Number("Counter-clockwise text rotation"),
         ["width_factor"] = new { type = "number", exclusiveMinimum = 0.0 },
         ["character_spacing_factor"] = new { type = "number", minimum = 0.0 },
-        ["oblique_angle_degrees"] = Number("ShapeText oblique angle"),
+        ["oblique_angle_degrees"] = CadObliqueAngle.Schema("ShapeText oblique angle"),
         ["points"] = PointArray(2),
         ["fit_points"] = PointArray(2),
         ["start"] = Point(),

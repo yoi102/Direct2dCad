@@ -97,7 +97,12 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
         var model = root.TryGetProperty("model", out var modelElement)
             ? modelElement.GetString()
             : null;
-        return new AiChatCompletion(content, toolCalls, model);
+        return new AiChatCompletion(content, toolCalls, model)
+        {
+            IncompleteReason = ReadString(choices[0], "finish_reason") == "length"
+                ? AiChatIncompleteReason.OutputTokenLimit
+                : null
+        };
     }
 
     private static async Task<AiChatCompletion> ReadEventStreamAsync(
@@ -115,7 +120,7 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
             {
                 // A blank line ends one server-sent event.
                 if (data.Length > 0 && await HandleEventAsync(data.ToString()).ConfigureAwait(false))
-                    return accumulator.ToCompletion();
+                    return accumulator.ToCompletion(streamCompleted: true);
                 data.Clear();
                 continue;
             }
@@ -130,10 +135,10 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
             data.Append(value);
         }
 
-        // Tolerate a stream that closes without "[DONE]" or without a final blank line.
-        if (data.Length > 0)
-            await HandleEventAsync(data.ToString()).ConfigureAwait(false);
-        return accumulator.ToCompletion();
+        // Tolerate a missing final blank line. A stream that closes without "[DONE]" is still complete
+        // when the model already sent its finish reason; otherwise the reply was cut short.
+        var completed = data.Length > 0 && await HandleEventAsync(data.ToString()).ConfigureAwait(false);
+        return accumulator.ToCompletion(completed);
 
         async ValueTask<bool> HandleEventAsync(string eventData)
         {
@@ -173,6 +178,9 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
                 return false;
             }
 
+            // The finish reason arrives once, usually in a chunk whose delta is empty.
+            if (choices[0].ValueKind == JsonValueKind.Object && ReadString(choices[0], "finish_reason") is { Length: > 0 } finishReason)
+                accumulator.FinishReason = finishReason;
             if (!choices[0].TryGetProperty("delta", out var delta) || delta.ValueKind != JsonValueKind.Object)
                 return false;
 
@@ -201,6 +209,7 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
 
         public StringBuilder Content { get; } = new();
         public string? Model { get; set; }
+        public string? FinishReason { get; set; }
 
         public void AddToolCallDelta(JsonElement call, int position)
         {
@@ -225,7 +234,7 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
             }
         }
 
-        public AiChatCompletion ToCompletion()
+        public AiChatCompletion ToCompletion(bool streamCompleted)
         {
             var calls = new List<AiToolCall>();
             foreach (var call in _toolCalls.Values)
@@ -236,7 +245,12 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
                 var arguments = call.Arguments.ToString();
                 calls.Add(new AiToolCall(id, call.Name, string.IsNullOrWhiteSpace(arguments) ? "{}" : arguments));
             }
-            return new AiChatCompletion(Content.Length == 0 ? null : Content.ToString(), calls, Model);
+            return new AiChatCompletion(Content.Length == 0 ? null : Content.ToString(), calls, Model)
+            {
+                IncompleteReason = FinishReason == "length" ? AiChatIncompleteReason.OutputTokenLimit
+                    : !streamCompleted && FinishReason is null ? AiChatIncompleteReason.StreamEnded
+                    : null
+            };
         }
     }
 
@@ -262,10 +276,13 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
             Content: message.ContentParts is { Count: > 0 } contentParts
                 ? contentParts.Select(CreateContentPartPayload).ToArray()
                 : message.Content,
-            ToolCalls: message.ToolCalls?.Select(call => new ToolCallPayload(
-                call.Id,
-                "function",
-                new ToolCallFunctionPayload(call.Name, call.ArgumentsJson))).ToArray(),
+            // An empty array on a plain assistant turn is rejected or misread by some chat templates.
+            ToolCalls: message.ToolCalls is { Count: > 0 } toolCalls
+                ? toolCalls.Select(call => new ToolCallPayload(
+                    call.Id,
+                    "function",
+                    new ToolCallFunctionPayload(call.Name, call.ArgumentsJson))).ToArray()
+                : null,
             ToolCallId: message.ToolCallId);
     }
 

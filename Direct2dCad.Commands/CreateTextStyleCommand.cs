@@ -77,9 +77,10 @@ public sealed class CreateTextStyleCommand : ICadCommand
         if (_createdStyle is null)
             return CadDocumentChangeSet.Empty;
 
+        // Erased texts that use this style belong to undone later commands; their redo
+        // runs after this command's redo has added the same style back.
         if (document.Styles.ContainsKey(_createdStyle.Id) &&
-            !document.Entities.Values.Any(entity =>
-                entity is CadText text && text.TextStyleId == _createdStyle.Id))
+            document.GetLiveStyleReferenceCount(_createdStyle.Id) == 0)
             document.RemoveStyleCore(_createdStyle.Id);
 
         return CadDocumentChangeSet.Empty.WithTableChanges(CadDocumentTableChangeKind.Styles);

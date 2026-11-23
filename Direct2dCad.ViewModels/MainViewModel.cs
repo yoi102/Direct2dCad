@@ -403,8 +403,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         try
         {
-            InsertImage(_imageImportService.LoadFromFile(fileName));
-            _snackbarService.Enqueue("Image inserted.");
+            if (InsertImage(_imageImportService.LoadFromFile(fileName)))
+                _snackbarService.Enqueue("Image inserted.");
         }
         catch (Exception ex)
         {
@@ -424,8 +424,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            InsertImage(image);
-            _snackbarService.Enqueue("Image pasted.");
+            if (InsertImage(image))
+                _snackbarService.Enqueue("Image pasted.");
         }
         catch (Exception ex)
         {
@@ -433,13 +433,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void InsertImage(CadImageImportData image)
+    // Returns false when there was no document to insert into, so callers do not report success.
+    private bool InsertImage(CadImageImportData image)
     {
         var documentViewModel = CurrentEditorTabViewModel?.CadDocumentViewModel;
         if (documentViewModel is null)
         {
             _snackbarService.Enqueue("Open or create a document before inserting an image.", level: CadMessageLevel.Warning);
-            return;
+            return false;
         }
 
         var bounds = CreateImageBounds(documentViewModel, image.PixelWidth, image.PixelHeight);
@@ -456,6 +457,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         documentViewModel.SelectEntities([entityId]);
         DocumentExplorer.RefreshDocuments();
+        return true;
     }
 
     private static CadRectD CreateImageBounds(
@@ -478,7 +480,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var maxWorldSide = Math.Max(
             Math.Min(viewportBounds.Width, viewportBounds.Height) * 0.35,
             1.0);
-        var scale = maxWorldSide / maxPixelSide;
+        // Grow the whole picture until its short side reaches the 1 mm minimum; raising each side on
+        // its own would stretch a small or zoomed-in image into a square.
+        var minPixelSide = Math.Max(Math.Min(pixelWidth, pixelHeight), 1);
+        var scale = Math.Max(maxWorldSide / maxPixelSide, 1.0 / minPixelSide);
         var width = Math.Max(pixelWidth * scale, 1.0);
         var height = Math.Max(pixelHeight * scale, 1.0);
 

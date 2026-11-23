@@ -119,6 +119,17 @@ public partial class CadDocumentViewModel
         PublishInteractionActivity("Exit block editor");
     }
 
+    // Undo, redo or a tool can remove the block that is being edited or inserted. Leave those
+    // states, otherwise new entities would target a missing owner block.
+    private void EnsureBlockInteractionStillValid()
+    {
+        if (EditingBlockId is { } editingBlockId && !CadEditor.Document.Blocks.ContainsKey(editingBlockId))
+            ActivateModelSpace();
+
+        if (_insertBlockDefinitionId is { } insertBlockId && !CadEditor.Document.Blocks.ContainsKey(insertBlockId))
+            SetToolMode(CadCanvasToolMode.Select);
+    }
+
     private void SetEditingBlock(BlockId? blockId)
     {
         if (EditingBlockId == blockId)
@@ -137,16 +148,35 @@ public partial class CadDocumentViewModel
             return;
         }
 
+        // Undo or another tool can remove the definition while the insertion waits for a click.
+        if (!CadEditor.Document.TryGetBlock(definitionBlockId, out var definition) || definition is null)
+        {
+            SetToolMode(CadCanvasToolMode.Select);
+            RaiseInteractionStateChanged();
+            return;
+        }
+
         var position = ScreenToWorld(screen, snapToGrid: true);
-        var definition = CadEditor.Document.GetBlock(definitionBlockId);
-        var entityId = CadEditor.InsertBlockReference(
-            definitionBlockId,
-            position,
-            DrawingLayerId,
-            _insertBlockRotationRadians,
-            _insertBlockScaleX,
-            _insertBlockScaleY,
-            definition.Name);
+        EntityId entityId;
+        try
+        {
+            entityId = CadEditor.InsertBlockReference(
+                definitionBlockId,
+                position,
+                DrawingLayerId,
+                _insertBlockRotationRadians,
+                _insertBlockScaleX,
+                _insertBlockScaleY,
+                definition.Name);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // For example a block inserted into itself while it is being edited. The command
+            // leaves the document unchanged; tell the user instead of failing the click.
+            _snackbarService.Enqueue(ex.Message, level: CadMessageLevel.Error);
+            return;
+        }
+
         CadEditor.Selection.Replace([entityId]);
         SetToolMode(CadCanvasToolMode.Select);
         RaiseInteractionStateChanged();

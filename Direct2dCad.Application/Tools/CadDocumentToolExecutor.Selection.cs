@@ -23,7 +23,7 @@ public sealed partial class CadDocumentToolExecutor
             entity is null || entity.IsErased ||
             entity.OwnerBlockId != session.CadEditor.ActiveOwnerBlockId)
         {
-            throw new ArgumentException("The entity was not found in the active drawing space.");
+            throw new ArgumentException($"entity_id {rawId}: the entity was not found in the active drawing space.");
         }
         if (entity.Bounds.IsEmpty)
             throw new ArgumentException("The entity has no drawable bounds.");
@@ -74,12 +74,12 @@ public sealed partial class CadDocumentToolExecutor
             throw new ArgumentException("select_by_filter requires at least one filter property.");
 
         var layerId = layerName is null ? (LayerId?)null : ResolveLayer(layerName);
-        var normalizedType = type is null ? null : NormalizeEntityType(type);
+        var normalizedType = type is null ? null : ResolveEntityTypeName(type);
         var normalizedName = nameContains?.Trim();
         var mode = ParseEnumValue<CadSelectionMode>(OptionalString(arguments, "mode") ?? "Replace");
         session.CadEditor.Execute(new FilterSelectionCommand(
             entity =>
-                (normalizedType is null || NormalizeEntityType(entity.GetType().Name) == normalizedType) &&
+                (normalizedType is null || string.Equals(NormalizeEntityType(entity.GetType().Name), normalizedType, StringComparison.OrdinalIgnoreCase)) &&
                 (layerId is null || entity.LayerId == layerId.Value) &&
                 (normalizedName is null || entity.Name.Contains(normalizedName, StringComparison.OrdinalIgnoreCase)) &&
                 (visible is null || entity.IsVisible == visible.Value) &&
@@ -98,12 +98,26 @@ public sealed partial class CadDocumentToolExecutor
         return normalized;
     }
 
+    /// <summary>
+    /// Maps a requested type to its canonical name, ignoring case and an optional Cad prefix. An unknown
+    /// type is an error: matching nothing would clear a Replace selection and still report success.
+    /// </summary>
+    private static string ResolveEntityTypeName(string value)
+    {
+        var normalized = NormalizeEntityType(value);
+        return CadEntityQuery.EntityTypeNames.FirstOrDefault(name => name.Equals(normalized, StringComparison.OrdinalIgnoreCase))
+            ?? throw new ArgumentException(
+                $"Unknown entity type '{value.Trim()}'. Use one of: {string.Join(", ", CadEntityQuery.EntityTypeNames)}.");
+    }
+
     private string SetDrawingLayer(JsonElement arguments)
     {
         var layerId = ResolveLayer(RequiredString(arguments, "layer"));
+        // Choosing the current drawing layer again is allowed; changed=false says so.
+        var changed = session.DrawingLayerId != layerId;
         session.DrawingLayerId = layerId;
         var layer = session.CadEditor.Document.GetLayer(layerId);
-        return Success(new { layer_id = layerId.Value, layer = layer.Name });
+        return Success(new { layer_id = layerId.Value, layer = layer.Name, changed });
     }
 
     private string SelectionResult(string? action = null) => Success(new

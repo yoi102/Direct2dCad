@@ -66,7 +66,8 @@ public sealed class AgentResourceMutationTests
         using var workspace = new ToolExecutionWorkspace();
         var editor = workspace.CreateDocument("Image").GetViewModel().CadEditor;
         var images = new RecordingImageImport();
-        await Execute(new(workspace, images), "insert_image_from_file", new { file_path = "fixture.png",
+        // Tool file paths must be absolute.
+        await Execute(new(workspace, images), "insert_image_from_file", new { file_path = Path.GetFullPath("fixture.png"),
             bounds = new { min_x = 0, min_y = 0, max_x = 40, max_y = 30 },
             rotation_degrees = 30, opacity = 0.4, name = "Imported" });
         Assert.Equal(Path.GetFullPath("fixture.png"), images.RequestedPath);
