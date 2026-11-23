@@ -277,14 +277,14 @@ public sealed partial class HeadlessToolExecutionTests
         await Execute(executor, "redo", new { });
         Assert.Single(session.CadEditor.Document.Entities.Values, entity => !entity.IsErased);
 
-        session.CadEditor.Document.AddRectangle(CadRectD.FromLTRB(0, 0, 10, 10));
+        session.CadEditor.Document.AddShapeText("A", default, 2.5);
         var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.dxf");
         try
         {
             var lossy = await Execute(executor, "export_dxf", new { file_path = path }, success: false);
             Assert.Equal("export_loss_not_allowed", lossy.GetProperty("code").GetString());
             Assert.Contains("allow_loss", lossy.GetProperty("error").GetString());
-            Assert.True(lossy.GetProperty("result").GetProperty("losses").TryGetProperty("CadRectangle", out _));
+            Assert.True(lossy.GetProperty("result").GetProperty("losses").TryGetProperty("Shape text", out _));
             Assert.False(File.Exists(path));
 
             // MCP marks the result as an error, so a client does not read it as a completed export.

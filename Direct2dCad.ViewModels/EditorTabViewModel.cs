@@ -703,48 +703,51 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         }
     }
 
+    /// <param name="interactiveConflict">True for the user's own saves: a conflict asks what to do, and every other
+    /// failure, including one in the retry after Overwrite, is shown and returns false. Tool callers pass false and
+    /// get the exception.</param>
     private async Task<bool> SaveToAsync(string? filePath = null, CancellationToken cancellationToken = default,
         bool interactiveConflict = true, CadFileRevision? overwriteAuthorization = null)
     {
-        try
+        while (true)
         {
-            void OnCommitted()
+            try
             {
-                CurrentFilePath = _saveSession.FilePath;
-                SaveWorkspaceSettings();
-                RefreshModifiedState();
-            }
+                void OnCommitted()
+                {
+                    CurrentFilePath = _saveSession.FilePath;
+                    SaveWorkspaceSettings();
+                    RefreshModifiedState();
+                }
 
-            var saved = await Operation.RunAsync(Direct2dCad.Lang.CadUiText.Get(Direct2dCad.Lang.LangKeys.SavingDrawing), token => filePath is null
-                ? _saveSession.SaveCurrentAsync(OnCommitted, cancellationToken: token, overwriteAuthorization: overwriteAuthorization)
-                : _saveSession.SaveAsync(filePath, OnCommitted, cancellationToken: token, overwriteAuthorization: overwriteAuthorization), cancellationToken);
-            if (saved && !IsModified) await RemoveRecoveryCopiesAsync();
-            return saved;
-        }
-        catch (CadFileConflictException conflict) when (interactiveConflict && overwriteAuthorization is null)
-        {
-            var choice=await _dialogService.ShowFileConflictDialogAsync(conflict.CurrentRevision.FullPath);
-            if(choice==CadFileConflictChoice.Cancel) return false;
-            if(choice==CadFileConflictChoice.SaveAs) return await TrySaveAsFileAsync();
-            return await SaveToAsync(filePath, cancellationToken, interactiveConflict: false, overwriteAuthorization: conflict.CurrentRevision);
-        }
-        catch (CadFileConflictException) when (!interactiveConflict)
-        {
-            throw;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (OperationCanceledException)
-        {
-            return false;
-        }
-        catch (Exception ex)
-        {
-            if (!interactiveConflict) throw;
-            await _dialogService.ShowOrReplaceMessageDialogAsync(ex.Message, "Save failed");
-            return false;
+                var authorization = overwriteAuthorization;
+                var saved = await Operation.RunAsync(Direct2dCad.Lang.CadUiText.Get(Direct2dCad.Lang.LangKeys.SavingDrawing), token => filePath is null
+                    ? _saveSession.SaveCurrentAsync(OnCommitted, cancellationToken: token, overwriteAuthorization: authorization)
+                    : _saveSession.SaveAsync(filePath, OnCommitted, cancellationToken: token, overwriteAuthorization: authorization), cancellationToken);
+                if (saved && !IsModified) await RemoveRecoveryCopiesAsync(saved: true);
+                return saved;
+            }
+            catch (CadFileConflictException conflict) when (interactiveConflict)
+            {
+                // The file changed again (also after Overwrite or Save As picked it): ask again rather than fail.
+                var choice=await _dialogService.ShowFileConflictDialogAsync(conflict.CurrentRevision.FullPath);
+                if(choice==CadFileConflictChoice.Cancel) return false;
+                if(choice==CadFileConflictChoice.SaveAs) return await TrySaveAsFileAsync();
+                overwriteAuthorization = conflict.CurrentRevision;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+            catch (Exception ex) when (interactiveConflict)
+            {
+                await _dialogService.ShowOrReplaceMessageDialogAsync(ex.Message, "Save failed");
+                return false;
+            }
         }
     }
 

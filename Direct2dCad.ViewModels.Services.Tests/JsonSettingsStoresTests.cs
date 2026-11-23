@@ -56,14 +56,20 @@ public sealed class JsonSettingsStoresTests : IDisposable
     }
 
     [Fact]
-    public void MalformedFilesFallBackToDefaults()
+    public void MalformedFilesFallBackToDefaultsAfterBackingThemUp()
     {
         Directory.CreateDirectory(_directory);
         File.WriteAllText(PathOf("user.json"), "{ nope");
         File.WriteAllText(PathOf("workspace.json"), "[1,2");
 
         Assert.NotNull(new JsonUserSettingsStore(PathOf("user.json")).Load());
-        Assert.NotNull(new JsonWorkspaceSettingsStore(PathOf("workspace.json")).LoadDocument(PathOf("a.d2cad")));
+        var workspace = new JsonWorkspaceSettingsStore(PathOf("workspace.json"));
+        Assert.NotNull(workspace.LoadDocument(PathOf("a.d2cad")));
+        workspace.SaveDocument(PathOf("a.d2cad"), new CadDocumentWorkspaceSettings());
+
+        // The next save replaces the broken file, so the only copy of what was in it is kept beside it.
+        Assert.Equal("{ nope", File.ReadAllText(Assert.Single(Directory.GetFiles(_directory, "user.corrupt-*.json"))));
+        Assert.Equal("[1,2", File.ReadAllText(Assert.Single(Directory.GetFiles(_directory, "workspace.corrupt-*.json"))));
     }
 
     [Fact]

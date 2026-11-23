@@ -23,3 +23,29 @@ jobs:
         with:
           name: managed-results
           path: TestResults/ci
+
+  windows-integration:
+    # Real Direct2D, Direct3D 11, WPF and OLE. A hosted runner has no GPU: Direct3D runs on the Microsoft Basic
+    # Render Driver (WARP), which the render host also falls back to. The WPF tests show their own windows in
+    # the runner's session and need no user input. A separate job without coverage collection, so the regression
+    # job's coverage floors keep measuring what they always measured; Rendering.Direct2D has no floor on purpose
+    # (scripts/testing/COVERAGE.md). The UI automation tests and their clipboard test need a dedicated
+    # interactive desktop and run only in windows-desktop.yml.
+    runs-on: windows-latest
+    env:
+      ContinuousIntegrationBuild: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+      - name: Windows integration tests
+        shell: pwsh
+        run: >-
+          dotnet test Direct2dCad.Windows.IntegrationTests/Direct2dCad.Windows.IntegrationTests.csproj
+          -c Release --nologo -v minimal --logger trx --results-directory TestResults/windows-integration
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: windows-integration-results
+          path: TestResults/windows-integration

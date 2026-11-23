@@ -51,6 +51,17 @@ public sealed partial class CadDxfStorage
             edge.StartAngle - (swap ? Math.PI / 2 : 0), edge.Sweep);
     }
 
+    /// <summary>Writes the AcDbEllipse geometry groups; ELLIPSE parameters always run counter-clockwise.</summary>
+    private static void WriteEllipseCurve(CadPlanarPrimitive edge, double factor, Action<int, object> pair)
+    {
+        var e = EllipseParameters(edge);
+        var start = CadPlanarPrimitive.PositiveAngle(e.Sweep < 0 ? e.Start + e.Sweep : e.Start);
+        pair(10, edge.Center.X * factor); pair(20, edge.Center.Y * factor); pair(30, 0d);
+        pair(11, e.Major.X * factor); pair(21, e.Major.Y * factor); pair(31, 0d);
+        pair(210, 0d); pair(220, 0d); pair(230, 1d);
+        pair(40, e.Ratio); pair(41, start); pair(42, start + Math.Abs(e.Sweep));
+    }
+
     private static void WriteEllipticalRegion(CadRegion region, double factor,
         CadColor? solidFill, Action<int, object> pair, Action<CadEntity, string, CadColor?> common,
         CancellationToken token)
@@ -59,20 +70,17 @@ public sealed partial class CadDxfStorage
         { pair(code, point.X * factor); pair(code + 10, point.Y * factor); }
         void Ellipse(CadPlanarPrimitive edge, bool hatch)
         {
+            if (!hatch) { WriteEllipseCurve(edge, factor, pair); return; }
             var e = EllipseParameters(edge);
             var start = CadPlanarPrimitive.PositiveAngle(e.Sweep < 0 ? e.Start + e.Sweep : e.Start);
             var end = start + Math.Abs(e.Sweep);
             Point(edge.Center); Point(new(e.Major.X, e.Major.Y), 11); pair(40, e.Ratio);
-            if (hatch)
-            {
-                // Unlike ELLIPSE (parameters), HATCH ellipse edges use polar angles
-                // in the local major-axis frame. Clockwise DXF angles are complementary.
-                var a = CadPlanarPrimitive.PositiveAngle(Math.Atan2(e.Ratio * Math.Sin(start), Math.Cos(start)));
-                var b = Math.Abs(e.Sweep) >= Math.PI * 2 - 1e-10 ? a + Math.PI * 2
-                    : a + CadPlanarPrimitive.PositiveAngle(Math.Atan2(e.Ratio * Math.Sin(end), Math.Cos(end)) - a);
-                HatchAngles(a, b, edge.Sweep > 0);
-            }
-            else { pair(41, start); pair(42, end); }
+            // Unlike ELLIPSE (parameters), HATCH ellipse edges use polar angles
+            // in the local major-axis frame. Clockwise DXF angles are complementary.
+            var a = CadPlanarPrimitive.PositiveAngle(Math.Atan2(e.Ratio * Math.Sin(start), Math.Cos(start)));
+            var b = Math.Abs(e.Sweep) >= Math.PI * 2 - 1e-10 ? a + Math.PI * 2
+                : a + CadPlanarPrimitive.PositiveAngle(Math.Atan2(e.Ratio * Math.Sin(end), Math.Cos(end)) - a);
+            HatchAngles(a, b, edge.Sweep > 0);
         }
         void HatchAngles(double start, double end, bool counterclockwise)
         {

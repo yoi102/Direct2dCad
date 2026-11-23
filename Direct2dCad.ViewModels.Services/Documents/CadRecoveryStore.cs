@@ -67,8 +67,13 @@ public sealed class CadRecoveryStore : IDisposable
         return entries.OrderByDescending(e => e.SavedAt).ToArray();
     }
 
-    /// <summary>Live sessions hold an exclusive lease; only abandoned snapshots are offered for recovery.</summary>
-    public IReadOnlyList<CadRecoveryEntry> ListRecoverable()
+    /// <summary>
+    /// Live sessions hold an exclusive lease; only abandoned snapshots are offered for recovery, and not one taken
+    /// before its source drawing was last written, since that copy is older than the file.
+    /// </summary>
+    public IReadOnlyList<CadRecoveryEntry> ListRecoverable() => ListAbandoned().Where(e => !IsOlderThanSource(e)).ToArray();
+
+    private IEnumerable<CadRecoveryEntry> ListAbandoned()
     {
         var active = new Dictionary<string, bool>(StringComparer.Ordinal);
         bool IsRecoverable(CadRecoveryEntry entry)
@@ -79,6 +84,17 @@ public sealed class CadRecoveryStore : IDisposable
             return !running;
         }
         return List().Where(IsRecoverable).ToArray();
+    }
+
+    private static bool IsOlderThanSource(CadRecoveryEntry entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.SourcePath)) return false;
+        try
+        {
+            var source = new FileInfo(entry.SourcePath);
+            return source.Exists && source.LastWriteTimeUtc > entry.SavedAt.UtcDateTime;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return false; }
     }
 
     private bool IsSessionActive(string sessionId)
@@ -148,14 +164,19 @@ public sealed class CadRecoveryStore : IDisposable
         foreach(var entry in List().Where(e=>e.DocumentId==documentId)) Remove(entry);
     }
 
-    public async Task RemoveDocumentAsync(string documentId)
+    /// <summary>Removes this session's copies of a drawing (an untracked store removes the abandoned ones).</summary>
+    /// <param name="includeAbandoned">Also removes the copies dead sessions left of it: once the drawing is saved
+    /// they are older than the file. A live session's copies are never touched.</param>
+    public async Task RemoveDocumentAsync(string documentId, bool includeAbandoned = false)
     {
         await _writes.WaitAsync();
         try
         {
             foreach (var entry in List().Where(e => e.DocumentId == documentId &&
-                (_sessionId is null ? e.SessionId is null || !IsSessionActive(e.SessionId) : e.SessionId == _sessionId)))
+                (_sessionId is not null && e.SessionId == _sessionId ||
+                 (_sessionId is null || includeAbandoned) && (e.SessionId is null || !IsSessionActive(e.SessionId)))))
                 Remove(entry);
+            CleanupAbandonedFiles();
         }
         finally { _writes.Release(); }
     }
@@ -165,8 +186,9 @@ public sealed class CadRecoveryStore : IDisposable
         await _writes.WaitAsync();
         try
         {
-            foreach (var entry in ListRecoverable().Where(e => documentId is null || e.DocumentId == documentId))
+            foreach (var entry in ListAbandoned().Where(e => documentId is null || e.DocumentId == documentId))
                 Remove(entry);
+            CleanupAbandonedFiles();
         }
         finally { _writes.Release(); }
     }
@@ -194,7 +216,9 @@ public sealed class CadRecoveryStore : IDisposable
     }
     private void CleanupAbandonedFiles()
     {
+        if(!Directory.Exists(DirectoryPath)) return;
         var referenced=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var sessions=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var metadata in Directory.EnumerateFiles(DirectoryPath,"*.recovery.json"))
         {
             try
@@ -203,6 +227,7 @@ public sealed class CadRecoveryStore : IDisposable
                 var entry=JsonSerializer.Deserialize(File.ReadAllText(metadata), RecoveryJsonContext.Default.CadRecoveryEntry);
                 if(entry is null || !File.Exists(Resolve(entry.SnapshotName))) throw new InvalidDataException("Recovery snapshot is missing.");
                 referenced.Add(entry.SnapshotName);
+                if(entry.SessionId is { } session) sessions.Add(session);
             }
             catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException)
             {
@@ -213,6 +238,14 @@ public sealed class CadRecoveryStore : IDisposable
         foreach(var file in Directory.EnumerateFiles(DirectoryPath))
         {
             var name=Path.GetFileName(file);
+            // A dead session's lease marker goes with its last copy; a live session holds its marker open.
+            if(name.EndsWith(".session",StringComparison.OrdinalIgnoreCase))
+            {
+                var session=Path.GetFileNameWithoutExtension(name);
+                if(session==_sessionId || sessions.Contains(session) || !Guid.TryParseExact(session,"N",out _) || IsSessionActive(session)) continue;
+                try { File.Delete(Resolve(name)); } catch(IOException) { } catch(UnauthorizedAccessException) { }
+                continue;
+            }
             if(!(name.EndsWith(".tmp",StringComparison.OrdinalIgnoreCase) || name.EndsWith(".d2cad",StringComparison.OrdinalIgnoreCase) && !referenced.Contains(name))) continue;
             if(DateTime.UtcNow-File.GetLastWriteTimeUtc(file)<TimeSpan.FromHours(1)) continue;
             try { File.Delete(Resolve(name)); } catch(IOException) { } catch(UnauthorizedAccessException) { }

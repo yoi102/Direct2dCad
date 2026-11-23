@@ -14,7 +14,6 @@ namespace Direct2dCad.HitTesting;
 public static class CadEntityHitTester
 {
     private const double Epsilon = 1e-12;
-    private const double TwoPi = Math.PI * 2.0;
 
     /// <summary>
     /// 点击边缘。
@@ -55,6 +54,8 @@ public static class CadEntityHitTester
             point,
             tolerance,
             options,
+            CadMatrixD.Identity,
+            null,
             null,
             out result);
     }
@@ -86,7 +87,9 @@ public static class CadEntityHitTester
         CadPointD point,
         double tolerance,
         CadHitTestOptions options,
+        CadMatrixD transform,
         HashSet<BlockId>? visitedBlocks,
+        List<CadEdgePrimitive>? primitives,
         out CadHitTestResult result)
     {
         result = default;
@@ -94,70 +97,50 @@ public static class CadEntityHitTester
         if (entity.IsErased)
             return false;
 
+        if (entity is CadBlockReference blockReference)
+        {
+            return HitBlockReferenceEdge(
+                document,
+                blockReference,
+                point,
+                tolerance,
+                options,
+                transform,
+                visitedBlocks ?? [],
+                primitives ?? [],
+                out result);
+        }
+
+        // The pick tolerance and the stroke padding are both world lengths (the padding is a screen-sized
+        // stroke), so the edge is measured in world space: a block child is transformed out, never the
+        // tolerance in, which keeps the pick distance on screen the same at any insertion scale.
         var edgeTolerance = tolerance + CadHitTestStyleResolver.ResolveStrokeHitPadding(
             document,
             entity,
             options);
-
-        switch (entity)
+        var bounds = entity.Bounds;
+        if (!bounds.IsEmpty &&
+            CadEdgeGeometry.DistanceToRect(point, transform.IsIdentity ? bounds : bounds.Transform(transform)) > edgeTolerance)
         {
-            case CadLine line:
-                return HitLineEdge(line, point, edgeTolerance, out result);
-
-            case CadArc arc:
-                return HitArcEdge(arc, point, edgeTolerance, out result);
-
-            case CadCircle circle:
-                return HitCircleEdge(circle, point, edgeTolerance, out result);
-
-            case CadEllipse ellipse:
-                return HitEllipseEdge(ellipse, point, edgeTolerance, out result);
-
-            case CadEllipseArc ellipseArc:
-                return HitEllipseArcEdge(ellipseArc, point, edgeTolerance, out result);
-
-            case CadRectangle rectangle:
-                return HitRectangleEdge(rectangle, point, edgeTolerance, out result);
-
-            case CadPolyline polyline:
-                return HitPolylineEdge(polyline, point, edgeTolerance, out result);
-
-            case CadSpline spline:
-                return HitSplineEdge(spline, point, edgeTolerance, out result);
-
-            case CadRegion region:
-                var regionDistance = region.Contours.SelectMany(c => c.Edges).Min(p => CadRegionGeometry.Distance(p, point));
-                result = new CadHitTestResult(CadHitTestKind.Edge, [region.Id], point, regionDistance);
-                return regionDistance <= edgeTolerance;
-            case CadCompositePath path:
-                return HitCompositePathEdge(path, point, edgeTolerance, out result);
-
-            case CadDimension dimension:
-                var distance = dimension.Strokes.Min(s => DistancePointToSegment(point, s.Start, s.End));
-                result = new CadHitTestResult(CadHitTestKind.Edge, [dimension.Id], point, distance);
-                return distance <= edgeTolerance;
-            case CadShapeText shapeText:
-                return HitShapeTextEdge(shapeText, point, edgeTolerance, out result);
-
-            case CadImage image:
-                return HitImageEdge(image, point, edgeTolerance, out result);
-
-            case CadOleObject oleObject:
-                return HitRectEdge(oleObject.Id, oleObject.Bounds, point, edgeTolerance, out result);
-
-            case CadBlockReference blockReference:
-                return HitBlockReferenceEdge(
-                    document,
-                    blockReference,
-                    point,
-                    tolerance,
-                    options,
-                    visitedBlocks ?? [],
-                    out result);
-
-            default:
-                return false;
+            return false;
         }
+
+        primitives ??= [];
+        primitives.Clear();
+        CadEdgeGeometry.Collect(entity, transform, primitives);
+        if (primitives.Count == 0)
+            return false;
+
+        var distance = CadEdgeGeometry.Distance(primitives, point, edgeTolerance);
+        if (distance > edgeTolerance)
+            return false;
+
+        result = new CadHitTestResult(
+            CadHitTestKind.Edge,
+            [entity.Id],
+            point,
+            distance);
+        return true;
     }
 
     private static bool HitTestFillCore(
@@ -218,52 +201,6 @@ public static class CadEntityHitTester
         }
     }
 
-    private static bool HitLineEdge(
-        CadLine line,
-        CadPointD point,
-        double tolerance,
-        out CadHitTestResult result)
-    {
-        var distance = DistancePointToSegment(point, line.Start, line.End);
-        if (distance > tolerance)
-        {
-            result = default;
-            return false;
-        }
-
-        result = new CadHitTestResult(
-            CadHitTestKind.Edge,
-            [line.Id],
-            point,
-            distance);
-
-        return true;
-    }
-
-    private static bool HitCircleEdge(
-        CadCircle circle,
-        CadPointD point,
-        double tolerance,
-        out CadHitTestResult result)
-    {
-        var distanceToCenter = circle.Center.DistanceTo(point);
-        var distance = Math.Abs(distanceToCenter - circle.Radius);
-
-        if (distance > tolerance)
-        {
-            result = default;
-            return false;
-        }
-
-        result = new CadHitTestResult(
-            CadHitTestKind.Edge,
-            [circle.Id],
-            point,
-            distance);
-
-        return true;
-    }
-
     private static bool HitCircleFill(
         CadCircle circle,
         CadPointD point,
@@ -286,34 +223,6 @@ public static class CadEntityHitTester
             CadHitTestKind.Fill,
             [circle.Id],
             point);
-
-        return true;
-    }
-
-    private static bool HitEllipseEdge(
-        CadEllipse ellipse,
-        CadPointD point,
-        double tolerance,
-        out CadHitTestResult result)
-    {
-        var local = ellipse.ToLocal(point);
-        var dx = local.X - ellipse.Center.X;
-        var dy = local.Y - ellipse.Center.Y;
-        var angle = Math.Atan2(dy / ellipse.RadiusY, dx / ellipse.RadiusX);
-        var edgePoint = ellipse.GetPointAtAngle(angle);
-        var distance = point.DistanceTo(edgePoint);
-
-        if (distance > tolerance)
-        {
-            result = default;
-            return false;
-        }
-
-        result = new CadHitTestResult(
-            CadHitTestKind.Edge,
-            [ellipse.Id],
-            point,
-            distance);
 
         return true;
     }
@@ -343,39 +252,6 @@ public static class CadEntityHitTester
         return true;
     }
 
-    private static bool HitEllipseArcEdge(
-        CadEllipseArc ellipseArc,
-        CadPointD point,
-        double tolerance,
-        out CadHitTestResult result)
-    {
-        var local = ellipseArc.ToLocal(point);
-        var dx = local.X - ellipseArc.Center.X;
-        var dy = local.Y - ellipseArc.Center.Y;
-        var angle = Math.Atan2(dy / ellipseArc.RadiusY, dx / ellipseArc.RadiusX);
-        if (!ContainsArcAngle(ellipseArc.StartAngleRadians, ellipseArc.SweepAngleRadians, angle))
-        {
-            result = default;
-            return false;
-        }
-
-        var edgePoint = ellipseArc.GetPointAtAngle(angle);
-        var distance = point.DistanceTo(edgePoint);
-        if (distance > tolerance)
-        {
-            result = default;
-            return false;
-        }
-
-        result = new CadHitTestResult(
-            CadHitTestKind.Edge,
-            [ellipseArc.Id],
-            point,
-            distance);
-
-        return true;
-    }
-
     private static bool HitRectangleFill(
         CadRectangle rectangle,
         CadPointD point,
@@ -391,91 +267,6 @@ public static class CadEntityHitTester
             CadHitTestKind.Fill,
             [rectangle.Id],
             point);
-
-        return true;
-    }
-
-    private static bool HitRectangleEdge(
-        CadRectangle rectangle,
-        CadPointD point,
-        double tolerance,
-        out CadHitTestResult result)
-    {
-        var hit=HitRectangleLocalEdge(rectangle,rectangle.ToLocal(point),tolerance,out var local);
-        result=hit ? new CadHitTestResult(local.Kind,local.EntityPath,point,local.Distance) : default;
-        return hit;
-    }
-
-    private static bool HitRectangleLocalEdge(CadRectangle rectangle,CadPointD point,double tolerance,out CadHitTestResult result)
-    {
-        if (!rectangle.HasRoundedCorners)
-            return HitRectEdge(rectangle.Id, rectangle.FrameBounds, point, tolerance, out result);
-
-        result = default;
-        var bounds = rectangle.FrameBounds;
-        if (bounds.IsEmpty)
-            return false;
-
-        var radiusX = ClampCornerRadius(rectangle.CornerRadiusX, bounds.Width);
-        var radiusY = ClampCornerRadius(rectangle.CornerRadiusY, bounds.Height);
-        if (radiusX <= Epsilon || radiusY <= Epsilon)
-            return HitRectEdge(rectangle.Id, bounds, point, tolerance, out result);
-
-        var bestDistance = double.PositiveInfinity;
-        bestDistance = Math.Min(bestDistance, DistancePointToSegment(
-            point,
-            new CadPointD(bounds.MinX + radiusX, bounds.MinY),
-            new CadPointD(bounds.MaxX - radiusX, bounds.MinY)));
-        bestDistance = Math.Min(bestDistance, DistancePointToSegment(
-            point,
-            new CadPointD(bounds.MaxX, bounds.MinY + radiusY),
-            new CadPointD(bounds.MaxX, bounds.MaxY - radiusY)));
-        bestDistance = Math.Min(bestDistance, DistancePointToSegment(
-            point,
-            new CadPointD(bounds.MaxX - radiusX, bounds.MaxY),
-            new CadPointD(bounds.MinX + radiusX, bounds.MaxY)));
-        bestDistance = Math.Min(bestDistance, DistancePointToSegment(
-            point,
-            new CadPointD(bounds.MinX, bounds.MaxY - radiusY),
-            new CadPointD(bounds.MinX, bounds.MinY + radiusY)));
-
-        bestDistance = Math.Min(bestDistance, DistanceToCornerEllipseEdge(
-            point,
-            new CadPointD(bounds.MinX + radiusX, bounds.MinY + radiusY),
-            radiusX,
-            radiusY,
-            dxSign: -1,
-            dySign: -1));
-        bestDistance = Math.Min(bestDistance, DistanceToCornerEllipseEdge(
-            point,
-            new CadPointD(bounds.MaxX - radiusX, bounds.MinY + radiusY),
-            radiusX,
-            radiusY,
-            dxSign: 1,
-            dySign: -1));
-        bestDistance = Math.Min(bestDistance, DistanceToCornerEllipseEdge(
-            point,
-            new CadPointD(bounds.MaxX - radiusX, bounds.MaxY - radiusY),
-            radiusX,
-            radiusY,
-            dxSign: 1,
-            dySign: 1));
-        bestDistance = Math.Min(bestDistance, DistanceToCornerEllipseEdge(
-            point,
-            new CadPointD(bounds.MinX + radiusX, bounds.MaxY - radiusY),
-            radiusX,
-            radiusY,
-            dxSign: -1,
-            dySign: 1));
-
-        if (bestDistance > tolerance)
-            return false;
-
-        result = new CadHitTestResult(
-            CadHitTestKind.Edge,
-            [rectangle.Id],
-            point,
-            bestDistance);
 
         return true;
     }
@@ -518,31 +309,6 @@ public static class CadEntityHitTester
         return true;
     }
 
-    private static bool HitImageEdge(
-        CadImage image,
-        CadPointD point,
-        double tolerance,
-        out CadHitTestResult result)
-    {
-        if (!HitRectEdge(
-                image.Id,
-                image.FrameBounds,
-                image.WorldToFrame(point),
-                tolerance,
-                out var localResult))
-        {
-            result = default;
-            return false;
-        }
-
-        result = new CadHitTestResult(
-            CadHitTestKind.Edge,
-            [image.Id],
-            point,
-            localResult.Distance);
-        return true;
-    }
-
     private static bool HitOleObjectFill(
         CadOleObject oleObject,
         CadPointD point,
@@ -558,77 +324,6 @@ public static class CadEntityHitTester
             CadHitTestKind.Fill,
             [oleObject.Id],
             point);
-
-        return true;
-    }
-
-    private static bool HitArcEdge(
-        CadArc arc,
-        CadPointD point,
-        double tolerance,
-        out CadHitTestResult result)
-    {
-        var distanceToCenter = arc.Center.DistanceTo(point);
-        var radialDistance = Math.Abs(distanceToCenter - arc.Radius);
-
-        if (radialDistance > tolerance)
-        {
-            result = default;
-            return false;
-        }
-
-        var angle = Math.Atan2(point.Y - arc.Center.Y, point.X - arc.Center.X);
-        if (!ContainsArcAngle(arc.StartAngleRadians, arc.SweepAngleRadians, angle))
-        {
-            result = default;
-            return false;
-        }
-
-        result = new CadHitTestResult(
-            CadHitTestKind.Edge,
-            [arc.Id],
-            point,
-            radialDistance);
-
-        return true;
-    }
-
-    private static bool HitPolylineEdge(
-        CadPolyline polyline,
-        CadPointD point,
-        double tolerance,
-        out CadHitTestResult result)
-    {
-        result = default;
-
-        var points = polyline.Points;
-        if (points.Count < 2)
-            return false;
-
-        var bestDistance = double.PositiveInfinity;
-
-        for (var i = 1; i < points.Count; i++)
-        {
-            var distance = DistancePointToSegment(point, points[i - 1], points[i]);
-            if (distance < bestDistance)
-                bestDistance = distance;
-        }
-
-        if (polyline.IsClosed)
-        {
-            var distance = DistancePointToSegment(point, points[^1], points[0]);
-            if (distance < bestDistance)
-                bestDistance = distance;
-        }
-
-        if (bestDistance > tolerance)
-            return false;
-
-        result = new CadHitTestResult(
-            CadHitTestKind.Edge,
-            [polyline.Id],
-            point,
-            bestDistance);
 
         return true;
     }
@@ -650,43 +345,6 @@ public static class CadEntityHitTester
             CadHitTestKind.Fill,
             [polyline.Id],
             point);
-
-        return true;
-    }
-
-    private static bool HitSplineEdge(
-        CadSpline spline,
-        CadPointD point,
-        double tolerance,
-        out CadHitTestResult result)
-    {
-        result = default;
-
-        using var flattened = spline.Nurbs.Tessellate(Math.Max(1e-8, tolerance * .1)).Points.GetEnumerator();
-        if (!flattened.MoveNext())
-            return false;
-
-        var bestDistance = double.PositiveInfinity;
-        var previous = flattened.Current;
-        var pointCount = 1;
-        while (flattened.MoveNext())
-        {
-            pointCount++;
-            var current = flattened.Current;
-            var distance = DistancePointToSegment(point, previous, current);
-            if (distance < bestDistance)
-                bestDistance = distance;
-            previous = current;
-        }
-
-        if (pointCount < 2 || bestDistance > tolerance)
-            return false;
-
-        result = new CadHitTestResult(
-            CadHitTestKind.Edge,
-            [spline.Id],
-            point,
-            bestDistance);
 
         return true;
     }
@@ -713,34 +371,6 @@ public static class CadEntityHitTester
         return true;
     }
 
-    private static bool HitCompositePathEdge(
-        CadCompositePath path,
-        CadPointD point,
-        double tolerance,
-        out CadHitTestResult result)
-    {
-        result = default;
-        using var flattened = path.EnumerateFlattenedPoints(96, 24).GetEnumerator();
-        if (!flattened.MoveNext())
-            return false;
-
-        var previous = flattened.Current;
-        var bestDistance = double.PositiveInfinity;
-        var count = 1;
-        while (flattened.MoveNext())
-        {
-            count++;
-            var current = flattened.Current;
-            bestDistance = Math.Min(bestDistance, DistancePointToSegment(point, previous, current));
-            previous = current;
-        }
-
-        if (count < 2 || bestDistance > tolerance)
-            return false;
-        result = new CadHitTestResult(CadHitTestKind.Edge, [path.Id], point, bestDistance);
-        return true;
-    }
-
     private static bool HitCompositePathFill(
         CadCompositePath path,
         CadPointD point,
@@ -757,101 +387,43 @@ public static class CadEntityHitTester
         return true;
     }
 
-    private static bool HitRectEdge(
-        EntityId entityId,
-        CadRectD rect,
-        CadPointD point,
-        double tolerance,
-        out CadHitTestResult result)
-    {
-        result = default;
-
-        if (rect.IsEmpty)
-            return false;
-
-        var p1 = new CadPointD(rect.MinX, rect.MinY);
-        var p2 = new CadPointD(rect.MaxX, rect.MinY);
-        var p3 = new CadPointD(rect.MaxX, rect.MaxY);
-        var p4 = new CadPointD(rect.MinX, rect.MaxY);
-
-        var distance = Math.Min(
-            Math.Min(DistancePointToSegment(point, p1, p2), DistancePointToSegment(point, p2, p3)),
-            Math.Min(DistancePointToSegment(point, p3, p4), DistancePointToSegment(point, p4, p1)));
-
-        if (distance > tolerance)
-            return false;
-
-        result = new CadHitTestResult(
-            CadHitTestKind.Edge,
-            new[] { entityId },
-            point,
-            distance);
-
-        return true;
-    }
-
-    private static bool HitShapeTextEdge(
-        CadShapeText text,
-        CadPointD point,
-        double tolerance,
-        out CadHitTestResult result)
-    {
-        result = default;
-        var bestDistance = double.PositiveInfinity;
-
-        foreach (var segment in text.CreateStrokeSegments())
-        {
-            var distance = DistancePointToSegment(point, segment.Start, segment.End);
-            if (distance < bestDistance)
-                bestDistance = distance;
-        }
-
-        if (bestDistance > tolerance)
-            return false;
-
-        result = new CadHitTestResult(
-            CadHitTestKind.Edge,
-            [text.Id],
-            point,
-            bestDistance);
-
-        return true;
-    }
-
     private static bool HitBlockReferenceEdge(
         CadDocument document,
         CadBlockReference blockReference,
         CadPointD worldPoint,
         double worldTolerance,
         CadHitTestOptions options,
+        CadMatrixD transform,
         HashSet<BlockId> visitedBlocks,
+        List<CadEdgePrimitive> primitives,
         out CadHitTestResult result)
     {
         result = default;
 
-        if (!visitedBlocks.Add(blockReference.DefinitionBlockId))
+        if (!document.TryGetBlock(blockReference.DefinitionBlockId, out var definition) ||
+            definition is null ||
+            !visitedBlocks.Add(blockReference.DefinitionBlockId))
+        {
             return false;
+        }
 
         try
         {
-            var localPoint = TransformWorldToBlockLocal(
-                document,
-                blockReference,
-                worldPoint);
-
-            var localTolerance = TransformWorldToleranceToBlockLocal(
-                blockReference,
-                worldTolerance);
-
+            var childTransform = CadBlockTransform.Create(definition, blockReference) * transform;
             foreach (var child in document.GetEntitiesInBlockDrawOrderReverse(blockReference.DefinitionBlockId))
             {
+                if (!CadEdgeGeometry.IsBlockChildVisible(document, child))
+                    continue;
+
                 if (HitTestEdgeCore(
                         document,
                         child,
-                        localPoint,
-                        localTolerance,
+                        worldPoint,
+                        worldTolerance,
                         options,
+                        childTransform,
                         visitedBlocks,
+                        primitives,
                         out var childResult))
                 {
                     result = childResult.Prepend(blockReference.Id);
@@ -888,6 +460,9 @@ public static class CadEntityHitTester
 
             foreach (var child in document.GetEntitiesInBlockDrawOrderReverse(blockReference.DefinitionBlockId))
             {
+                if (!CadEdgeGeometry.IsBlockChildVisible(document, child))
+                    continue;
+
                 if (HitTestFillCore(
                         document,
                         child,
@@ -895,7 +470,11 @@ public static class CadEntityHitTester
                         visitedBlocks,
                         out var childResult))
                 {
-                    result = childResult.Prepend(blockReference.Id);
+                    result = new CadHitTestResult(
+                        childResult.Kind,
+                        childResult.Prepend(blockReference.Id).EntityPath,
+                        worldPoint,
+                        childResult.Distance);
                     return true;
                 }
             }
@@ -927,41 +506,6 @@ public static class CadEntityHitTester
         return new CadPointD(
             rotatedX / blockReference.ScaleX + definition.BasePoint.X,
             rotatedY / blockReference.ScaleY + definition.BasePoint.Y);
-    }
-
-    private static double TransformWorldToleranceToBlockLocal(
-        CadBlockReference blockReference,
-        double worldTolerance)
-    {
-        // 非等比缩放下，精确距离需要椭圆度量。
-        // 这里用较小缩放做保守换算，避免漏选。
-        var scale = Math.Min(Math.Abs(blockReference.ScaleX), Math.Abs(blockReference.ScaleY));
-
-        return scale <= Epsilon
-            ? worldTolerance
-            : worldTolerance / scale;
-    }
-
-    private static double DistancePointToSegment(
-        CadPointD point,
-        CadPointD start,
-        CadPointD end)
-    {
-        var dx = end.X - start.X;
-        var dy = end.Y - start.Y;
-
-        var lengthSquared = dx * dx + dy * dy;
-        if (lengthSquared <= Epsilon)
-            return point.DistanceTo(start);
-
-        var t = ((point.X - start.X) * dx + (point.Y - start.Y) * dy) / lengthSquared;
-        t = Math.Clamp(t, 0, 1);
-
-        var projection = new CadPointD(
-            start.X + t * dx,
-            start.Y + t * dy);
-
-        return point.DistanceTo(projection);
     }
 
     private static bool IsPointInsideEllipse(CadPointD point, CadPointD center, double radiusX, double radiusY)
@@ -1000,32 +544,6 @@ public static class CadEntityHitTester
             : bounds.MaxY - radiusY;
 
         return IsPointInsideEllipse(point, new CadPointD(centerX, centerY), radiusX, radiusY);
-    }
-
-    private static double DistanceToCornerEllipseEdge(
-        CadPointD point,
-        CadPointD center,
-        double radiusX,
-        double radiusY,
-        int dxSign,
-        int dySign)
-    {
-        var dx = point.X - center.X;
-        var dy = point.Y - center.Y;
-
-        if ((dxSign < 0 && dx > Epsilon) ||
-            (dxSign > 0 && dx < -Epsilon) ||
-            (dySign < 0 && dy > Epsilon) ||
-            (dySign > 0 && dy < -Epsilon))
-        {
-            return double.PositiveInfinity;
-        }
-
-        var angle = Math.Atan2(dy / radiusY, dx / radiusX);
-        var edgePoint = new CadPointD(
-            center.X + Math.Cos(angle) * radiusX,
-            center.Y + Math.Sin(angle) * radiusY);
-        return point.DistanceTo(edgePoint);
     }
 
     private static double ClampCornerRadius(double radius, double size)
@@ -1088,38 +606,6 @@ public static class CadEntityHitTester
         return ((first.Y > point.Y) != (second.Y > point.Y)) &&
                point.X < (second.X - first.X) * (point.Y - first.Y) /
                (second.Y - first.Y + Epsilon) + first.X;
-    }
-
-    private static bool ContainsArcAngle(
-        double startAngleRadians,
-        double sweepAngleRadians,
-        double targetAngleRadians)
-    {
-        var start = NormalizeAngle(startAngleRadians);
-        var target = NormalizeAngle(targetAngleRadians);
-
-        if (sweepAngleRadians > 0)
-        {
-            var delta = NormalizePositive(target - start);
-            return delta <= sweepAngleRadians + Epsilon;
-        }
-        else
-        {
-            var delta = NormalizePositive(start - target);
-            return delta <= -sweepAngleRadians + Epsilon;
-        }
-    }
-
-    private static double NormalizeAngle(double radians)
-    {
-        var result = radians % TwoPi;
-        return result < 0 ? result + TwoPi : result;
-    }
-
-    private static double NormalizePositive(double radians)
-    {
-        var result = radians % TwoPi;
-        return result < 0 ? result + TwoPi : result;
     }
 
     private static void GuardTolerance(double tolerance)

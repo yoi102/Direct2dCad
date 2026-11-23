@@ -49,13 +49,14 @@ public partial class CadDocumentViewModel
                 CadEditor,
                 _overlayScenes.HandleScene,
                 _worldToScreen,
-                _screenToSnappedWorld,
+                _screenToWorld,
                 screen))
             return false;
 
         _selectionDrag.Clear();
         _paste.Clear(clearClipboard: false);
         _dynamicInputStep = null;
+        _objectSnap.Clear();
         _dynamicInputPointer = _gripDrag.ActiveDrag!.DraggedGripPosition;
         NotifyDrawingUx();
         OnPropertyChanged(nameof(IsGripEditing));
@@ -80,7 +81,7 @@ public partial class CadDocumentViewModel
     {
         if (!preserveNumericPoint)
         {
-            UpdateGripDynamicInputPointer(_screenToSnappedWorld(screen));
+            UpdateGripDynamicInputPointer(ScreenToWorld(screen));
             if (!TryGetDynamicInputPoint(out _)) { DynamicInputError=CadUiText.Get("InvalidDynamicInput"); return; }
         }
         var numericPoint = _gripDrag.ActiveDrag!.CurrentPointerWorld;
@@ -93,6 +94,7 @@ public partial class CadDocumentViewModel
             RequestOverlayRender(updateHandleScene: true);
         }
         _dynamicInputStep = null;
+        _objectSnap.Clear();
         NotifyDrawingUx();
         OnPropertyChanged(nameof(IsGripEditing));
     }
@@ -108,7 +110,7 @@ public partial class CadDocumentViewModel
 
     private CadCanvasInteractionResult KeepActiveGripDragAfterRelease(CadPointD screen)
     {
-        UpdateGripDynamicInputPointer(_screenToSnappedWorld(screen));
+        UpdateGripDynamicInputPointer(ScreenToWorld(screen));
         RequestOverlayRender(updateHandleScene: true);
         return new CadCanvasInteractionResult(
             true,

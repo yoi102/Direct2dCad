@@ -48,7 +48,7 @@ public sealed class MilestoneRoundTripTests
         var storage=new CadDocumentStorage {LoadLimits=new(){MaximumBlockDepth=1}};var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".d2cad");
         try
         {
-            storage.Save(d,path);
+            new CadDocumentStorage().Save(d,path); // the limited storage itself refuses to save what it cannot reopen
             if(cycle){var section=storage.ReadSection<CadBlockReferencesSection>(path,CadSectionKind.BlockReferences);section.BlockReferences[0].DefinitionBlockId=parent.Value;Rewrite(storage,path,CadSectionKind.BlockReferences,section);}
             await Assert.ThrowsAsync<InvalidDataException>(()=>storage.LoadAsync(path));
         }

@@ -14,9 +14,11 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           global-json-file: global.json
+      # The only place the clipboard UI test runs: it overwrites the system clipboard, which is acceptable
+      # only on this dedicated desktop. managed-regression.yml runs the Windows integration tests on hosted runners.
       - name: Native and UI regression on dedicated unlocked desktop
         shell: pwsh
-        run: ./scripts/testing/Run-Regression.ps1 -IncludeWindowsIntegration -IncludeUiAutomation -ResultsDirectory TestResults/desktop-ci
+        run: ./scripts/testing/Run-Regression.ps1 -IncludeWindowsIntegration -IncludeUiAutomation -IncludeClipboardTests -ResultsDirectory TestResults/desktop-ci
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

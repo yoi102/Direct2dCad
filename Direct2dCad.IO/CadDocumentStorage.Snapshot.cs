@@ -18,7 +18,7 @@ public sealed partial class CadDocumentStorage
         var payloads = await CaptureSectionsAsync(document,capture,cancellationToken);
         try
         {
-            await Task.Run(() => WriteSectionsAsync(payloads,filePath,true,cancellationToken,
+            await Task.Run(() => WriteSectionsAsync(payloads,filePath,LoadLimits,true,cancellationToken,
                 capture.ExpectedDestination,capture.UpdateOrigin ? revision=>CadDocumentOrigin.Set(document,revision) : null),cancellationToken).ConfigureAwait(false);
         }
         finally { payloads.Clear(); }

@@ -7,6 +7,9 @@ internal sealed class CadOleStoragePayload(byte[] storageBytes, DVASPECT drawAsp
 {
     private static readonly byte[] StorageMagic = Encoding.ASCII.GetBytes("D2CAD-OLE1");
 
+    // Same envelope budget as the Avalonia host's OlePayload reader.
+    internal const int MaximumPayloadBytes = 64 * 1024 * 1024;
+
     public byte[] StorageBytes { get; } = storageBytes;
 
     public DVASPECT DrawAspect { get; } = drawAspect;
@@ -32,20 +35,31 @@ internal sealed class CadOleStoragePayload(byte[] storageBytes, DVASPECT drawAsp
     public static CadOleStoragePayload FromBytes(byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(bytes);
+        if (bytes.Length > MaximumPayloadBytes)
+            throw new InvalidDataException("OLE storage payload exceeds its size budget.");
 
         using var stream = new MemoryStream(bytes);
         using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
 
+        // Lengths are untrusted file data and BinaryReader.ReadBytes allocates the
+        // declared size up front, so each one is checked against the bytes that remain.
         var magicLength = reader.ReadInt32();
+        if (magicLength != StorageMagic.Length)
+            throw new InvalidDataException("Invalid OLE storage payload.");
         var magic = reader.ReadBytes(magicLength);
         if (!magic.SequenceEqual(StorageMagic))
             throw new InvalidDataException("Invalid OLE storage payload.");
 
-        var name = reader.ReadString();
+        var nameLength = reader.Read7BitEncodedInt();
+        if (nameLength < 0 || nameLength > stream.Length - stream.Position)
+            throw new EndOfStreamException("OLE storage payload name is truncated.");
+        var name = Encoding.UTF8.GetString(reader.ReadBytes(nameLength));
         var drawAspect = (DVASPECT)reader.ReadInt32();
         var storageLength = reader.ReadInt32();
         if (storageLength <= 0)
             throw new InvalidDataException("OLE storage payload is empty.");
+        if (storageLength > stream.Length - stream.Position)
+            throw new EndOfStreamException("OLE storage payload is truncated.");
 
         var storageBytes = reader.ReadBytes(storageLength);
         if (storageBytes.Length != storageLength)

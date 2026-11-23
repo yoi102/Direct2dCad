@@ -18,6 +18,7 @@ public sealed class ToolboxLayoutPersistenceService
 {
     private readonly IToolboxLayoutSettingsStore _toolboxSettingsStore;
     private readonly string _layoutFilePath;
+    private readonly Func<IReadOnlyList<CadScreenWorkArea>> _screens;
 
     public ToolboxLayoutPersistenceService(IToolboxLayoutSettingsStore toolboxSettingsStore)
         : this(
@@ -28,12 +29,14 @@ public sealed class ToolboxLayoutPersistenceService
 
     internal ToolboxLayoutPersistenceService(
         IToolboxLayoutSettingsStore toolboxSettingsStore,
-        string layoutFilePath)
+        string layoutFilePath,
+        Func<IReadOnlyList<CadScreenWorkArea>>? screens = null)
     {
         _toolboxSettingsStore = toolboxSettingsStore ??
                                 throw new ArgumentNullException(nameof(toolboxSettingsStore));
         ArgumentException.ThrowIfNullOrWhiteSpace(layoutFilePath);
         _layoutFilePath = layoutFilePath;
+        _screens = screens ?? DesktopWorkAreas.Get;
     }
 
     public void Save(ToggleDockingManager dockingManager, IEnumerable<IDockable> anchorables)
@@ -90,6 +93,7 @@ public sealed class ToolboxLayoutPersistenceService
             serializer.LayoutSerializationCallback += (_, args) =>
                 RestoreLayoutContent(args, toolboxes, startupDocuments);
             serializer.Deserialize(stream);
+            KeepFloatingWindowsOnScreen(dockingManager, _screens());
 
             EnsureStartupDocuments(dockingManager, startupDocuments.Values);
             EnsureNewToolboxes(dockingManager, startupToolboxes);
@@ -128,6 +132,69 @@ public sealed class ToolboxLayoutPersistenceService
         finally
         {
             TryDeleteTemporaryFile(temporaryFilePath);
+        }
+    }
+
+    // AvalonDock only checks a restored floating window against the bounding box of all monitors,
+    // so a window saved on a monitor that is gone (or in a gap between monitors) can stay out of reach.
+    // The model positions are corrected for windows created later; windows that AvalonDock already
+    // created while applying the layout are moved directly.
+    private static void KeepFloatingWindowsOnScreen(
+        DockingManager dockingManager, IReadOnlyList<CadScreenWorkArea> screens)
+    {
+        if (screens.Count == 0)
+            return;
+
+        var layout = dockingManager.Layout;
+        foreach (var element in layout.Descendents()
+                     .Concat(layout.FloatingWindows.SelectMany(window => window.Descendents()))
+                     .Distinct())
+        {
+            // AvalonDock's shared floating-bounds interface is internal; its public implementers are these.
+            switch (element)
+            {
+                case LayoutContent content:
+                    Place(content.FloatingLeft, content.FloatingTop, content.FloatingWidth, content.FloatingHeight, placed =>
+                        (content.FloatingLeft, content.FloatingTop, content.FloatingWidth, content.FloatingHeight) = placed);
+                    break;
+                case LayoutAnchorablePane pane:
+                    Place(pane.FloatingLeft, pane.FloatingTop, pane.FloatingWidth, pane.FloatingHeight, placed =>
+                        (pane.FloatingLeft, pane.FloatingTop, pane.FloatingWidth, pane.FloatingHeight) = placed);
+                    break;
+                case LayoutAnchorablePaneGroup group:
+                    Place(group.FloatingLeft, group.FloatingTop, group.FloatingWidth, group.FloatingHeight, placed =>
+                        (group.FloatingLeft, group.FloatingTop, group.FloatingWidth, group.FloatingHeight) = placed);
+                    break;
+                case LayoutDocumentPane pane:
+                    Place(pane.FloatingLeft, pane.FloatingTop, pane.FloatingWidth, pane.FloatingHeight, placed =>
+                        (pane.FloatingLeft, pane.FloatingTop, pane.FloatingWidth, pane.FloatingHeight) = placed);
+                    break;
+                case LayoutDocumentPaneGroup group:
+                    Place(group.FloatingLeft, group.FloatingTop, group.FloatingWidth, group.FloatingHeight, placed =>
+                        (group.FloatingLeft, group.FloatingTop, group.FloatingWidth, group.FloatingHeight) = placed);
+                    break;
+            }
+        }
+
+        void Place(double left, double top, double width, double height, Action<(double, double, double, double)> apply)
+        {
+            var saved = new CadWindowBounds(left, top, width, height);
+            var placed = CadFloatingWindowPlacement.EnsureReachable(saved, screens);
+            if (placed != saved)
+                apply((placed.X, placed.Y, placed.Width, placed.Height));
+        }
+
+        foreach (var window in dockingManager.FloatingWindows)
+        {
+            var current = new CadWindowBounds(window.Left, window.Top, window.ActualWidth, window.ActualHeight);
+            var placed = CadFloatingWindowPlacement.EnsureReachable(current, screens);
+            if (placed == current)
+                continue;
+
+            window.Left = placed.X;
+            window.Top = placed.Y;
+            if (placed.Width < current.Width) window.Width = placed.Width;
+            if (placed.Height < current.Height) window.Height = placed.Height;
         }
     }
 

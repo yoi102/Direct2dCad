@@ -297,8 +297,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            await _dialogService.ShowOrReplaceMessageDialogAsync(ex.Message, "Open failed");
+            await _dialogService.ShowOrReplaceMessageDialogAsync(DescribeLoadFailure(ex), "Open failed");
         }
+    }
+
+    /// <summary>
+    /// The message that says what is wrong with a drawing: a serializer wraps the reader's own
+    /// <see cref="InvalidDataException"/> in a generic "failed to deserialize" exception, so the innermost one wins.
+    /// </summary>
+    internal static string DescribeLoadFailure(Exception exception)
+    {
+        InvalidDataException? invalid = null;
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+            if (current is InvalidDataException data) invalid = data;
+        return invalid?.Message ?? exception.Message;
     }
 
     [RelayCommand]
@@ -490,7 +502,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
         return CadRectD.FromCenter(viewportBounds.Center, width, height);
     }
 
+    /// <summary>Resolves unsaved drawings and, when the application may close, ends the recovery session.</summary>
     public async Task<bool> ConfirmCloseApplicationAsync()
+    {
+        if (!await ResolveUnsavedDocumentsAsync())
+            return false;
+        await CompleteRecoverySessionAsync();
+        return true;
+    }
+
+    /// <summary>
+    /// Asks about unsaved drawings and saves them when asked to, but keeps every recovery copy: a discarded drawing
+    /// still has its copies until <see cref="CompleteRecoverySessionAsync()"/> runs once closing is certain.
+    /// </summary>
+    private async Task<bool> ResolveUnsavedDocumentsAsync()
     {
         var documents = _dockLayoutService.Documents.OfType<EditorTabViewModel>().ToArray();
         foreach (var document in documents) await document.WaitForSaveIdleAsync();
@@ -498,10 +523,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             .Where(document => document.IsModified)
             .ToArray();
         if (modifiedDocuments.Length == 0)
-        {
-            await CompleteRecoverySessionAsync(documents);
             return true;
-        }
 
         var result = await _dialogService.ShowUnsavedDocumentsDialogAsync(
             modifiedDocuments
@@ -512,10 +534,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (result == UnsavedDocumentDialogResult.Cancel)
             return false;
         if (result == UnsavedDocumentDialogResult.Discard)
-        {
-            await CompleteRecoverySessionAsync(documents);
             return true;
-        }
 
         foreach (var document in modifiedDocuments)
         {
@@ -523,7 +542,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 return false;
         }
 
-        await CompleteRecoverySessionAsync(documents);
         return true;
     }
 

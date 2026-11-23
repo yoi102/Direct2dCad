@@ -23,6 +23,32 @@ internal sealed class Direct2DEntityRenderer(
     private const float SummaryProxyScreenStrokeWidth = 0.50f;
     private const double BaselineProxyOpacity = 0.65;
     private const double SummaryProxyOpacity = 0.55;
+    private Direct2DBlockStrokeTransform _blockStroke = Direct2DBlockStrokeTransform.Identity;
+    private double _blockStrokeScale = 1.0;
+
+    /// <summary>The block references the entities drawn now are inside, whose scale their pens undo.</summary>
+    internal Direct2DBlockStrokeTransform BlockStrokeTransform => _blockStroke;
+    internal double BlockStrokeScale => _blockStrokeScale;
+
+    /// <summary>Draws the following entities inside <paramref name="transform"/> until the scope is disposed.</summary>
+    internal BlockStrokeScope PushBlockStrokeTransform(Direct2DBlockStrokeTransform transform)
+    {
+        var scope = new BlockStrokeScope(this, _blockStroke);
+        _blockStroke = transform;
+        _blockStrokeScale = transform.UniformScale;
+        return scope;
+    }
+
+    internal readonly struct BlockStrokeScope(Direct2DEntityRenderer owner, Direct2DBlockStrokeTransform previous) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (owner is null)
+                return;
+            owner._blockStroke = previous;
+            owner._blockStrokeScale = previous.UniformScale;
+        }
+    }
 
     public void Draw(
         ID2D1DeviceContext context,
@@ -71,7 +97,8 @@ internal sealed class Direct2DEntityRenderer(
             resources,
             context.Transform,
             options,
-            strokeWidthOverride);
+            strokeWidthOverride,
+            _blockStrokeScale);
         if (renderDetail == Direct2DEntityRenderDetail.Skip)
             return;
         if (entity is not (CadEllipse or CadEllipseArc or CadRectangle) && TryDrawSimplified(
@@ -92,7 +119,7 @@ internal sealed class Direct2DEntityRenderer(
         {
             FillBounds(context, shapeText.InvertedBackgroundBounds, strokeBrush);
             var invertedBrush = styleResources.GetBrush(context, document.ViewSettings.BackgroundColor);
-            var resolvedStrokeWidth = ResolveStrokeWidth(strokeWidth, viewport, options);
+            var resolvedStrokeWidth = ResolveStrokeWidth(strokeWidth, viewport, options, _blockStrokeScale);
             if (resources.GraphicLineTypeStrokeStyle is not null ||
                 !options.EnableGeometryRealizations ||
                 !resourceCache.TryDrawStrokedGeometry(
@@ -169,7 +196,7 @@ internal sealed class Direct2DEntityRenderer(
             DrawFill(context, entity, geometry, entity.Bounds, resources, viewport, options);
         if (geometry is not null && strokeBrush is not null)
         {
-            var resolvedStrokeWidth = ResolveStrokeWidth(strokeWidth, viewport, options);
+            var resolvedStrokeWidth = ResolveStrokeWidth(strokeWidth, viewport, options, _blockStrokeScale);
             var geometrySimplified = !ReferenceEquals(geometry, resources.Geometry);
             var useLevelOfDetailStrokeStyle = geometrySimplified ||
                                               Direct2DEntityLevelOfDetail.ShouldSimplifyStrokeStyle(
@@ -333,7 +360,9 @@ internal sealed class Direct2DEntityRenderer(
     {
         if (strokeBrush is null)
             return;
-        var width = ResolveStrokeWidth(strokeWidth, viewport, options);
+        // A straight line is undone exactly by the block scale across it, also under a non-uniform scale.
+        var width = ResolveStrokeWidth(strokeWidth, viewport, options, _blockStroke == Direct2DBlockStrokeTransform.Identity
+            ? 1.0 : _blockStroke.LineScale(line.End.X - line.Start.X, line.End.Y - line.Start.Y));
         var strokeStyle = ResolveStrokeStyle(context, line, resources, options, width);
         // The mirrored CAD view puts DrawLine on Direct2D's slow path; a device-space stroke of the same
         // pixel width draws the identical line about six times faster. See Direct2DLineSubmission.
@@ -407,8 +436,8 @@ internal sealed class Direct2DEntityRenderer(
             context.DrawEllipse(
                 ellipse,
                 strokeBrush,
-                ResolveStrokeWidth(strokeWidth, viewport, options),
-                ResolveStrokeStyle(context, entity, resources, options, ResolveStrokeWidth(strokeWidth, viewport, options)));
+                ResolveStrokeWidth(strokeWidth, viewport, options, _blockStrokeScale),
+                ResolveStrokeStyle(context, entity, resources, options, ResolveStrokeWidth(strokeWidth, viewport, options, _blockStrokeScale)));
         }
     }
 
@@ -441,7 +470,7 @@ internal sealed class Direct2DEntityRenderer(
 
             if (strokeBrush is not null)
             {
-                var resolvedStrokeWidth = ResolveStrokeWidth(strokeWidth, viewport, options);
+                var resolvedStrokeWidth = ResolveStrokeWidth(strokeWidth, viewport, options, _blockStrokeScale);
                 var strokeStyle = ResolveStrokeStyle(
                     context,
                     rectangle,
@@ -472,8 +501,8 @@ internal sealed class Direct2DEntityRenderer(
             context.DrawRectangle(
                 rect,
                 strokeBrush,
-                ResolveStrokeWidth(strokeWidth, viewport, options),
-                ResolveStrokeStyle(context, rectangle, resources, options, ResolveStrokeWidth(strokeWidth, viewport, options)));
+                ResolveStrokeWidth(strokeWidth, viewport, options, _blockStrokeScale),
+                ResolveStrokeStyle(context, rectangle, resources, options, ResolveStrokeWidth(strokeWidth, viewport, options, _blockStrokeScale)));
         }
     }
 
@@ -765,15 +794,23 @@ internal sealed class Direct2DEntityRenderer(
         }
     }
 
-    internal static float ResolveStrokeWidth(float modelWidth, CadViewport viewport, CadRenderOptions options)
+    /// <summary>
+    /// The pen width, in the units the entity is drawn in, of a <paramref name="modelWidth"/> line weight: constant
+    /// on screen in model space, on paper in layouts. <paramref name="blockStrokeScale"/> is how many times the
+    /// block references the entity is drawn inside widen its stroke (see <see cref="Direct2DBlockStrokeTransform"/>);
+    /// the width is divided by it, so a line weight does not grow with the insertion scale.
+    /// </summary>
+    internal static float ResolveStrokeWidth(float modelWidth, CadViewport viewport, CadRenderOptions options,
+        double blockStrokeScale = 1.0)
     {
         var zoom = Math.Max((float)viewport.Zoom, float.Epsilon);
         var width = options.KeepStrokeWidthScreenConstant
             ? CadLineWeightDisplay.ToDipsSingle(modelWidth) / zoom
             : modelWidth * ResolveEntityLineWeightWorldScale(options);
-        return Math.Max(
+        width = Math.Max(
             width,
             (float)Math.Max(options.MinimumScreenStrokeWidth, 0.0) / zoom);
+        return blockStrokeScale == 1.0 ? width : (float)(width / blockStrokeScale);
     }
 
     internal static float ResolveEntityLineWeightWorldScale(CadRenderOptions options)

@@ -98,6 +98,11 @@ internal static class CadSectionMigrationRegistry
         return GetDescriptor(kind).CurrentVersion;
     }
 
+    internal static bool IsNewerThanSupported(CadSectionKind kind, int storedVersion)
+    {
+        return Descriptors.TryGetValue(kind, out var descriptor) && storedVersion > descriptor.CurrentVersion;
+    }
+
     internal static IReadOnlyList<CadSectionVersionInfo> GetVersionInfo()
     {
         return Descriptors.Values

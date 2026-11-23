@@ -24,7 +24,7 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
         ArgumentNullException.ThrowIfNull(document);
         if (document.IsReadOnly) throw new InvalidOperationException(document.CompatibilityNotice);
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
-        WriteSectionsAsync(CreateSectionPayloads(document), filePath, asyncIo: false, CancellationToken.None)
+        WriteSectionsAsync(CreateSectionPayloads(document), filePath, LoadLimits, asyncIo: false, CancellationToken.None)
             .GetAwaiter().GetResult();
     }
 
@@ -41,13 +41,14 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
         // Capture mutable state on the editor thread. Image/OLE storage is immutable
         // after capture and can be shared until its section is written.
         var payloads = CreateSectionPayloads(document);
-        await Task.Run(() => WriteSectionsAsync(payloads, filePath, asyncIo: true, cancellationToken),
+        await Task.Run(() => WriteSectionsAsync(payloads, filePath, LoadLimits, asyncIo: true, cancellationToken),
             cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task WriteSectionsAsync(
         Queue<ISectionPayload> payloads,
         string filePath,
+        CadDocumentLoadLimits limits,
         bool asyncIo,
         CancellationToken cancellationToken,
         CadFileRevision? expectedDestination = null,
@@ -60,16 +61,24 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
         var temporaryPath = CreateTemporaryPath(destinationPath);
         try
         {
+            CheckSaveLimits(payloads, limits, cancellationToken);
+            DeleteStaleTemporaryFiles(destinationPath);
             using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write,
                        FileShare.None, 64 * 1024,
                        asyncIo ? FileOptions.Asynchronous : FileOptions.None))
             {
                 // Reserve the directory, then release each DTO and compressed payload after writing.
                 stream.Position = checked(tableOffset + tableLength);
+                var budget = new CadDocumentLoadLimits.DecodeBudget(limits, cancellationToken);
                 while (payloads.Count > 0)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var section = payloads.Dequeue().Serialize();
+                    RequireReopenable(() =>
+                    {
+                        limits.CheckSectionBytes(section.Kind, section.Payload.Length);
+                        budget.Validate(section.Payload, GetMessagePackOptions(section.Compression));
+                    });
                     entries.Add(new CadSectionEntry(section.Kind,
                         CadSectionMigrationRegistry.GetCurrentVersion(section.Kind), section.Compression,
                         stream.Position, section.Payload.Length));
@@ -80,6 +89,7 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
+                RequireReopenable(() => limits.CheckFileBytes(stream.Position));
                 stream.Position = 0;
                 using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
                 {
@@ -90,8 +100,7 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
                 }
                 if (asyncIo)
                     await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-                else
-                    stream.Flush(flushToDisk: true);
+                FlushToDisk(stream);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -154,6 +163,7 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
             FileOptions.Asynchronous | FileOptions.SequentialScan);
 
         var headerBytes = new byte[CadContainerFormat.FileHeaderLength];
+        CadContainerFormat.RequireHeader(stream.Length);
         await stream.ReadExactlyAsync(headerBytes, cancellationToken).ConfigureAwait(false);
         CadFileHeader header;
         using (var headerReader = new BinaryReader(new MemoryStream(headerBytes, writable: false)))
@@ -268,6 +278,10 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
             cancellationToken.ThrowIfCancellationRequested();
             budget.Validate(payload.Payload, GetMessagePackOptions(payload.Entry.Compression));
         }
+        var notices = new List<string>();
+        if (payloads.Keys.Any(kind => !Enum.IsDefined(kind)))
+            notices.Add("This drawing contains sections not supported by this version.");
+        payloads = SkipNewerSections(payloads, notices);
         var documentInfo = ReadRequiredSection<CadDocumentSection>(payloads, limits, CadSectionKind.Document);
         var settings = ReadRequiredSection<CadSettingsSection>(payloads, limits, CadSectionKind.Settings);
         var layers = ReadRequiredSection<CadLayerSection>(payloads, limits, CadSectionKind.Layers);
@@ -290,11 +304,10 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
 
         var regions = ReadOptionalSection(payloads, limits, CadSectionKind.Regions, new CadRegionsSection());
         var dimensions = ReadOptionalSection(payloads, limits, CadSectionKind.Dimensions, new CadDimensionsSection());
-        var entityCount = (long)regions.Regions.Count + dimensions.Dimensions.Count + lines.Lines.Count + circles.Circles.Count + ellipses.Ellipses.Count +
-            arcs.Arcs.Count + rectangles.Rectangles.Count + polylines.Polylines.Count + splines.Splines.Count +
-            (ellipses.EllipseArcs?.Count ?? 0) + compositePaths.CompositePaths.Count + texts.Texts.Count + shapeTexts.ShapeTexts.Count + images.Images.Count +
-            oleObjects.OleObjects.Count + blockReferences.BlockReferences.Count;
-        if (entityCount > limits.MaximumEntities) throw new InvalidDataException("The drawing exceeds its entity budget.");
+        object[] entitySections = [regions, dimensions, lines, circles, ellipses, arcs, rectangles, polylines, splines,
+            compositePaths, texts, shapeTexts, images, oleObjects, blockReferences];
+        limits.CheckEntities(CountEntities(entitySections));
+        foreach (var section in entitySections) CadDocumentFiniteValidation.Validate(section, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         CadDocumentReferenceValidation.ValidateExternalContent(blockReferences,images,limits,cancellationToken);
         var document = CadDocumentMapper.FromSections(
@@ -322,9 +335,77 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
         document.RefreshBlockReferenceBounds(cancellationToken);
         CadDimensionStorage.Restore(document, dimensions, cancellationToken);
         CadDocumentMapper.ApplyBlockEntityOrders(document, blocks);
-        if (payloads.Keys.Any(kind => !Enum.IsDefined(kind)))
-            document.SetCompatibilityReadOnly("This drawing contains sections not supported by this version. Open read-only or save a compatible copy.");
+        if (notices.Count > 0)
+            document.SetCompatibilityReadOnly(string.Join(" ", notices) + " Open read-only or save a compatible copy.");
         return document;
+    }
+
+    // Entity sections that nothing else in the model refers to. A newer version of one is left out and the
+    // drawing opens read-only, like an unknown section. A newer model section (document, settings, layers,
+    // styles, layouts, blocks) or always-written entity section (lines, circles, arcs, texts) still fails to load.
+    private static readonly HashSet<CadSectionKind> SkippableSections =
+    [
+        CadSectionKind.Ellipses, CadSectionKind.Rectangles, CadSectionKind.Polylines, CadSectionKind.Splines,
+        CadSectionKind.CompositePaths, CadSectionKind.ShapeTexts, CadSectionKind.Images, CadSectionKind.OleObjects,
+        CadSectionKind.BlockReferences, CadSectionKind.Regions, CadSectionKind.Dimensions
+    ];
+
+    private static IReadOnlyDictionary<CadSectionKind, SerializedSectionPayload> SkipNewerSections(
+        IReadOnlyDictionary<CadSectionKind, SerializedSectionPayload> payloads, List<string> notices)
+    {
+        var skipped = payloads.Values
+            .Where(p => SkippableSections.Contains(p.Entry.Kind) && CadSectionMigrationRegistry.IsNewerThanSupported(p.Entry.Kind, p.Entry.Version))
+            .Select(p => p.Entry.Kind).OrderBy(kind => kind).ToArray();
+        if (skipped.Length == 0) return payloads;
+        notices.Add($"This drawing was saved by a newer version of Direct2dCad. Its {string.Join(", ", skipped)} objects cannot be read by this version and are not shown.");
+        return payloads.Where(p => !skipped.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value);
+    }
+
+    private static long CountEntities(IEnumerable<object> sections) => sections.Sum(static section => section switch
+    {
+        CadLinesSection s => (long)s.Lines.Count,
+        CadCirclesSection s => s.Circles.Count,
+        CadEllipsesSection s => s.Ellipses.Count + (long)(s.EllipseArcs?.Count ?? 0),
+        CadArcsSection s => s.Arcs.Count,
+        CadRectanglesSection s => s.Rectangles.Count,
+        CadPolylinesSection s => s.Polylines.Count,
+        CadSplinesSection s => s.Splines.Count,
+        CadCompositePathsSection s => s.CompositePaths.Count,
+        CadTextsSection s => s.Texts.Count,
+        CadShapeTextsSection s => s.ShapeTexts.Count,
+        CadImagesSection s => s.Images.Count,
+        CadOleObjectsSection s => s.OleObjects.Count,
+        CadBlockReferencesSection s => s.BlockReferences.Count,
+        CadRegionsSection s => s.Regions.Count,
+        CadDimensionsSection s => s.Dimensions.Count,
+        _ => 0L
+    });
+
+    // Runs the loader's budgets and geometry checks on what is about to be written, so a save never produces a
+    // file that cannot be reopened. The serialized budgets are checked per section while writing.
+    private static void CheckSaveLimits(IEnumerable<ISectionPayload> payloads, CadDocumentLoadLimits limits, CancellationToken cancellationToken)
+    {
+        var sections = payloads.Select(p => p.Value).ToArray();
+        RequireReopenable(() =>
+        {
+            limits.CheckEntities(CountEntities(sections));
+            foreach (var section in sections) CadDocumentFiniteValidation.Validate(section, cancellationToken);
+            CadDocumentReferenceValidation.ValidateExternalContent(
+                sections.OfType<CadBlockReferencesSection>().FirstOrDefault() ?? new(),
+                sections.OfType<CadImagesSection>().FirstOrDefault() ?? new(), limits, cancellationToken);
+        });
+    }
+
+    private static void RequireReopenable(Action check)
+    {
+        try
+        {
+            check();
+        }
+        catch (InvalidDataException error)
+        {
+            throw new InvalidOperationException($"The drawing was not saved because the file could not be opened again. {error.Message}", error);
+        }
     }
 
     private static TSection ReadRequiredSection<TSection>(
@@ -464,31 +545,6 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
     private static ISectionPayload Capture<TPayload>(CadSectionKind kind, TPayload payload) =>
         new SectionPayload<TPayload>(kind, payload);
 
-    private static TSection ReadOptionalSection<TSection>(
-        string filePath,
-        CadSectionKind kind,
-        TSection fallback)
-    {
-        using var stream = File.OpenRead(filePath);
-        using var reader = new BinaryReader(stream);
-        var entries = ReadSectionTable(reader);
-        var entry = entries.FirstOrDefault(x => x.Kind == kind);
-
-        if (entry.Kind != kind)
-            return fallback;
-
-        ValidateSectionEntry(entry, stream.Length);
-        stream.Position = entry.PayloadOffset;
-        var payload = reader.ReadBytes(entry.PayloadLength);
-        if (payload.Length != entry.PayloadLength)
-            throw new EndOfStreamException($"Unexpected end of section: {entry.Kind}");
-        return CadSectionMigrationRegistry.ReadCurrent<TSection>(
-            entry.Kind,
-            entry.Version,
-            payload,
-            GetMessagePackOptions(entry.Compression));
-    }
-
     private static SerializedSection Serialize<TPayload>(CadSectionKind kind, TPayload payload)
     {
         return new SerializedSection(
@@ -521,8 +577,56 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
         return Path.Combine(directory, $".{fileName}.{Guid.NewGuid():N}.tmp");
     }
 
-    private static void CommitTemporaryFile(string temporaryPath, string destinationPath) =>
+    internal enum SaveStep { FlushedToDisk, Committing }
+
+    /// <summary>Test seam: observes the save steps of the current async flow only.</summary>
+    internal static readonly AsyncLocal<Action<SaveStep>?> SaveStepObserver = new();
+
+    // FlushAsync only empties managed buffers. The data must reach the disk before it replaces the old file,
+    // or a power loss after the rename can leave an empty or torn drawing in its place.
+    private static void FlushToDisk(FileStream stream)
+    {
+        stream.Flush(flushToDisk: true);
+        SaveStepObserver.Value?.Invoke(SaveStep.FlushedToDisk);
+    }
+
+    private static void CommitTemporaryFile(string temporaryPath, string destinationPath)
+    {
+        SaveStepObserver.Value?.Invoke(SaveStep.Committing);
         File.Move(temporaryPath, destinationPath, overwrite: true);
+    }
+
+    internal static readonly TimeSpan StaleTemporaryFileAge = TimeSpan.FromHours(24);
+
+    // A crash mid-save leaves ".<name>.<guid>.tmp" beside the drawing. Only this destination's temporary files
+    // old enough that no save can still be writing them are removed, and nothing here may fail the save.
+    private static void DeleteStaleTemporaryFiles(string destinationPath)
+    {
+        try
+        {
+            var prefix = $".{Path.GetFileName(destinationPath)}.";
+            var cutoff = DateTime.UtcNow - StaleTemporaryFileAge;
+            foreach (var path in Directory.EnumerateFiles(Path.GetDirectoryName(destinationPath)!, prefix + "*.tmp"))
+            {
+                var name = Path.GetFileName(path);
+                if (name.Length != prefix.Length + 36 || !name.StartsWith(prefix, StringComparison.Ordinal) ||
+                    !name.EndsWith(".tmp", StringComparison.Ordinal) || !Guid.TryParseExact(name.AsSpan(prefix.Length, 32), "N", out _))
+                    continue;
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(path) < cutoff) File.Delete(path);
+                }
+                catch
+                {
+                    // Locked or already removed by another process.
+                }
+            }
+        }
+        catch
+        {
+            // Cleanup is best effort; the directory may not be listable.
+        }
+    }
 
     private static void DeleteTemporaryFile(string temporaryPath)
     {
@@ -543,6 +647,7 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
 
     private interface ISectionPayload
     {
+        object Value { get; }
         SerializedSection Serialize();
     }
 
@@ -550,6 +655,7 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
         CadSectionKind Kind,
         TPayload Payload) : ISectionPayload
     {
+        public object Value => Payload!;
         public SerializedSection Serialize() =>
             CadDocumentStorage.Serialize(Kind, Payload);
     }

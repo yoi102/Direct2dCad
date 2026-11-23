@@ -60,6 +60,7 @@ internal sealed class OleHostService : IOleHostService, IDisposable
         Guid sessionId,
         CadOleDrawRequest request)
     {
+        VerifyUiThread();
         if (request.EntityId is { } persistedEntityId &&
             _editSessions.TryGetValue((sessionId, persistedEntityId), out var session))
         {
@@ -138,6 +139,15 @@ internal sealed class OleHostService : IOleHostService, IDisposable
             session.Dispose();
 
         _renderSessions.Clear();
+    }
+
+    // OLE objects are apartment-bound and both caches are plain dictionaries shared with the
+    // screen renderer, so a print or capture thread must never create, reuse or cache a session.
+    // CadOleSessionController marshals those draws to the UI thread before they get here.
+    private static void VerifyUiThread()
+    {
+        if (System.Windows.Application.Current?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+            throw new InvalidOperationException("OLE objects can only be drawn on the UI thread.");
     }
 
     private void PublishUpdatedObject(

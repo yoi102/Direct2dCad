@@ -1,4 +1,5 @@
-param([string]$PackageDirectory=$PSScriptRoot,[string]$InstallRoot=(Join-Path $env:LOCALAPPDATA 'Programs/Direct2dCad'),[switch]$Rollback,[switch]$CreateShortcut)
+# -CreateShortcut writes Direct2dCad.lnk to -ShortcutDirectory (the desktop by default); Uninstall-Local.ps1 removes it.
+param([string]$PackageDirectory=$PSScriptRoot,[string]$InstallRoot=(Join-Path $env:LOCALAPPDATA 'Programs/Direct2dCad'),[switch]$Rollback,[switch]$CreateShortcut,[string]$ShortcutDirectory=[Environment]::GetFolderPath('Desktop'))
 $ErrorActionPreference='Stop'
 $installPath=[IO.Path]::GetFullPath($InstallRoot)
 if($installPath -eq [IO.Path]::GetPathRoot($installPath) -or $installPath -eq [Environment]::GetFolderPath('UserProfile')){throw 'Unsafe installation root.'}
@@ -62,7 +63,7 @@ Start-Process -FilePath (Join-Path $app.appDirectory 'Direct2dCad.exe')
 [IO.File]::WriteAllText((Join-Path $installPath 'Launch.ps1'),$launcher)
 if($CreateShortcut){
     $shell=New-Object -ComObject WScript.Shell
-    $shortcut=$shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Direct2dCad.lnk'))
+    $shortcut=$shell.CreateShortcut((Join-Path $ShortcutDirectory 'Direct2dCad.lnk'))
     $shortcut.TargetPath=(Get-Command pwsh).Source
     $shortcut.Arguments='-NoProfile -WindowStyle Hidden -File "'+(Join-Path $installPath 'Launch.ps1')+'"'
     $shortcut.Save()

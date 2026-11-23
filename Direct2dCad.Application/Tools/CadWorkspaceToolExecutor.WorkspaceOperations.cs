@@ -21,9 +21,10 @@ public sealed partial class CadWorkspaceToolExecutor
             then = new { required = new[] { "overwrite" }, properties = new { overwrite = new { @const = true } } } }
     ];
 
-    private static string GetFileRevision(JsonElement arguments)
+    // Hashing reads the whole file, so it runs off the UI thread and stops when the call is cancelled.
+    private static async Task<string> GetFileRevisionAsync(JsonElement arguments, CancellationToken cancellationToken)
     {
-        var revision = CadFileRevision.Capture(RequiredAbsolutePath(arguments, "file_path"));
+        var revision = await CadToolFileRevision.CaptureAsync(RequiredAbsolutePath(arguments, "file_path"), cancellationToken);
         return Success(new { file_path = revision.FullPath, exists = revision.Exists, length = revision.Length, sha256 = revision.Hash });
     }
 

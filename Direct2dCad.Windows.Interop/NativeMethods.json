@@ -1,5 +1,8 @@
 {
   "$schema": "https://aka.ms/CsWin32.schema.json",
   "allowMarshaling": false,
-  "emitSingleFile": false
+  "emitSingleFile": false,
+  "comInterop": {
+    "preserveSigMethods": [ "IOleObject.DoVerb" ]
+  }
 }

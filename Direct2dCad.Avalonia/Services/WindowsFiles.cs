@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using global::Avalonia.Input.Platform;
 using Direct2dCad.ViewModels.Services.Platform;
+using Direct2dCad.Windows.Interop;
 
 namespace Direct2dCad.Avalonia.Services;
 
@@ -46,14 +47,25 @@ internal sealed class ClipboardTextService : IClipboardTextService
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsClipboardFormatAvailable(uint format);
     public string? LoadFromClipboard()
     {
-        if (!OpenClipboard(App.OwnerHandle)) return null;
-        try { var data = GetClipboardData(13); if (data == 0) return null; var pointer = GlobalLock(data); try { return pointer == 0 ? null : Marshal.PtrToStringUni(pointer); } finally { if (pointer != 0) GlobalUnlock(data); } }
+        if (!Open()) return null;
+        try { var data = GetClipboardData(13); return data == 0 ? null : ReadLocked(data, ClipboardPayloads.DecodeUnicodeText); }
         finally { CloseClipboard(); }
+    }
+    internal static bool Open() => ClipboardPayloads.TryOpen(() => OpenClipboard(App.OwnerHandle));
+    internal delegate T LockedReader<T>(ReadOnlySpan<byte> memory);
+    /// <summary>Exposes only the bytes GlobalSize reports, so a lying header cannot read past the block.</summary>
+    internal static unsafe T? ReadLocked<T>(nint handle, LockedReader<T> read) where T : class
+    {
+        var size = GlobalSize(handle); if (size == 0 || size > int.MaxValue) return null;
+        var pointer = GlobalLock(handle); if (pointer == 0) return null;
+        try { return read(new ReadOnlySpan<byte>((void*)pointer, (int)size)); }
+        finally { GlobalUnlock(handle); }
     }
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool OpenClipboard(nint owner);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool CloseClipboard();
     [DllImport("user32.dll")] internal static extern nint GetClipboardData(uint format);
     [DllImport("kernel32.dll")] internal static extern nint GlobalLock(nint handle);
+    [DllImport("kernel32.dll")] private static extern nuint GlobalSize(nint handle);
     [DllImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool GlobalUnlock(nint handle);
 }
 internal sealed class FileLocationService : IFileLocationService

@@ -42,9 +42,11 @@ public partial class MainViewModel
             await tab.TryWriteRecoveryAsync(_recoveryStore);
     }
 
-    private async Task CompleteRecoverySessionAsync(EditorTabViewModel[] documents)
+    /// <summary>Deletes this session's recovery copies; only for when the application is certain to close.</summary>
+    private async Task CompleteRecoverySessionAsync()
     {
-        foreach (var document in documents) await document.CompleteRecoveryCloseAsync();
+        foreach (var document in _dockLayoutService.Documents.OfType<EditorTabViewModel>().ToArray())
+            await document.CompleteRecoveryCloseAsync();
         try { await _recoveryStore.CompleteSessionAsync(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -91,7 +93,7 @@ public partial class MainViewModel
         if (entry is null || IsRecoveryActionRunning || OpenOperation.IsRunning) return;
         try { await OpenRecoveryCopyForToolsAsync(entry, CancellationToken.None); }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { await _dialogService.ShowOrReplaceMessageDialogAsync(ex.Message, CadUiText.Get(LangKeys.RecoveryDrawings)); }
+        catch (Exception ex) { await _dialogService.ShowOrReplaceMessageDialogAsync(DescribeLoadFailure(ex), CadUiText.Get(LangKeys.RecoveryDrawings)); }
     }
 
     internal IReadOnlyList<CadRecoveryEntry> GetRecoveryCopiesForTools() => _recoveryStore.ListRecoverable();

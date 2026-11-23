@@ -27,12 +27,13 @@ public partial class EditorTabViewModel
         _recoveryEntriesChanged = entriesChanged;
     }
 
-    private async Task RemoveRecoveryCopiesAsync()
+    /// <param name="saved">After a save, copies a crashed session left of this drawing are older than the file too.</param>
+    private async Task RemoveRecoveryCopiesAsync(bool saved = false)
     {
         try
         {
             var store = _recoveryStore ?? new CadRecoveryStore();
-            await store.RemoveDocumentAsync(CadDocumentViewModel.CadEditor.Document.Id.ToString());
+            await store.RemoveDocumentAsync(CadDocumentViewModel.CadEditor.Document.Id.ToString(), includeAbandoned: saved);
             if (_recoverySourceDocumentId is { } sourceId)
             {
                 await store.RemoveRecoverableAsync(sourceId);

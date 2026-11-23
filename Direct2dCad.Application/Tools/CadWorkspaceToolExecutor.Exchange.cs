@@ -17,7 +17,7 @@ public sealed partial class CadWorkspaceToolExecutor
     }
     private async Task<string> ExportDxfAsync(JsonElement args,CancellationToken token)
     {
-        var document=ResolveDocument(args);var path=Path.GetFullPath(RequiredAbsolutePath(args,"file_path"));
+        var document=ResolveDocument(args);var path=RequiredAbsolutePath(args,"file_path");
         if(!string.IsNullOrEmpty(document.FilePath) && string.Equals(path,Path.GetFullPath(document.FilePath),StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Export requires a separate destination.");
         var editor=document.Session.CadEditor;var version=editor.DocumentChangeVersion;
         bool Current()=>!document.Session.IsDisposed && ReferenceEquals(editor,document.Session.CadEditor) && version==editor.DocumentChangeVersion;
@@ -30,7 +30,7 @@ public sealed partial class CadWorkspaceToolExecutor
                 return Direct2dCad.AI.Contracts.CadJson.Serialize(new{success=false,code="export_loss_not_allowed",
                     error=$"DXF cannot hold {losses.Count} kind(s) of content in this drawing (see result.losses), so nothing was written. Call export_dxf again with allow_loss=true to export without them.",
                     result=new{exported=false,losses,document_id=document.DocumentId,document_version=version}});
-            var expected=await Task.Run(()=>CadFileRevision.Capture(path),ct);
+            var expected=await CadToolFileRevision.CaptureAsync(path,ct);
             if(expected.Exists && !OptionalBool(args,"overwrite",false))throw new CadFileConflictException(expected);
             if(!Current())throw new CadSnapshotChangedException();
             await storage.ExportAsync(snapshot,path,true,expected,ct);

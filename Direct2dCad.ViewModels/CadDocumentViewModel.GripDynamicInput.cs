@@ -140,10 +140,15 @@ public partial class CadDocumentViewModel
         return double.IsFinite(point.X) && double.IsFinite(point.Y);
     }
 
+    /// <param name="pointerWorld">The unsnapped pointer.</param>
     private void UpdateGripDynamicInputPointer(CadPointD pointerWorld)
     {
         if (_gripDrag.ActiveDrag is not { } drag) return;
-        var point = drag.Handle.Position + (pointerWorld - drag.StartPointerWorld);
+        // A snap (object, grid, ortho or polar) puts the grip on the snapped point;
+        // free movement keeps the offset between the grip and where it was picked.
+        var snapped = SnapWorld(pointerWorld);
+        var point = snapped != pointerWorld || _objectSnap.Current is not null || CadEditor.Document.ViewSettings.Snap.GridEnabled
+            ? snapped : drag.Handle.Position + (pointerWorld - drag.StartPointerWorld);
         UpdateDynamicInputPointer(point);
         ApplyGripDynamicInput(ResolveDynamicInputPreview(point));
     }

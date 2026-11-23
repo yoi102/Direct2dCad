@@ -1,10 +1,15 @@
+# The MSI ProductVersion is checked against the version derived from ExpectedReleaseVersion (ReleaseVersion.ps1),
+# not against the version the build used. ExpectedInstallerVersion is optional and must agree with it.
 param(
     [Parameter(Mandatory)][string]$ReleaseDirectory,
-    [string]$ExpectedReleaseVersion = '0.2.1',
-    [string]$ExpectedInstallerVersion = '1.1.1'
+    [string]$ExpectedReleaseVersion,
+    [string]$ExpectedInstallerVersion
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ReleaseVersion.ps1')
+if (!$ExpectedReleaseVersion) { $ExpectedReleaseVersion = Get-RepositoryReleaseVersion ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))) }
+$null = Resolve-InstallerVersion -ReleaseVersion $ExpectedReleaseVersion -InstallerVersion $ExpectedInstallerVersion
 $releaseRoot = [IO.Path]::GetFullPath($ReleaseDirectory)
 $publishDirectory = Join-Path $releaseRoot 'publish'
 $distDirectory = Join-Path $releaseRoot 'dist'
@@ -80,7 +85,7 @@ function ReadMsiProperty([string]$name) {
     return $rows[0].Values[0]
 }
 
-if ((ReadMsiProperty 'ProductVersion') -ne $ExpectedInstallerVersion) { throw "The MSI upgrade version must be $ExpectedInstallerVersion." }
+Assert-InstallerVersion -ProductVersion (ReadMsiProperty 'ProductVersion') -ReleaseVersion $ExpectedReleaseVersion
 if ((ReadMsiProperty 'ARPVERSION') -ne $ExpectedReleaseVersion) { throw "The MSI display version must be $ExpectedReleaseVersion." }
 if ((ReadMsiProperty 'ARPPRODUCTICON') -ne 'Direct2dCadIcon') { throw 'The MSI Add/Remove Programs icon is not configured.' }
 $iconRows = @(ReadMsiRows "SELECT ``Name`` FROM ``Icon``" 1)

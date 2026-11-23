@@ -2,7 +2,7 @@
 
 ## 覆盖率下限门禁
 
-`coverage-floors.json` 为每个程序集设定行覆盖率下限：取 CI 测试集合（不含 Windows 集成测试和 UI 自动化）在 Debug 和 Release 两种配置下实测值中较低的一个，向下取整后再减 1（Release 的优化会改变行映射，同一套测试的覆盖率可能低 1–2 个百分点）。它只用来防止覆盖率下降，不要求继续提高。`Run-Regression.ps1 -CollectCoverage` 和 CI 都会检查：任一程序集低于下限、或下限中的程序集没有覆盖数据，回归都会失败。新增测试使覆盖率明显提高后，可以按同样规则调高对应下限；不要为了通过门禁而调低下限，应补测试。渲染层（Rendering.Direct2D）只由 Windows 集成测试覆盖，CI 不运行这部分，因此没有设下限。
+`coverage-floors.json` 为每个程序集设定行覆盖率下限：取 CI 测试集合（不含 Windows 集成测试和 UI 自动化）在 Debug 和 Release 两种配置下实测值中较低的一个，向下取整后再减 1（Release 的优化会改变行映射，同一套测试的覆盖率可能低 1–2 个百分点）。它只用来防止覆盖率下降，不要求继续提高。`Run-Regression.ps1 -CollectCoverage` 和 CI 都会检查：任一程序集低于下限、或下限中的程序集没有覆盖数据，回归都会失败。新增测试使覆盖率明显提高后，可以按同样规则调高对应下限；不要为了通过门禁而调低下限，应补测试。渲染层（Rendering.Direct2D）只由 Windows 集成测试覆盖。CI 在 `managed-regression.yml` 的单独 job `windows-integration` 中运行这些测试，但不采集覆盖率、不参与门禁，因此渲染层没有设下限，其他程序集的下限也不受影响。
 
 ## 2026-09-05 记录
 

@@ -26,7 +26,8 @@ public sealed class MoveEntitiesCommand : ICadCommand
     {
         ArgumentNullException.ThrowIfNull(document);
         CadCommandEntityAccess.EnsureEditable(document, _entityIds);
-        var before = _before ?? CadEntityGeometrySnapshot.Capture(document, _entityIds);
+        // Redo runs on the exact state undo restored, so capturing again gives the same snapshot.
+        var before = CadEntityGeometrySnapshot.Capture(document, _entityIds);
         try
         {
             foreach (var entityId in _entityIds)
@@ -34,11 +35,11 @@ public sealed class MoveEntitiesCommand : ICadCommand
         }
         catch
         {
-            before.Restore(document);
+            before.Restore(document, _entityIds);
             throw;
         }
 
-        _before = before;
+        _before = before.Compact(document, _entityIds, _delta);
         return ChangeSet(document);
     }
 
@@ -48,7 +49,7 @@ public sealed class MoveEntitiesCommand : ICadCommand
         if (_before is null)
             return CadDocumentChangeSet.Empty;
 
-        _before.Restore(document);
+        _before.Restore(document, _entityIds);
         return ChangeSet(document);
     }
 

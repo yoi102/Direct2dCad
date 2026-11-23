@@ -13,14 +13,17 @@ internal sealed class ImageImportService : IImageImportService
         if (string.IsNullOrWhiteSpace(filePath))
             throw new ArgumentException("File path cannot be empty.", nameof(filePath));
 
+        // Decode lazily from the open stream: the frame size comes from the header, so an
+        // oversized image is rejected before its pixels are decoded.
         using var stream = File.OpenRead(filePath);
         var decoder = BitmapDecoder.Create(
             stream,
             BitmapCreateOptions.PreservePixelFormat,
-            BitmapCacheOption.OnLoad);
+            BitmapCacheOption.None);
         var frame = decoder.Frames.Count > 0
             ? decoder.Frames[0]
             : throw new InvalidDataException("Image file contains no frames.");
+        CadImageImportLimits.EnsureWithinBudget(frame.PixelWidth, frame.PixelHeight);
 
         return CreateImportData(
             frame,
@@ -73,8 +76,8 @@ internal sealed class ImageImportService : IImageImportService
 
         var width = converted.PixelWidth;
         var height = converted.PixelHeight;
-        var stride = checked(width * 4);
-        var pixels = new byte[checked(stride * height)];
+        var (stride, byteCount) = CadImageImportLimits.EnsureWithinBudget(width, height);
+        var pixels = new byte[byteCount];
         converted.CopyPixels(pixels, stride, 0);
 
         return new CadImageImportData(

@@ -29,6 +29,8 @@ public sealed class ReleaseVersionConsistencyTests
                 [Path.Combine(root, "Direct2dCad.Avalonia", "README.md")]
             }
             .SelectMany(paths => paths)
+            // Script self-tests (Test-*.ps1) use example versions on purpose; they are not release defaults.
+            .Where(path => !Path.GetFileName(path).StartsWith("Test-", StringComparison.OrdinalIgnoreCase))
             .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal) &&
                            !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal));
 
@@ -37,8 +39,9 @@ public sealed class ReleaseVersionConsistencyTests
                 .Select(match => (File: Path.GetRelativePath(root, path), Version: match.Groups["version"].Value)))
             .ToArray();
 
-        // Guards against the scan silently matching nothing after a rename.
-        Assert.True(found.Length >= 9, $"Expected the release defaults to be found, got {found.Length}.");
+        // Guards against the scan silently matching nothing after a rename. Build-GitHubRelease.ps1 now reads its
+        // default from Directory.Build.props, so it no longer carries a literal.
+        Assert.True(found.Length >= 7, $"Expected the release defaults to be found, got {found.Length}.");
         Assert.All(found, item => Assert.True(item.Version == product,
             $"{item.File} defaults to {item.Version}, but Directory.Build.props says {product}."));
     }

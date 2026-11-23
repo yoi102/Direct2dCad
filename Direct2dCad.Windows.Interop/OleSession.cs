@@ -123,7 +123,23 @@ public sealed unsafe class OleSession : IDisposable
     public void BeginEdit(nint owner)
     {
         CheckAccess();PInvoke.OleRun((IUnknown*)_object).ThrowOnFailure();
-        RECT rect=new(0,0,800,600);_object->DoVerb(-2,null,_sitePointer,0,new HWND(owner),&rect);
+        InvokeEditVerb(verb=>{RECT rect=new(0,0,800,600);return _object->DoVerb(verb,null,_sitePointer,0,new HWND(owner),&rect).Value;});
+    }
+    public const int OleIverbPrimary=0,OleIverbShow=-1,OleIverbOpen=-2;
+    private const int OleObjSInvalidVerb=0x00040180,OleObjSCannotDoVerbNow=0x00040181;
+    /// <summary>Tries OPEN, then PRIMARY, then SHOW, as the WPF host does, and returns the verb that ran.
+    /// DoVerb reports an unsupported verb as a success code, so those codes fall through as well.</summary>
+    public static int InvokeEditVerb(Func<int,int> doVerb)
+    {
+        ArgumentNullException.ThrowIfNull(doVerb);
+        var failure=0;
+        foreach(var verb in (ReadOnlySpan<int>)[OleIverbOpen,OleIverbPrimary,OleIverbShow])
+        {
+            var result=doVerb(verb);
+            if(result>=0&&result is not (OleObjSInvalidVerb or OleObjSCannotDoVerbNow))return verb;
+            failure=result;
+        }
+        throw new InvalidOperationException($"The OLE object could not be opened for editing: it supports none of the open, primary or show verbs (0x{failure:X8}).");
     }
     public byte[] Draw(int fullWidth,int fullHeight,int x,int y,int width,int height)
     {

@@ -21,6 +21,60 @@ public static class CadPlanarCurves
         return error is null;
     }
 
+    /// <summary>
+    /// Object-snap extraction: appends only the primitives whose bounds meet <paramref name="window"/> (entity-local
+    /// coordinates), or whose arc centre lies in it, so a long polyline costs a bounds scan instead of one primitive
+    /// per segment. Unlike <see cref="Get"/> it also covers rounded rectangles, as sides and corner arcs.
+    /// </summary>
+    public static bool TryGetNear(CadEntity entity, CadRectD window, List<CadPlanarPrimitive> destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        void Add(CadPlanarPrimitive p) { if (p.Bounds.Intersects(window) || !p.IsLine && window.Contains(p.Center)) destination.Add(p); }
+        switch (entity)
+        {
+            case CadPolyline polyline:
+                var points = polyline.Points;
+                for (var i = 1; i < points.Count; i++) AddSegment(points[i-1], points[i]);
+                if (polyline.Closed && points.Count > 1) AddSegment(points[^1], points[0]);
+                return true;
+            case CadRectangle { HasRoundedCorners: true } rounded:
+                foreach (var p in RoundedRectangle(rounded)) Add(p);
+                return true;
+        }
+        var primitives = Create(entity, out var error);
+        foreach (var p in primitives) Add(p);
+        return error is null;
+
+        void AddSegment(CadPointD a, CadPointD b)
+        {
+            if (Math.Min(a.X, b.X) <= window.MaxX && Math.Max(a.X, b.X) >= window.MinX &&
+                Math.Min(a.Y, b.Y) <= window.MaxY && Math.Max(a.Y, b.Y) >= window.MinY) destination.Add(CadPlanarPrimitive.Line(a, b));
+        }
+    }
+
+    /// <summary>Counter-clockwise sides and corner arcs; elliptical corners when the two radii differ.</summary>
+    private static IEnumerable<CadPlanarPrimitive> RoundedRectangle(CadRectangle rectangle)
+    {
+        var b = rectangle.FrameBounds; var rx = rectangle.CornerRadiusX; var ry = rectangle.CornerRadiusY;
+        var transform = rectangle.GeometryTransform; var rotation = rectangle.RotationRadians;
+        CadPointD P(double x, double y) => transform.TransformPoint(new(x, y));
+        (CadPointD From, CadPointD To, CadPointD Corner, double Start)[] sides =
+        [
+            (new(b.MinX+rx,b.MinY), new(b.MaxX-rx,b.MinY), new(b.MaxX-rx,b.MinY+ry), -Math.PI/2),
+            (new(b.MaxX,b.MinY+ry), new(b.MaxX,b.MaxY-ry), new(b.MaxX-rx,b.MaxY-ry), 0),
+            (new(b.MaxX-rx,b.MaxY), new(b.MinX+rx,b.MaxY), new(b.MinX+rx,b.MaxY-ry), Math.PI/2),
+            (new(b.MinX,b.MaxY-ry), new(b.MinX,b.MinY+ry), new(b.MinX+rx,b.MinY+ry), Math.PI)
+        ];
+        foreach (var (from, to, corner, start) in sides)
+        {
+            if (from.DistanceTo(to) > CadGeometryTolerance.Absolute) yield return CadPlanarPrimitive.Line(P(from.X,from.Y), P(to.X,to.Y));
+            var center = P(corner.X, corner.Y);
+            yield return Math.Abs(rx-ry) <= CadGeometryTolerance.For(Math.Max(rx,ry))
+                ? CadPlanarPrimitive.Arc(center, rx, start+rotation, Math.PI/2)
+                : CadPlanarPrimitive.EllipseArc(center, rx, ry, rotation, start, Math.PI/2);
+        }
+    }
+
     private static IReadOnlyList<CadPlanarPrimitive> Create(CadEntity entity, out string? error)
     {
         error = null;

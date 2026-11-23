@@ -14,4 +14,8 @@
     <ProjectReference Include="..\Direct2dCad.Db\Direct2dCad.Db.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Direct2dCad.IO.Tests" />
+  </ItemGroup>
+
 </Project>

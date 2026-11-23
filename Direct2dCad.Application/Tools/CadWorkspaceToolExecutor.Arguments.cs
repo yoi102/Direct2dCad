@@ -127,17 +127,13 @@ public sealed partial class CadWorkspaceToolExecutor
     }
 
     // File paths must be absolute, as the schemas and the command line say. A relative path would resolve
-    // against the application's working directory, which the caller can neither see nor control.
+    // against the application's working directory, which the caller can neither see nor control. They must
+    // also be local: CadToolPathPolicy refuses network and device paths, and returns the full path.
     private static string RequiredAbsolutePath(JsonElement element, string name) =>
-        AbsolutePath(RequiredString(element, name), name);
+        CadToolPathPolicy.RequireLocalAbsolutePath(RequiredString(element, name), name);
 
     private static string? OptionalAbsolutePath(JsonElement element, string name) =>
-        OptionalString(element, name) is { } path ? AbsolutePath(path, name) : null;
-
-    private static string AbsolutePath(string path, string name) =>
-        Path.IsPathFullyQualified(path)
-            ? path
-            : throw new ArgumentException($"{name} must be an absolute path (for example C:\\Drawings\\plan.d2cad), not '{path}'.");
+        OptionalString(element, name) is { } path ? CadToolPathPolicy.RequireLocalAbsolutePath(path, name) : null;
 
     private static EntityId RequiredEntityId(JsonElement element)
     {

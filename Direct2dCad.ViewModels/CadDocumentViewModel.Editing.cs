@@ -66,7 +66,53 @@ public partial class CadDocumentViewModel
         _offsetDistanceLockedByParameter = false;
     }
     private void ClearEditInteraction()
-    { _editTargets.Clear(); _editPicks.Clear(); _editReady=false; _editBreakPoint=null; _editCornerPreviewTarget=null; _editParameterInputValid=true; _editPreviewNotice=""; _offsetDistanceLockedByParameter=false; }
+    { _editTargets.Clear(); _editPicks.Clear(); _editReady=false; _editBreakPoint=null; _editCornerPreviewTarget=null; _editParameterInputValid=true; _editPreviewNotice=""; _offsetDistanceLockedByParameter=false; _editBoundaryCache=null; }
+    /// <summary>Drops targets an undo, redo or other edit erased, removed or locked; a tool left without targets asks for them again.</summary>
+    private bool PruneEditTargets()
+    {
+        _editBoundaryCache=null;
+        if(!IsCurveEditTool) return false;
+        var document=CadEditor.Document;
+        bool Valid(EntityId id) => document.TryGetEntity(id,out var e) && e is not null && CadEntityAccessPolicy.IsEditable(document,e);
+        if(_editCornerPreviewTarget is { } preview && !Valid(preview.Id)) _editCornerPreviewTarget=null;
+        var removed=false;
+        for(var i=_editTargets.Count-1;i>=0;i--)
+            if(!Valid(_editTargets[i])) { _editTargets.RemoveAt(i); _editPicks.RemoveAt(i); removed=true; }
+        if(!removed) return false;
+        if(_editTargets.Count==0) { _editReady=false; _editBreakPoint=null; _editCornerPreviewTarget=null; }
+        CadEditor.Selection.Replace(_editTargets);
+        return true;
+    }
+    private (long Version,CadCanvasToolMode Mode,EntityId Target,CadEntity[] Boundaries)? _editBoundaryCache;
+    /// <summary>
+    /// The selected boundaries that can cut (Trim) or bound (Extend) <paramref name="target"/>, cached until the document,
+    /// tool or targets change: the pointer only picks the piece, so a preview move does not intersect every boundary again.
+    /// Boundaries that cannot be tested stay in, so the edit fails exactly as it would with all of them.
+    /// </summary>
+    private IReadOnlyList<CadEntity> EditBoundaries(CadEntity target)
+    {
+        var version=CadEditor.DocumentChangeVersion; var mode=CadCanvasToolMode; var document=CadEditor.Document;
+        if(_editBoundaryCache is { } cache && cache.Version==version && cache.Mode==mode && cache.Target==target.Id) return cache.Boundaries;
+        var all=_editTargets.Select(document.GetEntity).Where(b=>b.Id!=target.Id).ToArray(); CadEntity[] relevant;
+        try
+        {
+            var segments=CadCurveShape.From(target).Segments; var extend=mode==CadCanvasToolMode.Extend;
+            IReadOnlyList<CadPlanarPrimitive> probes=extend && segments.Count>0 ? [segments[0],segments[^1]] : segments;
+            var reach=target.Bounds;
+            bool Crosses(CadEntity boundary)
+            {
+                var b=boundary.Bounds; var margin=Math.Max(1e-6,1e-9*Math.Max(Math.Max(Math.Abs(b.MinX),Math.Abs(b.MaxX)),Math.Max(Math.Abs(b.MinY),Math.Abs(b.MaxY))));
+                // An extension reaches past the target's bounds; a trim cut lies inside them.
+                if(!extend && !CadRectD.FromLTRB(b.MinX-margin,b.MinY-margin,b.MaxX+margin,b.MaxY+margin).Intersects(reach)) return false;
+                try { return CadPlanarCurves.Get(boundary).Any(edge=>probes.Any(p=>CadPlanarGeometry.Intersections(p,edge,extend,false).Count>0)); }
+                catch(Exception ex) when(ex is NotSupportedException or InvalidOperationException) { return true; }
+            }
+            relevant=all.Where(Crosses).ToArray();
+        }
+        catch(Exception ex) when(ex is NotSupportedException or InvalidOperationException or ArgumentException) { relevant=all; }
+        _editBoundaryCache=(version,mode,target.Id,relevant);
+        return relevant;
+    }
     private string EditPrompt => CadUiText.Get(CadCanvasToolMode.ToString())+": "+EditInstruction;
     private string EditPromptKey => CadCanvasToolMode switch
     {
@@ -92,7 +138,7 @@ public partial class CadDocumentViewModel
             .FirstOrDefault(e=>Direct2dCad.HitTesting.CadEntityHitTester.HitTestEdge(document,e,world,tolerance,CreateHitTestOptions(),out _))?.Id;
     }
     private void SelectEditTarget(EntityId id,CadPointD point)
-    { _editTargets.Add(id); _editPicks.Add(point); CadEditor.Selection.Replace(_editTargets); NotifyDrawingUx(); }
+    { _editTargets.Add(id); _editPicks.Add(point); _editBoundaryCache=null; CadEditor.Selection.Replace(_editTargets); NotifyDrawingUx(); }
     private void UpdateEditCornerPreviewTarget(CadPointD point)
     {
         if(!HasCornerParameters || EditWholePolyline || _editTargets.Count!=1) { _editCornerPreviewTarget=null; return; }
@@ -122,7 +168,7 @@ public partial class CadDocumentViewModel
                 {
                     if(HasCornerParameters && !EditWholePolyline && _editTargets.Count==1 && IsDifferentCornerSegment(id,rawWorld))
                     { SelectEditTarget(id,rawWorld); return true; }
-                    _editTargets.RemoveAt(index); _editPicks.RemoveAt(index);
+                    _editTargets.RemoveAt(index); _editPicks.RemoveAt(index); _editBoundaryCache=null;
                     CadEditor.Selection.Replace(_editTargets); StepInputError=""; return true;
                 }
                 StepInputError="";
@@ -149,7 +195,8 @@ public partial class CadDocumentViewModel
             case CadCanvasToolMode.Trim:
             case CadCanvasToolMode.Extend:
                 var hit=PickEditEntity(point,true) ?? throw new InvalidOperationException("Choose a target curve away from the selected boundaries.");
-                return CadCanvasToolMode==CadCanvasToolMode.Trim ? CadCurveEditing.Trim(document.GetEntity(hit),_editTargets.Select(document.GetEntity),point) : CadCurveEditing.Extend(document.GetEntity(hit),_editTargets.Select(document.GetEntity),point);
+                var target=document.GetEntity(hit); var boundaries=EditBoundaries(target);
+                return CadCanvasToolMode==CadCanvasToolMode.Trim ? CadCurveEditing.Trim(target,boundaries,point) : CadCurveEditing.Extend(target,boundaries,point);
             case CadCanvasToolMode.Fillet:
             case CadCanvasToolMode.Chamfer:
                 if(EditWholePolyline) return CadCurveEditing.AllCorners(Target(),Millimetres(EditDistance),Millimetres(EditSecondDistance),CadCanvasToolMode==CadCanvasToolMode.Fillet);

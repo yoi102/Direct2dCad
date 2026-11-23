@@ -1,17 +1,24 @@
+# ReleaseVersion defaults to Direct2dCadVersion in Directory.Build.props. The MSI ProductVersion is derived
+# from it (see ReleaseVersion.ps1); an explicit -InstallerVersion must match the derived version.
 param(
-    [string]$OutputDirectory = 'TestResults/github-release-0.2.1',
-    [string]$ReleaseVersion = '0.2.1',
-    [string]$InstallerVersion = '1.1.1'
+    [string]$OutputDirectory,
+    [string]$ReleaseVersion,
+    [string]$InstallerVersion
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+. (Join-Path $PSScriptRoot 'ReleaseVersion.ps1')
+if (!$ReleaseVersion) { $ReleaseVersion = Get-RepositoryReleaseVersion $repoRoot }
+if (!$OutputDirectory) { $OutputDirectory = "TestResults/github-release-$ReleaseVersion" }
+# Keep MSI upgrades monotonic; ARPVERSION displays the app release version.
+$wixVersion = Resolve-InstallerVersion -ReleaseVersion $ReleaseVersion -InstallerVersion $InstallerVersion `
+    -ReleaseTags (Get-ReleaseTags $repoRoot)
 $releaseRoot = [IO.Path]::GetFullPath([IO.Path]::Combine($repoRoot, $OutputDirectory))
 if (Test-Path -LiteralPath $releaseRoot) {
     throw "Release output already exists. Choose a fresh OutputDirectory: $releaseRoot"
 }
 
-$wixVersion = $InstallerVersion # Keep MSI upgrades monotonic; ARPVERSION displays the app release version.
 # Isolate all intermediates, including ReadyToRun images of upgraded packages.
 $buildDirectory = Join-Path $releaseRoot 'build'
 $publishDirectory = Join-Path $releaseRoot 'publish'
@@ -100,8 +107,9 @@ $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $relea
 
 Write-Output "Release files: $distDirectory"
 $releaseFiles | ConvertTo-Json -Depth 4
+# The validation derives the expected MSI version from the release version itself, so a wrong $wixVersion
+# cannot validate itself.
 & (Join-Path $PSScriptRoot 'Validate-GitHubRelease.ps1') `
     -ReleaseDirectory $releaseRoot `
-    -ExpectedReleaseVersion $ReleaseVersion `
-    -ExpectedInstallerVersion $wixVersion
+    -ExpectedReleaseVersion $ReleaseVersion
 if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'Release package self-validation failed.' }

@@ -1,3 +1,11 @@
+# Runs the test projects one at a time. Excluded unless asked for:
+# - Direct2dCad.Windows.IntegrationTests (-IncludeWindowsIntegration): real Direct2D, Direct3D (WARP on machines
+#   without a GPU), WPF and OLE. CI runs it as its own job in managed-regression.yml, outside the coverage floors.
+# - Direct2dCad.UiAutomation.Tests (-IncludeUiAutomation): starts the app and drives the real mouse and keyboard,
+#   so it needs an unlocked interactive desktop nobody is using (windows-desktop.yml, self-hosted).
+# - Its clipboard test CadImageAndOleClipboardContentEnterMovablePasteAndCanBePlaced (-IncludeClipboardTests):
+#   it overwrites the system clipboard and cannot restore third-party OLE content, so it runs only on that
+#   dedicated desktop.
 param(
     [ValidateSet('Debug', 'Release')] [string] $Configuration = 'Release',
     [switch] $CollectCoverage,
@@ -14,6 +22,8 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 & (Join-Path $PSScriptRoot 'Test-Architecture.ps1') -RepositoryRoot $root
 & (Join-Path $PSScriptRoot 'Test-ArchitectureGuard.ps1')
 & (Join-Path $PSScriptRoot 'Test-CoverageSummary.ps1')
+& (Join-Path $root 'scripts/delivery/Test-ReleaseVersion.ps1')
+& (Join-Path $root 'scripts/delivery/Test-LocalShortcut.ps1')
 if (!$ResultsDirectory) {
     $ResultsDirectory = Join-Path $root "TestResults/regression-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 }

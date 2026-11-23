@@ -119,7 +119,8 @@ internal sealed class Direct2DSelectionRenderer(
             options,
             visitedBlocks,
             containingBlockStyle: null,
-            modelStrokeWidthOverride: null);
+            modelStrokeWidthOverride: null,
+            Direct2DBlockStrokeTransform.Identity);
     }
 
 
@@ -134,7 +135,8 @@ internal sealed class Direct2DSelectionRenderer(
         CadRenderOptions options,
         HashSet<BlockId> visitedBlocks,
         Direct2DBlockRenderStyle? containingBlockStyle,
-        float? modelStrokeWidthOverride)
+        float? modelStrokeWidthOverride,
+        Direct2DBlockStrokeTransform blockStroke)
     {
         resourceCache.TryGetEntityResources(entity.Id, out var resources);
         float? entityModelStrokeWidth = UsesStrokeWidth(entity) && resources is not null
@@ -147,6 +149,11 @@ internal sealed class Direct2DSelectionRenderer(
             entityModelStrokeWidth,
             viewport,
             options);
+        // A child of a selected block is drawn under the reference transform, which its highlight must not grow with.
+        if (blockStroke != Direct2DBlockStrokeTransform.Identity)
+            selectionStrokeWidth = (float)(selectionStrokeWidth / (entity is CadLine line
+                ? blockStroke.LineScale(line.End.X - line.Start.X, line.End.Y - line.Start.Y)
+                : blockStroke.UniformScale));
         if (entity is not CadBlockReference &&
             !IntersectsRenderBounds(
                 entity.Bounds,
@@ -198,7 +205,8 @@ internal sealed class Direct2DSelectionRenderer(
                 selectionStyle,
                 options,
                 visitedBlocks,
-                containingBlockStyle);
+                containingBlockStyle,
+                blockStroke);
             return;
         }
 
@@ -460,7 +468,8 @@ internal sealed class Direct2DSelectionRenderer(
         CadHandleStyle selectionStyle,
         CadRenderOptions options,
         HashSet<BlockId> visitedBlocks,
-        Direct2DBlockRenderStyle? parentStyle)
+        Direct2DBlockRenderStyle? parentStyle,
+        Direct2DBlockStrokeTransform blockStroke)
     {
         var referenceState = Direct2DBlockReferenceRenderState.From(reference) with
         {
@@ -481,6 +490,7 @@ internal sealed class Direct2DSelectionRenderer(
         using var coordinates = Direct2DCoordinateSystem.Push(context,
             Direct2DBlockReferenceRenderer.CreateWorldTransform(definition.BasePoint, referenceState.Position,
                 reference.RotationRadians, reference.ScaleX, reference.ScaleY));
+        blockStroke = blockStroke.Append(reference.ScaleX, reference.ScaleY, reference.RotationRadians);
         try
         {
             foreach (var child in entityOrderCache.GetOrderedEntities(
@@ -513,7 +523,8 @@ internal sealed class Direct2DSelectionRenderer(
                     options,
                     visitedBlocks,
                     containingBlockStyle: referenceStyle,
-                    modelStrokeWidthOverride: childStrokeWidthOverride);
+                    modelStrokeWidthOverride: childStrokeWidthOverride,
+                    blockStroke);
             }
         }
         finally

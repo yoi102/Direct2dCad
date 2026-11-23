@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Direct2dCad.Rendering;
 using Direct2dCad.ChangeTracking;
 using Direct2dCad.Db;
@@ -21,6 +22,9 @@ public sealed class CadOleSessionController : IDisposable
     private bool _isApplyingOleHostUpdate;
     private bool _disposed;
     private bool _isClearingSessions;
+    private readonly SynchronizationContext? _owner = SynchronizationContext.Current;
+    private readonly int _ownerThreadId = Environment.CurrentManagedThreadId;
+    internal static TimeSpan OwnerDrawTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
     public CadOleSessionController(CadEditor editor, IOleHostService host,
         ISubscriber<CadOleObjectUpdatedMessage> updates, Action<EntityId> invalidateView)
@@ -106,7 +110,42 @@ public sealed class CadOleSessionController : IDisposable
         }
     }
 
+    /// <summary>
+    /// Draws one OLE tile. Print, print preview and view capture render on their own STA threads,
+    /// but OLE objects and the host's render-session cache belong to the thread that owns this
+    /// controller (the UI thread), so those calls are marshalled there. The caller is blocked only
+    /// while the UI thread runs the draw; if the UI thread does not respond in time the tile is skipped.
+    /// </summary>
     public CadOleRenderData? Draw(CadOleRenderRequest request)
+    {
+        if (_disposed)
+            return null;
+        if (_owner is null || Environment.CurrentManagedThreadId == _ownerThreadId)
+            return DrawOnOwner(request);
+
+        const int pending = 0, running = 1, abandoned = 2;
+        var state = pending;
+        CadOleRenderData? result = null;
+        ExceptionDispatchInfo? failure = null;
+        using var completed = new ManualResetEventSlim();
+        _owner.Post(_ =>
+        {
+            if (Interlocked.CompareExchange(ref state, running, pending) != pending)
+                return;
+            try { result = DrawOnOwner(request); }
+            catch (Exception exception) { failure = ExceptionDispatchInfo.Capture(exception); }
+            finally { completed.Set(); }
+        }, null);
+        if (!completed.Wait(OwnerDrawTimeout) &&
+            Interlocked.CompareExchange(ref state, abandoned, pending) == pending)
+            return null;
+
+        completed.Wait();
+        failure?.Throw();
+        return result;
+    }
+
+    private CadOleRenderData? DrawOnOwner(CadOleRenderRequest request)
     {
         if (_disposed)
             return null;
@@ -143,6 +182,11 @@ public sealed class CadOleSessionController : IDisposable
     {
         if (_disposed)
             return;
+        if (_owner is not null && Environment.CurrentManagedThreadId != _ownerThreadId)
+        {
+            _owner.Post(_ => Release(renderKey), null);
+            return;
+        }
         if (renderKey.EntityId is { } entityId)
             _oleHostService.ReleaseRenderSession(_oleEditSessionId, entityId);
         else

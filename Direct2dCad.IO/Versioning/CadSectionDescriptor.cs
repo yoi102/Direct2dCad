@@ -114,7 +114,8 @@ internal sealed class CadSectionDescriptor
         if (storedVersion > CurrentVersion)
         {
             throw new NotSupportedException(
-                $"Section {Kind} version {storedVersion} is newer than supported version {CurrentVersion}.");
+                $"This drawing was saved by a newer version of Direct2dCad: its {Kind} section is version {storedVersion}, " +
+                $"and this version reads up to version {CurrentVersion}. Update Direct2dCad to open it.");
         }
     }
 }

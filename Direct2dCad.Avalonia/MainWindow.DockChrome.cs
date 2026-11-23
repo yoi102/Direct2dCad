@@ -18,7 +18,7 @@ public partial class MainWindow
         var tools=_toolTabs.Select(pair=>(pair.Key,(Control)pair.Value.Content!)).ToArray();
         foreach(var tab in _toolTabs.Values)tab.Content=null;
         ((Grid)Documents.Parent!).Children.Remove(Documents);Documents.DataContext=_model;
-        _nativeDock=new NativeDockShell(Documents,tools,ConfigureFloatingShortcuts);
+        _nativeDock=new NativeDockShell(Documents,tools,ConfigureFloatingShortcuts) {Screens=()=>Screens?.All??[]};
         var reset = new MenuItem { Header=Direct2dCad.Lang.CadUiText.Get("Reset")+" · "+Direct2dCad.Lang.CadUiText.Get("Layout") };
         global::Avalonia.Automation.AutomationProperties.SetAutomationId(reset,"ResetDockLayout");
         reset.Click+=(_,_)=> {_nativeDock.ResetLayout();_autoShownTool=null;_autoHidden.Clear();UpdateToolPanels();SaveDockWindows();};

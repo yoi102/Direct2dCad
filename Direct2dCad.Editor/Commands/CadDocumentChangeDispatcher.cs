@@ -301,9 +301,12 @@ public sealed class CadDocumentChangeDispatcher
                 continue;
             }
 
-            if (entity.IsErased || !entity.IsVisible || change.Kind.HasFlag(CadEntityChangeKind.Deleted))
+            // Combined flags say Deleted for an entity erased and restored in one change set, so the entity's
+            // state decides whether it stays indexed; a live entity flagged Deleted is re-inserted.
+            if (entity.IsErased || !entity.IsVisible)
                 _spatialIndex.Remove(entity.Id);
-            else if (change.Kind.HasFlag(CadEntityChangeKind.Geometry) ||
+            else if (change.Kind.HasFlag(CadEntityChangeKind.Deleted) ||
+                     change.Kind.HasFlag(CadEntityChangeKind.Geometry) ||
                      change.Kind.HasFlag(CadEntityChangeKind.Rotation) ||
                      change.Kind.HasFlag(CadEntityChangeKind.Created) ||
                      change.Kind.HasFlag(CadEntityChangeKind.Visibility) ||

@@ -33,7 +33,8 @@ internal sealed class RecordingDialogService : IDialogService
         OpenProgressCount++;
         return new ProgressScope(this);
     }
-    public Task<bool> ShowExitConfirmation(string dialogIdentifier = ViewServiceIdentifiers.RootDialogHost) => Task.FromResult(false);
+    public bool ExitConfirmationResult { get; set; }
+    public Task<bool> ShowExitConfirmation(string dialogIdentifier = ViewServiceIdentifiers.RootDialogHost) => Task.FromResult(ExitConfirmationResult);
     public Task<UnsavedDocumentDialogResult> ShowUnsavedDocumentDialogAsync(string documentName, string dialogIdentifier = ViewServiceIdentifiers.RootDialogHost)
     {
         CloseRequests++;

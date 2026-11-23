@@ -52,7 +52,8 @@ internal sealed class OleHostService : IOleHostService, IDisposable
             try{_publisher.Publish(new(sessionId,entityId,persisted?Snapshot(native):null,persisted));}
             catch(Exception ex){App.Window?.ShowNotification(ex.Message);}
         });
-        try{native.BeginEdit(App.OwnerHandle);}catch{EndEditSession(sessionId,entityId);throw;}
+        // The view model ignores a failed open, so this is the only place the user can learn why nothing appeared.
+        try{native.BeginEdit(App.OwnerHandle);}catch(Exception ex){EndEditSession(sessionId,entityId);App.Window?.ShowNotification(ex.Message);throw;}
     }
     private void CloseSession(OleSession native){_names.Remove(native);native.Dispose();}
     public void EndEditSession(Guid sessionId,EntityId entityId){if(_editors.Remove((sessionId,entityId),out var native))CloseSession(native);}

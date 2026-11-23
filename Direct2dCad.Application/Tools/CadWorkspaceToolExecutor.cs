@@ -131,7 +131,7 @@ public sealed partial class CadWorkspaceToolExecutor
                 "clear_recovery_copies" => await ClearRecoveryCopiesAsync(root, cancellationToken),
                 "save_compatible_copy" => await SaveCompatibleCopyAsync(root, cancellationToken),
                 "transfer_entities" => TransferEntities(root),
-                "get_file_revision" => GetFileRevision(root),
+                "get_file_revision" => await GetFileRevisionAsync(root, cancellationToken),
                 "get_application_settings" => Success(_workspace.GetApplicationSettings()),
                 "set_application_settings" => await SetApplicationSettingsAsync(root, cancellationToken),
                 "get_agent_capabilities" => GetAgentCapabilities(root),
@@ -143,8 +143,9 @@ public sealed partial class CadWorkspaceToolExecutor
                     "set_layout_paper" or "add_layout_viewport" or "set_layout_viewport" or
                     "delete_layout_viewport" or "reassociate_dimension" =>
                     ExecuteForDocument(root, (executor, args) => ExecutePresentationTool(executor, toolCall.Name, args)),
-                "insert_image_from_file" => InsertImage(root, fromClipboard: false),
-                "insert_image_from_clipboard" => InsertImage(root, fromClipboard: true),
+                "insert_image_from_file" => await InsertImageFromFileAsync(root, cancellationToken),
+                "insert_image_from_clipboard" => InsertImage(root, (_imageImportService ?? throw ImageImportUnavailable()).LoadFromClipboard()
+                    ?? throw new InvalidOperationException("The clipboard does not contain an image.")),
                 "add_ole_object" => AddOleObject(root),
                 "list_document_catalog" => ExecuteForDocument(root, ListDocumentCatalog),
                 "set_entity_common_properties" => ExecuteForDocument(root, SetEntityCommonProperties),
@@ -496,14 +497,20 @@ public sealed partial class CadWorkspaceToolExecutor
         return executor.ExecuteAtomically(() => Success(new { document_id = document.DocumentId, result = operation(executor, arguments) }));
     }
 
-    private string InsertImage(JsonElement arguments, bool fromClipboard)
-    {
-        if (_imageImportService is null)
-            throw new NotSupportedException("Image import is unavailable in the current host.");
+    private static NotSupportedException ImageImportUnavailable() => new("Image import is unavailable in the current host.");
 
-        var image = fromClipboard
-            ? _imageImportService.LoadFromClipboard() ?? throw new InvalidOperationException("The clipboard does not contain an image.")
-            : _imageImportService.LoadFromFile(Path.GetFullPath(RequiredAbsolutePath(arguments, "file_path")));
+    // Reading and decoding a file can take long, so it runs off the UI thread. The document is resolved and
+    // edited after the await, which resumes on the caller's (UI) context.
+    private async Task<string> InsertImageFromFileAsync(JsonElement arguments, CancellationToken cancellationToken)
+    {
+        var images = _imageImportService ?? throw ImageImportUnavailable();
+        var path = RequiredAbsolutePath(arguments, "file_path");
+        var image = await Task.Run(() => images.LoadFromFile(path), cancellationToken).WaitAsync(cancellationToken);
+        return InsertImage(arguments, image);
+    }
+
+    private string InsertImage(JsonElement arguments, CadImageImportData image)
+    {
         if (image.PixelWidth <= 0 || image.PixelHeight <= 0 || image.Stride <= 0 || image.Pixels.Length == 0)
             throw new InvalidDataException("The image importer returned empty pixel data.");
 

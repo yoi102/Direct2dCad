@@ -56,8 +56,9 @@ public class LoadBudgetTests
                 writer.Write(offset);
                 writer.Write(buffer.WrittenCount);
             }
-            var error = await Assert.ThrowsAnyAsync<Exception>(() => storage.LoadAsync(path));
-            Assert.True(error.ToString().Contains("item budget"), error.ToString());
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() => storage.LoadAsync(path));
+            Assert.Equal("The drawing exceeds the load limit MaximumCollectionItems: it has more than 1000000 items in one collection.", error.Message);
+            Assert.Equal(error.Message, Assert.Throws<InvalidDataException>(() => storage.Load(path)).Message);
         }
         finally { File.Delete(path); }
     }

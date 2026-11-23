@@ -27,7 +27,7 @@ public sealed class RecoveryLifecycleTests
 
             abandoned.Dispose(); // The OS also releases this lease when its process terminates.
             Assert.Equal(2, observer.ListRecoverable().Count);
-            // Saving or closing the same original in another session must not remove its abandoned copies.
+            // Closing the same original in another session must not remove its abandoned copies (saving it does).
             await live.RemoveDocumentAsync(editor.Document.Id.ToString());
             Assert.Equal(2, observer.ListRecoverable().Count);
             await live.SaveAsync(editor, "original.d2cad");

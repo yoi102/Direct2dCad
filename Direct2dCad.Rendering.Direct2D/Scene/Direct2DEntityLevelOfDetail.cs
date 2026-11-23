@@ -60,7 +60,8 @@ internal static class Direct2DEntityLevelOfDetail
         Direct2DResourceCache.EntityResourceBucket? resources,
         Matrix3x2 transform,
         CadRenderOptions options,
-        float? strokeWidthOverride = null)
+        float? strokeWidthOverride = null,
+        double blockStrokeScale = 1.0)
     {
         if (entity is CadImage { Opacity: <= 0.0 })
             return Direct2DEntityRenderDetail.Skip;
@@ -68,9 +69,10 @@ internal static class Direct2DEntityLevelOfDetail
             return Direct2DEntityRenderDetail.Full;
 
         var screenScale = ResolveEffectiveScreenScale(transform, options);
+        // The transform includes the block references the entity is inside, which its pen does not grow with.
         var screenStrokeWidth = ResolveScreenStrokeWidth(
             resources,
-            screenScale,
+            screenScale / blockStrokeScale,
             options,
             strokeWidthOverride);
         var bounds = entity.Bounds;

@@ -252,8 +252,10 @@ public partial class MainWindow : Window
     internal Task<bool> ConfirmApplicationExitAsync() => _model.ConfirmApplicationExitAsync();
     private Task SaveLayoutForExitAsync()
     {
-        SaveDockWindows();
-        _settings.Save(_toolTabs.Keys.OfType<CadToolboxViewModelBase>().Select(t => new KeyValuePair<string, CadToolboxState>(t.ContentId, new() { Zone = t.Zone.ToString(), IsOpen = t.IsOpen })));
+        // As in the WPF host, a layout file that cannot be written (disk full, locked) is logged and must not keep the window open.
+        try { SaveDockWindows(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppCrashLog.Write(ex, "Dock layout save"); }
+        try { _settings.Save(_toolTabs.Keys.OfType<CadToolboxViewModelBase>().Select(t => new KeyValuePair<string, CadToolboxState>(t.ContentId, new() { Zone = t.Zone.ToString(), IsOpen = t.IsOpen }))); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppCrashLog.Write(ex, "Toolbox settings save"); }
         foreach (var tab in _tabs.Values) if (tab.Content is IDisposable disposable) disposable.Dispose();
         return Task.CompletedTask;
     }

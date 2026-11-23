@@ -26,7 +26,7 @@ public sealed class RotateEntitiesCommand : ICadCommand
     public CadDocumentChangeSet Execute(CadDocument document)
     {
         Validate(document);
-        var before = _before ?? CadEntityGeometrySnapshot.Capture(document, _entityIds);
+        var before = CadEntityGeometrySnapshot.Capture(document, _entityIds);
         try
         {
             foreach (var id in _entityIds)
@@ -34,11 +34,11 @@ public sealed class RotateEntitiesCommand : ICadCommand
         }
         catch
         {
-            before.Restore(document);
+            before.Restore(document, _entityIds);
             throw;
         }
 
-        _before = before;
+        _before = before.Compact(document, _entityIds, default);
         return ChangeSet(document);
     }
 
@@ -47,7 +47,7 @@ public sealed class RotateEntitiesCommand : ICadCommand
         if (_before is null)
             return CadDocumentChangeSet.Empty;
 
-        _before.Restore(document);
+        _before.Restore(document, _entityIds);
         return ChangeSet(document);
     }
 
@@ -74,7 +74,7 @@ public sealed class RotateEntitiesCommand : ICadCommand
 public sealed class ScaleEntitiesCommand : ICadCommand
 {
     private readonly EntityId[] _entityIds;
-    private CadScaleGeometryPlan? _geometry;
+    private CadEntityGeometrySnapshot? _before;
     private readonly CadPointD _pivot;
     private readonly double _factor;
 
@@ -94,16 +94,18 @@ public sealed class ScaleEntitiesCommand : ICadCommand
     public CadDocumentChangeSet Execute(CadDocument document)
     {
         Validate(document, _factor);
-        // Preparation validates every target without touching the live database.
-        var geometry = _geometry ?? CadScaleGeometryPlan.Create(document, _entityIds, _pivot, _factor);
+        // Preparation validates every target without touching the live database. The plan's two
+        // detached copies per entity are only needed until it is applied; undo keeps a compact snapshot.
+        var geometry = CadScaleGeometryPlan.Create(document, _entityIds, _pivot, _factor);
+        var before = CadEntityGeometrySnapshot.Capture(document, _entityIds);
         geometry.Apply(document, undo: false);
-        _geometry = geometry;
+        _before = before.Compact(document, _entityIds, default);
         return ChangeSet(document);
     }
 
     public CadDocumentChangeSet Undo(CadDocument document)
     {
-        _geometry?.Apply(document, undo: true);
+        _before?.Restore(document, _entityIds);
         return ChangeSet(document);
     }
 
@@ -144,18 +146,18 @@ public sealed class MirrorEntitiesCommand : ICadCommand
     public CadDocumentChangeSet Execute(CadDocument document)
     {
         Validate(document);
-        var before = _before ?? CadEntityGeometrySnapshot.Capture(document, _entityIds);
+        var before = CadEntityGeometrySnapshot.Capture(document, _entityIds);
         try
         {
             Apply(document);
         }
         catch
         {
-            before.Restore(document);
+            before.Restore(document, _entityIds);
             throw;
         }
 
-        _before = before;
+        _before = before.Compact(document, _entityIds, default);
         return ChangeSet(document);
     }
 
@@ -164,7 +166,7 @@ public sealed class MirrorEntitiesCommand : ICadCommand
         if (_before is null)
             return CadDocumentChangeSet.Empty;
 
-        _before.Restore(document);
+        _before.Restore(document, _entityIds);
         return ChangeSet(document);
     }
 

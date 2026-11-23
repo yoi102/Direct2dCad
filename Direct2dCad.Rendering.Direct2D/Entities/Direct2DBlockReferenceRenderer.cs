@@ -291,6 +291,9 @@ internal sealed class Direct2DBlockReferenceRenderer(
             reference.RotationRadians,
             reference.ScaleX,
             reference.ScaleY));
+        // The children's pens undo the reference's scale, which the transform above applies to them too.
+        using var strokeScale = entityRenderer.PushBlockStrokeTransform(entityRenderer.BlockStrokeTransform.Append(
+            reference.ScaleX, reference.ScaleY, reference.RotationRadians));
         try
         {
             if (!HidesDefinitionContent(document, options, reuseAnswer: true) &&
@@ -401,7 +404,8 @@ internal sealed class Direct2DBlockReferenceRenderer(
                         resources,
                         context.Transform,
                         options,
-                        strokeWidthOverride) == Direct2DEntityRenderDetail.Skip)
+                        strokeWidthOverride,
+                        entityRenderer.BlockStrokeScale) == Direct2DEntityRenderDetail.Skip)
                 {
                     continue;
                 }
@@ -699,6 +703,10 @@ internal sealed class Direct2DBlockReferenceRenderer(
             resourceCache.PushGeometryRealizationScale(request.BuildScreenScale);
         var buildViewport = CreateBuildViewport(viewport, request.BuildViewZoom);
         var buildOptions = CreateBuildOptions(options, request.BuildScreenScale);
+        // Recorded at the view zoom and replayed under the reference transform: the pens undo the reference's
+        // scale, which the key holds (its screen scale over the view zoom), so every reference sharing the
+        // recording gets the pen of its own scale to within the key's quantization.
+        using var strokeScale = entityRenderer.PushBlockStrokeTransform(ResolveRecordedStrokeTransform(request, options));
         var isDrawing = false;
         var completed = false;
         try
@@ -816,6 +824,8 @@ internal sealed class Direct2DBlockReferenceRenderer(
                         nested.RotationRadians,
                         nested.ScaleX,
                         nested.ScaleY) * previousTransform;
+                    using var strokeScale = entityRenderer.PushBlockStrokeTransform(
+                        entityRenderer.BlockStrokeTransform.Append(nested.ScaleX, nested.ScaleY, nested.RotationRadians));
                     try
                     {
                         RecordDefinitionContent(
@@ -853,7 +863,8 @@ internal sealed class Direct2DBlockReferenceRenderer(
                         resources,
                         context.Transform,
                         options,
-                        strokeWidthOverride) == Direct2DEntityRenderDetail.Skip)
+                        strokeWidthOverride,
+                        entityRenderer.BlockStrokeScale) == Direct2DEntityRenderDetail.Skip)
                 {
                     continue;
                 }
@@ -883,6 +894,17 @@ internal sealed class Direct2DBlockReferenceRenderer(
         {
             visited.Remove(blockId);
         }
+    }
+
+    internal static Direct2DBlockStrokeTransform ResolveRecordedStrokeTransform(
+        Direct2DBlockDefinitionCacheRequest request,
+        CadRenderOptions options)
+    {
+        var viewScale = Math.Max(request.BuildViewZoom, double.Epsilon) *
+                        Direct2DBlockCacheKeyFactory.ResolveScaleMultiplier(options);
+        return Direct2DBlockStrokeTransform.FromScale(
+            BitConverter.Int64BitsToDouble(request.Key.ScreenScaleXBits) / viewScale,
+            BitConverter.Int64BitsToDouble(request.Key.ScreenScaleYBits) / viewScale);
     }
 
     private static CadViewport CreateBuildViewport(CadViewport source, double zoom)

@@ -19,6 +19,22 @@ internal static class CadHitTestStyleResolver
         return ResolveWorldStrokeWidth(document, entity, options) * 0.5;
     }
 
+    /// <summary>The entity's line weight before the view converts it to a world width; false for entities without a stroked edge.</summary>
+    public static bool TryResolveModelStrokeWidth(
+        CadDocument document,
+        CadEntity entity,
+        out double modelStrokeWidth)
+    {
+        if (!HasStrokeEdge(entity) || !document.TryGetLayer(entity.LayerId, out var layer) || layer is null)
+        {
+            modelStrokeWidth = 0;
+            return false;
+        }
+
+        modelStrokeWidth = ResolveModelStrokeWidth(document, entity, layer);
+        return true;
+    }
+
     public static CadRectD InflateByStroke(
         CadDocument document,
         CadEntity entity,
@@ -48,14 +64,20 @@ internal static class CadHitTestStyleResolver
         CadHitTestOptions options)
     {
         var layer = document.GetLayer(entity.LayerId);
+        return options.ResolveWorldStrokeWidth(ResolveModelStrokeWidth(document, entity, layer));
+    }
+
+    private static double ResolveModelStrokeWidth(
+        CadDocument document,
+        CadEntity entity,
+        CadLayer layer)
+    {
         var graphic = ResolveGraphicStyle(document, entity, layer);
-        var modelStrokeWidth = ResolveModelStrokeWidth(
+        return ResolveModelStrokeWidth(
             entity.LineWeight,
             entity.UseLayerLineWeight,
             graphic?.LineWeight,
             layer.LineWeight);
-
-        return options.ResolveWorldStrokeWidth(modelStrokeWidth);
     }
 
     private static CadGraphicStyle? ResolveGraphicStyle(

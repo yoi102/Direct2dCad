@@ -36,7 +36,7 @@
 隔离 UI 日志、TRX、超时截图保存到指定结果目录。默认超时为一小时，可用 `-TimeoutSeconds` 调整。
 
 UI 自动化需要可交互、未锁定的 Windows 桌面，并会启动测试应用。默认排除会改写系统剪贴板的图片/OLE 粘贴用例。
-只有在专用测试桌面上，才添加 `-IncludeClipboardTests`；该用例不会恢复任意第三方 OLE 剪贴板内容。
+只有在专用测试桌面上，才添加 `-IncludeClipboardTests`；该用例不会恢复任意第三方 OLE 剪贴板内容。CI 中只有自托管的 `windows-desktop.yml` 传入该参数；托管 runner 上的 `managed-regression.yml` 只运行 Windows 集成测试（单独 job），不运行 UI 自动化。
 
 ## 覆盖范围
 

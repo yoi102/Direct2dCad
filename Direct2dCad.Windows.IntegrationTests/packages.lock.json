@@ -467,6 +467,9 @@
           "MessagePipe": "[1.8.2, )"
         }
       },
+      "direct2dcad.windows.interop": {
+        "type": "Project"
+      },
       "direct2dcad.wpf.controls": {
         "type": "Project"
       },

@@ -660,7 +660,7 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
 
         if (_gripDrag.IsActive)
         {
-            UpdateGripDynamicInputPointer(_screenToSnappedWorld(screen));
+            UpdateGripDynamicInputPointer(ScreenToWorld(screen));
             if (requiresFullRender)
             {
                 if (!RenderPanInteractionPreview())
@@ -921,6 +921,7 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
         CadEditor.Undo();
         // The change handler only runs while the canvas is attached, so check here as well.
         EnsureBlockInteractionStillValid();
+        if (PruneEditTargets()) NotifyDrawingUx();
         RefreshDimensionContext(force: true);
     }
 
@@ -930,6 +931,7 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
         EndDimensionPropertyEdit();
         CadEditor.Redo();
         EnsureBlockInteractionStillValid();
+        if (PruneEditTargets()) NotifyDrawingUx();
         RefreshDimensionContext(force: true);
     }
 
@@ -1388,7 +1390,7 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
             var mousePoint = _currentMousePoint ?? WorldToScreen(fallbackWorld);
             var rawMouseWorld = _currentMousePoint is not null ? ScreenToWorld(mousePoint) : fallbackWorld;
             var snappedMouseWorld = _currentMousePoint is not null ? SnapWorld(rawMouseWorld) : rawMouseWorld;
-            if (_gripDrag.IsActive) UpdateGripDynamicInputPointer(snappedMouseWorld);
+            if (_gripDrag.IsActive) UpdateGripDynamicInputPointer(rawMouseWorld);
             else UpdateDynamicInputPointer(IsCurveEditTool ? rawMouseWorld : snappedMouseWorld);
             var inputWorld = ResolveDynamicInputPreview(IsCurveEditTool ? rawMouseWorld : snappedMouseWorld);
             AddPastePreview(items, snappedMouseWorld);
@@ -1590,7 +1592,7 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
 
     private void AddSnapMarker(List<CadTransientItem> items, CadPointD snappedWorld)
     {
-        if(_objectSnap.Current is { } candidate && CadCanvasToolMode!=CadCanvasToolMode.Select)
+        if(_objectSnap.Current is { } candidate && (CadCanvasToolMode!=CadCanvasToolMode.Select || _gripDrag.IsActive))
         {
             var half=6/Math.Max(InteractionZoom,1e-9);var point=candidate.Point;
             var style=CadTransientStyle.Construction with {StrokeColor=CadEditor.Document.ViewSettings.Grid.SnapMarkerColor,LinePattern=CadTransientLinePattern.Solid};
@@ -1683,11 +1685,14 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
 
     private CadPointD SnapWorld(CadPointD world)
     {
-        if (CadCanvasToolMode == CadCanvasToolMode.Select && !_paste.IsPreviewActive)
+        var grip = _gripDrag.ActiveDrag;
+        if (CadCanvasToolMode == CadCanvasToolMode.Select && !_paste.IsPreviewActive && grip is null)
             return CreateSnapInteractionService().SnapWorld(world);
         // Memoized: the pointer-move status update and the overlay frame resolve the same point.
+        // A grip drag snaps to objects too, but never to the dragged grip itself.
         var point = _objectSnap.Resolve(CadEditor.Document, CadEditor.DocumentChangeVersion, CadEditor.ActiveOwnerBlockId,
-            InteractionViewport, _entityBoundsQuery, world, DrawingAnchor, out var reused);
+            InteractionViewport, _entityBoundsQuery, world, grip is null ? DrawingAnchor : GripDynamicInputAnchor, out var reused,
+            grip is null ? null : new CadSnapExclusion(grip.Handle.EntityId, grip.Handle.Position));
         if (!reused)
         {
             OnPropertyChanged(nameof(SnapCandidateDisplay));
@@ -1763,13 +1768,19 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
         {
             _drawingState.Clear();
         }
+        // An undo, redo or other edit of a dragged entity makes the drag's handle and preview stale.
         if (_gripDrag.ActiveDrag is { } drag &&
             (!CadEditor.Document.TryGetEntity(drag.Handle.EntityId, out var draggedEntity) ||
              draggedEntity is null ||
-             !CadEntityAccessPolicy.IsEditable(CadEditor.Document, draggedEntity)))
+             !CadEntityAccessPolicy.IsEditable(CadEditor.Document, draggedEntity) ||
+             e.EntityChanges.Any(change => change.EntityId == drag.Handle.EntityId || drag.HiddenEntityIds.Contains(change.EntityId))))
         {
             _gripDrag.Clear();
+            _objectSnap.Clear();
+            _dynamicInputStep = null;
+            OnPropertyChanged(nameof(IsGripEditing));
         }
+        if (e.DocumentChanged) PruneEditTargets();
 
         if (e.DocumentChanged)
         {

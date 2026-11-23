@@ -11,8 +11,8 @@ namespace Direct2dCad.HitTesting;
 public sealed class CadHitTestService
 {
     private readonly CadDocument _cadDocument;
-    private MaxStrokeHitPaddingCacheKey? _maxStrokeHitPaddingCacheKey;
-    private double _maxStrokeHitPaddingCache;
+    private readonly Dictionary<BlockId, double> _definitionMaxModelStrokeWidths = [];
+    private double? _maxModelStrokeWidth;
 
     public CadHitTestService(CadDocument cadDocument)
     {
@@ -128,40 +128,25 @@ public sealed class CadHitTestService
             new HashSet<BlockId>());
     }
 
+    /// <summary>
+    /// The largest stroke padding of any entity a pick can reach, used to widen spatial queries. Stroke
+    /// padding is a world length that block insertion scale does not change, so the answer is the padding
+    /// of the widest line weight in the document: one pass over the entity table, no block expansion, and
+    /// cached as a line weight so that zooming does not repeat it.
+    /// </summary>
     public double GetMaxStrokeHitPadding(CadHitTestOptions? options = null)
     {
         var resolvedOptions = options ?? CadHitTestOptions.Default;
-        var cacheKey = new MaxStrokeHitPaddingCacheKey(
-            resolvedOptions.ViewportZoom,
-            resolvedOptions.KeepStrokeWidthScreenConstant,
-            resolvedOptions.MinimumScreenStrokeWidth,
-            resolvedOptions.LineWeightScreenUnitsPerMillimeter,
-            resolvedOptions.EntityLineWeightWorldScale);
-        if (_maxStrokeHitPaddingCacheKey == cacheKey)
-            return _maxStrokeHitPaddingCache;
-
-        var maxPadding = 0.0;
-        var visitedBlocks = new HashSet<BlockId>();
-
-        foreach (var entity in _cadDocument.Entities.Values)
-        {
-            if (!CadEntityAccessPolicy.IsSelectable(_cadDocument, entity))
-                continue;
-
-            maxPadding = Math.Max(
-                maxPadding,
-                GetMaxStrokeHitPadding(entity, resolvedOptions, visitedBlocks));
-        }
-
-        _maxStrokeHitPaddingCacheKey = cacheKey;
-        _maxStrokeHitPaddingCache = maxPadding;
-        return maxPadding;
+        _maxModelStrokeWidth ??= ComputeMaxModelStrokeWidth();
+        return _maxModelStrokeWidth.Value < 0
+            ? 0.0
+            : resolvedOptions.ResolveWorldStrokeWidth(_maxModelStrokeWidth.Value) * 0.5;
     }
 
     public void InvalidateCaches()
     {
-        _maxStrokeHitPaddingCacheKey = null;
-        _maxStrokeHitPaddingCache = 0;
+        _maxModelStrokeWidth = null;
+        _definitionMaxModelStrokeWidths.Clear();
     }
 
     public double GetStrokeHitPadding(
@@ -170,10 +155,63 @@ public sealed class CadHitTestService
     {
         ArgumentNullException.ThrowIfNull(entity);
 
-        return GetMaxStrokeHitPadding(
-            entity,
-            options ?? CadHitTestOptions.Default,
-            new HashSet<BlockId>());
+        var resolvedOptions = options ?? CadHitTestOptions.Default;
+        if (entity.IsErased || !entity.IsVisible)
+            return 0.0;
+        if (entity is not CadBlockReference blockReference)
+            return CadHitTestStyleResolver.ResolveStrokeHitPadding(_cadDocument, entity, resolvedOptions);
+
+        var width = GetDefinitionMaxModelStrokeWidth(blockReference.DefinitionBlockId, new HashSet<BlockId>());
+        return width < 0 ? 0.0 : resolvedOptions.ResolveWorldStrokeWidth(width) * 0.5;
+    }
+
+    private double ComputeMaxModelStrokeWidth()
+    {
+        // Every entity, including block definition content, is in the table, so references need no
+        // expansion. Content on layer 0 may draw on its reference's layer, so its own layer state is not used.
+        var max = -1.0;
+        foreach (var entity in _cadDocument.Entities.Values)
+        {
+            if (entity.IsErased || !entity.IsVisible ||
+                !entity.LayerId.Equals(LayerId.Default) && !CadEntityAccessPolicy.IsSelectable(_cadDocument, entity))
+            {
+                continue;
+            }
+
+            if (CadHitTestStyleResolver.TryResolveModelStrokeWidth(_cadDocument, entity, out var width))
+                max = Math.Max(max, width);
+        }
+        return max;
+    }
+
+    /// <summary>Widest line weight of a definition's visible content, nested references included; -1 when none is stroked.</summary>
+    private double GetDefinitionMaxModelStrokeWidth(BlockId definitionId, HashSet<BlockId> visitedBlocks)
+    {
+        if (_definitionMaxModelStrokeWidths.TryGetValue(definitionId, out var cached))
+            return cached;
+        if (!visitedBlocks.Add(definitionId))
+            return -1.0;
+
+        try
+        {
+            var max = -1.0;
+            foreach (var child in _cadDocument.GetEntitiesInBlock(definitionId))
+            {
+                if (!CadEdgeGeometry.IsBlockChildVisible(_cadDocument, child))
+                    continue;
+                if (child is CadBlockReference nested)
+                    max = Math.Max(max, GetDefinitionMaxModelStrokeWidth(nested.DefinitionBlockId, visitedBlocks));
+                else if (CadHitTestStyleResolver.TryResolveModelStrokeWidth(_cadDocument, child, out var width))
+                    max = Math.Max(max, width);
+            }
+
+            _definitionMaxModelStrokeWidths[definitionId] = max;
+            return max;
+        }
+        finally
+        {
+            visitedBlocks.Remove(definitionId);
+        }
     }
 
     private CadRectD GetResolvedEntityBounds(
@@ -232,6 +270,16 @@ public sealed class CadHitTestService
         if (entity is not CadBlockReference blockReference)
             return CadHitTestStyleResolver.InflateByStroke(_cadDocument, entity, options);
 
+        // Stroke padding is a world length, so it is added after the block transform, not scaled by it.
+        var bounds = GetVisibleContentBounds(blockReference, visitedBlocks);
+        var padding = GetStrokeHitPadding(blockReference, options);
+        return padding <= 0 || bounds.IsEmpty ? bounds : bounds.Inflate(padding);
+    }
+
+    private CadRectD GetVisibleContentBounds(
+        CadBlockReference blockReference,
+        HashSet<BlockId> visitedBlocks)
+    {
         if (!visitedBlocks.Add(blockReference.DefinitionBlockId))
             return CadRectD.Empty;
 
@@ -242,8 +290,11 @@ public sealed class CadHitTestService
 
             foreach (var child in _cadDocument.GetEntitiesInBlock(blockReference.DefinitionBlockId))
             {
-                bounds = bounds.Union(
-                    GetHitTestEntityBounds(child, options, visitedBlocks));
+                if (!CadEdgeGeometry.IsBlockChildVisible(_cadDocument, child))
+                    continue;
+                bounds = bounds.Union(child is CadBlockReference nested
+                    ? GetVisibleContentBounds(nested, visitedBlocks)
+                    : child.Bounds);
             }
 
             if (bounds.IsEmpty)
@@ -259,42 +310,6 @@ public sealed class CadHitTestService
                 bounds,
                 blockReference,
                 definition.BasePoint);
-        }
-        finally
-        {
-            visitedBlocks.Remove(blockReference.DefinitionBlockId);
-        }
-    }
-
-    private double GetMaxStrokeHitPadding(
-        CadEntity entity,
-        CadHitTestOptions options,
-        HashSet<BlockId> visitedBlocks)
-    {
-        if (entity.IsErased || !entity.IsVisible)
-            return 0.0;
-
-        if (entity is not CadBlockReference blockReference)
-            return CadHitTestStyleResolver.ResolveStrokeHitPadding(_cadDocument, entity, options);
-
-        if (!visitedBlocks.Add(blockReference.DefinitionBlockId))
-            return 0.0;
-
-        try
-        {
-            var scale = Math.Max(Math.Abs(blockReference.ScaleX), Math.Abs(blockReference.ScaleY));
-            if (scale <= 0)
-                scale = 1.0;
-
-            var maxPadding = 0.0;
-            foreach (var child in _cadDocument.GetEntitiesInBlock(blockReference.DefinitionBlockId))
-            {
-                maxPadding = Math.Max(
-                    maxPadding,
-                    GetMaxStrokeHitPadding(child, options, visitedBlocks) * scale);
-            }
-
-            return maxPadding;
         }
         finally
         {
@@ -354,11 +369,4 @@ public sealed class CadHitTestService
     }
 
     #endregion Resolved Bounds
-
-    private readonly record struct MaxStrokeHitPaddingCacheKey(
-        double ViewportZoom,
-        bool KeepStrokeWidthScreenConstant,
-        double MinimumScreenStrokeWidth,
-        double LineWeightScreenUnitsPerMillimeter,
-        double EntityLineWeightWorldScale);
 }

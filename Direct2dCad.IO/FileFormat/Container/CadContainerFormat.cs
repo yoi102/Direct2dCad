@@ -19,8 +19,15 @@ internal static class CadContainerFormat
         writer.Write(header.SectionTableLength);
     }
 
+    internal static void RequireHeader(long remainingBytes)
+    {
+        if (remainingBytes < FileHeaderLength)
+            throw new InvalidDataException("The file is too short to be a .d2cad drawing.");
+    }
+
     internal static CadFileHeader ReadHeader(BinaryReader reader)
     {
+        if (reader.BaseStream.CanSeek) RequireHeader(reader.BaseStream.Length - reader.BaseStream.Position);
         var magic = reader.ReadBytes(Magic.Length);
         if (!magic.SequenceEqual(Magic))
             throw new InvalidDataException("Invalid .d2cad file header.");

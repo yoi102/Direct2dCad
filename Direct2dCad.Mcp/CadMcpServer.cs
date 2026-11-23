@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -42,7 +43,9 @@ public sealed class CadMcpServer : IAsyncDisposable
         ICadToolWorkspace workspace,
         IImageImportService? imageImportService,
         IAsyncPublisher<CadToolActivityMessage>? activityPublisher,
-        string? accessToken)
+        string? accessToken,
+        Func<EndPoint?, EndPoint?, CadMcpPeerCheck> verifyPeer,
+        Action<string> log)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(port);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(port, 65535);
@@ -62,7 +65,21 @@ public sealed class CadMcpServer : IAsyncDisposable
 
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
         builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, port));
+        CadMcpPeerCheck CheckPeer(EndPoint? remote, EndPoint? local)
+        {
+            var check = verifyPeer(remote, local);
+            if (!check.Allowed)
+                log($"Direct2dCad MCP refused the loopback client {remote} (process " +
+                    $"{check.ProcessId?.ToString(CultureInfo.InvariantCulture) ?? "unknown"}): {check.Reason}.");
+            return check;
+        }
+        // Loopback is shared by every Windows session on the machine. The client of each connection is checked
+        // once, when it is accepted, and every request on it is refused unless it runs as this Windows user.
+        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, port, listen => listen.Use(next => connection =>
+        {
+            connection.Features.Set(new PeerFeature(CheckPeer(connection.RemoteEndPoint, connection.LocalEndPoint)));
+            return next(connection);
+        })));
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddMcpServer(options =>
         {
@@ -82,6 +99,15 @@ public sealed class CadMcpServer : IAsyncDisposable
         _application = builder.Build();
         _application.Use(async (context, next) =>
         {
+            // This applies with or without an access token. A connection the listener did not check is checked here.
+            var peer = context.Features.Get<PeerFeature>()?.Check ?? CheckPeer(
+                context.Connection.RemoteIpAddress is { } remoteAddress ? new IPEndPoint(remoteAddress, context.Connection.RemotePort) : null,
+                context.Connection.LocalIpAddress is { } localAddress ? new IPEndPoint(localAddress, context.Connection.LocalPort) : null);
+            if (!peer.Allowed)
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
             var host = context.Request.Host.Host;
             var origin = context.Request.Headers.Origin.ToString();
             var validHost = host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host == "127.0.0.1";
@@ -269,16 +295,30 @@ public sealed class CadMcpServer : IAsyncDisposable
             throw new ArgumentException($"{AccessTokenEnvironmentVariable} must be 1-512 visible ASCII characters without spaces.");
     }
 
-    public static async Task<CadMcpServer> StartAsync(
+    public static Task<CadMcpServer> StartAsync(
         int port,
         SynchronizationContext uiContext,
         ICadToolWorkspace workspace,
         IImageImportService? imageImportService = null,
         IAsyncPublisher<CadToolActivityMessage>? activityPublisher = null,
         string? accessToken = null,
+        CancellationToken cancellationToken = default) =>
+        StartAsync(port, uiContext, workspace, CadMcpLoopbackPeer.Verify, message => Trace.TraceWarning(message),
+            imageImportService, activityPublisher, accessToken, cancellationToken);
+
+    /// <summary>Starts a listener with its own client check, so tests can simulate another Windows user.</summary>
+    internal static async Task<CadMcpServer> StartAsync(
+        int port,
+        SynchronizationContext uiContext,
+        ICadToolWorkspace workspace,
+        Func<EndPoint?, EndPoint?, CadMcpPeerCheck> verifyPeer,
+        Action<string> log,
+        IImageImportService? imageImportService = null,
+        IAsyncPublisher<CadToolActivityMessage>? activityPublisher = null,
+        string? accessToken = null,
         CancellationToken cancellationToken = default)
     {
-        var server = new CadMcpServer(port, uiContext, workspace, imageImportService, activityPublisher, accessToken);
+        var server = new CadMcpServer(port, uiContext, workspace, imageImportService, activityPublisher, accessToken, verifyPeer, log);
         try
         {
             await server._application.StartAsync(cancellationToken).ConfigureAwait(false);
@@ -376,4 +416,7 @@ public sealed class CadMcpServer : IAsyncDisposable
             await _application.DisposeAsync().ConfigureAwait(false);
         }
     }
+
+    /// <summary>The client check of one connection, made when Kestrel accepted it.</summary>
+    private sealed record PeerFeature(CadMcpPeerCheck Check);
 }
