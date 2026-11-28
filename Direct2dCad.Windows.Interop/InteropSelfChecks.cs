@@ -1,10 +1,8 @@
-using System.Runtime.CompilerServices;
 using Windows.Win32.System.Com;
-
-[assembly:InternalsVisibleTo("Direct2dCad.Avalonia")]
 
 namespace Direct2dCad.Windows.Interop;
 
+// Smoke-only: compiled when SmokeTests is true (Debug, or -p:SmokeTests=true); see the project file.
 internal static unsafe class InteropSelfChecks
 {
     [System.Runtime.Versioning.SupportedOSPlatform("windows10.0")]
@@ -37,24 +35,27 @@ internal static unsafe class InteropSelfChecks
 
     internal static void VerifyOleCallbacks()
     {
-        using var session=OleSession.CreateFixture();
-        var notifications=new List<bool>();session.Changed=notifications.Add;
-        var site=session.CallbackSite;site->AddRef();
-        var sink=NativeComWrappers.Query<IAdviseSink>((IUnknown*)site);
+        using var session = OleSession.CreateFixture();
+        var notifications = new List<bool>(); session.Changed = notifications.Add;
+        var site = session.CallbackSite; site->AddRef();
+        var sink = NativeComWrappers.Query<IAdviseSink>((IUnknown*)site);
         try
         {
-            var siteIdentity=NativeComWrappers.Query<IUnknown>((IUnknown*)site);
-            var sinkIdentity=NativeComWrappers.Query<IUnknown>((IUnknown*)sink);
-            try{if(siteIdentity!=sinkIdentity)throw new InvalidOperationException("OLE callback interfaces do not share COM identity.");}
-            finally{siteIdentity->Release();sinkIdentity->Release();}
-            sink->OnDataChange(null,null);sink->OnViewChange(1,-1);sink->OnSave();sink->OnClose();site->SaveObject();
-            if(!notifications.SequenceEqual(new[]{false,false,true,true,true}))throw new InvalidOperationException("Native COM callback dispatch lost update or save notifications.");
-            session.Changed=_=>throw new InvalidOperationException("Callback boundary fixture");
-            try{site->SaveObject();throw new InvalidDataException("A failing managed callback returned success.");}
-            catch(Exception ex)when(ex.HResult==unchecked((int)0x80131509)){ }
-            session.Dispose();sink->OnSave();sink->OnViewChange(1,-1);
-            if(notifications.Count!=5)throw new InvalidOperationException("Disposed OLE sessions received a late callback.");
+            var siteIdentity = NativeComWrappers.Query<IUnknown>((IUnknown*)site);
+            var sinkIdentity = NativeComWrappers.Query<IUnknown>((IUnknown*)sink);
+            try { if (siteIdentity != sinkIdentity) throw new InvalidOperationException("OLE callback interfaces do not share COM identity."); }
+            finally { siteIdentity->Release(); sinkIdentity->Release(); }
+            sink->OnDataChange(null, null); sink->OnViewChange(1, -1); sink->OnSave(); sink->OnClose(); site->SaveObject();
+            if (!notifications.SequenceEqual(new[] { false, false, true, true, true }))
+                throw new InvalidOperationException("Native COM callback dispatch lost update or save notifications.");
+            session.Changed = _ => throw new InvalidOperationException("Callback boundary fixture");
+            try { site->SaveObject(); throw new InvalidDataException("A failing managed callback returned success."); }
+            catch (Exception ex) when (ex.HResult == unchecked((int)0x80131509)) { }
+            // void-returning IAdviseSink callbacks must contain managed exceptions instead of terminating via FailFast.
+            sink->OnDataChange(null, null); sink->OnViewChange(1, -1); sink->OnSave(); sink->OnClose();
+            session.Dispose(); sink->OnSave(); sink->OnViewChange(1, -1);
+            if (notifications.Count != 5) throw new InvalidOperationException("Disposed OLE sessions received a late callback.");
         }
-        finally{sink->Release();site->Release();}
+        finally { sink->Release(); site->Release(); }
     }
 }

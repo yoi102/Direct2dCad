@@ -37,8 +37,11 @@ internal readonly struct CadGripDragPreviewBuilder(
         {
             case CadDimension dimension:
                 var previewDocument = Direct2dCad.Db.Cad.CadDocument.Create("preview");
-                var previewDimension = previewDocument.AddDimension(dimension.Definition with { Placement = drag.DraggedGripPosition,
-                    Anchors = dimension.Definition.Anchors.Select(a => a with { Reference = null }).ToArray() });
+                var previewDimension = previewDocument.AddDimension(dimension.Definition with
+                {
+                    Placement = drag.DraggedGripPosition,
+                    Anchors = dimension.Definition.Anchors.Select(a => a with { Reference = null }).ToArray()
+                });
                 foreach (var stroke in previewDimension.Strokes) items.Add(new CadTransientLine(stroke.Start, stroke.End, style));
                 break;
             case CadLine line:
@@ -221,7 +224,8 @@ internal readonly struct CadGripDragPreviewBuilder(
         if (!TryCreateEllipseGripGeometry(ellipse, drag, out var center, out var radiusX, out var radiusY))
             return;
 
-        items.Add(new CadTransientGroup([new CadTransientEllipse(center, radiusX, radiusY, style)],CadMatrixD.CreateRotation(ellipse.RotationRadians,center)));
+        items.Add(
+            new CadTransientGroup([new CadTransientEllipse(center, radiusX, radiusY, style)], CadMatrixD.CreateRotation(ellipse.RotationRadians, center)));
         items.Add(new CadTransientLine(center, drag.DraggedGripPosition, auxiliaryStyle));
     }
 
@@ -251,7 +255,7 @@ internal readonly struct CadGripDragPreviewBuilder(
                 bounds,
                 style,
                 rectangle.CornerRadiusX,
-                rectangle.CornerRadiusY)],CadMatrixD.CreateRotation(rectangle.RotationRadians,bounds.Center)));
+                rectangle.CornerRadiusY)], CadMatrixD.CreateRotation(rectangle.RotationRadians, bounds.Center)));
     }
 
     private static void AddPolylineGripPreview(

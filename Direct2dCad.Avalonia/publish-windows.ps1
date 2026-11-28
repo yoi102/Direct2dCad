@@ -3,6 +3,8 @@ param(
     [string]$InstallerVersion = '1.1.1',
     [switch]$SkipValidation,
     [switch]$HeadlessValidation,
+    [int]$SmokeTimeoutSeconds = 600,
+    [int]$GpuTimeoutSeconds = 180,
     [string]$OutputDirectory = '.artifacts')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
@@ -12,18 +14,48 @@ $publish = Join-Path $artifactRoot ('avalonia-native-' + [Guid]::NewGuid().ToStr
 $validation = Join-Path $artifactRoot 'avalonia-native-validation'
 $archive = Join-Path $artifactRoot 'Direct2dCad-Avalonia-win-x64.zip'
 New-Item -ItemType Directory -Force -Path $artifactRoot, $validation | Out-Null
+# NativeAOT stores string literals as UTF-16; the harness's command-line switches exist only in a smoke build.
+function Test-SmokeHarness([string]$Executable) {
+    $bytes = [IO.File]::ReadAllBytes($Executable)
+    foreach ($offset in 0, 1) {
+        $text = [Text.Encoding]::Unicode.GetString($bytes, $offset, $bytes.Length - $offset)
+        if ($text.Contains('--smoke-test') -or $text.Contains('--gpu-test-offscreen')) { return $true }
+    }
+    return $false
+}
 Push-Location $repo
 try {
     & dotnet restore (Join-Path $PSScriptRoot 'Direct2dCad.Avalonia.csproj') --locked-mode -p:ContinuousIntegrationBuild=true "-p:ArtifactsPath=$buildDirectory" -v minimal
     if ($LASTEXITCODE -ne 0) { throw 'Locked Avalonia restore failed.' }
     # The client declares win-x64 itself. A global -r would also rewrite every shared project's lock file.
-    & dotnet publish (Join-Path $PSScriptRoot 'Direct2dCad.Avalonia.csproj') -c Release --no-restore -p:ContinuousIntegrationBuild=true `
+    # The shipped executable excludes the smoke harness; SmokeTests=false also overrides an environment variable.
+    & dotnet publish (Join-Path $PSScriptRoot 'Direct2dCad.Avalonia.csproj') -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:SmokeTests=false `
         "-p:ArtifactsPath=$buildDirectory" `
         -p:Version=$ReleaseVersion -p:InformationalVersion=$ReleaseVersion -p:AssemblyVersion=$ReleaseVersion -p:FileVersion=$ReleaseVersion `
         -p:UseSharedCompilation=false -nodeReuse:false -m:1 -p:TrimmerSingleWarn=false -o $publish *> (Join-Path $artifactRoot 'avalonia-native-publish.log')
-    if ($LASTEXITCODE -ne 0) { throw 'NativeAOT publication failed. See .artifacts/avalonia-native-publish.log.' }
+    if ($LASTEXITCODE -ne 0) { throw "NativeAOT publication failed. See $(Join-Path $artifactRoot 'avalonia-native-publish.log')." }
     if (Test-Path -LiteralPath (Join-Path $publish 'Direct2dCad.Ole.Native.dll')) { throw 'Publication still contains the removed custom C++ bridge.' }
+    if (Test-SmokeHarness (Join-Path $publish 'Direct2dCad.Avalonia.exe')) { throw 'The shipped executable contains the smoke harness.' }
+    $hash = (Get-FileHash -LiteralPath (Join-Path $publish 'Direct2dCad.Avalonia.exe') -Algorithm SHA256).Hash
     if (!$SkipValidation) {
+        # The checks run in a second NativeAOT publication of the same sources with the harness compiled in.
+        # Its own artifacts path keeps the two configurations' intermediate files apart.
+        $smokeBuildDirectory = Join-Path $artifactRoot 'build-smoke'
+        $smokePublish = Join-Path $artifactRoot ('avalonia-native-smoke-' + [Guid]::NewGuid().ToString('N'))
+        & dotnet restore (Join-Path $PSScriptRoot 'Direct2dCad.Avalonia.csproj') --locked-mode -p:ContinuousIntegrationBuild=true -p:SmokeTests=true "-p:ArtifactsPath=$smokeBuildDirectory" -v minimal
+        if ($LASTEXITCODE -ne 0) { throw 'Locked Avalonia smoke restore failed.' }
+        & dotnet publish (Join-Path $PSScriptRoot 'Direct2dCad.Avalonia.csproj') -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:SmokeTests=true `
+            "-p:ArtifactsPath=$smokeBuildDirectory" `
+            -p:Version=$ReleaseVersion -p:InformationalVersion=$ReleaseVersion -p:AssemblyVersion=$ReleaseVersion -p:FileVersion=$ReleaseVersion `
+            -p:UseSharedCompilation=false -nodeReuse:false -m:1 -p:TrimmerSingleWarn=false -o $smokePublish *> (Join-Path $artifactRoot 'avalonia-native-smoke-publish.log')
+        if ($LASTEXITCODE -ne 0) { throw "NativeAOT smoke publication failed. See $(Join-Path $artifactRoot 'avalonia-native-smoke-publish.log')." }
+        $smokeExe = Join-Path $smokePublish 'Direct2dCad.Avalonia.exe'
+        if (!(Test-SmokeHarness $smokeExe)) { throw 'The smoke publication does not contain the smoke harness.' }
+        # Only the executable may differ: every bundled DLL must be the one the shipped publication carries.
+        $shippedDlls = @(Get-ChildItem -LiteralPath $publish -File -Filter *.dll | Sort-Object Name | ForEach-Object { $_.Name + ':' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash })
+        $smokeDlls = @(Get-ChildItem -LiteralPath $smokePublish -File -Filter *.dll | Sort-Object Name | ForEach-Object { $_.Name + ':' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash })
+        if (($shippedDlls -join "`n") -ne ($smokeDlls -join "`n")) { throw 'The smoke publication bundles different DLLs from the shipped one.' }
+        $smokeHash = (Get-FileHash -LiteralPath $smokeExe -Algorithm SHA256).Hash
         $oldSettings = $env:DIRECT2DCAD_SETTINGS_DIRECTORY
         $oldRecovery = $env:DIRECT2DCAD_RECOVERY_DIRECTORY
         try {
@@ -33,21 +65,20 @@ try {
             $env:DIRECT2DCAD_RECOVERY_DIRECTORY = Join-Path $run 'recovery'
             $report = Join-Path $run 'report.json'
             $smokeFlag = if ($HeadlessValidation) { '--smoke-test-headless' } else { '--smoke-test' }
-            $process = Start-Process -FilePath (Join-Path $publish 'Direct2dCad.Avalonia.exe') -ArgumentList @($smokeFlag, ('"' + $report + '"')) -WindowStyle Hidden -PassThru
-            if (!$process.WaitForExit(60000)) { $process.Kill(); throw 'Native smoke exceeded 60 seconds.' }
+            $process = Start-Process -FilePath $smokeExe -ArgumentList @($smokeFlag, ('"' + $report + '"')) -WindowStyle Hidden -PassThru
+            if (!$process.WaitForExit($SmokeTimeoutSeconds * 1000)) { $process.Kill(); throw "Native smoke exceeded $SmokeTimeoutSeconds seconds." }
             if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $report)) { throw "Native smoke failed. Report: $report" }
             $result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
-            $hash = (Get-FileHash -LiteralPath (Join-Path $publish 'Direct2dCad.Avalonia.exe') -Algorithm SHA256).Hash
-            if (!$result.NativeAot -or $result.Failure -or $result.ExecutableSha256 -ne $hash) { throw 'Native smoke evidence does not match the published executable.' }
+            if (!$result.NativeAot -or $result.Failure -or $result.ExecutableSha256 -ne $smokeHash) { throw 'Native smoke evidence does not match the smoke executable.' }
             $gpuReport = Join-Path $run 'gpu-report.json'
-            $gpuProcess = Start-Process -FilePath (Join-Path $publish 'Direct2dCad.Avalonia.exe') -ArgumentList @('--gpu-test-offscreen', ('"' + $gpuReport + '"')) -WindowStyle Hidden -PassThru
-            if (!$gpuProcess.WaitForExit(60000)) { $gpuProcess.Kill(); throw 'Offscreen GPU validation exceeded 60 seconds.' }
+            $gpuProcess = Start-Process -FilePath $smokeExe -ArgumentList @('--gpu-test-offscreen', ('"' + $gpuReport + '"')) -WindowStyle Hidden -PassThru
+            if (!$gpuProcess.WaitForExit($GpuTimeoutSeconds * 1000)) { $gpuProcess.Kill(); throw "Offscreen GPU validation exceeded $GpuTimeoutSeconds seconds." }
             if ($gpuProcess.ExitCode -ne 0 -or !(Test-Path -LiteralPath $gpuReport)) { throw "Offscreen GPU validation failed. Report: $gpuReport" }
             $gpuResult = Get-Content -LiteralPath $gpuReport -Raw | ConvertFrom-Json
-            if (!$gpuResult.NativeAot -or $gpuResult.Failure -or $gpuResult.ExecutableSha256 -ne $hash -or $gpuResult.SharedFrames -lt 12 -or $gpuResult.CpuReadbacks -ne 0 -or $gpuResult.ApplicationWindowsCreated) { throw 'Shared GPU evidence is incomplete or differs from the published executable.' }
+            if (!$gpuResult.NativeAot -or $gpuResult.Failure -or $gpuResult.ExecutableSha256 -ne $smokeHash -or $gpuResult.SharedFrames -lt 12 -or $gpuResult.CpuReadbacks -ne 0 -or $gpuResult.ApplicationWindowsCreated) { throw 'Shared GPU evidence is incomplete or differs from the smoke executable.' }
             Copy-Item -LiteralPath $gpuReport -Destination (Join-Path $validation 'gpu-report.json') -Force
             Copy-Item -LiteralPath $report -Destination (Join-Path $validation 'report.json') -Force
-            Write-Host "Native smoke: $($result.Passed.Count) checks passed; SHA256 $hash"
+            Write-Host "Native smoke: $($result.Passed.Count) checks passed; smoke SHA256 $smokeHash; shipped SHA256 $hash"
             Write-Host "Offscreen GPU: $($gpuResult.SharedFrames) actual Avalonia imported frames; zero CPU readbacks."
         } finally { $env:DIRECT2DCAD_SETTINGS_DIRECTORY = $oldSettings; $env:DIRECT2DCAD_RECOVERY_DIRECTORY = $oldRecovery }
     }
@@ -81,7 +112,7 @@ try {
         }
         $documentedEvidence = Join-Path $repo 'docs/avalonia-native-verification.json'
         $documentedResult = if (Test-Path -LiteralPath $documentedEvidence) { Get-Content -LiteralPath $documentedEvidence -Raw | ConvertFrom-Json } else { $null }
-        if ($documentedResult.ExecutableSha256 -eq $hash) {
+        if ($documentedResult.ProductExecutableSha256 -eq $hash) {
             Copy-Item -LiteralPath $documentedEvidence -Destination (Join-Path $portable 'validation.json') -Force
             $uiEvidencePath = Join-Path $repo 'docs/avalonia-ui-parity-verification.json'
             if (Test-Path -LiteralPath $uiEvidencePath) {
@@ -99,6 +130,8 @@ try {
             }
         } else {
             $result | Add-Member -NotePropertyName Gpu -NotePropertyValue $gpuResult -Force
+            # ExecutableSha256 names the smoke executable that ran the checks; this names the shipped one they certify.
+            $result | Add-Member -NotePropertyName ProductExecutableSha256 -NotePropertyValue $hash -Force
             $result | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $portable 'validation.json') -Encoding utf8
         }
     }

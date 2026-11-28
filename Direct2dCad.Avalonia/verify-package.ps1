@@ -20,7 +20,8 @@ foreach ($entry in $manifest) {
 $hashes['manifest.json'] = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
 if ((Get-ChildItem -LiteralPath $portable -File).Count -ne $hashes.Count) { throw 'Portable contains files outside its manifest.' }
 $evidence = Get-Content -LiteralPath (Join-Path $portable 'validation.json') -Raw | ConvertFrom-Json
-if (!$evidence.NativeAot -or $evidence.Failure -or $evidence.ExecutableSha256 -ne $hashes['Direct2dCad.Avalonia.exe'] -or
+# ExecutableSha256 is the smoke build that ran the checks; ProductExecutableSha256 is the packaged executable.
+if (!$evidence.NativeAot -or $evidence.Failure -or $evidence.ProductExecutableSha256 -ne $hashes['Direct2dCad.Avalonia.exe'] -or
     $evidence.Gpu.ExecutableSha256 -ne $evidence.ExecutableSha256 -or $evidence.Gpu.Failure -or $evidence.Gpu.SharedFrames -lt 12 -or $evidence.Gpu.CpuReadbacks -ne 0) {
     throw 'Validation does not certify this module set.'
 }
@@ -38,7 +39,7 @@ try {
     }
 } finally { $zip.Dispose() }
 $zipHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-$result = [ordered]@{ TimestampUtc = [DateTimeOffset]::UtcNow; PackageDirectory = $portable; ExecutableSha256 = $evidence.ExecutableSha256; ZipSha256 = $zipHash; PortableFilesChecked = $manifest.Count; ZipMembersChecked = $files.Count; NativeChecks = $evidence.Passed.Count; SharedGpuFrames = $evidence.Gpu.SharedFrames; Failure = $null }
+$result = [ordered]@{ TimestampUtc = [DateTimeOffset]::UtcNow; PackageDirectory = $portable; ExecutableSha256 = $evidence.ProductExecutableSha256; SmokeExecutableSha256 = $evidence.ExecutableSha256; ZipSha256 = $zipHash; PortableFilesChecked = $manifest.Count; ZipMembersChecked = $files.Count; NativeChecks = $evidence.Passed.Count; SharedGpuFrames = $evidence.Gpu.SharedFrames; Failure = $null }
 $result | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $artifactRoot 'avalonia-package-verification.json') -Encoding utf8
-@("$zipHash  Direct2dCad-Avalonia-win-x64.zip", "$($evidence.ExecutableSha256)  $([IO.Path]::GetFileName($portable))/Direct2dCad.Avalonia.exe") | Set-Content -LiteralPath (Join-Path $artifactRoot 'Direct2dCad-Avalonia-SHA256SUMS.txt') -Encoding utf8
+@("$zipHash  Direct2dCad-Avalonia-win-x64.zip", "$($evidence.ProductExecutableSha256)  $([IO.Path]::GetFileName($portable))/Direct2dCad.Avalonia.exe") | Set-Content -LiteralPath (Join-Path $artifactRoot 'Direct2dCad-Avalonia-SHA256SUMS.txt') -Encoding utf8
 $result | ConvertTo-Json

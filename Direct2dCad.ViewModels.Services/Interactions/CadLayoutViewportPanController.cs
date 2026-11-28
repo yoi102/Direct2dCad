@@ -20,7 +20,7 @@ internal sealed class CadLayoutViewportPanController
         Guid? batchId = null)
     {
         Cancel();
-        if (viewport.IsLocked)
+        if (editor.Document.IsReadOnly || viewport.IsLocked)
             return false;
 
         _session = new PanSession(editor, layoutId, viewport,
@@ -32,7 +32,7 @@ internal sealed class CadLayoutViewportPanController
     {
         if (_session is not { } session)
             return false;
-        if (!IsAttached(session) || session.Viewport.IsLocked)
+        if (!IsAttached(session) || session.Editor.Document.IsReadOnly || session.Viewport.IsLocked)
         {
             Cancel();
             return false;
@@ -64,7 +64,7 @@ internal sealed class CadLayoutViewportPanController
             return false;
 
         var target = CadLayoutViewportSnapshot.From(session.Viewport);
-        var canCommit = IsAttached(session) && !session.Viewport.IsLocked;
+        var canCommit = IsAttached(session) && !session.Editor.Document.IsReadOnly && !session.Viewport.IsLocked;
         RestorePreview(session);
         if (!canCommit || !session.HasMoved || target == session.Initial)
             return false;

@@ -5,7 +5,7 @@ using Direct2dCad.Db.Cad.Settings;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Geometry;
-using Direct2dCad.Lang.Strings;
+using Direct2dCad.ViewModels.Localization;
 
 namespace Direct2dCad.ViewModels.Toolboxes.EntityProperty;
 
@@ -22,29 +22,34 @@ public abstract class EntityPropertyViewModel : ObservableObject,
     private CadDocumentViewModel? _layerDocumentViewModel;
     private EntityId? _layerEntityId;
     public bool SupportsGeometryOrientation => OrientationEntity is CadEllipse or CadEllipseArc or CadRectangle;
-    private CadEntity? OrientationEntity => _layerEntityId is { } id && _layerDocumentViewModel?.CadEditor.Document.TryGetEntity(id,out var entity)==true ? entity : null;
+    private CadEntity? OrientationEntity =>
+        _layerEntityId is { } id && _layerDocumentViewModel?.CadEditor.Document.TryGetEntity(id, out var entity) == true ? entity : null;
     public bool HasCurveMeasurement => OrientationEntity is Curve;
-    public string CurveMeasurementDisplay { get; private set; }="";
-    public string CurveMeasurementDetail { get; private set; }="";
+    public string CurveMeasurementDisplay { get; private set; } = "";
+    public string CurveMeasurementDetail { get; private set; } = "";
     private void RefreshMeasurement()
     {
-        if(OrientationEntity is Curve curve)
+        if (OrientationEntity is Curve curve)
         {
-            var result=CadCurveMeasurements.Measure(curve);
-            CurveMeasurementDisplay=$"{Direct2dCad.Lang.CadUiText.Get("MeasurementLength")}: {(result.Approximate ? "≈ " : "")}{ToDisplayLength(result.Length):G10} {CadUnitConversion.GetSymbol(DocumentUnit)}";
-            CurveMeasurementDetail=result.Approximate ? $"{Direct2dCad.Lang.CadUiText.Get("MeasurementError")}: {ToDisplayLength(result.LengthErrorEstimate):G4} {CadUnitConversion.GetSymbol(DocumentUnit)}" : "";
-            if(result.ReachedBudget) CurveMeasurementDetail+=" · "+Direct2dCad.Lang.CadUiText.Get("CalculationBudgetReached");
+            var result = CadCurveMeasurements.Measure(curve);
+            CurveMeasurementDisplay =
+                $"{Direct2dCad.Lang.CadUiText.Get("MeasurementLength")}: {(result.Approximate ? "≈ " : "")}{ToDisplayLength(result.Length):G10} {CadUnitConversion.GetSymbol(DocumentUnit)}";
+            CurveMeasurementDetail = result.Approximate
+                ? $"{Direct2dCad.Lang.CadUiText.Get("MeasurementError")}: {ToDisplayLength(result.LengthErrorEstimate):G4} {CadUnitConversion.GetSymbol(DocumentUnit)}"
+                : "";
+            if (result.ReachedBudget) CurveMeasurementDetail += " · " + Direct2dCad.Lang.CadUiText.Get("CalculationBudgetReached");
         }
-        else {CurveMeasurementDisplay="";CurveMeasurementDetail="";}
-        OnPropertyChanged(nameof(HasCurveMeasurement));OnPropertyChanged(nameof(CurveMeasurementDisplay));OnPropertyChanged(nameof(CurveMeasurementDetail));
+        else { CurveMeasurementDisplay = ""; CurveMeasurementDetail = ""; }
+        OnPropertyChanged(nameof(HasCurveMeasurement)); OnPropertyChanged(nameof(CurveMeasurementDisplay)); OnPropertyChanged(nameof(CurveMeasurementDetail));
     }
     public double GeometryRotationDegrees
     {
-        get=>SupportsGeometryOrientation ? Direct2dCad.Commands.SetEntityOrientationCommand.Rotation(OrientationEntity!)*180/Math.PI : 0;
+        get => SupportsGeometryOrientation ? Direct2dCad.Commands.SetEntityOrientationCommand.Rotation(OrientationEntity!) * 180 / Math.PI : 0;
         set
         {
-            if(!double.IsFinite(value) || !SupportsGeometryOrientation || !IsEditable || Math.Abs(value-GeometryRotationDegrees)<1e-9) return;
-            _layerDocumentViewModel!.CadEditor.DocumentCommands.Execute(new Direct2dCad.Commands.SetEntityOrientationCommand(_layerEntityId!.Value,value*Math.PI/180));
+            if (!double.IsFinite(value) || !SupportsGeometryOrientation || !IsEditable || Math.Abs(value - GeometryRotationDegrees) < 1e-9) return;
+            _layerDocumentViewModel!.CadEditor.DocumentCommands.Execute(
+                new Direct2dCad.Commands.SetEntityOrientationCommand(_layerEntityId!.Value, value * Math.PI / 180));
             OnPropertyChanged();
         }
     }
@@ -110,15 +115,47 @@ public abstract class EntityPropertyViewModel : ObservableObject,
     public bool SupportsColorSourceSelection { get; private set; }
     public bool IsExplicitColorSource =>
         SelectedColorSourceOption?.Value == CadColorSource.Explicit;
-    public IReadOnlyList<StrokeCapOption> StrokeCapOptions { get; } = Enum.GetValues<CadStrokeCap>()
-        .Select(value => new StrokeCapOption(value, value.ToString()))
-        .ToArray();
-    public IReadOnlyList<StrokeDashStyleOption> StrokeDashStyleOptions { get; } = Enum.GetValues<CadStrokeDashStyle>()
-        .Select(value => new StrokeDashStyleOption(value, value.ToString()))
-        .ToArray();
-    public IReadOnlyList<StrokeLineJoinOption> StrokeLineJoinOptions { get; } = Enum.GetValues<CadStrokeLineJoin>()
-        .Select(value => new StrokeLineJoinOption(value, value.ToString()))
-        .ToArray();
+    public IReadOnlyList<StrokeCapOption> StrokeCapOptions { get; private set; } = CreateStrokeCapOptions();
+    public IReadOnlyList<StrokeDashStyleOption> StrokeDashStyleOptions { get; private set; } = CreateStrokeDashStyleOptions();
+    public IReadOnlyList<StrokeLineJoinOption> StrokeLineJoinOptions { get; private set; } = CreateStrokeLineJoinOptions();
+
+    private static StrokeCapOption[] CreateStrokeCapOptions() =>
+        Enum.GetValues<CadStrokeCap>().Select(value => new StrokeCapOption(value, CadOptionText.Get(value))).ToArray();
+    private static StrokeDashStyleOption[] CreateStrokeDashStyleOptions() =>
+        Enum.GetValues<CadStrokeDashStyle>().Select(value => new StrokeDashStyleOption(value, CadOptionText.Get(value))).ToArray();
+    private static StrokeLineJoinOption[] CreateStrokeLineJoinOptions() =>
+        Enum.GetValues<CadStrokeLineJoin>().Select(value => new StrokeLineJoinOption(value, CadOptionText.Get(value))).ToArray();
+
+    protected EntityPropertyViewModel() => Direct2dCad.Lang.CadUiText.Track(this, static model => model.OnLanguageChanged());
+
+    /// <summary>Renames the options in the new UI language and keeps every selection.</summary>
+    protected virtual void OnLanguageChanged()
+    {
+        var startCap = SelectedStartCapOption?.Value; var endCap = SelectedEndCapOption?.Value; var dashCap = SelectedDashCapOption?.Value;
+        var dashStyle = SelectedDashStyleOption?.Value; var lineJoin = SelectedLineJoinOption?.Value;
+        _isRefreshingStrokeStyle = true;
+        try
+        {
+            StrokeCapOptions = CreateStrokeCapOptions();
+            StrokeDashStyleOptions = CreateStrokeDashStyleOptions();
+            StrokeLineJoinOptions = CreateStrokeLineJoinOptions();
+            OnPropertyChanged(nameof(StrokeCapOptions));
+            OnPropertyChanged(nameof(StrokeDashStyleOptions));
+            OnPropertyChanged(nameof(StrokeLineJoinOptions));
+            SelectedStartCapOption = startCap is { } a ? FindStrokeCapOption(a) : null;
+            SelectedEndCapOption = endCap is { } b ? FindStrokeCapOption(b) : null;
+            SelectedDashCapOption = dashCap is { } c ? FindStrokeCapOption(c) : null;
+            SelectedDashStyleOption = dashStyle is { } d ? FindDashStyleOption(d) : null;
+            SelectedLineJoinOption = lineJoin is { } e ? FindLineJoinOption(e) : null;
+        }
+        finally
+        {
+            _isRefreshingStrokeStyle = false;
+        }
+        if (SupportsColorSourceSelection && _layerDocumentViewModel is { } document && OrientationEntity is { } entity)
+            RefreshColorSourceOptions(document, entity);
+        RefreshMeasurement();
+    }
 
     public string EntityName
     {
@@ -149,6 +186,8 @@ public abstract class EntityPropertyViewModel : ObservableObject,
                 return;
 
             OnPropertyChanged(nameof(IsExplicitColorSource));
+            if (this is IStrokeAppearancePropertySectionViewModel)
+                OnPropertyChanged(nameof(IStrokeAppearancePropertySectionViewModel.ColorControlsEnabled));
             if (_isRefreshingColorSource ||
                 value is null ||
                 _layerDocumentViewModel is not { } documentViewModel ||
@@ -280,16 +319,16 @@ public abstract class EntityPropertyViewModel : ObservableObject,
         {
             new EntityColorSourceOption(
                 CadColorSource.ByLayer,
-                Strings.ResourceManager.GetString("ByLayer") ?? "By layer"),
+                Direct2dCad.Lang.CadUiText.Get(Direct2dCad.Lang.LangKeys.ByLayer)),
             new EntityColorSourceOption(
                 CadColorSource.Explicit,
-                Strings.ResourceManager.GetString("Explicit") ?? "Explicit")
+                Direct2dCad.Lang.CadUiText.Get(Direct2dCad.Lang.LangKeys.Explicit))
         };
         if (supportsByBlock || entity.ColorSource == CadColorSource.ByBlock)
         {
             options.Add(new EntityColorSourceOption(
                 CadColorSource.ByBlock,
-                Strings.ResourceManager.GetString("ByBlock") ?? "By block"));
+                Direct2dCad.Lang.CadUiText.Get(Direct2dCad.Lang.LangKeys.ByBlock)));
         }
 
         _isRefreshingColorSource = true;
@@ -307,6 +346,8 @@ public abstract class EntityPropertyViewModel : ObservableObject,
             {
                 SupportsColorSourceSelection = true;
                 OnPropertyChanged(nameof(SupportsColorSourceSelection));
+                if (this is IStrokeAppearancePropertySectionViewModel)
+                    OnPropertyChanged(nameof(IStrokeAppearancePropertySectionViewModel.ColorControlsEnabled));
             }
             SelectedColorSourceOption = ColorSourceOptions.First(option =>
                 option.Value == entity.ColorSource);
@@ -333,6 +374,8 @@ public abstract class EntityPropertyViewModel : ObservableObject,
 
         OnPropertyChanged(nameof(ColorSourceOptions));
         OnPropertyChanged(nameof(SupportsColorSourceSelection));
+        if (this is IStrokeAppearancePropertySectionViewModel)
+            OnPropertyChanged(nameof(IStrokeAppearancePropertySectionViewModel.ColorControlsEnabled));
     }
 
     private void RefreshLayerOptionsCore(CadDocumentViewModel documentViewModel, LayerId selectedLayerId)

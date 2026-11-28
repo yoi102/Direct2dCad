@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.IO;
 using System.Windows.Data;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace Direct2dCad.wpf.Converters;

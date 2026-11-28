@@ -8,7 +8,7 @@ using System.Runtime.Versioning;
 namespace Direct2dCad.Mcp;
 
 /// <summary>Whether a loopback client may use the listener, and why.</summary>
-internal readonly record struct CadMcpPeerCheck(bool Allowed, string Reason, int? ProcessId = null)
+internal readonly record struct CadMcpPeerCheck(bool Allowed, string Reason, int? ProcessId = null, bool RequiresAccessToken = false)
 {
     /// <summary>
     /// Allows a client only when its process user is known and equals the user of this process. A lookup that
@@ -26,13 +26,14 @@ internal readonly record struct CadMcpPeerCheck(bool Allowed, string Reason, int
     }
 
     /// <summary>
-    /// For a client whose user could not be read: a process of this user that runs elevated has a token a
-    /// non-elevated process may not open, yet it shares this interactive session. Another signed-in user
-    /// (Remote Desktop) or a service runs in a different session, so only a matching, non-zero session is allowed.
+    /// For a client whose user could not be read due to access denied: a process of this user that runs elevated
+    /// has a token a non-elevated process may not open, yet it shares this interactive session. Because another
+    /// user started in the same session (for example via runas) also causes access denied, same-session fallback
+    /// requires a configured MCP access token and refuses other sessions or session 0.
     /// </summary>
     public static CadMcpPeerCheck DecideUnreadable(int processId, string failure, uint? peerSession, uint? currentSession) =>
         peerSession is { } peer && currentSession is { } current && peer == current && peer != 0
-            ? new(true, $"the client runs in this Windows session; its user could not be read ({failure})", processId)
+            ? new(true, $"the client runs in this Windows session; its user could not be read ({failure})", processId, RequiresAccessToken: true)
             : new(false, failure, processId);
 }
 
@@ -47,6 +48,7 @@ internal static partial class CadMcpLoopbackPeer
     private const uint AfInet = 2;
     private const uint AfInet6 = 23;
     private const int TcpTableOwnerPidAll = 5;
+    private const uint ErrorAccessDenied = 5;
     private const uint ErrorInsufficientBuffer = 122;
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint TokenQuery = 0x0008;
@@ -72,8 +74,8 @@ internal static partial class CadMcpLoopbackPeer
         {
             if (FindOwningProcess(client, server) is not { } processId)
                 return CadMcpPeerCheck.Decide(null, [], [], "no process owns the client endpoint");
-            var peer = TryGetProcessUser(processId, out var failure);
-            if (peer is null && CurrentUser.Value is not null)
+            var peer = TryGetProcessUser(processId, out var failure, out var accessDenied);
+            if (peer is null && accessDenied && CurrentUser.Value is not null)
                 return CadMcpPeerCheck.DecideUnreadable(processId, failure ?? "the client user is unknown",
                     SessionOf(processId), SessionOf(Environment.ProcessId));
             return CadMcpPeerCheck.Decide(processId, peer, CurrentUser.Value, failure ??
@@ -144,19 +146,28 @@ internal static partial class CadMcpLoopbackPeer
 
     /// <summary>The binary SID of the user a process runs as, or null with the reason.</summary>
     [SupportedOSPlatform("windows")]
-    internal static unsafe byte[]? TryGetProcessUser(int processId, out string? failure)
+    internal static byte[]? TryGetProcessUser(int processId, out string? failure) =>
+        TryGetProcessUser(processId, out failure, out _);
+
+    [SupportedOSPlatform("windows")]
+    private static unsafe byte[]? TryGetProcessUser(int processId, out string? failure, out bool accessDenied)
     {
+        accessDenied = false;
         var process = OpenProcess(ProcessQueryLimitedInformation, false, (uint)processId);
         if (process == 0)
         {
-            failure = $"process {processId} could not be opened (error {Marshal.GetLastPInvokeError()})";
+            var error = Marshal.GetLastPInvokeError();
+            accessDenied = error == ErrorAccessDenied;
+            failure = $"process {processId} could not be opened (error {error})";
             return null;
         }
         try
         {
             if (!OpenProcessToken(process, TokenQuery, out var token))
             {
-                failure = $"the token of process {processId} could not be opened (error {Marshal.GetLastPInvokeError()})";
+                var error = Marshal.GetLastPInvokeError();
+                accessDenied = error == ErrorAccessDenied;
+                failure = $"the token of process {processId} could not be opened (error {error})";
                 return null;
             }
             try

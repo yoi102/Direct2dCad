@@ -39,6 +39,9 @@
                         Value="1,0" />
                 <Setter Property="Padding"
                         Value="4,3" />
+                <!--  The ribbon toggles show only an icon; the tooltip names them for screen readers.  -->
+                <Setter Property="AutomationProperties.Name"
+                        Value="{Binding ToolTip, RelativeSource={RelativeSource Self}, TargetNullValue=''}" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ToggleButton">
@@ -54,17 +57,17 @@
                                 <Trigger Property="IsMouseOver"
                                          Value="True">
                                     <Setter Property="Background"
-                                            Value="{StaticResource MaterialDesign.Brush.ToolBar.Item.Foreground}" />
+                                            Value="{DynamicResource MaterialDesign.Brush.ToolBar.Item.Foreground}" />
                                     <Setter Property="Foreground"
                                             Value="{DynamicResource MaterialDesign.Brush.ToolBar.Item.Background}" />
                                 </Trigger>
                                 <Trigger Property="IsChecked"
                                          Value="True">
                                     <Setter Property="Background"
-                                            Value="{StaticResource MaterialDesign.Brush.ToolBar.Item.Foreground}" />
+                                            Value="{DynamicResource MaterialDesign.Brush.ToolBar.Item.Foreground}" />
 
                                     <Setter Property="Foreground"
-                                            Value="{DynamicResource MaterialDesign.Brush.SnackBar.Foreground}" />
+                                            Value="{DynamicResource MaterialDesign.Brush.ToolBar.Item.Background}" />
                                 </Trigger>
                                 <Trigger Property="IsChecked"
                                          Value="False">
@@ -578,7 +581,7 @@
                                      Stretch="Uniform">
                                 <Canvas Width="512"
                                         Height="512">
-                                    <!-- 圆 -->
+                                    <!-- Circle -->
                                     <Ellipse Width="300"
                                              Height="300"
                                              Canvas.Left="106"
@@ -590,7 +593,7 @@
 
 
 
-                                    <!-- 点1 -->
+                                    <!-- Point 1 -->
                                     <Ellipse Width="44"
                                              Height="44"
                                              Canvas.Left="128"
@@ -598,7 +601,7 @@
                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
                                              d:Fill="#616161" />
 
-                                    <!-- 点2 -->
+                                    <!-- Point 2 -->
                                     <Ellipse Width="44"
                                              Height="44"
                                              Canvas.Left="340"
@@ -625,7 +628,7 @@
                                 <Canvas Width="512"
                                         Height="512">
 
-                                    <!-- 圆 -->
+                                    <!-- Circle -->
                                     <Ellipse Width="300"
                                              Height="300"
                                              Canvas.Left="106"
@@ -636,7 +639,7 @@
                                              d:Stroke="#616161" />
 
 
-                                    <!-- 三个点 -->
+                                    <!-- Three points -->
                                     <Ellipse Width="44"
                                              Height="44"
                                              Canvas.Left="108"
@@ -833,7 +836,7 @@
                             Background="#616161"
                             Opacity="0.4" />
 
-                    <WrapPanel Width="250">
+                    <WrapPanel Width="125">
 
                         <ToggleButton ToolTip="{I18N {x:Static r:LangKeys.ArcThreePoint}}"
                                       IsChecked="{Binding CurrentEditorTabViewModel.CadCanvasToolMode, Mode=OneWay, Converter={x:Static cv:EnumToBooleanConverter.Instance}, ConverterParameter={x:Static vm_en:CadCanvasToolMode.ArcThreePoint}}"
@@ -871,181 +874,6 @@
                                              Height="44"
                                              Canvas.Left="388"
                                              Canvas.Top="68"
-                                             Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                                </Canvas>
-                            </Viewbox>
-                        </ToggleButton>
-
-                        <ToggleButton ToolTip="{I18N {x:Static r:LangKeys.ArcStartCenterEnd}}"
-                                      IsChecked="{Binding CurrentEditorTabViewModel.CadCanvasToolMode, Mode=OneWay, Converter={x:Static cv:EnumToBooleanConverter.Instance}, ConverterParameter={x:Static vm_en:CadCanvasToolMode.ArcStartCenterEnd}}"
-                                      Width="33"
-                                      Height="33"
-                                      Margin="3"
-                                      Padding="0"
-                                      Command="{Binding CurrentEditorTabViewModel.SetCadCanvasToolModeCommand}"
-                                      CommandParameter="ArcStartCenterEnd">
-                            <Viewbox Width="33"
-                                     Height="33"
-                                     HorizontalAlignment="Center"
-                                     VerticalAlignment="Center"
-                                     Stretch="Uniform">
-                                <Canvas Width="512"
-                                        Height="512">
-                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                          StrokeThickness="38"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"
-                                          Data="M 110,390 A 230,230 0 0 1 410,90" />
-                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                          StrokeThickness="24"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"
-                                          Data="M 256,256 L 110,390 M 256,256 L 410,90" />
-                                    <Ellipse Width="46"
-                                             Height="46"
-                                             Canvas.Left="87"
-                                             Canvas.Top="367"
-                                             Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                                    <Ellipse Width="36"
-                                             Height="36"
-                                             Canvas.Left="238"
-                                             Canvas.Top="238"
-                                             Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                                    <Ellipse Width="46"
-                                             Height="46"
-                                             Canvas.Left="387"
-                                             Canvas.Top="67"
-                                             Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                                </Canvas>
-                            </Viewbox>
-                        </ToggleButton>
-
-                        <ToggleButton ToolTip="{I18N {x:Static r:LangKeys.ArcStartCenterAngle}}"
-                                      IsChecked="{Binding CurrentEditorTabViewModel.CadCanvasToolMode, Mode=OneWay, Converter={x:Static cv:EnumToBooleanConverter.Instance}, ConverterParameter={x:Static vm_en:CadCanvasToolMode.ArcStartCenterAngle}}"
-                                      Width="33"
-                                      Height="33"
-                                      Margin="3"
-                                      Padding="0"
-                                      Command="{Binding CurrentEditorTabViewModel.SetCadCanvasToolModeCommand}"
-                                      CommandParameter="ArcStartCenterAngle">
-                            <Viewbox Width="33"
-                                     Height="33"
-                                     HorizontalAlignment="Center"
-                                     VerticalAlignment="Center"
-                                     Stretch="Uniform">
-                                <Canvas Width="512"
-                                        Height="512">
-                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                          StrokeThickness="38"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"
-                                          Data="M 112,390 A 220,220 0 0 1 390,110" />
-                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                          StrokeThickness="22"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"
-                                          Data="M 256,256 L 112,390 M 256,256 L 390,110" />
-                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                          StrokeThickness="26"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"
-                                          Data="M 210,304 A 72,72 0 0 1 304,210" />
-                                    <Ellipse Width="46"
-                                             Height="46"
-                                             Canvas.Left="89"
-                                             Canvas.Top="367"
-                                             Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                                    <Ellipse Width="36"
-                                             Height="36"
-                                             Canvas.Left="238"
-                                             Canvas.Top="238"
-                                             Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                                </Canvas>
-                            </Viewbox>
-                        </ToggleButton>
-
-                        <ToggleButton ToolTip="{I18N {x:Static r:LangKeys.ArcStartCenterLength}}"
-                                      IsChecked="{Binding CurrentEditorTabViewModel.CadCanvasToolMode, Mode=OneWay, Converter={x:Static cv:EnumToBooleanConverter.Instance}, ConverterParameter={x:Static vm_en:CadCanvasToolMode.ArcStartCenterLength}}"
-                                      Width="33"
-                                      Height="33"
-                                      Margin="3"
-                                      Padding="0"
-                                      Command="{Binding CurrentEditorTabViewModel.SetCadCanvasToolModeCommand}"
-                                      CommandParameter="ArcStartCenterLength">
-                            <Viewbox Width="33"
-                                     Height="33"
-                                     HorizontalAlignment="Center"
-                                     VerticalAlignment="Center"
-                                     Stretch="Uniform">
-                                <Canvas Width="512"
-                                        Height="512">
-                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                          StrokeThickness="38"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"
-                                          Data="M 112,390 A 220,220 0 0 1 390,110" />
-                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                          StrokeThickness="22"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"
-                                          Data="M 256,256 L 112,390 M 112,390 L 390,110" />
-                                    <Ellipse Width="46"
-                                             Height="46"
-                                             Canvas.Left="89"
-                                             Canvas.Top="367"
-                                             Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                                    <Ellipse Width="36"
-                                             Height="36"
-                                             Canvas.Left="238"
-                                             Canvas.Top="238"
-                                             Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                                </Canvas>
-                            </Viewbox>
-                        </ToggleButton>
-
-                        <ToggleButton ToolTip="{I18N {x:Static r:LangKeys.ArcStartEndAngle}}"
-                                      IsChecked="{Binding CurrentEditorTabViewModel.CadCanvasToolMode, Mode=OneWay, Converter={x:Static cv:EnumToBooleanConverter.Instance}, ConverterParameter={x:Static vm_en:CadCanvasToolMode.ArcStartEndAngle}}"
-                                      Width="33"
-                                      Height="33"
-                                      Margin="3"
-                                      Padding="0"
-                                      Command="{Binding CurrentEditorTabViewModel.SetCadCanvasToolModeCommand}"
-                                      CommandParameter="ArcStartEndAngle">
-                            <Viewbox Width="33"
-                                     Height="33"
-                                     HorizontalAlignment="Center"
-                                     VerticalAlignment="Center"
-                                     Stretch="Uniform">
-                                <Canvas Width="512"
-                                        Height="512">
-                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                          StrokeThickness="38"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"
-                                          Data="M 110,390 A 230,230 0 0 1 410,90" />
-                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                          StrokeThickness="22"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"
-                                          Data="M 110,390 L 410,90 M 180,330 A 80,80 0 0 1 250,250" />
-                                    <Ellipse Width="46"
-                                             Height="46"
-                                             Canvas.Left="87"
-                                             Canvas.Top="367"
-                                             Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                                    <Ellipse Width="46"
-                                             Height="46"
-                                             Canvas.Left="387"
-                                             Canvas.Top="67"
                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
                                 </Canvas>
                             </Viewbox>
@@ -1181,88 +1009,6 @@
                                              Height="38"
                                              Canvas.Left="391"
                                              Canvas.Top="71"
-                                             Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                                </Canvas>
-                            </Viewbox>
-                        </ToggleButton>
-
-                        <ToggleButton ToolTip="{I18N {x:Static r:LangKeys.ArcCenterStartAngle}}"
-                                      IsChecked="{Binding CurrentEditorTabViewModel.CadCanvasToolMode, Mode=OneWay, Converter={x:Static cv:EnumToBooleanConverter.Instance}, ConverterParameter={x:Static vm_en:CadCanvasToolMode.ArcCenterStartAngle}}"
-                                      Width="33"
-                                      Height="33"
-                                      Margin="3"
-                                      Padding="0"
-                                      Command="{Binding CurrentEditorTabViewModel.SetCadCanvasToolModeCommand}"
-                                      CommandParameter="ArcCenterStartAngle">
-                            <Viewbox Width="33"
-                                     Height="33"
-                                     HorizontalAlignment="Center"
-                                     VerticalAlignment="Center"
-                                     Stretch="Uniform">
-                                <Canvas Width="512"
-                                        Height="512">
-                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                          StrokeThickness="38"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"
-                                          Data="M 112,390 A 220,220 0 0 1 390,110" />
-                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                          StrokeThickness="22"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"
-                                          Data="M 256,256 L 112,390 M 256,256 L 390,110 M 210,304 A 72,72 0 0 1 304,210" />
-                                    <Ellipse Width="56"
-                                             Height="56"
-                                             Canvas.Left="228"
-                                             Canvas.Top="228"
-                                             Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                                    <Ellipse Width="40"
-                                             Height="40"
-                                             Canvas.Left="92"
-                                             Canvas.Top="370"
-                                             Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                                </Canvas>
-                            </Viewbox>
-                        </ToggleButton>
-
-                        <ToggleButton ToolTip="{I18N {x:Static r:LangKeys.ArcCenterStartLength}}"
-                                      IsChecked="{Binding CurrentEditorTabViewModel.CadCanvasToolMode, Mode=OneWay, Converter={x:Static cv:EnumToBooleanConverter.Instance}, ConverterParameter={x:Static vm_en:CadCanvasToolMode.ArcCenterStartLength}}"
-                                      Width="33"
-                                      Height="33"
-                                      Margin="3"
-                                      Padding="0"
-                                      Command="{Binding CurrentEditorTabViewModel.SetCadCanvasToolModeCommand}"
-                                      CommandParameter="ArcCenterStartLength">
-                            <Viewbox Width="33"
-                                     Height="33"
-                                     HorizontalAlignment="Center"
-                                     VerticalAlignment="Center"
-                                     Stretch="Uniform">
-                                <Canvas Width="512"
-                                        Height="512">
-                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                          StrokeThickness="38"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"
-                                          Data="M 112,390 A 220,220 0 0 1 390,110" />
-                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                          StrokeThickness="22"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"
-                                          Data="M 256,256 L 112,390 M 112,390 L 390,110" />
-                                    <Ellipse Width="56"
-                                             Height="56"
-                                             Canvas.Left="228"
-                                             Canvas.Top="228"
-                                             Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                                    <Ellipse Width="40"
-                                             Height="40"
-                                             Canvas.Left="92"
-                                             Canvas.Top="370"
                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
                                 </Canvas>
                             </Viewbox>
@@ -1415,7 +1161,7 @@
                             Opacity="0.4" />
 
                     <WrapPanel>
-                        <Button ToolTip="{I18N {x:Static r:LangKeys.InsertImage}}"
+                        <Button ToolTip="{I18N {x:Static r:LangKeys.InsertImage}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.InsertImage}}"
                                 Style="{StaticResource MaterialDesignFlatButton}"
                                 Width="33"
                                 Height="33"
@@ -1426,7 +1172,7 @@
                                 Command="{Binding InsertImageFromFileCommand}">
 
                         </Button>
-                        <Button ToolTip="{I18N {x:Static r:LangKeys.Settings}}"
+                        <Button ToolTip="{I18N {x:Static r:LangKeys.Settings}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Settings}}"
                                 AutomationProperties.AutomationId="DocumentSettingsButton"
                                 Style="{StaticResource MaterialDesignFlatButton}"
                                 Width="33"
@@ -1446,7 +1192,7 @@
                                   Content="{md:PackIcon Kind=ShapePlus, Size=30}"
                                   Command="{Binding CurrentEditorTabViewModel.CreateBlockFromSelectionCommand}"
                                   Style="{StaticResource MaterialDesignFlatButton}"
-                                  ToolTip="{I18N {x:Static r:LangKeys.CreateBlock}}" />
+                                  ToolTip="{I18N {x:Static r:LangKeys.CreateBlock}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.CreateBlock}}" />
 
                     </WrapPanel>
 

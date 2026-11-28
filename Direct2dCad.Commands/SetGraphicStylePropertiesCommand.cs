@@ -83,7 +83,7 @@ public sealed class SetGraphicStylePropertiesCommand : ICadCommand
     {
         var ids = document.Entities.Values
             .Where(entity => !entity.IsErased &&
-                (GetGraphicStyleId(entity) == _styleId ||
+                (entity.GetGraphicStyleId() == _styleId ||
                  document.GetLayer(entity.LayerId).DefaultGraphicStyleId == _styleId))
             .Select(entity => entity.Id)
             .ToArray();
@@ -92,24 +92,6 @@ public sealed class SetGraphicStylePropertiesCommand : ICadCommand
             .ForEntities(ids, CadEntityChangeKind.Appearance)
             .WithTableChanges(CadDocumentTableChangeKind.Styles);
     }
-
-    private static StyleId? GetGraphicStyleId(CadEntity entity) => entity switch
-    {
-        CadLine value => value.GraphicStyleId,
-        CadCircle value => value.GraphicStyleId,
-        CadArc value => value.GraphicStyleId,
-        CadEllipse value => value.GraphicStyleId,
-        CadEllipseArc value => value.GraphicStyleId,
-        CadRectangle value => value.GraphicStyleId,
-        CadPolyline value => value.GraphicStyleId,
-        CadSpline value => value.GraphicStyleId,
-        CadCompositePath value => value.GraphicStyleId,
-        CadRegion value => value.GraphicStyleId,
-        CadText value => value.GraphicStyleId,
-        CadShapeText value => value.GraphicStyleId,
-        CadBlockReference value => value.GraphicStyleId,
-        _ => null
-    };
 
     private readonly record struct GraphicStyleState(
         CadColor StrokeColor,

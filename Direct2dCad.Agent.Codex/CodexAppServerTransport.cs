@@ -85,12 +85,17 @@ internal sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
     {
         try
         {
-            _process.StandardInput.Close();
             if (!_process.HasExited)
                 _process.Kill(entireProcessTree: true);
-            _errorPump.Wait(ErrorDrainTimeout);
         }
-        catch (InvalidOperationException)
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException)
+        {
+        }
+        try
+        {
+            _process.StandardInput.Close();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or ObjectDisposedException)
         {
         }
         finally
@@ -147,10 +152,17 @@ internal sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
             StandardErrorEncoding = utf8WithoutBom
         };
 
+        var extension = Path.GetExtension(executable);
         if (OperatingSystem.IsWindows() &&
-            Path.GetExtension(executable) is ".cmd" or ".bat")
+            (string.Equals(extension, ".cmd", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(extension, ".bat", StringComparison.OrdinalIgnoreCase)))
         {
-            startInfo.FileName = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe";
+            if (executable.Any(static c => c is '%' or '"' or '\r' or '\n' || char.IsControl(c)))
+                throw new ArgumentException($"Codex batch executable path contains unsupported characters: {executable}", nameof(executable));
+            var systemDirectory = Environment.SystemDirectory;
+            startInfo.FileName = string.IsNullOrWhiteSpace(systemDirectory)
+                ? "cmd.exe"
+                : Path.Combine(systemDirectory, "cmd.exe");
             // cmd.exe does not understand the backslash-escaped quotes produced when a whole
             // batch command is placed in ArgumentList. Build its /s /c command line directly.
             var serviceTierArgument = useFastServiceTier
@@ -177,23 +189,29 @@ internal sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
 
     private static string ResolveExecutable(string configuredPath)
     {
-        var value = string.IsNullOrWhiteSpace(configuredPath) ? "codex" : configuredPath.Trim();
-        if (Path.IsPathFullyQualified(value))
+        var value = string.IsNullOrWhiteSpace(configuredPath) ? "codex" : configuredPath.Trim().Trim('"');
+        if (Path.IsPathFullyQualified(value) ||
+            value.Contains(Path.DirectorySeparatorChar) ||
+            value.Contains(Path.AltDirectorySeparatorChar))
         {
-            if (!File.Exists(value))
-                throw new FileNotFoundException($"Codex executable was not found: {value}", value);
-            return value;
+            var fullPath = Path.GetFullPath(value);
+            if (!File.Exists(fullPath))
+                throw new FileNotFoundException($"Codex executable was not found: {value}", fullPath);
+            return fullPath;
         }
 
         var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         var extensions = OperatingSystem.IsWindows()
             ? new[] { ".exe", ".cmd", ".bat", string.Empty }
             : new[] { string.Empty };
-        foreach (var directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var rawDirectory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
+            var directory = rawDirectory.Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(directory))
+                continue;
             foreach (var extension in extensions)
             {
-                var candidate = Path.Combine(directory.Trim(), value + extension);
+                var candidate = Path.Combine(directory, value + extension);
                 if (File.Exists(candidate))
                     return Path.GetFullPath(candidate);
             }

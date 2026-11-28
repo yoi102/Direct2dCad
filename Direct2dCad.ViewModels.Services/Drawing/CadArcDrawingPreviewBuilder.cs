@@ -43,8 +43,8 @@ internal readonly struct CadArcDrawingPreviewBuilder(
         }
 
         AddArcGeometryPreview(items, arcGeometry, style, auxiliaryStyle);
-        AddArcModeAuxiliaryPreview(items, first, second, mouseWorld, arcGeometry, auxiliaryStyle);
-        AddArcModeMeasurementPreview(items, first, second, mouseWorld, arcGeometry, auxiliaryStyle);
+        AddArcModeAuxiliaryPreview(items, first, second, mouseWorld, auxiliaryStyle);
+        AddArcModeMeasurementPreview(items, first, mouseWorld, arcGeometry, auxiliaryStyle);
     }
 
     private void AddContinuePreview(
@@ -87,39 +87,19 @@ internal readonly struct CadArcDrawingPreviewBuilder(
     {
         items.Add(new CadTransientLine(first, mouseWorld, auxiliaryStyle));
 
-        switch (toolMode)
+        if (toolMode == CadCanvasToolMode.ArcCenterStartEnd)
         {
-            case CadCanvasToolMode.ArcStartCenterEnd:
-            case CadCanvasToolMode.ArcStartCenterAngle:
-            case CadCanvasToolMode.ArcStartCenterLength:
-                var startCenterRadius = first.DistanceTo(mouseWorld);
-                if (startCenterRadius > double.Epsilon)
-                {
-                    items.Add(new CadTransientCircle(mouseWorld, startCenterRadius, auxiliaryStyle));
-                    AddArcMeasurementPreview(
-                        items,
-                        first,
-                        mouseWorld,
-                        $"R {measurementBuilder.FormatLengthLabel(startCenterRadius)}",
-                        auxiliaryStyle);
-                }
-                break;
-
-            case CadCanvasToolMode.ArcCenterStartEnd:
-            case CadCanvasToolMode.ArcCenterStartAngle:
-            case CadCanvasToolMode.ArcCenterStartLength:
-                var centerStartRadius = first.DistanceTo(mouseWorld);
-                if (centerStartRadius > double.Epsilon)
-                {
-                    items.Add(new CadTransientCircle(first, centerStartRadius, auxiliaryStyle));
-                    AddArcMeasurementPreview(
-                        items,
-                        first,
-                        mouseWorld,
-                        $"R {measurementBuilder.FormatLengthLabel(centerStartRadius)}",
-                        auxiliaryStyle);
-                }
-                break;
+            var centerStartRadius = first.DistanceTo(mouseWorld);
+            if (centerStartRadius > double.Epsilon)
+            {
+                items.Add(new CadTransientCircle(first, centerStartRadius, auxiliaryStyle));
+                AddArcMeasurementPreview(
+                    items,
+                    first,
+                    mouseWorld,
+                    $"R {measurementBuilder.FormatLengthLabel(centerStartRadius)}",
+                    auxiliaryStyle);
+            }
         }
     }
 
@@ -151,7 +131,6 @@ internal readonly struct CadArcDrawingPreviewBuilder(
         CadPointD first,
         CadPointD second,
         CadPointD third,
-        ArcDrawingGeometry geometry,
         CadTransientStyle auxiliaryStyle)
     {
         switch (toolMode)
@@ -165,15 +144,9 @@ internal readonly struct CadArcDrawingPreviewBuilder(
                 items.Add(new CadTransientLine(first, third, auxiliaryStyle));
                 break;
 
-            case CadCanvasToolMode.ArcStartEndAngle:
             case CadCanvasToolMode.ArcStartEndRadius:
                 items.Add(new CadTransientLine(first, second, auxiliaryStyle));
                 items.Add(new CadTransientLine(Midpoint(first, second), third, auxiliaryStyle));
-                break;
-
-            case CadCanvasToolMode.ArcStartCenterLength:
-            case CadCanvasToolMode.ArcCenterStartLength:
-                items.Add(new CadTransientLine(GetArcPoint(geometry.Center, geometry.Radius, geometry.StartAngleRadians), third, auxiliaryStyle));
                 break;
         }
     }
@@ -181,7 +154,6 @@ internal readonly struct CadArcDrawingPreviewBuilder(
     private void AddArcModeMeasurementPreview(
         List<CadTransientItem> items,
         CadPointD first,
-        CadPointD second,
         CadPointD third,
         ArcDrawingGeometry geometry,
         CadTransientStyle auxiliaryStyle)
@@ -206,26 +178,12 @@ internal readonly struct CadArcDrawingPreviewBuilder(
                     auxiliaryStyle);
                 break;
 
-            case CadCanvasToolMode.ArcStartCenterEnd:
-            case CadCanvasToolMode.ArcStartCenterAngle:
             case CadCanvasToolMode.ArcCenterStartEnd:
-            case CadCanvasToolMode.ArcCenterStartAngle:
-            case CadCanvasToolMode.ArcStartEndAngle:
                 AddArcMeasurementPreview(
                     items,
                     geometry.Center,
                     endPoint,
                     $"A {measurementBuilder.FormatAngleLabel(Math.Abs(geometry.SweepAngleRadians))}",
-                    auxiliaryStyle);
-                break;
-
-            case CadCanvasToolMode.ArcStartCenterLength:
-            case CadCanvasToolMode.ArcCenterStartLength:
-                AddArcMeasurementPreview(
-                    items,
-                    startPoint,
-                    endPoint,
-                    $"L {measurementBuilder.FormatLengthLabel(startPoint.DistanceTo(endPoint))}",
                     auxiliaryStyle);
                 break;
 

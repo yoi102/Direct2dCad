@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Direct2dCad.Client.Common.Settings;
+using Direct2dCad.ViewModels.Localization;
 
 namespace Direct2dCad.ViewModels;
 
@@ -17,6 +18,7 @@ public partial class MainViewModel
         {
             ["settings"] = settings,
             ["radial_actions"] = new JsonArray(Enum.GetNames<CadRadialMenuAction>().Select(name => (JsonNode?)JsonValue.Create(name)).ToArray()),
+            ["shortcut_ids"] = new JsonArray(Direct2dCad.ViewModels.Services.Input.CadShortcuts.Definitions.Select(d => (JsonNode?)JsonValue.Create(d.Id)).ToArray()),
             ["mcp_service"] = new JsonObject
             {
                 ["available"] = _mcpService is not null,
@@ -71,7 +73,8 @@ public partial class MainViewModel
         catch when (_mcpService is not null && mcpChanged)
         {
             // Reapplying the settings in effect closes the listener bound for the ones that were not saved.
-            _ = _mcpService.ConfigureAsync(current.IsEnabled, current.Port, current.AccessToken);
+            CadTaskObserver.Observe(_mcpService.ConfigureAsync(current.IsEnabled, current.Port, current.AccessToken),
+                CadTaskObserver.LogTo(_snackbarService, CadFailedOperation.ConfigureMcp));
             throw;
         }
         ApplyUserSettings(settings);

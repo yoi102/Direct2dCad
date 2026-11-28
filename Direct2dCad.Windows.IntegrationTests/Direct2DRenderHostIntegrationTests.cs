@@ -986,7 +986,7 @@ public sealed class Direct2DRenderHostIntegrationTests
 
     private static void PrepareAllRenderCaches(Direct2DImageRenderHost host)
     {
-        var deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 5;
+        var deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 30; // Only a hang guard: other work shares the machine.
         while (host.PrepareRenderCacheStep())
         {
             if (Stopwatch.GetTimestamp() >= deadline)
@@ -1273,7 +1273,7 @@ public sealed class Direct2DRenderHostIntegrationTests
 
         Assert.True(host.RenderStatistics.GeometryRealizationBuildCount >= 1);
         Assert.True(host.RenderStatistics.GeometryRealizationCacheMissCount >= 1);
-        Assert.True(host.RenderStatistics.GeometryRealizationBuildMilliseconds >= 0);
+        Assert.True(host.RenderStatistics.GeometryRealizationBuildMilliseconds > 0, "The work was done but its time was not recorded.");
 
         document.Layers[polyline.LayerId].SetColor(CadColor.Green);
         host.ApplyChanges(
@@ -1769,8 +1769,8 @@ public sealed class Direct2DRenderHostIntegrationTests
         Assert.True(host.RenderStatistics.VisibleEntityCount >= 9);
         Assert.True(host.RenderStatistics.EntitySubmissionCount >= 9);
         Assert.Equal(1, host.RenderStatistics.SelectionEntityCount);
-        Assert.True(host.RenderStatistics.TransientRenderMilliseconds >= 0);
-        Assert.True(host.RenderStatistics.SelectionRenderMilliseconds >= 0);
+        Assert.True(host.RenderStatistics.TransientRenderMilliseconds > 0, "The work was done but its time was not recorded.");
+        Assert.True(host.RenderStatistics.SelectionRenderMilliseconds > 0, "The work was done but its time was not recorded.");
 
         var previousBounds = line.Bounds;
         line.SetGeometry(new CadPointD(-10, -5), new CadPointD(25, 12));

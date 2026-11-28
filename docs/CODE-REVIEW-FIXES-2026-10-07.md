@@ -57,7 +57,9 @@
 
 ## 证据与复验
 
-[修复验收程序](code-review/fixes-2026-10-07/Program.cs.txt) · [项目配置](code-review/fixes-2026-10-07/Probe.csproj.txt) · [五场景输出](code-review/fixes-2026-10-07/probe-output.txt) · [最终回归日志](code-review/fixes-2026-10-07/final-regression.txt) · [真实窗口日志](code-review/fixes-2026-10-07/ui-smoke.txt) · [验收清单与文件哈希](code-review/fixes-2026-10-07/verification.json)
+[最终回归日志](code-review/fixes-2026-10-07/final-regression.txt) · [真实窗口日志](code-review/fixes-2026-10-07/ui-smoke.txt) · [验收清单与文件哈希](code-review/fixes-2026-10-07/verification.json)
+
+复现程序 `Program.cs.txt`、项目配置 `Probe.csproj.txt` 与原始输出 `probe-output.txt` 已移出工作树，保留在 git 历史中（如标签 `0.2.1`），可用 `git show 0.2.1:docs/code-review/fixes-2026-10-07/Program.cs.txt` 取出。
 
 原始 [缺陷复现材料](code-review/2026-10-07/verification.json)保持不变，其断言期待观察到旧缺陷，不能用于判定修复通过。修复验收程序的断言检查正确行为。Agent 场景使用离线模型回放和真实工作区执行器，直接检查下一轮 `AiChatRequest` 与图纸实体数，没有声称测过真实服务商的 HTTP 请求或模型输出。
 
@@ -73,8 +75,8 @@ pwsh -NoProfile -File scripts/testing/Run-Regression.ps1 `
 
 ```powershell
 New-Item -ItemType Directory -Force TestResults/code-review-fixes-repeat | Out-Null
-Copy-Item docs/code-review/fixes-2026-10-07/Program.cs.txt TestResults/code-review-fixes-repeat/Program.cs
-Copy-Item docs/code-review/fixes-2026-10-07/Probe.csproj.txt TestResults/code-review-fixes-repeat/Probe.csproj
+git show 0.2.1:docs/code-review/fixes-2026-10-07/Program.cs.txt | Set-Content -Encoding utf8 TestResults/code-review-fixes-repeat/Program.cs
+git show 0.2.1:docs/code-review/fixes-2026-10-07/Probe.csproj.txt | Set-Content -Encoding utf8 TestResults/code-review-fixes-repeat/Probe.csproj
 dotnet run --project TestResults/code-review-fixes-repeat/Probe.csproj -c Release
 ```
 

@@ -1,6 +1,5 @@
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
-using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles;
 
 namespace Direct2dCad.Commands;

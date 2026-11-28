@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Stryker.NET's VSTest runner cannot activate mutants in xUnit.net v3 tests, which run outside the VSTest host
+       (stryker-net#3117, #3920): every mutant survives. Mutation runs therefore build the Direct2dCad.Application.Tests
+       sources a second time here, as a Microsoft Testing Platform app (xunit.v3), for Stryker's MTP runner. The test
+       projects themselves stay on xunit.v3.mtp-off so dotnet test keeps its VSTest filters, TRX, blame and coverage. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <!-- Same assembly name, so the InternalsVisibleTo of Direct2dCad.Application, Mcp and Db apply. -->
+    <AssemblyName>Direct2dCad.Application.Tests</AssemblyName>
+    <RootNamespace>Direct2dCad.Application.Tests</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Direct2dCad.Application.Tests\**\*.cs" Exclude="..\..\Direct2dCad.Application.Tests\bin\**;..\..\Direct2dCad.Application.Tests\obj\**" />
+    <Using Include="Xunit" />
+    <PackageReference Include="xunit.v3" />
+    <ProjectReference Include="..\..\Direct2dCad.Application\Direct2dCad.Application.csproj" />
+    <ProjectReference Include="..\..\Direct2dCad.Mcp\Direct2dCad.Mcp.csproj" />
+    <!-- Built first so the launcher tests can start it in place of the desktop app; not referenced as code. -->
+    <ProjectReference Include="..\..\Direct2dCad.Mcp.LaunchProbe\Direct2dCad.Mcp.LaunchProbe.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+</Project>

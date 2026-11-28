@@ -84,7 +84,9 @@ public sealed partial class MainWindowUiTests
 
 public sealed class DxfSampleFactAttribute : FactAttribute
 {
-    public DxfSampleFactAttribute()
+    // xUnit.net v3 takes test source locations from these compiler-supplied arguments.
+    public DxfSampleFactAttribute([System.Runtime.CompilerServices.CallerFilePath] string? sourceFilePath = null,
+        [System.Runtime.CompilerServices.CallerLineNumber] int sourceLineNumber = -1) : base(sourceFilePath, sourceLineNumber)
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DIRECT2DCAD_UI_DXF_SAMPLE")))
             Skip = "Set DIRECT2DCAD_UI_DXF_SAMPLE to the Arduino DXF to run the external-sample wheel trace.";

@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Direct2dCad.ViewModels.Toolboxes;
 namespace Direct2dCad.Avalonia;
+
 internal static class KnownViews
 {
     public static Control? Create(object? model) => model switch
@@ -17,6 +18,7 @@ internal static class KnownViews
         Direct2dCad.ViewModels.Settings.UserSettings.UserSettingsViewModel vm => Views.SettingsWorkspace.Create(vm),
         Direct2dCad.ViewModels.Settings.DocumentSettingsViewModel vm => Views.SettingsWorkspace.Create(vm),
         Direct2dCad.ViewModels.Settings.UserSettings.InteractionUserSettingsViewModel vm => new Views.InteractionSettingsView { DataContext = vm },
+        Direct2dCad.ViewModels.Settings.UserSettings.ShortcutsUserSettingsViewModel vm => new Views.ShortcutsSettingsView { DataContext = vm },
         Direct2dCad.ViewModels.Settings.UserSettings.McpUserSettingsViewModel vm => new Views.McpSettingsView { DataContext = vm },
         _ => GeneratedViews.Create(model)
     };

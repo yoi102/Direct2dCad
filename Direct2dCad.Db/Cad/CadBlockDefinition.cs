@@ -73,11 +73,64 @@ public sealed class CadBlockDefinition : IEquatable<CadBlockDefinition>
         _entityIds.AddRange(ordered);
     }
 
+    // Single removals are mostly of recent entities (paste into a block, drawing inside a block, rollback, DXF
+    // import), which sit at the end of the draw order: search from there instead of shifting the whole list.
     internal bool RemoveEntity(EntityId entityId)
     {
         if (!_entityIdSet.Remove(entityId))
             return false;
-        return _entityIds.Remove(entityId);
+        _entityIds.RemoveAt(_entityIds.LastIndexOf(entityId));
+        return true;
+    }
+
+    /// <summary>Removes many entities in one pass over the draw order.</summary>
+    internal void RemoveEntities(IReadOnlySet<EntityId> entityIds)
+    {
+        var removed = false;
+        foreach (var entityId in entityIds)
+            removed |= _entityIdSet.Remove(entityId);
+        if (removed)
+            _entityIds.RemoveAll(entityIds.Contains);
+    }
+
+    /// <summary>
+    /// Same result as <see cref="AddEntity"/> (no indices) or <see cref="InsertEntity"/> called for each entity in
+    /// turn. Strictly ascending indices are merged in one pass; anything else falls back to inserting one by one.
+    /// </summary>
+    internal void InsertEntities(IReadOnlyList<EntityId> entityIds, IReadOnlyList<int>? indices)
+    {
+        if (indices is null)
+        {
+            foreach (var entityId in entityIds)
+                AddEntity(entityId);
+            return;
+        }
+
+        for (var index = 0; index < indices.Count; index++)
+        {
+            if (indices[index] < 0 || (index > 0 && indices[index] <= indices[index - 1]))
+            {
+                for (var item = 0; item < entityIds.Count; item++)
+                    InsertEntity(indices[item], entityIds[item]);
+                return;
+            }
+        }
+
+        // Each insert lands at its index because every earlier one went to a smaller index.
+        var merged = new List<EntityId>(_entityIds.Count + entityIds.Count);
+        var next = 0;
+        for (var item = 0; item < entityIds.Count; item++)
+        {
+            if (!_entityIdSet.Add(entityIds[item]))
+                continue;
+            while (merged.Count < indices[item] && next < _entityIds.Count)
+                merged.Add(_entityIds[next++]);
+            merged.Add(entityIds[item]);
+        }
+        while (next < _entityIds.Count)
+            merged.Add(_entityIds[next++]);
+        _entityIds.Clear();
+        _entityIds.AddRange(merged);
     }
 
     public bool Equals(CadBlockDefinition? other) => other is not null && Id.Equals(other.Id);

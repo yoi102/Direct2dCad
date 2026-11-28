@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.Numerics;
-using Direct2dCad.ChangeTracking;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
@@ -384,17 +382,17 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
         var now = Stopwatch.GetTimestamp();
         var remaining = false;
         foreach (var cachedProfile in _profiles.Values)
-        foreach (var chunk in cachedProfile.Chunks)
-        {
-            if (!chunk.WasBudgetEvicted)
-                continue;
-            // A zoom back to where it was recorded is another view, however much the areas overlap.
-            if (now >= chunk.RebuildAllowedAt &&
-                (zoom != chunk.BudgetEvictionZoom || !IsSameView(view, chunk.BudgetEvictionView)))
-                chunk.AllowRebuildAfterBudgetEviction();
-            else
-                remaining = true;
-        }
+            foreach (var chunk in cachedProfile.Chunks)
+            {
+                if (!chunk.WasBudgetEvicted)
+                    continue;
+                // A zoom back to where it was recorded is another view, however much the areas overlap.
+                if (now >= chunk.RebuildAllowedAt &&
+                    (zoom != chunk.BudgetEvictionZoom || !IsSameView(view, chunk.BudgetEvictionView)))
+                    chunk.AllowRebuildAfterBudgetEviction();
+                else
+                    remaining = true;
+            }
         _hasBudgetEvictions = remaining;
     }
 
@@ -580,8 +578,11 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
                    resources.HatchBrush is null &&
                    // Long solid outlines need viewport-local edge culling. Dashed
                    // paths keep their reusable recording and complete dash phase.
-                   !(entity is CadPolyline { Points.Count: >= Direct2DVisiblePolylineStroke.MinimumPointCount,
-                       StrokeStyle.DashStyle: CadStrokeDashStyle.Solid } && resources.GraphicLineTypeStrokeStyle is null);
+                   !(entity is CadPolyline
+                   {
+                       Points.Count: >= Direct2DVisiblePolylineStroke.MinimumPointCount,
+                       StrokeStyle.DashStyle: CadStrokeDashStyle.Solid
+                   } && resources.GraphicLineTypeStrokeStyle is null);
         }
         if (blockCacheability.TryGetValue(reference.DefinitionBlockId, out var cached))
             return cached;
@@ -834,11 +835,11 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
         try
         {
             foreach (var profile in _profiles.Values)
-            foreach (var chunk in profile.Chunks)
-            {
-                if (!ReferenceEquals(chunk, protectedChunk) && chunk.CommandList is not null)
-                    _evictionCandidates.Add(chunk, chunk.LastUsed);
-            }
+                foreach (var chunk in profile.Chunks)
+                {
+                    if (!ReferenceEquals(chunk, protectedChunk) && chunk.CommandList is not null)
+                        _evictionCandidates.Add(chunk, chunk.LastUsed);
+                }
 
             while (overflow > 0 && _evictionCandidates.TryTake(out var chunk))
             {

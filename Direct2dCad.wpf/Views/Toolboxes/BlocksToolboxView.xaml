@@ -96,6 +96,7 @@
             <UniformGrid Columns="4">
                 <Button Command="{Binding InsertCommand}"
                         ToolTip="{Binding InsertLabel}"
+                        AutomationProperties.Name="{Binding InsertLabel}"
                         Style="{StaticResource MaterialDesignFlatButton}">
                     <md:PackIcon Kind="InsertLink"
                                  Width="18"
@@ -103,6 +104,7 @@
                 </Button>
                 <Button Command="{Binding EditCommand}"
                         ToolTip="{Binding EditLabel}"
+                        AutomationProperties.Name="{Binding EditLabel}"
                         Style="{StaticResource MaterialDesignFlatButton}">
                     <md:PackIcon Kind="Pencil"
                                  Width="18"
@@ -110,6 +112,7 @@
                 </Button>
                 <Button Command="{Binding ExitEditCommand}"
                         ToolTip="{Binding ExitEditLabel}"
+                        AutomationProperties.Name="{Binding ExitEditLabel}"
                         Style="{StaticResource MaterialDesignFlatButton}">
                     <md:PackIcon Kind="ExitRun"
                                  Width="18"
@@ -117,6 +120,7 @@
                 </Button>
                 <Button Command="{Binding DeleteCommand}"
                         ToolTip="{Binding DeleteLabel}"
+                        AutomationProperties.Name="{Binding DeleteLabel}"
                         Style="{StaticResource MaterialDesignFlatButton}">
                     <md:PackIcon Kind="Delete"
                                  Width="18"

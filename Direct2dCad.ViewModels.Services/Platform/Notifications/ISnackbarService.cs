@@ -1,6 +1,6 @@
-namespace Direct2dCad.ViewModels.Services.Platform;
-
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
+
+namespace Direct2dCad.ViewModels.Services.Platform;
 
 public interface ISnackbarService
 {

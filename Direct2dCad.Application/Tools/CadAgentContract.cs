@@ -41,7 +41,7 @@ internal static class CadAgentContract
                 file_decisions = "For unattended saves use interactive=false and provide file_path for unsaved documents. close_document accepts on_unsaved=save, discard or cancel to avoid dialogs; its default ask preserves interactive behavior. overwrite=true authorizes replacement of the revision captured at call time; expected_sha256 can restrict replacement to an inspected revision. file_conflict returns current_revision; get_file_revision also reads existence, length and SHA-256. Concurrent changes are still detected. save_compatible_copy requires a separate path and allow_loss=true and switches the tab to the saved copy.",
                 application_settings = "get_application_settings reads all general, rendering, interaction and MCP preferences and supported radial actions. Its mcp_service object reports live availability, state, actual endpoint and startup error. set_application_settings patches and persists preferences across documents. reset=true starts from defaults. MCP listener changes take effect after the response completes. Reconnect at the configured port after a port change. These settings are outside drawing undo history.",
                 editable_space = "document_id selects the document tab; the current active_space selects the editable owner. Mutations affect only that active model space, paper space, layout viewport model space, or block-edit space. Query scope=document is read-only across spaces.",
-                undo = "Document mutations and document view settings are undoable with undo/redo. Viewport and selection changes use the separate editor history and are undone with undo_view/redo_view. Mutations in one request share one undo batch per document.",
+                undo = "Document mutations and document view settings are undoable with undo/redo. Viewport and selection changes use the separate editor history and are undone with undo_view/redo_view. Each tool call creates an independent atomic undo step per touched document.",
                 selection_fallback = "Only move_entities, transform_entities, delete_entities, duplicate_entities, and create_block may use the current selection when entity_ids is omitted.",
                 appearance = "color and graphic_style are mutually exclusive. By-layer color and line weight resolve from the entity layer. Shared Text and Graphic styles can be changed with their dedicated undoable tools.",
                 fill = "Fill mode none clears fill; style requires an existing style; solid and hatch accept optional colors; hatch defaults to ANSI31 when pattern is omitted; gradient requires stops with offsets 0 and 1.",
@@ -67,7 +67,7 @@ internal static class CadAgentContract
             {
                 "1. Read current workspace and document state.",
                 "2. Query entities, layers, or styles before editing existing content.",
-                "3. For multi-part drawings, prefer add_entities so the request is one coherent undo batch.",
+                "3. For multi-part drawings, prefer add_entities so the drawing is one coherent undo batch.",
                 "4. Execute the smallest suitable mutation tool.",
                 "5. Verify returned IDs and summarize only confirmed changes."
             },
@@ -169,21 +169,174 @@ internal static class CadAgentContract
 
     private static object[] EntityCapabilities() =>
     [
-        new { type = "Region", supports = new[] { "graphic_style", "stroke_style", "fill", "grip_handles", "transform", "boolean_regions", "get_entity_geometry" }, conditions = new { geometry = "Exact line, circular and elliptical contours may contain holes or disconnected islands. get_entity_geometry returns every contour and edge; set_entity_geometry does not replace Region contours. Elliptical perimeter is approximate; the boundary curves and area formula remain analytic." } },
-        new { type = "Dimension", supports = new[] { "set_dimension", "detach_dimension", "grip_handles", "transform", "get_entity_geometry" }, conditions = new { geometry = "Placement, lettering and arrows use set_dimension. Anchor references are preserved by property edits; rotation/scale/mirror explicitly detach. Broken references never auto-rebind." } },
-        new { type = "Line", supports = new[] { "graphic_style", "stroke_style", "start_end_caps", "grip_handles", "transform" }, conditions = new { start_end_caps = "Always supported for a line.", transform = "Move, rotate, positive uniform scale, and mirror are supported." } },
-        new { type = "Circle", supports = new[] { "graphic_style", "stroke_style", "fill", "grip_handles", "transform" }, conditions = new { fill = "The circle is closed and can use none, solid, hatch, or gradient fill.", transform = "Rotation and mirror affect the center; uniform scale affects center and radius." } },
-        new { type = "Arc", supports = new[] { "graphic_style", "stroke_style", "start_end_caps", "grip_handles", "transform" }, conditions = new { start_end_caps = "Supported only when the arc is not a full circle.", transform = "Move, rotate, positive uniform scale, and mirror are supported." } },
-        new { type = "Ellipse", supports = new[] { "graphic_style", "stroke_style", "fill", "grip_handles", "transform", "boolean_regions" }, conditions = new { fill = "The ellipse is closed and can use none, solid, hatch, or gradient fill.", transform = "Arbitrary rotation and mirror, positive uniform scale, and move preserve exact orientation.", boolean_regions = "Closed ellipses preserve elliptical arcs in the resulting Region; numerical tolerance and arrangement budgets apply." } },
-        new { type = "EllipseArc", supports = new[] { "graphic_style", "stroke_style", "start_end_caps", "grip_handles", "transform" }, conditions = new { start_end_caps = "Supported because an ellipse arc is open.", transform = "Move, arbitrary rotation and mirror, and positive uniform scale preserve oriented ellipse arc geometry." } },
-        new { type = "Rectangle", supports = new[] { "graphic_style", "stroke_style", "line_join", "fill", "grip_handles", "transform" }, conditions = new { fill = "The rectangle is closed and can use none, solid, hatch, or gradient fill.", transform = "Move, arbitrary rotation and mirror, and positive uniform scale preserve the rectangle frame." } },
-        new { type = "Polyline", supports = new[] { "graphic_style", "stroke_style", "start_end_caps", "line_join", "fill", "grip_handles", "transform" }, conditions = new { start_end_caps = "Only for an open polyline.", fill = "Only for a closed polyline.", transform = "Move, rotate, positive uniform scale, and mirror are supported." } },
-        new { type = "Spline", supports = new[] { "graphic_style", "stroke_style", "start_end_caps", "line_join", "fill", "grip_handles", "transform" }, conditions = new { start_end_caps = "Only for an open spline.", fill = "Only for a closed spline.", transform = "Move, rotate, positive uniform scale, and mirror are supported." } },
-        new { type = "CompositePath", supports = new[] { "graphic_style", "stroke_style", "start_end_caps", "line_join", "fill", "grip_handles", "transform" }, conditions = new { start_end_caps = "Only for an open composite path.", fill = "Only for a closed composite path.", transform = "Move, rotate, positive uniform scale, and mirror are supported." } },
-        new { type = "Text", supports = new[] { "graphic_style", "rotation", "text_content", "text_style", "font_family", "inverted", "inverted_margin_factor", "grip_handles", "transform" }, conditions = new { stroke_style = "Text uses its graphic style; entity StrokeStyle is not applicable.", transform = "Move, rotate, positive uniform scale, and mirror are supported." } },
-        new { type = "ShapeText", supports = new[] { "graphic_style", "rotation", "text_content", "shape_font", "inverted", "inverted_margin_factor", "grip_handles", "transform" }, conditions = new { stroke_style = "ShapeText uses its graphic style; entity StrokeStyle is not applicable.", transform = "Move, rotate, positive uniform scale, and mirror are supported." } },
-        new { type = "Image", supports = new[] { "opacity", "rotation", "rotation_handle", "embedded_content", "grip_handles", "transform" }, conditions = new { embedded_content = "Use insert_image_from_file to create it; geometry changes do not replace pixel data.", transform = "Move, rotate, positive uniform scale, and mirror are supported." } },
-        new { type = "OleObject", supports = new[] { "opacity", "embedded_content", "grip_handles", "transform" }, conditions = new { embedded_content = "Use add_ole_object or set_ole_object_data with persisted OLE bytes; opening the OLE UI is a host operation.", transform = "Move and positive uniform scale are supported; rotate is not supported and mirror axes must be horizontal or vertical." } },
-        new { type = "BlockReference", supports = new[] { "graphic_style", "rotation", "rotation_handle", "grip_handles", "transform" }, conditions = new { graphic_style = "Applies to the reference; definition entities retain their own styles.", transform = "Move, rotate, positive uniform scale, and mirror are supported." } }
+        new
+        {
+            type = "Region",
+            supports = new[] { "graphic_style", "stroke_style", "fill", "grip_handles", "transform", "boolean_regions", "get_entity_geometry" },
+            conditions = new
+            {
+                geometry = "Exact line, circular and elliptical contours may contain holes or disconnected islands. get_entity_geometry returns every contour and edge; set_entity_geometry does not replace Region contours. Elliptical perimeter is approximate; the boundary curves and area formula remain analytic."
+            }
+        },
+        new
+        {
+            type = "Dimension",
+            supports = new[] { "set_dimension", "detach_dimension", "grip_handles", "transform", "get_entity_geometry" },
+            conditions = new
+            {
+                geometry = "Placement, lettering and arrows use set_dimension. Anchor references are preserved by property edits; rotation/scale/mirror explicitly detach. Broken references never auto-rebind."
+            }
+        },
+        new
+        {
+            type = "Line",
+            supports = new[] { "graphic_style", "stroke_style", "start_end_caps", "grip_handles", "transform" },
+            conditions = new { start_end_caps = "Always supported for a line.", transform = "Move, rotate, positive uniform scale, and mirror are supported." }
+        },
+        new
+        {
+            type = "Circle",
+            supports = new[] { "graphic_style", "stroke_style", "fill", "grip_handles", "transform" },
+            conditions = new
+            {
+                fill = "The circle is closed and can use none, solid, hatch, or gradient fill.",
+                transform = "Rotation and mirror affect the center; uniform scale affects center and radius."
+            }
+        },
+        new
+        {
+            type = "Arc",
+            supports = new[] { "graphic_style", "stroke_style", "start_end_caps", "grip_handles", "transform" },
+            conditions = new
+            {
+                start_end_caps = "Supported only when the arc is not a full circle.",
+                transform = "Move, rotate, positive uniform scale, and mirror are supported."
+            }
+        },
+        new
+        {
+            type = "Ellipse",
+            supports = new[] { "graphic_style", "stroke_style", "fill", "grip_handles", "transform", "boolean_regions" },
+            conditions = new
+            {
+                fill = "The ellipse is closed and can use none, solid, hatch, or gradient fill.",
+                transform = "Arbitrary rotation and mirror, positive uniform scale, and move preserve exact orientation.",
+                boolean_regions = "Closed ellipses preserve elliptical arcs in the resulting Region; numerical tolerance and arrangement budgets apply."
+            }
+        },
+        new
+        {
+            type = "EllipseArc",
+            supports = new[] { "graphic_style", "stroke_style", "start_end_caps", "grip_handles", "transform" },
+            conditions = new
+            {
+                start_end_caps = "Supported because an ellipse arc is open.",
+                transform = "Move, arbitrary rotation and mirror, and positive uniform scale preserve oriented ellipse arc geometry."
+            }
+        },
+        new
+        {
+            type = "Rectangle",
+            supports = new[] { "graphic_style", "stroke_style", "line_join", "fill", "grip_handles", "transform" },
+            conditions = new
+            {
+                fill = "The rectangle is closed and can use none, solid, hatch, or gradient fill.",
+                transform = "Move, arbitrary rotation and mirror, and positive uniform scale preserve the rectangle frame."
+            }
+        },
+        new
+        {
+            type = "Polyline",
+            supports = new[] { "graphic_style", "stroke_style", "start_end_caps", "line_join", "fill", "grip_handles", "transform" },
+            conditions = new
+            {
+                start_end_caps = "Only for an open polyline.",
+                fill = "Only for a closed polyline.",
+                transform = "Move, rotate, positive uniform scale, and mirror are supported."
+            }
+        },
+        new
+        {
+            type = "Spline",
+            supports = new[] { "graphic_style", "stroke_style", "start_end_caps", "line_join", "fill", "grip_handles", "transform" },
+            conditions = new
+            {
+                start_end_caps = "Only for an open spline.",
+                fill = "Only for a closed spline.",
+                transform = "Move, rotate, positive uniform scale, and mirror are supported."
+            }
+        },
+        new
+        {
+            type = "CompositePath",
+            supports = new[] { "graphic_style", "stroke_style", "start_end_caps", "line_join", "fill", "grip_handles", "transform" },
+            conditions = new
+            {
+                start_end_caps = "Only for an open composite path.",
+                fill = "Only for a closed composite path.",
+                transform = "Move, rotate, positive uniform scale, and mirror are supported."
+            }
+        },
+        new
+        {
+            type = "Text",
+            supports = new[]
+            {
+                "graphic_style",
+                "rotation",
+                "text_content",
+                "text_style",
+                "font_family",
+                "inverted",
+                "inverted_margin_factor",
+                "grip_handles",
+                "transform"
+            },
+            conditions = new
+            {
+                stroke_style = "Text uses its graphic style; entity StrokeStyle is not applicable.",
+                transform = "Move, rotate, positive uniform scale, and mirror are supported."
+            }
+        },
+        new
+        {
+            type = "ShapeText",
+            supports = new[] { "graphic_style", "rotation", "text_content", "shape_font", "inverted", "inverted_margin_factor", "grip_handles", "transform" },
+            conditions = new
+            {
+                stroke_style = "ShapeText uses its graphic style; entity StrokeStyle is not applicable.",
+                transform = "Move, rotate, positive uniform scale, and mirror are supported."
+            }
+        },
+        new
+        {
+            type = "Image",
+            supports = new[] { "opacity", "rotation", "rotation_handle", "embedded_content", "grip_handles", "transform" },
+            conditions = new
+            {
+                embedded_content = "Use insert_image_from_file to create it; geometry changes do not replace pixel data.",
+                transform = "Move, rotate, positive uniform scale, and mirror are supported."
+            }
+        },
+        new
+        {
+            type = "OleObject",
+            supports = new[] { "opacity", "embedded_content", "grip_handles", "transform" },
+            conditions = new
+            {
+                embedded_content = "Use add_ole_object or set_ole_object_data with persisted OLE bytes; opening the OLE UI is a host operation.",
+                transform = "Move and positive uniform scale are supported; rotate is not supported and mirror axes must be horizontal or vertical."
+            }
+        },
+        new
+        {
+            type = "BlockReference",
+            supports = new[] { "graphic_style", "rotation", "rotation_handle", "grip_handles", "transform" },
+            conditions = new
+            {
+                graphic_style = "Applies to the reference; definition entities retain their own styles.",
+                transform = "Move, rotate, positive uniform scale, and mirror are supported."
+            }
+        }
     ];
 }

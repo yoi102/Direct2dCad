@@ -37,8 +37,8 @@ public sealed class SetEntityFillStyleCommand : ICadCommand
 
         foreach (var entity in entities)
         {
-            _previousFillStyles[entity.Id] = GetFillStyleId(entity);
-            SetFillStyleId(entity, _fillStyleId);
+            _previousFillStyles[entity.Id] = entity.GetFillStyleId();
+            entity.SetFillStyleId(_fillStyleId);
         }
 
         return CadDocumentChangeSet.ForEntities(_entityIds, CadEntityChangeKind.Appearance | CadEntityChangeKind.Fill);
@@ -49,54 +49,9 @@ public sealed class SetEntityFillStyleCommand : ICadCommand
         ArgumentNullException.ThrowIfNull(document);
 
         foreach (var (entityId, styleId) in _previousFillStyles)
-            SetFillStyleId(document.GetEntity(entityId), styleId);
+            document.GetEntity(entityId).SetFillStyleId(styleId);
 
         return CadDocumentChangeSet.ForEntities(_previousFillStyles.Keys, CadEntityChangeKind.Appearance | CadEntityChangeKind.Fill);
-    }
-
-    private static StyleId? GetFillStyleId(CadEntity entity)
-    {
-        return entity switch
-        {
-            CadCircle circle => circle.FillStyleId,
-            CadEllipse ellipse => ellipse.FillStyleId,
-            CadRectangle rectangle => rectangle.FillStyleId,
-            CadPolyline polyline => polyline.FillStyleId,
-            CadSpline spline => spline.FillStyleId,
-            CadCompositePath path => path.FillStyleId,
-            CadRegion path => path.FillStyleId,
-            _ => throw new NotSupportedException($"Entity type has no fill style: {entity.GetType().Name}")
-        };
-    }
-
-    private static void SetFillStyleId(CadEntity entity, StyleId? styleId)
-    {
-        switch (entity)
-        {
-            case CadCircle circle:
-                circle.SetFillStyleInternal(styleId);
-                break;
-            case CadEllipse ellipse:
-                ellipse.SetFillStyleInternal(styleId);
-                break;
-            case CadRectangle rectangle:
-                rectangle.SetFillStyleInternal(styleId);
-                break;
-            case CadPolyline polyline:
-                polyline.SetFillStyleInternal(styleId);
-                break;
-            case CadSpline spline:
-                spline.SetFillStyleInternal(styleId);
-                break;
-            case CadRegion path:
-                path.SetFillStyleInternal(styleId);
-                break;
-            case CadCompositePath path:
-                path.SetFillStyleInternal(styleId);
-                break;
-            default:
-                throw new NotSupportedException($"Entity type has no fill style: {entity.GetType().Name}");
-        }
     }
 
     private void ValidateFillStyle(CadDocument document)

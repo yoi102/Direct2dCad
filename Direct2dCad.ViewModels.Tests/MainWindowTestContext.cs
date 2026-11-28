@@ -38,8 +38,14 @@ internal sealed class MainWindowTestContext : IDisposable
     private readonly bool _ownsRecoveryStore;
 
     public MainWindowTestContext(CadRecoveryStore? recoveryStore = null, IFileLocationService? fileLocationService = null,
-        Direct2dCad.Application.Platform.ICadMcpService? mcpService = null)
+        Direct2dCad.Application.Platform.ICadMcpService? mcpService = null,
+        int? initialCultureLcid = null,
+        bool applyRealCulture = false)
     {
+        if (initialCultureLcid is { } lcid)
+            Settings.Initial.General.CultureLcid = lcid;
+        if (applyRealCulture)
+            Appearance.ApplyRealCulture = true;
         _ownsRecoveryStore = recoveryStore is null;
         _recoveryStore = recoveryStore ?? new CadRecoveryStore(Path.Combine(Path.GetTempPath(), "CadMainRecovery-" + Guid.NewGuid()), trackSession: true);
         var p = Context.Platform;
@@ -131,7 +137,13 @@ internal sealed class RecordingAppearanceServices : IApplicationThemeService, IA
         ApplyThemeLightDark(isDarkTheme);
         ApplyThemeColors(primaryColor, secondaryColor);
     }
+    public bool ApplyRealCulture { get; set; }
     public void ChangeCulture(string language) => ChangeCulture(int.Parse(language));
-    public void ChangeCulture(int lcid) => CultureLcid = lcid;
+    public void ChangeCulture(int lcid)
+    {
+        CultureLcid = lcid;
+        if (ApplyRealCulture && lcid > 0)
+            System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo(lcid);
+    }
     public int GetCurrentCultureLCID() => CultureLcid;
 }

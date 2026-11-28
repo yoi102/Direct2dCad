@@ -1,0 +1,44 @@
+panel: CirclePropertyViewModel
+EntityId = 1
+EntityIdText = "1"
+FillStyleOptions = [No fill, Solid fill, ANSI31, Horizontal hatch, Vertical hatch, Grid hatch, Cross 45 hatch, Dashed hatch, Dotted hatch, Brick hatch]
+Diameter = 20
+CenterX = 20
+CenterY = 15
+Radius = 10
+SelectedFillStyleOption = No fill
+FillColor = CadColor { A = 96, R = 255, G = 255, B = 255, IsTransparent = False }
+StrokeColor = CadColor { A = 255, R = 0, G = 255, B = 0, IsTransparent = False }
+UseByLayerColor = True
+UseByLayerLineWeight = True
+LineWeight = 0.25
+ZIndex = 0
+IsVisible = True
+ColorControlsEnabled = False
+FillColorControlsEnabled = False
+FillControlsEnabled = True
+LineWeightControlsEnabled = False
+SupportsGeometryOrientation = False
+HasCurveMeasurement = True
+CurveMeasurementDisplay = "Length: 62.83185307 mm"
+CurveMeasurementDetail = ""
+GeometryRotationDegrees = 0
+IsEditable = True
+MinimumPositiveLength = 0.001
+SupportsStartEndCaps = False
+SupportsLineJoin = False
+LayerOptions = [EntityLayerOption { LayerId = 1, Name = DefaultLayer, Color = CadColor { A = 255, R = 0, G = 255, B = 0, IsTransparent = False }, LayerIdText = 1 }]
+ColorSourceOptions = [EntityColorSourceOption { Value = ByLayer, Name = By layer }, EntityColorSourceOption { Value = Explicit, Name = Explicit }]
+SupportsColorSourceSelection = True
+IsExplicitColorSource = False
+StrokeCapOptions = [StrokeCapOption { Value = Flat, Name = Flat }, StrokeCapOption { Value = Square, Name = Square }, StrokeCapOption { Value = Round, Name = Round }, StrokeCapOption { Value = Triangle, Name = Triangle }]
+StrokeDashStyleOptions = [StrokeDashStyleOption { Value = Solid, Name = Solid }, StrokeDashStyleOption { Value = Dash, Name = Dash }, StrokeDashStyleOption { Value = Dot, Name = Dot }, StrokeDashStyleOption { Value = DashDot, Name = Dash dot }, StrokeDashStyleOption { Value = DashDotDot, Name = Dash dot dot }]
+StrokeLineJoinOptions = [StrokeLineJoinOption { Value = Miter, Name = Miter }, StrokeLineJoinOption { Value = Bevel, Name = Bevel }, StrokeLineJoinOption { Value = Round, Name = Round }, StrokeLineJoinOption { Value = MiterOrBevel, Name = Miter or bevel }]
+EntityName = ""
+SelectedLayerOption = EntityLayerOption { LayerId = 1, Name = DefaultLayer, Color = CadColor { A = 255, R = 0, G = 255, B = 0, IsTransparent = False }, LayerIdText = 1 }
+SelectedColorSourceOption = EntityColorSourceOption { Value = ByLayer, Name = By layer }
+SelectedStartCapOption = StrokeCapOption { Value = Flat, Name = Flat }
+SelectedEndCapOption = StrokeCapOption { Value = Flat, Name = Flat }
+SelectedDashCapOption = StrokeCapOption { Value = Flat, Name = Flat }
+SelectedDashStyleOption = StrokeDashStyleOption { Value = Solid, Name = Solid }
+SelectedLineJoinOption = StrokeLineJoinOption { Value = Miter, Name = Miter }

@@ -149,9 +149,7 @@ public sealed class HighDpiRenderingTests
         Prepare(host);
         host.Render(CadRenderInvalidation.Full);
 
-        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-        var renderer = typeof(Direct2DImageRenderHost).GetField("_renderer", flags)!.GetValue(host)!;
-        renderer.GetType().GetMethod("TrimRetainedCaches", flags)!.Invoke(renderer, [0L, false]);
+        host.Renderer.TrimRetainedCaches(0, includeCurrentView: false);
 
         Assert.False(host.PrepareRenderCacheStep(), "Trimming what the settled view does not need made it rebuild.");
         host.Render(CadRenderInvalidation.Full);
@@ -176,16 +174,12 @@ public sealed class HighDpiRenderingTests
         viewport.SetSize(Width, Height);
         viewport.SetView(1.1, new(80.3, 60.7));
         using var host = Host(document, viewport, 1.0, antialiasing: true);
-        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-        var renderer = typeof(Direct2DImageRenderHost).GetField("_renderer", flags)!.GetValue(host)!;
-        var tileCache = renderer.GetType().GetField("_tileCache", flags)!.GetValue(renderer)!;
-        var alignedComplete = tileCache.GetType().GetField("_alignedProfileComplete", flags)!;
 
         var pending = true;
-        for (var step = 0; step < 4000 && pending && !(bool)alignedComplete.GetValue(tileCache)!; step++)
+        for (var step = 0; step < 4000 && pending && !host.Renderer.IsAlignedTileProfileComplete; step++)
             pending = host.PrepareRenderCacheStep();
 
-        Assert.True((bool)alignedComplete.GetValue(tileCache)!, "The aligned tiles were never completed.");
+        Assert.True(host.Renderer.IsAlignedTileProfileComplete, "The aligned tiles were never completed.");
         Assert.True(host.PrepareRenderCacheStep(), "Nothing was left to record: the aligned tiles waited for every chunk.");
     }
 

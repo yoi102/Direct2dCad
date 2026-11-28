@@ -1,7 +1,6 @@
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Direct2dCad.Application.Platform;
 using Direct2dCad.Client.Common.Settings;
 using Direct2dCad.ViewModels.Services.Platform;
 

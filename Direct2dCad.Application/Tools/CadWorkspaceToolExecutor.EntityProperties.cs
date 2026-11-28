@@ -1,27 +1,11 @@
-using System.Globalization;
 using System.Text.Json;
-using System.Text.Json.Nodes;
-using Direct2dCad.AI.Contracts;
 using Direct2dCad.Commands;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Styles;
-using Direct2dCad.Db.Data.Styles.FillStyles;
-using Direct2dCad.Db.Data.Text;
-using Direct2dCad.Db.Geometry;
-using Direct2dCad.Application.Platform;
-using Direct2dCad.IO;
-
-using MessagePipe;
 
 
 namespace Direct2dCad.Application.Tools;
-
-/// <summary>
-/// Routes one tool execution session across the open-document workspace. Each touched document
-/// receives its own command batch so its undo history remains independent.
-/// </summary>
 
 public sealed partial class CadWorkspaceToolExecutor
 {
@@ -175,7 +159,7 @@ public sealed partial class CadWorkspaceToolExecutor
         ValidateFillArguments(document, arguments);
         var fillStyleId = ResolveFillStyle(executor, arguments);
         // Entities that already use the fill need no command; when none changes, no undo step is added.
-        var changed = ids.Select(document.GetEntity).Any(entity => FillStyleOf(entity) != fillStyleId);
+        var changed = ids.Select(document.GetEntity).Any(entity => entity.GetFillStyleId() != fillStyleId);
         if (changed)
             executor.ExecuteCommand(new SetEntityFillStyleCommand(ids, fillStyleId));
         executor.Session.SelectEntities(ids);
@@ -187,18 +171,6 @@ public sealed partial class CadWorkspaceToolExecutor
             changed
         };
     }
-
-    private static StyleId? FillStyleOf(CadEntity entity) => entity switch
-    {
-        CadCircle circle => circle.FillStyleId,
-        CadEllipse ellipse => ellipse.FillStyleId,
-        CadRectangle rectangle => rectangle.FillStyleId,
-        CadPolyline polyline => polyline.FillStyleId,
-        CadSpline spline => spline.FillStyleId,
-        CadCompositePath path => path.FillStyleId,
-        CadRegion region => region.FillStyleId,
-        _ => null
-    };
 
     private object SetEntityStrokeStyle(
         CadDocumentToolExecutor executor,

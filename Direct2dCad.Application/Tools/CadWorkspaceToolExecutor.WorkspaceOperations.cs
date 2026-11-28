@@ -5,7 +5,6 @@ using Direct2dCad.Commands.Clipboard;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Geometry;
-using Direct2dCad.IO;
 
 namespace Direct2dCad.Application.Tools;
 
@@ -34,9 +33,14 @@ public sealed partial class CadWorkspaceToolExecutor
         {
             var document = CadEngineeringTemplates.Create(key);
             var layout = document.Layouts.Values.Single();
-            return new { key, unit = document.DocumentSettings.Unit.ToString(),
-                paper_width = layout.PaperWidth, paper_height = layout.PaperHeight,
-                viewport_scale = layout.Viewports.Single().Scale };
+            return new
+            {
+                key,
+                unit = document.DocumentSettings.Unit.ToString(),
+                paper_width = layout.PaperWidth,
+                paper_height = layout.PaperHeight,
+                viewport_scale = layout.Viewports.Single().Scale
+            };
         }).ToArray()
     });
 
@@ -44,8 +48,11 @@ public sealed partial class CadWorkspaceToolExecutor
     {
         copies = _workspace.ListRecoveryCopies().Select(entry => new
         {
-            recovery_id = entry.RecoveryId, source_document_id = entry.SourceDocumentId,
-            name = entry.Name, source_path = entry.SourcePath, saved_at = entry.SavedAt,
+            recovery_id = entry.RecoveryId,
+            source_document_id = entry.SourceDocumentId,
+            name = entry.Name,
+            source_path = entry.SourcePath,
+            saved_at = entry.SavedAt,
             document_version = entry.DocumentVersion
         }).ToArray()
     });
@@ -102,8 +109,10 @@ public sealed partial class CadWorkspaceToolExecutor
     {
         var source = _workspace.GetRequiredDocument(RequiredString(arguments, "source_document_id"));
         var target = _workspace.GetRequiredDocument(RequiredString(arguments, "target_document_id"));
-        var sourceExecutor = GetExecutor(source);
-        var targetExecutor = GetExecutor(target);
+        var targetExecutor = CreateDocumentExecutor(target);
+        var sourceExecutor = source.DocumentId == target.DocumentId && ReferenceEquals(source.Session, target.Session)
+            ? targetExecutor
+            : CreateDocumentExecutor(source);
         var ids = sourceExecutor.ResolveEntityIdsForTool(arguments, allowSelectionFallback: true);
         var move = RequiredString(arguments, "operation") == "move";
         if (move && !OptionalBool(arguments, "confirm", false)) throw new ArgumentException("Moving requires confirm=true.");
@@ -134,7 +143,9 @@ public sealed partial class CadWorkspaceToolExecutor
             if (move) sourceExecutor.ExecuteCommand(new DeleteEntitiesCommand(ids));
             return new
             {
-                operation = move ? "move" : "copy", source_document_id = source.DocumentId, target_document_id = target.DocumentId,
+                operation = move ? "move" : "copy",
+                source_document_id = source.DocumentId,
+                target_document_id = target.DocumentId,
                 source_entity_ids = ids.Select(id => id.Value).ToArray(),
                 created_entity_ids = command.CreatedEntityIds.Select(id => id.Value).ToArray()
             };
@@ -152,32 +163,44 @@ public sealed partial class CadWorkspaceToolExecutor
 
     private static IEnumerable<AiToolDefinition> WorkspaceOperationsToolDefinitions()
     {
-        yield return Tool("list_document_templates", "List every engineering template key, display unit and paper layout. Create one with create_document(template=key).",
+        yield return Tool(
+            "list_document_templates",
+            "List every engineering template key, display unit and paper layout. Create one with create_document(template=key).",
             ObjectSchema(new Dictionary<string, object>()));
         yield return Tool("get_file_revision", "Read a file's existence, byte length and SHA-256 for explicit save conflict decisions.",
             ObjectSchema(new Dictionary<string, object> { ["file_path"] = StringSchema("Absolute file path") }, ["file_path"]));
-        yield return Tool("list_recovery_copies", "List all abandoned recovery versions. recovery_id identifies a particular snapshot; live-session backups are excluded.",
+        yield return Tool(
+            "list_recovery_copies",
+            "List all abandoned recovery versions. recovery_id identifies a particular snapshot; live-session backups are excluded.",
             ObjectSchema(new Dictionary<string, object>()));
-        yield return Tool("open_recovery_copy", "Open a recovery version as an independent unsaved drawing, retaining its recovery source. Reuses an already-open recovered tab for that source.",
+        yield return Tool(
+            "open_recovery_copy",
+            "Open a recovery version as an independent unsaved drawing, retaining its recovery source. Reuses an already-open recovered tab for that source.",
             ObjectSchema(new Dictionary<string, object> { ["recovery_id"] = StringSchema("Snapshot ID from list_recovery_copies") }, ["recovery_id"]));
-        yield return Tool("clear_recovery_copies", "Delete abandoned recovery copies for one source document or all abandoned sources. Live-session backups are preserved. Requires confirm=true.",
+        yield return Tool(
+            "clear_recovery_copies",
+            "Delete abandoned recovery copies for one source document or all abandoned sources. Live-session backups are preserved. Requires confirm=true.",
             ObjectSchema(new Dictionary<string, object>
             {
                 ["source_document_id"] = StringSchema("Recovery source document ID. Omit to clear all abandoned sources."),
                 ["confirm"] = new { type = "boolean", @const = true }
             }, ["confirm"]));
-        yield return Tool("save_compatible_copy", "Write a compatible copy at a separate path and switch this tab to it. Unsupported sections may be lost. Requires allow_loss=true; replacing an existing destination also requires overwrite=true.",
+        yield return Tool("save_compatible_copy", CadWorkspaceToolPrompts.ToolDescriptions.SaveCompatibleCopy,
             ObjectSchema(new Dictionary<string, object>
             {
-                ["document_id"] = DocumentIdSchema(), ["file_path"] = StringSchema("Separate absolute destination path"),
-                ["allow_loss"] = new { type = "boolean", @const = true }, ["overwrite"] = new { type = "boolean" },
+                ["document_id"] = DocumentIdSchema(),
+                ["file_path"] = StringSchema("Separate absolute destination path"),
+                ["allow_loss"] = new { type = "boolean", @const = true },
+                ["overwrite"] = new { type = "boolean" },
                 ["expected_sha256"] = StringSchema("Expected existing destination SHA-256. Requires overwrite=true.")
             }, ["file_path", "allow_loss"], allOf: OverwriteRequirements()));
-        yield return Tool("transfer_entities", "Copy or cut/paste entities between open documents and their active editing spaces. Imports layers, styles, images and nested blocks through the CAD clipboard. Each document has independent undo. entity_ids defaults to the source selection. Moving requires confirm=true.",
+        yield return Tool("transfer_entities", CadWorkspaceToolPrompts.ToolDescriptions.TransferEntities,
             ObjectSchema(new Dictionary<string, object>
             {
-                ["source_document_id"] = DocumentIdSchema(), ["target_document_id"] = DocumentIdSchema(),
-                ["operation"] = EnumSchema("copy", "move"), ["entity_ids"] = EntityIdsSchema(),
+                ["source_document_id"] = DocumentIdSchema(),
+                ["target_document_id"] = DocumentIdSchema(),
+                ["operation"] = EnumSchema("copy", "move"),
+                ["entity_ids"] = EntityIdsSchema(),
                 ["delta_x"] = NumberSchema("World X translation in millimetres, defaults to 0"),
                 ["delta_y"] = NumberSchema("World Y translation in millimetres, defaults to 0"),
                 ["target_layer"] = StringSchema("Optional existing destination layer name or ID. Omit to import source layers."),

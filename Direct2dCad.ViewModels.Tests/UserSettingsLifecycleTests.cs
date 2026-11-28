@@ -118,8 +118,9 @@ public sealed class UserSettingsLifecycleTests
 internal sealed class RecordingSettingsStore : IUserSettingsStore
 {
     public Exception? Failure { get; set; }
+    public CadUserSettings Initial { get; set; } = CadUserSettings.CreateDefault();
     public List<CadUserSettings> Saved { get; } = [];
-    public CadUserSettings Load() => CadUserSettings.CreateDefault();
+    public CadUserSettings Load() => Initial.Clone();
     public void Save(CadUserSettings settings)
     {
         if (Failure is not null) throw Failure;

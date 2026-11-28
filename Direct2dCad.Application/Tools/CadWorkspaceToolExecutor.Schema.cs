@@ -1,27 +1,10 @@
-using System.Globalization;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Direct2dCad.AI.Contracts;
-using Direct2dCad.Commands;
-using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
-using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Styles;
-using Direct2dCad.Db.Data.Styles.FillStyles;
-using Direct2dCad.Db.Data.Text;
 using Direct2dCad.Db.Geometry;
-using Direct2dCad.Application.Platform;
-using Direct2dCad.IO;
-
-using MessagePipe;
 
 
 namespace Direct2dCad.Application.Tools;
-
-/// <summary>
-/// Routes one tool execution session across the open-document workspace. Each touched document
-/// receives its own command batch so its undo history remains independent.
-/// </summary>
 
 public sealed partial class CadWorkspaceToolExecutor
 {
@@ -29,8 +12,48 @@ public sealed partial class CadWorkspaceToolExecutor
     {
         var tools = CadDocumentToolExecutor.ToolDefinitions.Select(AddDocumentAndAppearanceParameters).ToList();
         tools.AddRange(WorkspaceToolDefinitions());
-        tools.Add(Tool("boolean_regions", "Create one undoable Region from at least two explicit closed operands: union, intersection, or difference. Difference requires subject_entity_id; sources are replaced only after a non-empty result succeeds. Supports circles, ellipses, rectangles, closed line/circular paths and Regions including exact elliptical arcs; unsupported geometry fails without edits.", BooleanRegionsSchema()));
-        tools.Add(Tool("insert_image_from_file", "Import an image file and add it as an undoable CadImage in the active editing space. The image is stored in the document; it is not a live external link.",
+        AddRegionAndEmbeddedObjectToolDefinitions(tools);
+        tools.AddRange(CadGeometryTools.ToolDefinitions);
+        tools.Add(CadEntitySpecificPropertyTools.ToolDefinition);
+        tools.Add(Tool("set_ole_object_data", "Replace persisted OLE storage bytes as one undoable entity update.",
+            ObjectSchema(new Dictionary<string, object>
+            {
+                ["document_id"] = DocumentIdSchema(),
+                ["entity_id"] = new { type = "integer", minimum = 1 },
+                ["ole_base64"] = Base64Schema("Base64-encoded persisted OLE storage"),
+                ["source_name"] = StringSchema("Optional source or application name"),
+                ["content_type"] = StringSchema("Optional OLE content type")
+            }, ["entity_id", "ole_base64"])));
+        tools.Add(CadTextStyleTools.ToolDefinition);
+        tools.Add(CadGraphicStyleTools.ToolDefinition);
+        tools.AddRange(CadStyleManagementTools.ToolDefinitions);
+        tools.AddRange(CadLayerTools.ToolDefinitions);
+        tools.Add(CadBulkCreationTools.ToolDefinition);
+        tools.Add(CadCompositePathTools.ToolDefinition);
+        AddEntityPropertyToolDefinitions(tools);
+        AddBlockToolDefinitions(tools);
+        AddPresentationToolDefinitions(tools);
+        tools.Add(
+            Tool(
+                "set_block_base_point",
+                "Change a user block definition's base point with undo. Coordinates are millimetres. Existing block references follow the CAD definition semantics.",
+            ObjectSchema(new Dictionary<string, object>
+            {
+                ["document_id"] = DocumentIdSchema(),
+                ["block"] = StringSchema("User block name or ID"),
+                ["x"] = NumberSchema("Base point X"),
+                ["y"] = NumberSchema("Base point Y")
+            }, ["block", "x", "y"])));
+        tools.AddRange(CadApplicationSettingsTools.ToolDefinitions);
+        AddClipboardImageToolDefinition(tools);
+        return tools.AsReadOnly();
+    }
+
+    // Boolean regions, image files and OLE objects.
+    private static void AddRegionAndEmbeddedObjectToolDefinitions(List<AiToolDefinition> tools)
+    {
+        tools.Add(Tool("boolean_regions", CadWorkspaceToolPrompts.ToolDescriptions.BooleanRegions, BooleanRegionsSchema()));
+        tools.Add(Tool("insert_image_from_file", CadWorkspaceToolPrompts.ToolDescriptions.InsertImageFromFile,
             ObjectSchema(new Dictionary<string, object>
             {
                 ["document_id"] = DocumentIdSchema(),
@@ -59,42 +82,38 @@ public sealed partial class CadWorkspaceToolExecutor
                 ["visible"] = new { type = "boolean" },
                 ["locked"] = new { type = "boolean" }
             }, ["ole_base64", "bounds"])));
-        tools.AddRange(CadGeometryTools.ToolDefinitions);
-        tools.Add(CadEntitySpecificPropertyTools.ToolDefinition);
-        tools.Add(Tool("set_ole_object_data", "Replace persisted OLE storage bytes as one undoable entity update.",
-            ObjectSchema(new Dictionary<string, object>
-            {
-                ["document_id"] = DocumentIdSchema(),
-                ["entity_id"] = new { type = "integer", minimum = 1 },
-                ["ole_base64"] = Base64Schema("Base64-encoded persisted OLE storage"),
-                ["source_name"] = StringSchema("Optional source or application name"),
-                ["content_type"] = StringSchema("Optional OLE content type")
-            }, ["entity_id", "ole_base64"])));
-        tools.Add(CadTextStyleTools.ToolDefinition);
-        tools.Add(CadGraphicStyleTools.ToolDefinition);
-        tools.AddRange(CadStyleManagementTools.ToolDefinitions);
-        tools.AddRange(CadLayerTools.ToolDefinitions);
-        tools.Add(CadBulkCreationTools.ToolDefinition);
-        tools.Add(CadCompositePathTools.ToolDefinition);
+    }
+
+    // The document catalog and common entity properties, fill and stroke.
+    private static void AddEntityPropertyToolDefinitions(List<AiToolDefinition> tools)
+    {
         tools.Add(Tool("list_document_catalog", "List layers and reusable graphic, fill, hatch, and text styles for a document.",
             ObjectSchema(new Dictionary<string, object> { ["document_id"] = DocumentIdSchema() })));
-        tools.Add(Tool("set_entity_common_properties", "Set undoable common entity properties in one document batch. color and graphic_style are mutually exclusive; use one or the other.",
+        tools.Add(
+            Tool(
+                "set_entity_common_properties",
+                "Set undoable common entity properties in one document batch. color and graphic_style are mutually exclusive; use one or the other.",
             ObjectSchema(
                 CommonPropertySchema(includeEntityIds: true),
                 ["entity_ids"],
                 not: MutuallyExclusive("color", "graphic_style"),
-                allOf: [AtLeastOneRequired("layer", "name", "color_source", "color", "line_weight", "graphic_style", "z_index", "visible", "locked")] )));
+                allOf: [AtLeastOneRequired("layer", "name", "color_source", "color", "line_weight", "graphic_style", "z_index", "visible", "locked")])));
         tools.Add(Tool("set_entity_fill", "Set no fill, an existing fill style, solid fill, hatch fill, or gradient fill on fill-capable entities.",
             ObjectSchema(
                 FillSchema(includeEntityIds: true),
                 ["entity_ids", "mode"],
                 allOf: FillRequirements())));
-        tools.Add(Tool("set_entity_stroke_style", "Set one or more stroke cap, dash, or join properties while preserving omitted values. Query stroke_style capability first; start/end caps and line_join are entity-type dependent.",
+        tools.Add(Tool("set_entity_stroke_style", CadWorkspaceToolPrompts.ToolDescriptions.SetEntityStrokeStyle,
             ObjectSchema(
                 StrokeSchema(includeEntityIds: true),
                 ["entity_ids"],
-                allOf: [AtLeastOneRequired("start_cap", "end_cap", "dash_cap", "dash_style", "line_join")] )));
-        tools.Add(Tool("create_block", "Create an undoable reusable Block from entities in the active drawing space and replace them with one reference. Uses the current selection when entity_ids is omitted.",
+                allOf: [AtLeastOneRequired("start_cap", "end_cap", "dash_cap", "dash_style", "line_join")])));
+    }
+
+    // Block definitions and references, except the base point (listed after the presentation tools).
+    private static void AddBlockToolDefinitions(List<AiToolDefinition> tools)
+    {
+        tools.Add(Tool("create_block", CadWorkspaceToolPrompts.ToolDescriptions.CreateBlock,
             ObjectSchema(new Dictionary<string, object>
             {
                 ["document_id"] = DocumentIdSchema(),
@@ -170,19 +189,15 @@ public sealed partial class CadWorkspaceToolExecutor
             }, ["block"])));
         tools.Add(Tool("exit_block_edit", "Leave block editing and return to model space.",
             ObjectSchema(new Dictionary<string, object> { ["document_id"] = DocumentIdSchema() })));
-        AddPresentationToolDefinitions(tools);
-        tools.Add(Tool("set_block_base_point", "Change a user block definition's base point with undo. Coordinates are millimetres. Existing block references follow the CAD definition semantics.",
-            ObjectSchema(new Dictionary<string, object>
-            {
-                ["document_id"] = DocumentIdSchema(), ["block"] = StringSchema("User block name or ID"),
-                ["x"] = NumberSchema("Base point X"), ["y"] = NumberSchema("Base point Y")
-            }, ["block", "x", "y"])));
-        tools.AddRange(CadApplicationSettingsTools.ToolDefinitions);
+    }
+
+    // The clipboard image import takes the file import's schema without file_path.
+    private static void AddClipboardImageToolDefinition(List<AiToolDefinition> tools)
+    {
         var clipboardImageSchema = JsonNode.Parse(tools.Single(tool => tool.Name == "insert_image_from_file").Parameters.GetRawText())!.AsObject();
         clipboardImageSchema["properties"]!.AsObject().Remove("file_path");
         clipboardImageSchema["required"] = new JsonArray("bounds");
-        tools.Add(Tool("insert_image_from_clipboard", "Import the current system clipboard image into an undoable CadImage at explicit world bounds. Fails without creating geometry if no image is available.", clipboardImageSchema));
-        return tools;
+        tools.Add(Tool("insert_image_from_clipboard", CadWorkspaceToolPrompts.ToolDescriptions.InsertImageFromClipboard, clipboardImageSchema));
     }
 
     private static AiToolDefinition AddDocumentAndAppearanceParameters(AiToolDefinition definition)
@@ -205,8 +220,10 @@ public sealed partial class CadWorkspaceToolExecutor
                     allOf: FillRequirements()));
             if (definition.Name == "add_text")
             {
-                properties["text_style"] = Direct2dCad.AI.Contracts.CadJson.SerializeToNode(StringSchema("Existing Text style name or ID; none selects the default"));
-                properties["font_family"] = Direct2dCad.AI.Contracts.CadJson.SerializeToNode(StringSchema("Font family; creates or reuses a matching Text style"));
+                properties["text_style"] = Direct2dCad.AI.Contracts.CadJson.SerializeToNode(
+                    StringSchema("Existing Text style name or ID; none selects the default"));
+                properties["font_family"] = Direct2dCad.AI.Contracts.CadJson.SerializeToNode(
+                    StringSchema("Font family; creates or reuses a matching Text style"));
                 properties["inverted"] = Direct2dCad.AI.Contracts.CadJson.SerializeToNode(new { type = "boolean" });
                 properties["inverted_margin_factor"] = Direct2dCad.AI.Contracts.CadJson.SerializeToNode(new { type = "number", minimum = 0.0 });
             }
@@ -313,14 +330,18 @@ public sealed partial class CadWorkspaceToolExecutor
 
     private static IEnumerable<AiToolDefinition> WorkspaceToolDefinitions()
     {
-        yield return Tool("get_agent_capabilities", "Return the CAD Agent Contract: coordinate rules, editable-space rules, undo and selection behavior, tool groups, and examples.",
+        yield return Tool(
+            "get_agent_capabilities",
+            "Return the CAD Agent Contract: coordinate rules, editable-space rules, undo and selection behavior, tool groups, and examples.",
             ObjectSchema(new Dictionary<string, object>
             {
                 ["include_examples"] = new { type = "boolean", description = "Include representative tool-call examples; defaults to true." }
             }));
         yield return Tool("list_documents", "List all open CAD documents and their stable document_id values.",
             ObjectSchema(new Dictionary<string, object>()));
-        yield return Tool("create_document", "Create and activate a new CAD document, optionally from an engineering template. Use list_document_templates to discover keys.",
+        yield return Tool(
+            "create_document",
+            "Create and activate a new CAD document, optionally from an engineering template. Use list_document_templates to discover keys.",
             ObjectSchema(new Dictionary<string, object>
             {
                 ["name"] = StringSchema("Optional document name"),
@@ -329,29 +350,50 @@ public sealed partial class CadWorkspaceToolExecutor
         yield return Tool("open_document", "Open and activate a .d2cad file from an absolute path.",
             ObjectSchema(new Dictionary<string, object> { ["file_path"] = StringSchema("Absolute .d2cad file path") }, ["file_path"]));
         yield return Tool("open_dxf", "Import a bounded DXF into a new unsaved document. Units must be declared or explicitly supplied.",
-            ObjectSchema(new Dictionary<string,object>{["file_path"]=StringSchema("Absolute DXF path"),["source_unit"]=new{type="string",@enum=Enum.GetNames<Direct2dCad.Db.Cad.Settings.CadUnit>().Where(u=>u!="Unitless").ToArray()}},["file_path"]));
-        yield return Tool("export_dxf", "Export a snapshot to a separate DXF. Returns losses without writing until allow_loss is true; existing files require overwrite=true.",
-            ObjectSchema(new Dictionary<string,object>{["file_path"]=StringSchema("Absolute DXF destination"),["document_id"]=StringSchema("Open document ID"),["allow_loss"]=new{type="boolean"},["overwrite"]=new{type="boolean"}},["file_path"]));
+            ObjectSchema(new Dictionary<string, object>
+            {
+                ["file_path"] = StringSchema("Absolute DXF path"),
+                ["source_unit"] = new { type = "string", @enum = Enum.GetNames<Direct2dCad.Db.Cad.Settings.CadUnit>().Where(u => u != "Unitless").ToArray() }
+            },
+                ["file_path"]));
+        yield return Tool(
+            "export_dxf",
+            "Export a snapshot to a separate DXF. Returns losses without writing until allow_loss is true; existing files require overwrite=true.",
+            ObjectSchema(new Dictionary<string, object>
+            {
+                ["file_path"] = StringSchema("Absolute DXF destination"),
+                ["document_id"] = StringSchema("Open document ID"),
+                ["allow_loss"] = new { type = "boolean" },
+                ["overwrite"] = new { type = "boolean" },
+                ["expected_sha256"] = StringSchema("Expected existing destination SHA-256. Requires overwrite=true.")
+            },
+                ["file_path"],
+                allOf: OverwriteRequirements()));
         yield return Tool("activate_document", "Activate an open CAD document.",
             ObjectSchema(new Dictionary<string, object> { ["document_id"] = DocumentIdSchema() }, ["document_id"]));
         yield return Tool("rename_document", "Rename an open CAD document. This changes document metadata, not drawing command history.",
             ObjectSchema(new Dictionary<string, object>
             {
-                ["document_id"] = DocumentIdSchema(), ["name"] = StringSchema("New document name")
+                ["document_id"] = DocumentIdSchema(),
+                ["name"] = StringSchema("New document name")
             }, ["name"]));
-        yield return Tool("save_document", "Save a document. interactive=false requires file_path for a new drawing and returns errors without dialogs. overwrite=true explicitly authorizes replacing the destination revision captured at call time; expected_sha256 optionally restricts that authorization.",
+        yield return Tool("save_document", CadWorkspaceToolPrompts.ToolDescriptions.SaveDocument,
             ObjectSchema(new Dictionary<string, object>
             {
-                ["document_id"] = DocumentIdSchema(), ["file_path"] = StringSchema("Optional absolute destination path"),
+                ["document_id"] = DocumentIdSchema(),
+                ["file_path"] = StringSchema("Optional absolute destination path"),
                 ["interactive"] = new { type = "boolean", description = "Allow the save-path chooser for a new drawing. Defaults to true for compatibility." },
-                ["overwrite"] = new { type = "boolean" }, ["expected_sha256"] = StringSchema("Expected existing destination SHA-256. Requires overwrite=true.")
+                ["overwrite"] = new { type = "boolean" },
+                ["expected_sha256"] = StringSchema("Expected existing destination SHA-256. Requires overwrite=true.")
             }, allOf: OverwriteRequirements()));
-        yield return Tool("close_document", "Close a document. on_unsaved defaults to ask for compatibility. save, discard and cancel are dialog-free decisions. save requires file_path for an unsaved drawing. Failed saves leave the document open.",
+        yield return Tool("close_document", CadWorkspaceToolPrompts.ToolDescriptions.CloseDocument,
             ObjectSchema(new Dictionary<string, object>
             {
-                ["document_id"] = DocumentIdSchema(), ["on_unsaved"] = EnumSchema("ask", "save", "discard", "cancel"),
+                ["document_id"] = DocumentIdSchema(),
+                ["on_unsaved"] = EnumSchema("ask", "save", "discard", "cancel"),
                 ["file_path"] = StringSchema("Save destination when on_unsaved=save"),
-                ["overwrite"] = new { type = "boolean" }, ["expected_sha256"] = StringSchema("Expected existing destination SHA-256. Requires overwrite=true.")
+                ["overwrite"] = new { type = "boolean" },
+                ["expected_sha256"] = StringSchema("Expected existing destination SHA-256. Requires overwrite=true.")
             }, allOf: OverwriteRequirements()));
         foreach (var definition in WorkspaceOperationsToolDefinitions()) yield return definition;
     }
@@ -449,10 +491,22 @@ public sealed partial class CadWorkspaceToolExecutor
             },
             ["then"] = new Dictionary<string, object> { ["required"] = new[] { "stops" } }
         },
-        FillModeForbids("none", "style", "color", "pattern", "scale", "angle_degrees", "origin_x", "origin_y", "gradient_kind", "stops", "gradient_scale", "gradient_angle_degrees", "gradient_origin_x", "gradient_origin_y", "gradient_centered"),
-        FillModeForbids("style", "color", "pattern", "scale", "angle_degrees", "origin_x", "origin_y", "gradient_kind", "stops", "gradient_scale", "gradient_angle_degrees", "gradient_origin_x", "gradient_origin_y", "gradient_centered"),
-        FillModeForbids("solid", "style", "pattern", "scale", "angle_degrees", "origin_x", "origin_y", "gradient_kind", "stops", "gradient_scale", "gradient_angle_degrees", "gradient_origin_x", "gradient_origin_y", "gradient_centered"),
-        FillModeForbids("hatch", "style", "gradient_kind", "stops", "gradient_scale", "gradient_angle_degrees", "gradient_origin_x", "gradient_origin_y", "gradient_centered"),
+        FillModeForbids("none", "style", "color", "pattern", "scale", "angle_degrees", "origin_x", "origin_y",
+            "gradient_kind", "stops", "gradient_scale", "gradient_angle_degrees", "gradient_origin_x", "gradient_origin_y", "gradient_centered"),
+        FillModeForbids("style", "color", "pattern", "scale", "angle_degrees", "origin_x", "origin_y",
+            "gradient_kind", "stops", "gradient_scale", "gradient_angle_degrees", "gradient_origin_x", "gradient_origin_y", "gradient_centered"),
+        FillModeForbids("solid", "style", "pattern", "scale", "angle_degrees", "origin_x", "origin_y",
+            "gradient_kind", "stops", "gradient_scale", "gradient_angle_degrees", "gradient_origin_x", "gradient_origin_y", "gradient_centered"),
+        FillModeForbids(
+            "hatch",
+            "style",
+            "gradient_kind",
+            "stops",
+            "gradient_scale",
+            "gradient_angle_degrees",
+            "gradient_origin_x",
+            "gradient_origin_y",
+            "gradient_centered"),
         FillModeForbids("gradient", "style", "color", "pattern", "scale", "angle_degrees", "origin_x", "origin_y")
     ];
 

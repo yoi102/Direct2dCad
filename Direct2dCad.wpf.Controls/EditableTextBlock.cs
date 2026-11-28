@@ -1,4 +1,3 @@
-using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -162,7 +161,7 @@ public class EditableTextBlock : System.Windows.Controls.Control
             nameof(EmptyTextErrorMessage),
             typeof(string),
             typeof(EditableTextBlock),
-            new PropertyMetadata("名称不能为空。"));
+            new PropertyMetadata("Name cannot be empty."));
 
     public string EmptyTextErrorMessage
     {

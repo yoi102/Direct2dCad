@@ -10,6 +10,17 @@
     <ApplicationIcon>../Direct2dCad.wpf/Direct2dCad.ico</ApplicationIcon>
     <AssemblyName>Direct2dCad.Avalonia</AssemblyName>
   </PropertyGroup>
+  <!-- The in-process smoke harness (Diagnostics/: the smoke-test and gpu-test-offscreen switches) is compiled
+       only into Debug builds or when -p:SmokeTests=true is passed; the shipped Release publish excludes it.
+       Avalonia.Headless stays referenced so the locked restore graph is the same for every configuration;
+       nothing outside the harness uses it, so NativeAOT trims it from the shipped executable. -->
+  <PropertyGroup>
+    <SmokeTests Condition="'$(SmokeTests)' == '' and '$(Configuration)' == 'Debug'">true</SmokeTests>
+    <DefineConstants Condition="'$(SmokeTests)' == 'true'">$(DefineConstants);SMOKE_TESTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SmokeTests)' != 'true'">
+    <Compile Remove="Diagnostics/**" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Direct2dCad.Desktop/Direct2dCad.Desktop.csproj" />
     <ProjectReference Include="../Direct2dCad.Mcp/Direct2dCad.Mcp.csproj" />

@@ -102,4 +102,57 @@ public sealed class CurveEditingTests
         var boundary=d.AddLine(new(15,-5),new(15,5));var added=Assert.Single(CadCurveEditing.Extend(line,[boundary],new(9,0)).PreviewGeometry!).Segments[0];Assert.Equal(line.End,added.Start);Assert.Equal(new CadPointD(15,0),added.End);
         Assert.Throws<ArgumentOutOfRangeException>(()=>new ArrayEntitiesCommand([line.Id],2,3,double.MaxValue,10));
     }
+
+    [Fact]
+    public void ClosedTwoSegmentDShapeSupportsFilletAndChamferAtSharedCorners()
+    {
+        var d = CadDocument.Create("d-shape");
+        var shape = d.AddCompositePath(
+            new CadPointD(0, -10),
+            [
+                new CadCompositeLineSegment(new CadPointD(0, 10)),
+                new CadCompositeArcSegment(CadPointD.Origin, -Math.PI)
+            ],
+            closed: true);
+
+        var filletPlan = CadCurveEditing.AllCorners(shape, 2, 2, true);
+        var filletCommand = new EditCurvesCommand("Fillet all", filletPlan);
+        filletCommand.Execute(d);
+        var filleted = Assert.IsType<CadCompositePath>(d.GetEntity(Assert.Single(filletCommand.ResultEntityIds)));
+        Assert.True(filleted.Closed);
+        Assert.Equal(4, filleted.Segments.Count);
+        filletCommand.Undo(d);
+
+        var chamferPlan = CadCurveEditing.AllCorners(shape, 2, 2, false);
+        var chamferCommand = new EditCurvesCommand("Chamfer all", chamferPlan);
+        chamferCommand.Execute(d);
+        var chamfered = Assert.IsType<CadCompositePath>(d.GetEntity(Assert.Single(chamferCommand.ResultEntityIds)));
+        Assert.True(chamfered.Closed);
+        Assert.Equal(4, chamfered.Segments.Count);
+    }
+
+    [Fact]
+    public void ExtremeEllipseBoundsAndTransformGuardRejectScaleUnderflowAndAnnotationOverflow()
+    {
+        var d = CadDocument.Create("extreme-scale");
+        var ellipse = d.AddEllipse(CadPointD.Origin, 1e200, 5e199);
+        ellipse.SetRotation(0.7);
+        Assert.True(double.IsFinite(ellipse.Bounds.MinX) && double.IsFinite(ellipse.Bounds.MaxX));
+        Assert.True(double.IsFinite(ellipse.Bounds.MinY) && double.IsFinite(ellipse.Bounds.MaxY));
+
+        var blockId = d.CreateBlockDefinition("Tiny", CadPointD.Origin);
+        d.MoveEntityToBlock(d.AddLine(CadPointD.Origin, new CadPointD(1, 0)).Id, blockId);
+        var reference = d.AddBlockReference(blockId, CadPointD.Origin);
+        Assert.Throws<CadTransformRangeException>(() =>
+            CadTransformFiniteGuard.EnsureScale("Scale", [reference], CadPointD.Origin, 1e-10));
+
+        var dimension = d.AddDimension(new CadDimensionDefinition(
+            CadDimensionKind.LinearX,
+            [new CadDimensionAnchor(CadPointD.Origin), new CadDimensionAnchor(new CadPointD(10, 0))],
+            new CadPointD(5, 5),
+            new CadDimensionStyle(),
+            AnnotationScale: 1));
+        Assert.Throws<CadTransformRangeException>(() =>
+            CadTransformFiniteGuard.EnsureScale("Scale", [dimension], CadPointD.Origin, 2e6));
+    }
 }

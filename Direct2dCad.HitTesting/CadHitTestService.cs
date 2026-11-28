@@ -6,7 +6,7 @@ using Direct2dCad.Db.Geometry;
 namespace Direct2dCad.HitTesting;
 
 /// <summary>
-/// CAD HitTest / Bounds 解析服务。
+/// Resolves CAD hit tests and bounds.
 /// </summary>
 public sealed class CadHitTestService
 {
@@ -87,11 +87,11 @@ public sealed class CadHitTestService
     #region Resolved Bounds
 
     /// <summary>
-    /// 获取实体的真实 Bounds。
+    /// Gets the actual bounds of an entity.
     ///
-    /// 普通实体直接返回 entity.Bounds。
-    /// BlockReference 会递归解析其 DefinitionBlockId 内部实体，
-    /// 再应用 Position / Rotation / Scale / BasePoint 变换。
+    /// A plain entity returns entity.Bounds directly.
+    /// A BlockReference recursively resolves the entities in its DefinitionBlockId,
+    /// then applies the Position / Rotation / Scale / BasePoint transform.
     /// </summary>
     public CadRectD GetResolvedEntityBounds(EntityId entityId)
     {
@@ -216,7 +216,8 @@ public sealed class CadHitTestService
 
     private CadRectD GetResolvedEntityBounds(
         CadEntity entity,
-        HashSet<BlockId> visitedBlocks)
+        HashSet<BlockId> visitedBlocks,
+        Dictionary<BlockId, CadRectD>? localBoundsCache = null)
     {
         if (entity.IsErased)
             return CadRectD.Empty;
@@ -230,13 +231,16 @@ public sealed class CadHitTestService
         try
         {
             var definition = _cadDocument.GetBlock(blockReference.DefinitionBlockId);
-
-            var bounds = CadRectD.Empty;
-
-            foreach (var child in _cadDocument.GetEntitiesInBlock(blockReference.DefinitionBlockId))
+            localBoundsCache ??= [];
+            if (!localBoundsCache.TryGetValue(blockReference.DefinitionBlockId, out var bounds))
             {
-                bounds = bounds.Union(
-                    GetResolvedEntityBounds(child, visitedBlocks));
+                bounds = CadRectD.Empty;
+                foreach (var child in _cadDocument.GetEntitiesInBlock(blockReference.DefinitionBlockId))
+                {
+                    bounds = bounds.Union(
+                        GetResolvedEntityBounds(child, visitedBlocks, localBoundsCache));
+                }
+                localBoundsCache[blockReference.DefinitionBlockId] = bounds;
             }
 
             if (bounds.IsEmpty)
@@ -278,7 +282,8 @@ public sealed class CadHitTestService
 
     private CadRectD GetVisibleContentBounds(
         CadBlockReference blockReference,
-        HashSet<BlockId> visitedBlocks)
+        HashSet<BlockId> visitedBlocks,
+        Dictionary<BlockId, CadRectD>? localBoundsCache = null)
     {
         if (!visitedBlocks.Add(blockReference.DefinitionBlockId))
             return CadRectD.Empty;
@@ -286,15 +291,19 @@ public sealed class CadHitTestService
         try
         {
             var definition = _cadDocument.GetBlock(blockReference.DefinitionBlockId);
-            var bounds = CadRectD.Empty;
-
-            foreach (var child in _cadDocument.GetEntitiesInBlock(blockReference.DefinitionBlockId))
+            localBoundsCache ??= [];
+            if (!localBoundsCache.TryGetValue(blockReference.DefinitionBlockId, out var bounds))
             {
-                if (!CadEdgeGeometry.IsBlockChildVisible(_cadDocument, child))
-                    continue;
-                bounds = bounds.Union(child is CadBlockReference nested
-                    ? GetVisibleContentBounds(nested, visitedBlocks)
-                    : child.Bounds);
+                bounds = CadRectD.Empty;
+                foreach (var child in _cadDocument.GetEntitiesInBlock(blockReference.DefinitionBlockId))
+                {
+                    if (!CadEdgeGeometry.IsBlockChildVisible(_cadDocument, child))
+                        continue;
+                    bounds = bounds.Union(child is CadBlockReference nested
+                        ? GetVisibleContentBounds(nested, visitedBlocks, localBoundsCache)
+                        : child.Bounds);
+                }
+                localBoundsCache[blockReference.DefinitionBlockId] = bounds;
             }
 
             if (bounds.IsEmpty)

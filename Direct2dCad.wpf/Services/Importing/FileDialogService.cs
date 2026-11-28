@@ -6,14 +6,27 @@ namespace Direct2dCad.wpf.Services.Importing;
 internal class FileDialogService : IFileDialogService
 {
     public string? OpenDxfFile()
-    {var dialog=new OpenFileDialog{Filter="DXF (*.dxf)|*.dxf",DefaultExt=".dxf"};return dialog.ShowDialog()==true?dialog.FileName:null;}
+    {
+        var dialog = new OpenFileDialog { Filter = CadFileDialogFilters.ToWpfFilter(CadFileDialogFilters.Dxf), DefaultExt = ".dxf" };
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
     public string? ExportDxfFile(string fileName)
-    {var dialog=new SaveFileDialog{Filter="DXF R2000 (*.dxf)|*.dxf",DefaultExt=".dxf",AddExtension=true,FileName=fileName,OverwritePrompt=false};return dialog.ShowDialog()==true?dialog.FileName:null;}
+    {
+        var dialog = new SaveFileDialog
+        {
+            Filter = CadFileDialogFilters.ToWpfFilter(CadFileDialogFilters.Dxf),
+            DefaultExt = ".dxf",
+            AddExtension = true,
+            FileName = fileName,
+            OverwritePrompt = false
+        };
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
     public string? SaveAsD2cad(string fileName)
     {
         var dialog = new SaveFileDialog
         {
-            Filter = "Direct2dCad (*.d2cad)|*.d2cad|All files (*.*)|*.*",
+            Filter = CadFileDialogFilters.ToWpfFilter(CadFileDialogFilters.Drawing, CadFileDialogFilters.AllFiles),
             DefaultExt = ".d2cad",
             AddExtension = true,
             FileName = fileName
@@ -28,7 +41,7 @@ internal class FileDialogService : IFileDialogService
     {
         var dialog = new OpenFileDialog
         {
-            Filter = "Direct2dCad (*.d2cad)|*.d2cad|All files (*.*)|*.*",
+            Filter = CadFileDialogFilters.ToWpfFilter(CadFileDialogFilters.Drawing, CadFileDialogFilters.AllFiles),
             DefaultExt = ".d2cad"
         };
 
@@ -39,15 +52,22 @@ internal class FileDialogService : IFileDialogService
     }
     public string? ChooseCompatibleCopyPath(string fileName)
     {
-        var dialog=new SaveFileDialog {Filter="Direct2dCad (*.d2cad)|*.d2cad",DefaultExt=".d2cad",AddExtension=true,FileName=fileName,OverwritePrompt=false};
-        return dialog.ShowDialog()==true ? dialog.FileName : null;
+        var dialog = new SaveFileDialog
+        {
+            Filter = CadFileDialogFilters.ToWpfFilter(CadFileDialogFilters.Drawing),
+            DefaultExt = ".d2cad",
+            AddExtension = true,
+            FileName = fileName,
+            OverwritePrompt = false
+        };
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
     public string? OpenFile()
     {
         var dialog = new OpenFileDialog
         {
-            Filter = "All files (*.*)|*.*"
+            Filter = CadFileDialogFilters.ToWpfFilter(CadFileDialogFilters.AllFiles)
         };
 
         return dialog.ShowDialog() == true ? dialog.FileName : null;
@@ -57,7 +77,7 @@ internal class FileDialogService : IFileDialogService
     {
         var dialog = new OpenFileDialog
         {
-            Filter = "Image files|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp|All files (*.*)|*.*",
+            Filter = CadFileDialogFilters.ToWpfFilter(CadFileDialogFilters.Images, CadFileDialogFilters.AllFiles),
             DefaultExt = ".png"
         };
 

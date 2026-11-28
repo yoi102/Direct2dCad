@@ -35,9 +35,11 @@ Neither edition requires a separately installed .NET Runtime: WPF bundles its ru
 Common controls:
 
 - `Tab` / `Shift+Tab` cycles through numeric fields. `Enter` accepts the current input; for multipoint drawing, press `Enter` again after accepting the final point to finish.
-- `Esc` cancels the current operation and returns to selection.
+- `Esc` cancels one level at a time, first the current input and then the current operation, and returns focus to the canvas.
 - Use the mouse wheel to zoom and the right or middle button to pan. Grip edits show a preview and commit with another left click.
 - Enter `HELP` in Terminal for commands, or `TOOLS` / `TOOLHELP` for AI tools.
+- `Ctrl+N/O/S` creates, opens and saves a drawing; `Ctrl+J` shows or hides Terminal, `Ctrl+Tab` navigates drawings and `F4` cycles object snap candidates. See [Shortcuts and focus](docs/SHORTCUTS-AND-FOCUS.md) (in Chinese) for the full scope.
+- `Enter` confirms according to focus: an input box keeps its own submit or new line, a single-line entity property is validated and focus returns to the canvas, and a plain panel can confirm the active drawing. Holding the key does not submit further CAD steps.
 
 ## AI connections
 

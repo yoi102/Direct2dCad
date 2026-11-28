@@ -84,14 +84,16 @@
             </MenuItem>
             <MenuItem Header="{I18N {x:Static r:LangKeys.Undo}}"
                       InputGestureText="Ctrl+Z"
-                      Command="{Binding UndoCommand}">
+                      Command="{Binding UndoCommand}"
+                      ToolTip="{Binding UndoToolTip}" ToolTipService.ShowOnDisabled="True">
                 <MenuItem.Icon>
                     <md:PackIcon Kind="Undo" />
                 </MenuItem.Icon>
             </MenuItem>
             <MenuItem Header="{I18N {x:Static r:LangKeys.Redo}}"
                       InputGestureText="Ctrl+Y"
-                      Command="{Binding RedoCommand}">
+                      Command="{Binding RedoCommand}"
+                      ToolTip="{Binding RedoToolTip}" ToolTipService.ShowOnDisabled="True">
                 <MenuItem.Icon>
                     <md:PackIcon Kind="Redo" />
                 </MenuItem.Icon>
@@ -285,34 +287,6 @@
                             <ContentControl ContentTemplate="{StaticResource CadArcThreePointIconTemplate}" />
                         </MenuItem.Icon>
                     </MenuItem>
-                    <MenuItem Header="{I18N {x:Static r:LangKeys.ArcStartCenterEnd}}"
-                              Command="{Binding SetCadCanvasToolModeCommand}"
-                              CommandParameter="ArcStartCenterEnd">
-                        <MenuItem.Icon>
-                            <ContentControl ContentTemplate="{StaticResource CadArcStartCenterEndIconTemplate}" />
-                        </MenuItem.Icon>
-                    </MenuItem>
-                    <MenuItem Header="{I18N {x:Static r:LangKeys.ArcStartCenterAngle}}"
-                              Command="{Binding SetCadCanvasToolModeCommand}"
-                              CommandParameter="ArcStartCenterAngle">
-                        <MenuItem.Icon>
-                            <ContentControl ContentTemplate="{StaticResource CadArcStartCenterAngleIconTemplate}" />
-                        </MenuItem.Icon>
-                    </MenuItem>
-                    <MenuItem Header="{I18N {x:Static r:LangKeys.ArcStartCenterLength}}"
-                              Command="{Binding SetCadCanvasToolModeCommand}"
-                              CommandParameter="ArcStartCenterLength">
-                        <MenuItem.Icon>
-                            <ContentControl ContentTemplate="{StaticResource CadArcStartCenterLengthIconTemplate}" />
-                        </MenuItem.Icon>
-                    </MenuItem>
-                    <MenuItem Header="{I18N {x:Static r:LangKeys.ArcStartEndAngle}}"
-                              Command="{Binding SetCadCanvasToolModeCommand}"
-                              CommandParameter="ArcStartEndAngle">
-                        <MenuItem.Icon>
-                            <ContentControl ContentTemplate="{StaticResource CadArcStartEndAngleIconTemplate}" />
-                        </MenuItem.Icon>
-                    </MenuItem>
                     <MenuItem Header="{I18N {x:Static r:LangKeys.ArcStartEndDirection}}"
                               Command="{Binding SetCadCanvasToolModeCommand}"
                               CommandParameter="ArcStartEndDirection">
@@ -332,20 +306,6 @@
                               CommandParameter="ArcCenterStartEnd">
                         <MenuItem.Icon>
                             <ContentControl ContentTemplate="{StaticResource CadArcCenterStartEndIconTemplate}" />
-                        </MenuItem.Icon>
-                    </MenuItem>
-                    <MenuItem Header="{I18N {x:Static r:LangKeys.ArcCenterStartAngle}}"
-                              Command="{Binding SetCadCanvasToolModeCommand}"
-                              CommandParameter="ArcCenterStartAngle">
-                        <MenuItem.Icon>
-                            <ContentControl ContentTemplate="{StaticResource CadArcCenterStartAngleIconTemplate}" />
-                        </MenuItem.Icon>
-                    </MenuItem>
-                    <MenuItem Header="{I18N {x:Static r:LangKeys.ArcCenterStartLength}}"
-                              Command="{Binding SetCadCanvasToolModeCommand}"
-                              CommandParameter="ArcCenterStartLength">
-                        <MenuItem.Icon>
-                            <ContentControl ContentTemplate="{StaticResource CadArcCenterStartLengthIconTemplate}" />
                         </MenuItem.Icon>
                     </MenuItem>
                     <MenuItem Header="{I18N {x:Static r:LangKeys.ArcContinue}}"
@@ -534,6 +494,7 @@
                 Height="42"
                 Padding="0"
                 ToolTip="{I18N {x:Static r:LangKeys.Fit}}"
+                AutomationProperties.Name="{I18N {x:Static r:LangKeys.Fit}}"
                 Command="{Binding FitToWindowCommand}">
             <Button.Style>
                 <Style TargetType="Button" BasedOn="{StaticResource MaterialDesignFlatButton}">
@@ -623,7 +584,7 @@
                         Foreground="White"
                         Style="{StaticResource MaterialDesignFlatButton}"
                         Command="{Binding CadDocumentViewModel.ExitBlockEditingCommand}"
-                        ToolTip="{I18N {x:Static r:LangKeys.ExitBlockEditor}}">
+                        ToolTip="{I18N {x:Static r:LangKeys.ExitBlockEditor}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.ExitBlockEditor}}">
                     <md:PackIcon Kind="Close"
                                  Width="18"
                                  Height="18" />
@@ -655,7 +616,7 @@
                                 Padding="0"
                                 Style="{StaticResource MaterialDesignFlatButton}"
                                 Command="{Binding ToggleSettingsCommand}"
-                                ToolTip="{I18N {x:Static r:LangKeys.Close}}">
+                                ToolTip="{I18N {x:Static r:LangKeys.Close}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Close}}">
                             <md:PackIcon Kind="Close"
                                          Width="18"
                                          Height="18" />
@@ -755,7 +716,7 @@
                                             Padding="0"
                                             Style="{StaticResource MaterialDesignFlatButton}"
                                             Command="{Binding AddViewportCommand}"
-                                            ToolTip="{I18N {x:Static r:LangKeys.AddViewport}}">
+                                            ToolTip="{I18N {x:Static r:LangKeys.AddViewport}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.AddViewport}}">
                                         <md:PackIcon Kind="Plus"
                                                      Width="18"
                                                      Height="18" />
@@ -765,7 +726,7 @@
                                             Padding="0"
                                             Style="{StaticResource MaterialDesignFlatButton}"
                                             Command="{Binding RemoveViewportCommand}"
-                                            ToolTip="{I18N {x:Static r:LangKeys.DeleteViewport}}">
+                                            ToolTip="{I18N {x:Static r:LangKeys.DeleteViewport}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.DeleteViewport}}">
                                         <md:PackIcon Kind="DeleteOutline"
                                                      Width="18"
                                                      Height="18" />
@@ -865,7 +826,7 @@
                     </GroupBox>
 
                     <TextBlock Margin="0,4,0,0"
-                               Foreground="{DynamicResource MaterialDesign.Brush.Error}"
+                               Foreground="{DynamicResource Cad.Brush.ErrorText}"
                                Text="{Binding ValidationError}"
                                TextWrapping="Wrap" />
                 </StackPanel>
@@ -888,7 +849,7 @@
                             Style="{StaticResource MaterialDesignFlatButton}"
                             Command="{Binding DataContext.PrintCommand, RelativeSource={RelativeSource AncestorType=views:EditorTabView}}"
                             Visibility="{Binding HasActiveLayout, Converter={StaticResource BooleanToVisibilityConverter}}"
-                            ToolTip="{I18N {x:Static r:LangKeys.Print}}">
+                            ToolTip="{I18N {x:Static r:LangKeys.Print}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Print}}">
                         <md:PackIcon Kind="PrinterOutline"
                                      Width="18"
                                      Height="18" />
@@ -900,7 +861,7 @@
                             Style="{StaticResource MaterialDesignFlatButton}"
                             Command="{Binding DataContext.CadDocumentViewModel.BeginLayoutViewportCreationCommand, RelativeSource={RelativeSource AncestorType=views:EditorTabView}}"
                             Visibility="{Binding HasActiveLayout, Converter={StaticResource BooleanToVisibilityConverter}}"
-                            ToolTip="{I18N {x:Static r:LangKeys.CreateViewportMode}}">
+                            ToolTip="{I18N {x:Static r:LangKeys.CreateViewportMode}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.CreateViewportMode}}">
                         <md:PackIcon Kind="ViewDashboardOutline"
                                      Width="18"
                                      Height="18" />
@@ -946,7 +907,7 @@
                             Padding="0"
                             Style="{StaticResource MaterialDesignFlatButton}"
                             Command="{Binding AddLayoutCommand}"
-                            ToolTip="{I18N {x:Static r:LangKeys.AddLayout}}">
+                            ToolTip="{I18N {x:Static r:LangKeys.AddLayout}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.AddLayout}}">
                         <md:PackIcon Kind="Plus"
                                      Width="18"
                                      Height="18" />
@@ -956,7 +917,7 @@
                             Padding="0"
                             Style="{StaticResource MaterialDesignFlatButton}"
                             Command="{Binding DeleteLayoutCommand}"
-                            ToolTip="{I18N {x:Static r:LangKeys.DeleteLayout}}">
+                            ToolTip="{I18N {x:Static r:LangKeys.DeleteLayout}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.DeleteLayout}}">
                         <md:PackIcon Kind="DeleteOutline"
                                      Width="18"
                                      Height="18" />
@@ -966,7 +927,7 @@
                             Padding="0"
                             Style="{StaticResource MaterialDesignFlatButton}"
                             Command="{Binding ToggleSettingsCommand}"
-                            ToolTip="{I18N {x:Static r:LangKeys.LayoutSettings}}">
+                            ToolTip="{I18N {x:Static r:LangKeys.LayoutSettings}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.LayoutSettings}}">
                         <md:PackIcon Kind="CogOutline"
                                      Width="18"
                                      Height="18" />

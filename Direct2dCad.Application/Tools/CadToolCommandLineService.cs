@@ -51,7 +51,9 @@ public sealed partial class CadToolCommandLineService(
             var (requestedTool, extra) = SplitHead(remainder);
             if (extra.Length > 0) return null;
             if (requestedTool.Equals("SCRIPT", StringComparison.OrdinalIgnoreCase))
-                return new(true, "SCRIPT \"absolute-path.scr\" — One command per line; blank lines and lines beginning with ; or # are skipped. Stops at the first error and preserves earlier edits. Nested scripts are rejected. Escape cancels.");
+                return new(
+                    true,
+                    "SCRIPT \"absolute-path.scr\" — One command per line; blank lines and lines beginning with ; or # are skipped. Stops at the first error and preserves earlier edits. Nested scripts are rejected. Escape cancels.");
             if (FindShortcut(requestedTool) is { } requestedShortcut)
                 return new(true, requestedShortcut.Help);
             return !BuiltInCommandCollisions.Contains(requestedTool) && Tools.ContainsKey(requestedTool)
@@ -180,7 +182,9 @@ public sealed partial class CadToolCommandLineService(
             return new CadToolCommandLineExecution(
                 success,
                 $"{toolName}:{Environment.NewLine}{formatted}" +
-                (content.Images.Count > 0 ? Environment.NewLine + "The terminal shows image metadata only. AI clients receive the image content." : string.Empty));
+                (content.Images.Count > 0
+                    ? Environment.NewLine + "The terminal shows image metadata only. AI clients receive the image content."
+                    : string.Empty));
         }
         catch (JsonException)
         {

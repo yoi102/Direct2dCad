@@ -1,6 +1,5 @@
 using System.Globalization;
 using ModelContextProtocol;
-using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Direct2dCad.Mcp.Stdio;
@@ -74,11 +73,12 @@ public static class CadMcpStdioBridge
         // stdout carries only protocol messages; anything else written to Console goes to stderr.
         Console.SetOut(error);
         using var stop = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, args) =>
+        ConsoleCancelEventHandler cancelHandler = (_, args) =>
         {
             args.Cancel = true;
             stop.Cancel();
         };
+        Console.CancelKeyPress += cancelHandler;
         var executable = Environment.ProcessPath ?? throw new InvalidOperationException("The executable path is unknown.");
         try
         {
@@ -95,6 +95,10 @@ public static class CadMcpStdioBridge
         {
             Log($"Stopped: {exception}");
             return 1;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= cancelHandler;
         }
 
         void Log(string message)

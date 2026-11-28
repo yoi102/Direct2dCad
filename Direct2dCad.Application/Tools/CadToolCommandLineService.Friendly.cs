@@ -3,6 +3,7 @@ using System.Text.Json;
 using Direct2dCad.AI.Contracts;
 using Direct2dCad.CommandLine;
 using Direct2dCad.Db.Cad.Settings;
+using Direct2dCad.Lang;
 
 namespace Direct2dCad.Application.Tools;
 
@@ -39,8 +40,11 @@ public sealed partial class CadToolCommandLineService
             if (arguments.Length != count || arguments.Any(string.IsNullOrWhiteSpace)) return Failure(help);
             var tool = operation switch
             {
-                "LIST" => "list_layers", "NEW" => "create_layer", "SET" => "set_drawing_layer",
-                "RENAME" => "rename_layer", "ON" or "OFF" or "LOCK" or "UNLOCK" or "FREEZE" or "THAW" => "set_layer_properties",
+                "LIST" => "list_layers",
+                "NEW" => "create_layer",
+                "SET" => "set_drawing_layer",
+                "RENAME" => "rename_layer",
+                "ON" or "OFF" or "LOCK" or "UNLOCK" or "FREEZE" or "THAW" => "set_layer_properties",
                 _ => null
             };
             if (tool is null) return Failure(help);
@@ -50,7 +54,7 @@ public sealed partial class CadToolCommandLineService
             if (operation is "ON" or "OFF") payload["visible"] = operation == "ON";
             if (operation is "LOCK" or "UNLOCK") payload["locked"] = operation == "LOCK";
             if (operation is "FREEZE" or "THAW") payload["frozen"] = operation == "FREEZE";
-            return await ExecuteShortcutToolAsync(tool, payload, token);
+            return await ExecuteShortcutToolAsync(tool, payload, token, operation);
         }
         var unit = document.Session.CadEditor.Document.DocumentSettings.Unit;
         if (name == "DIST")
@@ -69,7 +73,8 @@ public sealed partial class CadToolCommandLineService
             payload["entity_ids"] = ids;
         }
         var executor = new CadWorkspaceToolExecutor(workspace, imageImportService);
-        var raw = await executor.ExecuteAsync(new AiToolCall(Guid.NewGuid().ToString("N"), "measure_geometry", Direct2dCad.AI.Contracts.CadJson.Serialize(payload)), token);
+        var raw = await executor.ExecuteAsync(
+            new AiToolCall(Guid.NewGuid().ToString("N"), "measure_geometry", Direct2dCad.AI.Contracts.CadJson.Serialize(payload)), token);
         var result = FormatExecutionResult("measure_geometry", raw);
         if (!result.Success) return result;
         using var json = JsonDocument.Parse(raw);
@@ -95,17 +100,95 @@ public sealed partial class CadToolCommandLineService
         return new(true, string.Join(Environment.NewLine, lines));
     }
 
-    private async Task<CadToolCommandLineExecution> ExecuteShortcutToolAsync(string tool, Dictionary<string, object> payload, CancellationToken token)
+    /// <summary>Runs the tool behind NEW, OPEN, SAVE or LAYER and reports one localized line instead of the tool JSON.</summary>
+    private async Task<CadToolCommandLineExecution> ExecuteShortcutToolAsync(string tool, Dictionary<string, object> payload, CancellationToken token,
+        string? layerOperation = null)
     {
         var executor = new CadWorkspaceToolExecutor(workspace, imageImportService);
-        var result = await executor.ExecuteAsync(new AiToolCall(Guid.NewGuid().ToString("N"), tool, Direct2dCad.AI.Contracts.CadJson.Serialize(payload)), token);
-        return FormatExecutionResult(tool, result);
+        var result = await executor.ExecuteAsync(
+            new AiToolCall(Guid.NewGuid().ToString("N"), tool, Direct2dCad.AI.Contracts.CadJson.Serialize(payload)), token);
+        return SummarizeShortcutResult(tool, layerOperation, result) ?? FormatExecutionResult(tool, result);
+    }
+
+    /// <summary>The one-line summary of a NEW, OPEN, SAVE or LAYER result, or null when the result has another shape.</summary>
+    internal static CadToolCommandLineExecution? SummarizeShortcutResult(string tool, string? layerOperation, string result)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(AiToolResultContent.Parse(result).Text);
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            static string? Text(JsonElement element, string name) =>
+                element.ValueKind == JsonValueKind.Object && (element.TryGetProperty(name, out var value) ||
+                    element.TryGetProperty(char.ToUpperInvariant(name[0]) + name[1..], out value)) && value.ValueKind == JsonValueKind.String
+                    ? value.GetString() : null;
+            static bool Flag(JsonElement element, string name) =>
+                element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+            if (root.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False)
+                return Text(root, "code") == "save_not_completed"
+                    ? Failure(CadUiText.Get(LangKeys.L10nTerminalDocumentNotSaved))
+                    : Failure(CadUiText.Format(LangKeys.L10nTerminalToolFailedFormat, tool, Text(root, "error") ?? result));
+            if (!root.TryGetProperty("result", out var payload)) return null;
+            // Document tools nest their own result under the document they ran in.
+            if (payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("document_id", out _) && payload.TryGetProperty("result", out var inner))
+                payload = inner;
+            if (payload.ValueKind != JsonValueKind.Object) return null;
+            var document = payload.TryGetProperty("document", out var value) ? value : default;
+            var message = tool switch
+            {
+                "create_document" when Text(document, "name") is { } createdName =>
+                    CadUiText.Format(LangKeys.L10nTerminalDocumentCreatedFormat, createdName),
+                "open_document" when Text(document, "name") is { } openedName =>
+                    CadUiText.Format(LangKeys.L10nTerminalDocumentOpenedFormat, openedName),
+                "save_document" when Text(document, "name") is { } savedName && Text(document, "file_path") is { } savedPath =>
+                    CadUiText.Format(LangKeys.L10nTerminalDocumentSavedFormat, savedName, savedPath),
+                "list_layers" when payload.TryGetProperty("layers", out var layers) && layers.ValueKind == JsonValueKind.Array =>
+                    CadUiText.Format(
+                        LangKeys.L10nTerminalLayerListFormat,
+                        layers.GetArrayLength(),
+                        string.Join(CadUiText.Get(LangKeys.L10nTerminalListSeparator),
+                        layers.EnumerateArray().Select(layer =>
+                        {
+                            var marks = new[]
+                            {
+                                Flag(layer, "visible") ? null : CadUiText.Get(LangKeys.L10nTerminalLayerOffMark),
+                                Flag(layer, "locked") ? CadUiText.Get(LangKeys.L10nTerminalLayerLockedMark) : null,
+                                Flag(layer, "frozen") ? CadUiText.Get(LangKeys.L10nTerminalLayerFrozenMark) : null
+                            }.OfType<string>().ToArray();
+                            var name = Text(layer, "name") ?? string.Empty;
+                            return marks.Length == 0 ? name : $"{name} ({string.Join(CadUiText.Get(LangKeys.L10nTerminalListSeparator), marks)})";
+                        }))),
+                "create_layer" when Text(payload, "name") is { } createdLayer =>
+                    CadUiText.Format(LangKeys.L10nTerminalLayerCreatedFormat, createdLayer),
+                "set_drawing_layer" when Text(payload, "layer") is { } drawingLayer =>
+                    CadUiText.Format(LangKeys.L10nTerminalDrawingLayerFormat, drawingLayer),
+                "rename_layer" when Text(payload, "name") is { } renamedLayer =>
+                    CadUiText.Format(LangKeys.L10nTerminalLayerRenamedFormat, renamedLayer),
+                "set_layer_properties" when Text(payload, "name") is { } propertyLayer => layerOperation switch
+                {
+                    "ON" => LangKeys.L10nTerminalLayerOnFormat,
+                    "OFF" => LangKeys.L10nTerminalLayerOffFormat,
+                    "LOCK" => LangKeys.L10nTerminalLayerLockedFormat,
+                    "UNLOCK" => LangKeys.L10nTerminalLayerUnlockedFormat,
+                    "FREEZE" => LangKeys.L10nTerminalLayerFrozenFormat,
+                    "THAW" => LangKeys.L10nTerminalLayerThawedFormat,
+                    _ => null
+                } is { } key ? CadUiText.Format(key, propertyLayer) : null,
+                _ => null
+            };
+            return message is null ? null : new CadToolCommandLineExecution(true, message);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     public string? GetInputHint(string commandText)
     {
         var (command, remainder) = SplitHead(commandText);
-        if (command.Equals("SCRIPT", StringComparison.OrdinalIgnoreCase)) return "SCRIPT \"absolute-path.scr\" — One command per line; stop at the first error; earlier edits remain.";
+        if (command.Equals("SCRIPT", StringComparison.OrdinalIgnoreCase))
+            return "SCRIPT \"absolute-path.scr\" — One command per line; stop at the first error; earlier edits remain.";
         if (FindShortcut(command) is { } shortcut)
         {
             var count = CadCommandLineSyntax.TryTokenize(remainder, out var arguments, out _) ? arguments.Length : 0;
@@ -131,7 +214,10 @@ public sealed partial class CadToolCommandLineService
             var argumentSeparator = remainder.IndexOfAny([' ', '\t']);
             if (argumentSeparator < 0)
                 return new[] { "LIST", "NEW", "SET", "ON", "OFF", "LOCK", "UNLOCK", "FREEZE", "THAW", "RENAME" }
-                    .Where(value => value.StartsWith(remainder, StringComparison.OrdinalIgnoreCase)).Take(maximumCount).Select(value => "LAYER " + value).ToArray();
+                    .Where(value => value.StartsWith(remainder, StringComparison.OrdinalIgnoreCase))
+                    .Take(maximumCount)
+                    .Select(value => "LAYER " + value)
+                    .ToArray();
             var operation = CadCommandLineSyntax.NormalizeCommandName(remainder[..argumentSeparator]);
             if (operation is not ("SET" or "ON" or "OFF" or "LOCK" or "UNLOCK" or "FREEZE" or "THAW" or "RENAME")) return [];
             var prefix = remainder[(argumentSeparator + 1)..].TrimStart().Trim('"')

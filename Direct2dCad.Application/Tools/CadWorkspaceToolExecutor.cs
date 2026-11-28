@@ -1,7 +1,7 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Direct2dCad.AI.Contracts;
+using Direct2dCad.Application.Platform;
 using Direct2dCad.Commands;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
@@ -9,17 +9,14 @@ using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Data.Text;
-using Direct2dCad.Db.Geometry;
-using Direct2dCad.Application.Platform;
 using Direct2dCad.IO;
-
 using MessagePipe;
 
 namespace Direct2dCad.Application.Tools;
 
 /// <summary>
-/// Routes one tool execution session across the open-document workspace. Each touched document
-/// receives its own command batch so its undo history remains independent.
+/// Routes tool calls across the open-document workspace. Each tool call creates an independent
+/// atomic undo batch per touched document so every tool invocation has its own Undo/Redo step.
 /// </summary>
 public sealed partial class CadWorkspaceToolExecutor
 {
@@ -32,7 +29,6 @@ public sealed partial class CadWorkspaceToolExecutor
     private readonly ICadToolWorkspace _workspace;
     private readonly IImageImportService? _imageImportService;
     private readonly IAsyncPublisher<CadToolActivityMessage>? _activityPublisher;
-    private readonly Dictionary<string, CadDocumentToolExecutor> _documentExecutors = new(StringComparer.Ordinal);
     private string? _defaultDocumentId;
 
     public CadWorkspaceToolExecutor(
@@ -57,21 +53,21 @@ public sealed partial class CadWorkspaceToolExecutor
                 $"document_id={document.DocumentId}, name='{document.Name}', cad_document_id={document.CadDocumentId}, active={document.IsActive}, modified={document.IsModified}"));
 
         var activeDetails = TryGetDefaultDocument() is { } active
-            ? GetExecutor(active).CreateToolUsageInstructions()
+            ? CreateDocumentExecutor(active).CreateToolUsageInstructions()
             : "CAD coordinates use +X to the right and +Y upward. Angles exposed by tools are counter-clockwise degrees.";
 
         return $$"""
-            You are the workspace-aware CAD editing assistant inside Direct2dCad. Use tools for every inspection or modification and never claim success before a tool confirms it. The machine-readable Agent Contract is available through get_agent_capabilities; call it when the task is unfamiliar, multi-step, or involves many entities. Open documents: {{documentSummary}}
+            {{CadWorkspaceToolPrompts.Introduction}}{{documentSummary}}
 
-            document_id is the stable tab identifier. Supply it whenever the user names a non-default document. If omitted, document-scoped tools use the document that was active when this request began, or the document most recently created, opened, or activated by a tool. Document lifecycle tools are workspace operations; drawing content and appearance changes use undoable document commands. Each document touched by this request has an independent undo batch. Use add_entities for coherent multi-part drawings, including per-entity styles and fills. Use set_entity_specific_properties for text/font/inversion, embedded-object opacity, and BlockReference definition changes. Use set_text_style_properties or set_graphic_style_properties for shared styles; those operations affect every reference and are undoable. Inspect layers with list_layers before renaming, deleting, or reordering them; delete_layer requires explicit confirmation because it also deletes the layer's entities. Create missing layers with create_layer. Use create_block to turn existing entities into a reusable definition and insert_block for additional references. Use splines for smooth organic outlines, and read exact geometry before modifying existing entities. Keep replies concise and report document_id together with created or changed entity IDs.
+            {{CadWorkspaceToolPrompts.DocumentRouting}}
 
-            Use transfer_entities for cross-document copy or cut/paste. Discover engineering templates with list_document_templates and recovery versions with list_recovery_copies. For unattended file work use save_document(interactive=false) with an explicit destination for new drawings, and close_document(on_unsaved=save/discard/cancel). Inspect file_conflict.current_revision or get_file_revision before explicitly authorizing overwrite, optionally with expected_sha256. save_compatible_copy requires allow_loss=true. get_application_settings and set_application_settings cover general, rendering, interaction, radial-menu and MCP preferences. Inspect get_application_settings.mcp_service for the actual listener state, endpoint and startup error. MCP listener changes take effect after the response completes. Reconnect at the configured port after changing it.
+            {{CadWorkspaceToolPrompts.FileWork}}
 
             {{activeDetails}}
 
-            Arguments are validated before editing. Unknown or duplicate keys are errors. Legacy enum casing and hyphen/underscore spellings normalize to the canonical schema value. Known optional non-nullable fields may use null to mean omitted; explicitly nullable fields keep their documented clear/reset meaning.
+            {{CadWorkspaceToolPrompts.ArgumentValidation}}
 
-            Recommended execution order: inspect the workspace and active document, query the relevant entities/layers/styles, choose one coherent mutation or add_entities batch, verify returned IDs and active-space constraints, then report only confirmed changes. For a complex drawing, plan the parts mentally before issuing mutations and prefer add_entities over many single-entity calls.
+            {{CadWorkspaceToolPrompts.ExecutionOrder}}
             """;
     }
 
@@ -84,11 +80,9 @@ public sealed partial class CadWorkspaceToolExecutor
             var result = await ExecuteCoreAsync(toolCall, cancellationToken);
             using var json = JsonDocument.Parse(result);
             var root = json.RootElement;
-            // A printer submission is already externally queued. Preserve its truthful receipt
-            // if cancellation raced with submission; never relabel it as an unsubmitted cancel.
-            var printSubmitted = toolCall.Name == "print_document" && root.TryGetProperty("result", out var print) &&
-                print.TryGetProperty("submitted", out var submitted) && submitted.ValueKind == JsonValueKind.True;
-            if (!printSubmitted) cancellationToken.ThrowIfCancellationRequested();
+            // Once ExecuteCoreAsync has returned a serialized receipt, any state changes or
+            // external side effects have already been committed; preserve the truthful receipt
+            // instead of turning a late cancellation race into a canceled error.
             var success = !root.TryGetProperty("success", out var flag) || flag.ValueKind != JsonValueKind.False;
             if (success) documentName = ActivityResultDocumentName(root) ?? documentName;
             await PublishActivityAsync(toolCall, documentName, success ? "Completed" : "Failed", SummarizeJson(AiToolResultContent.Parse(result).Text));
@@ -116,11 +110,11 @@ public sealed partial class CadWorkspaceToolExecutor
             return toolCall.Name switch
             {
                 "list_documents" => ListDocuments(),
-                "list_entities" or "get_entity_statistics" => await QueryEntitiesAsync(toolCall.Name,root,cancellationToken),
+                "list_entities" or "get_entity_statistics" => await QueryEntitiesAsync(toolCall.Name, root, cancellationToken),
                 "create_document" => CreateDocument(root),
                 "open_document" => await OpenDocumentAsync(root, cancellationToken),
-                "open_dxf" => await OpenDxfAsync(root,cancellationToken),
-                "export_dxf" => await ExportDxfAsync(root,cancellationToken),
+                "open_dxf" => await OpenDxfAsync(root, cancellationToken),
+                "export_dxf" => await ExportDxfAsync(root, cancellationToken),
                 "activate_document" => ActivateDocument(root),
                 "rename_document" => RenameDocument(root),
                 "save_document" => await SaveDocumentAsync(root, cancellationToken),
@@ -192,9 +186,19 @@ public sealed partial class CadWorkspaceToolExecutor
         }
         catch (CadFileConflictException conflict)
         {
-            return CadJson.Serialize(new { success = false, code = "file_conflict", error = conflict.Message,
-                current_revision = new { file_path = conflict.CurrentRevision.FullPath, exists = conflict.CurrentRevision.Exists,
-                    length = conflict.CurrentRevision.Length, sha256 = conflict.CurrentRevision.Hash } });
+            return CadJson.Serialize(new
+            {
+                success = false,
+                code = "file_conflict",
+                error = conflict.Message,
+                current_revision = new
+                {
+                    file_path = conflict.CurrentRevision.FullPath,
+                    exists = conflict.CurrentRevision.Exists,
+                    length = conflict.CurrentRevision.Length,
+                    sha256 = conflict.CurrentRevision.Hash
+                }
+            });
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -288,7 +292,10 @@ public sealed partial class CadWorkspaceToolExecutor
         };
         return saved ? Success(result) : Direct2dCad.AI.Contracts.CadJson.Serialize(new
         {
-            success = false, code = "save_not_completed", error = "Save did not complete; it was cancelled or failed.", result
+            success = false,
+            code = "save_not_completed",
+            error = "Save did not complete; it was cancelled or failed.",
+            result
         });
     }
 
@@ -300,7 +307,6 @@ public sealed partial class CadWorkspaceToolExecutor
                 OptionalBool(arguments, "overwrite", false), OptionalString(arguments, "expected_sha256")), cancellationToken);
         if (closed)
         {
-            _documentExecutors.Remove(document.DocumentId);
             if (string.Equals(_defaultDocumentId, document.DocumentId, StringComparison.Ordinal))
                 _defaultDocumentId = _workspace.GetActiveDocument()?.DocumentId ?? _workspace.GetDocuments().FirstOrDefault()?.DocumentId;
         }
@@ -313,14 +319,17 @@ public sealed partial class CadWorkspaceToolExecutor
         };
         return closed ? Success(result) : Direct2dCad.AI.Contracts.CadJson.Serialize(new
         {
-            success = false, code = "cancelled", error = "Close was cancelled; the document remains open.", result
+            success = false,
+            code = "cancelled",
+            error = "Close was cancelled; the document remains open.",
+            result
         });
     }
 
     private string ExecuteLegacyDocumentTool(AiToolCall toolCall, JsonElement arguments)
     {
         var document = ResolveDocument(arguments);
-        var executor = GetExecutor(document);
+        var executor = CreateDocumentExecutor(document);
 
         if (!CreationToolNames.Contains(toolCall.Name))
         {
@@ -366,14 +375,14 @@ public sealed partial class CadWorkspaceToolExecutor
         public string Result { get; } = result;
     }
 
-    private async Task<string> QueryEntitiesAsync(string name,JsonElement arguments,CancellationToken token)
+    private async Task<string> QueryEntitiesAsync(string name, JsonElement arguments, CancellationToken token)
     {
-        var document=ResolveDocument(arguments);
-        var result=await document.Host.RunAsync(Direct2dCad.Lang.CadUiText.Get("QueryingDrawing"),
-            ct=>GetExecutor(document).QueryAsync(name,arguments,ct),token);
-        if(!_workspace.GetDocuments().Any(d=>d.DocumentId==document.DocumentId && ReferenceEquals(d.Host,document.Host)))
-            throw new OperationCanceledException("The document was closed.",token);
-        return AddDocumentId(result,document.DocumentId);
+        var document = ResolveDocument(arguments);
+        var result = await document.Host.RunAsync(Direct2dCad.Lang.CadUiText.Get("QueryingDrawing"),
+            ct => CreateDocumentExecutor(document).QueryAsync(name, arguments, ct), token);
+        if (!_workspace.GetDocuments().Any(d => d.DocumentId == document.DocumentId && ReferenceEquals(d.Host, document.Host)))
+            throw new OperationCanceledException("The document was closed.", token);
+        return AddDocumentId(result, document.DocumentId);
     }
 
     private object AddEntities(CadDocumentToolExecutor executor, JsonElement arguments)
@@ -491,7 +500,7 @@ public sealed partial class CadWorkspaceToolExecutor
         Func<CadDocumentToolExecutor, JsonElement, object> operation)
     {
         var document = ResolveDocument(arguments);
-        var executor = GetExecutor(document);
+        var executor = CreateDocumentExecutor(document);
         // The result is written inside the batch: a value that cannot be serialized (an infinite
         // measurement, say) then rolls the change back instead of reporting an error over a change.
         return executor.ExecuteAtomically(() => Success(new { document_id = document.DocumentId, result = operation(executor, arguments) }));
@@ -505,7 +514,13 @@ public sealed partial class CadWorkspaceToolExecutor
     {
         var images = _imageImportService ?? throw ImageImportUnavailable();
         var path = RequiredAbsolutePath(arguments, "file_path");
-        var image = await Task.Run(() => images.LoadFromFile(path), cancellationToken).WaitAsync(cancellationToken);
+        var loadTask = Task.Run(() => images.LoadFromFile(path), cancellationToken);
+        _ = loadTask.ContinueWith(
+            static task => _ = task.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        var image = await loadTask.WaitAsync(cancellationToken);
         return InsertImage(arguments, image);
     }
 
@@ -715,18 +730,8 @@ public sealed partial class CadWorkspaceToolExecutor
         }
     }
 
-    private CadDocumentToolExecutor GetExecutor(CadToolWorkspaceDocument document)
-    {
-        if (_documentExecutors.TryGetValue(document.DocumentId, out var executor) &&
-            ReferenceEquals(executor.Session, document.Session))
-        {
-            return executor;
-        }
-
-        executor = new CadDocumentToolExecutor(document.Session, Guid.NewGuid());
-        _documentExecutors[document.DocumentId] = executor;
-        return executor;
-    }
+    private static CadDocumentToolExecutor CreateDocumentExecutor(CadToolWorkspaceDocument document) =>
+        new(document.Session, Guid.NewGuid());
 
     private static JsonDocument AddEntityIds(JsonElement source, EntityId entityId)
     {

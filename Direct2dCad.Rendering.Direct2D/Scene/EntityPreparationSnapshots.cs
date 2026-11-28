@@ -52,8 +52,8 @@ internal sealed class EntityPreparationSnapshots : IReadOnlyList<EntityPreparati
     public IEnumerator<EntityPreparationSnapshot> GetEnumerator()
     {
         foreach (var page in _pages)
-        foreach (var entry in page)
-            yield return entry;
+            foreach (var entry in page)
+                yield return entry;
     }
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();

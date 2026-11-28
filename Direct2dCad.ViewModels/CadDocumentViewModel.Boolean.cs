@@ -7,6 +7,7 @@ using Direct2dCad.Db.Geometry;
 using Direct2dCad.Lang;
 using Direct2dCad.Rendering.Transient;
 using Direct2dCad.ViewModels.Enums;
+using Direct2dCad.ViewModels.Localization;
 using Direct2dCad.ViewModels.Services.Interactions;
 
 namespace Direct2dCad.ViewModels;
@@ -21,7 +22,8 @@ public partial class CadDocumentViewModel
     private BooleanRegionsCommand? _booleanCommand;
     public Task BooleanPreviewCompletion { get; private set; } = Task.CompletedTask;
     public bool IsBooleanCalculating { get; private set; }
-    public bool IsBooleanTool => CadCanvasToolMode is CadCanvasToolMode.BooleanUnion or CadCanvasToolMode.BooleanIntersection or CadCanvasToolMode.BooleanDifference;
+    public bool IsBooleanTool =>
+        CadCanvasToolMode is CadCanvasToolMode.BooleanUnion or CadCanvasToolMode.BooleanIntersection or CadCanvasToolMode.BooleanDifference;
     public bool CanBooleanSelection => BooleanSelectionDisabledReason.Length == 0;
     public string BooleanSelectionDisabledReason => GetBooleanSelectionDisabledReason();
 
@@ -86,7 +88,10 @@ public partial class CadDocumentViewModel
         _ => CadBooleanOperation.Union
     };
     private string BooleanPrompt => CadUiText.Get(CadCanvasToolMode.ToString()) + ": " + (!string.IsNullOrEmpty(StepInputError) ? StepInputError :
-        CadUiText.Get(IsBooleanCalculating ? "BooleanCalculating" : BooleanOperation == CadBooleanOperation.Difference && _booleanSubject is null ? "BooleanChooseSubject" : "BooleanConfirm"));
+        CadUiText.Get(
+            IsBooleanCalculating
+                ? "BooleanCalculating"
+                : BooleanOperation == CadBooleanOperation.Difference && _booleanSubject is null ? "BooleanChooseSubject" : "BooleanConfirm"));
 
     public async Task BeginBoolean(CadBooleanOperation operation)
     {
@@ -108,7 +113,8 @@ public partial class CadDocumentViewModel
     }
     private void ClearBooleanInteraction()
     {
-        _booleanCancellation?.Cancel(); _booleanCancellation?.Dispose(); _booleanCancellation = null;
+        _booleanCancellation?.Cancel();
+        _booleanCancellation = null;
         _booleanTargets = []; _booleanSubject = null; _booleanPreview = null; _booleanCommand = null;
         IsBooleanCalculating = false; BooleanPreviewCompletion = Task.CompletedTask;
     }
@@ -130,11 +136,14 @@ public partial class CadDocumentViewModel
         }
         _booleanSubject = subject.Id;
         NotifyDrawingUx(); RequestOverlayRender();
-        BooleanPreviewCompletion = UpdateBooleanPreviewAsync(); return true;
+        var previewTask = UpdateBooleanPreviewAsync();
+        BooleanPreviewCompletion = previewTask;
+        CadTaskObserver.Observe(previewTask, CadTaskObserver.LogTo(_snackbarService, CadFailedOperation.ShowMessage));
+        return true;
     }
     private async Task UpdateBooleanPreviewAsync()
     {
-        _booleanCancellation?.Cancel(); _booleanCancellation?.Dispose();
+        _booleanCancellation?.Cancel();
         using var cancellation = new CancellationTokenSource(); _booleanCancellation = cancellation;
         _booleanPreview = null; StepInputError = ""; EditErrorDetail = "";
         _booleanCommand = null; IsBooleanCalculating = true;
@@ -149,11 +158,18 @@ public partial class CadDocumentViewModel
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException)
-        { if (ReferenceEquals(_booleanCancellation, cancellation)) { ReportEditError(ex); _snackbarService.Enqueue(StepInputError); } }
+        {
+            if (ReferenceEquals(_booleanCancellation, cancellation)) { ReportEditError(ex); _snackbarService.Enqueue(StepInputError); }
+        }
         finally
         {
             if (ReferenceEquals(_booleanCancellation, cancellation))
-            { _booleanCancellation = null; IsBooleanCalculating = false; NotifyDrawingUx(); RequestOverlayRender(); }
+            {
+                _booleanCancellation = null;
+                IsBooleanCalculating = false;
+                NotifyDrawingUx();
+                RequestOverlayRender();
+            }
         }
     }
     private bool CompleteBooleanInteraction()

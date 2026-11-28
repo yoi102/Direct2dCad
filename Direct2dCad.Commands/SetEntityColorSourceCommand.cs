@@ -43,9 +43,9 @@ public sealed class SetEntityColorSourceCommand : ICadCommand
         {
             _previousStates[entity.Id] = new EntityColorLayerState(
                 entity.ColorSource,
-                GetGraphicStyleId(entity));
+                entity.GetGraphicStyleId());
 
-            if (_colorSource == CadColorSource.Explicit && GetGraphicStyleId(entity) is null)
+            if (_colorSource == CadColorSource.Explicit && entity.GetGraphicStyleId() is null)
             {
                 if (!_createdGraphicStyles.TryGetValue(entity.Id, out var style))
                 {
@@ -56,7 +56,7 @@ public sealed class SetEntityColorSourceCommand : ICadCommand
                 {
                     document.AddStyleCore(style);
                 }
-                SetGraphicStyleId(entity, style.Id);
+                entity.SetGraphicStyleId(style.Id);
             }
 
             entity.SetColorSource(_colorSource);
@@ -72,7 +72,7 @@ public sealed class SetEntityColorSourceCommand : ICadCommand
         foreach (var (entityId, state) in _previousStates)
         {
             var entity = document.GetEntity(entityId);
-            SetGraphicStyleId(entity, state.GraphicStyleId);
+            entity.SetGraphicStyleId(state.GraphicStyleId);
             entity.SetColorSource(state.ColorSource);
         }
 
@@ -120,75 +120,6 @@ public sealed class SetEntityColorSourceCommand : ICadCommand
         }
 
         return layer.Color;
-    }
-
-    private static StyleId? GetGraphicStyleId(CadEntity entity)
-    {
-        return entity switch
-        {
-            CadLine line => line.GraphicStyleId,
-            CadCircle circle => circle.GraphicStyleId,
-            CadEllipse ellipse => ellipse.GraphicStyleId,
-            CadEllipseArc ellipseArc => ellipseArc.GraphicStyleId,
-            CadRectangle rectangle => rectangle.GraphicStyleId,
-            CadArc arc => arc.GraphicStyleId,
-            CadPolyline polyline => polyline.GraphicStyleId,
-            CadSpline spline => spline.GraphicStyleId,
-            CadCompositePath path => path.GraphicStyleId,
-            CadRegion path => path.GraphicStyleId,
-            CadText text => text.GraphicStyleId,
-            CadShapeText shapeText => shapeText.GraphicStyleId,
-            CadBlockReference blockReference => blockReference.GraphicStyleId,
-            _ => null
-        };
-    }
-
-    private static void SetGraphicStyleId(CadEntity entity, StyleId? styleId)
-    {
-        switch (entity)
-        {
-            case CadLine line:
-                line.SetGraphicStyleInternal(styleId);
-                break;
-            case CadCircle circle:
-                circle.SetGraphicStyleInternal(styleId);
-                break;
-            case CadEllipse ellipse:
-                ellipse.SetGraphicStyleInternal(styleId);
-                break;
-            case CadEllipseArc ellipseArc:
-                ellipseArc.SetGraphicStyleInternal(styleId);
-                break;
-            case CadRectangle rectangle:
-                rectangle.SetGraphicStyleInternal(styleId);
-                break;
-            case CadArc arc:
-                arc.SetGraphicStyleInternal(styleId);
-                break;
-            case CadPolyline polyline:
-                polyline.SetGraphicStyleInternal(styleId);
-                break;
-            case CadSpline spline:
-                spline.SetGraphicStyleInternal(styleId);
-                break;
-            case CadRegion path:
-                path.SetGraphicStyleInternal(styleId);
-                break;
-            case CadCompositePath path:
-                path.SetGraphicStyleInternal(styleId);
-                break;
-            case CadText text:
-                text.SetGraphicStyleInternal(styleId);
-                break;
-            case CadShapeText shapeText:
-                shapeText.SetGraphicStyleInternal(styleId);
-                break;
-            case CadBlockReference blockReference:
-                blockReference.SetGraphicStyleInternal(styleId);
-                break;
-            default:
-                throw new NotSupportedException($"Entity type has no graphic style: {entity.GetType().Name}");
-        }
     }
 
     private static void EnsureSupportsGraphicStyle(CadEntity entity)

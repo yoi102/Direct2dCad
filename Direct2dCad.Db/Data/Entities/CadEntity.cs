@@ -10,7 +10,7 @@ public abstract class CadEntity : IEquatable<CadEntity>
     public LayerId LayerId { get; private set; }
 
     /// <summary>
-    /// 该实体属于哪个 BlockDefinition。ModelSpace 本质上也是一个 BlockDefinition。
+    /// The BlockDefinition this entity belongs to. ModelSpace is itself a BlockDefinition.
     /// </summary>
     public BlockId OwnerBlockId { get; private set; }
 
@@ -34,13 +34,13 @@ public abstract class CadEntity : IEquatable<CadEntity>
         Name = name ?? string.Empty;
     }
 
-    public void Rename(string name) => Name = name ?? string.Empty;
+    internal void Rename(string name) => Name = name ?? string.Empty;
 
-    public void SetLocked(bool locked) => IsLocked = locked;
+    internal void SetLocked(bool locked) => IsLocked = locked;
 
-    public void SetVisible(bool visible) => IsVisible = visible;
+    internal void SetVisible(bool visible) => IsVisible = visible;
 
-    public void SetLineWeight(CadLineWeight? lineWeight)
+    internal void SetLineWeight(CadLineWeight? lineWeight)
     {
         if (lineWeight is { IsByLayer: true })
         {
@@ -52,7 +52,7 @@ public abstract class CadEntity : IEquatable<CadEntity>
         UseLayerLineWeight = lineWeight is null;
     }
 
-    public void SetLineWeightState(CadLineWeight? lineWeight, bool useLayerLineWeight)
+    internal void SetLineWeightState(CadLineWeight? lineWeight, bool useLayerLineWeight)
     {
         LineWeight = lineWeight is { IsByLayer: true } ? null : lineWeight;
         // No weight with useLayerLineWeight false is a real state: the entity takes the
@@ -60,10 +60,10 @@ public abstract class CadEntity : IEquatable<CadEntity>
         UseLayerLineWeight = useLayerLineWeight || lineWeight is { IsByLayer: true };
     }
 
-    public void SetUseLayerColor(bool useLayerColor) =>
+    internal void SetUseLayerColor(bool useLayerColor) =>
         ColorSource = useLayerColor ? CadColorSource.ByLayer : CadColorSource.Explicit;
 
-    public void SetColorSource(CadColorSource colorSource)
+    internal void SetColorSource(CadColorSource colorSource)
     {
         if (!Enum.IsDefined(colorSource))
             throw new ArgumentOutOfRangeException(nameof(colorSource));
@@ -71,15 +71,15 @@ public abstract class CadEntity : IEquatable<CadEntity>
         ColorSource = colorSource;
     }
 
-    public void SetUseLayerLineWeight(bool useLayerLineWeight) => UseLayerLineWeight = useLayerLineWeight;
+    internal void SetUseLayerLineWeight(bool useLayerLineWeight) => UseLayerLineWeight = useLayerLineWeight;
 
-    public void SetStrokeStyle(CadStrokeStyle strokeStyle) => StrokeStyle = strokeStyle;
+    internal void SetStrokeStyle(CadStrokeStyle strokeStyle) => StrokeStyle = strokeStyle;
 
-    public void SetZIndex(int zIndex) => ZIndex = zIndex;
+    internal void SetZIndex(int zIndex) => ZIndex = zIndex;
 
-    public void Erase() => IsErased = true;
+    internal void Erase() => IsErased = true;
 
-    public void Restore() => IsErased = false;
+    internal void Restore() => IsErased = false;
 
     internal void ChangeLayerInternal(LayerId layerId) => LayerId = layerId;
 

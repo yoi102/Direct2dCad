@@ -20,10 +20,10 @@ function ConvertTo-InstallerVersion([string]$ReleaseVersion) {
     return $installer.ToString(3)
 }
 
-# The highest release tag (major.minor.patch) below the given release, or $null.
+# The highest release tag (major.minor.patch, with optional leading 'v') below the given release, or $null.
 function Get-PreviousReleaseVersion([string]$ReleaseVersion, [string[]]$ReleaseTags) {
     $current = [version]$ReleaseVersion
-    $previous = @($ReleaseTags | Where-Object { $_ -match '^[0-9]+\.[0-9]+\.[0-9]+$' } | ForEach-Object { [version]$_ } |
+    $previous = @($ReleaseTags | Where-Object { $_ -match '^v?([0-9]+\.[0-9]+\.[0-9]+)$' } | ForEach-Object { [version]($_ -replace '^v', '') } |
         Where-Object { $_ -lt $current } | Sort-Object -Descending | Select-Object -First 1)
     if ($previous.Count -eq 0) { return $null }
     return $previous[0].ToString(3)

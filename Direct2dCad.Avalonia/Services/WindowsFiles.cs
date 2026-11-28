@@ -1,57 +1,99 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using global::Avalonia.Input.Platform;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.Windows.Interop;
+using global::Avalonia.Input.Platform;
 
 namespace Direct2dCad.Avalonia.Services;
 
-internal sealed class FileDialogs : IFileDialogService
+internal sealed partial class FileDialogs(IMainWindowAccessor windows) : IFileDialogService
 {
-    public string? SaveAsD2cad(string name) => Choose("Direct2dCad\0*.d2cad\0", name, true, "d2cad");
-    public string? OpenD2cadFile() => Choose("CAD files\0*.d2cad;*.dxf\0All files\0*.*\0", "", false);
-    public string? OpenFile() => Choose("All files\0*.*\0", "", false);
-    public string? OpenImageFile() => Choose("Images\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp\0", "", false);
-    public string? OpenDxfFile() => Choose("DXF\0*.dxf\0", "", false);
-    public string? ExportDxfFile(string name) => Choose("DXF\0*.dxf\0", name, true, "dxf");
-    private static string? Choose(string filter, string name, bool save, string extension = "")
+    public string? SaveAsD2cad(string name) => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Drawing, CadFileDialogFilters.AllFiles), name, true, "d2cad");
+    public string? ChooseCompatibleCopyPath(string name) => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Drawing), name, true, "d2cad", overwritePrompt: false);
+    public string? OpenD2cadFile() => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Drawing, CadFileDialogFilters.AllFiles), "", false);
+    public string? OpenFile() => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.AllFiles), "", false);
+    public string? OpenImageFile() => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Images, CadFileDialogFilters.AllFiles), "", false);
+    public string? OpenDxfFile() => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Dxf), "", false);
+    public string? ExportDxfFile(string name) => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Dxf), name, true, "dxf", overwritePrompt: false);
+    private string? Choose(string filter, string name, bool save, string extension = "", bool overwritePrompt = true)
     {
-        var file = Marshal.AllocHGlobal(32768 * 2);
-        var filterPointer = Marshal.StringToHGlobalUni(filter + "\0");
-        var extensionPointer = Marshal.StringToHGlobalUni(extension);
+        const int maxFileChars = 32768;
+        if (name.Length >= maxFileChars)
+            throw new ArgumentException("Initial file name exceeds the Windows file dialog buffer limit.", nameof(name));
+        nint file = 0, filterPointer = 0, extensionPointer = 0;
         try
         {
-            Marshal.WriteInt16(file, 0); var chars = (name + '\0').ToCharArray(); Marshal.Copy(chars, 0, file, chars.Length);
-            var options = new OpenFileName { Size = Marshal.SizeOf<OpenFileName>(), Owner = App.OwnerHandle, Filter = filterPointer, File = file, MaximumFile = 32768, Flags = 0x00080000 | 0x00000008 | (save ? 0x2 : 0x1000), DefaultExtension = extensionPointer };
+            file = Marshal.AllocHGlobal(maxFileChars * 2);
+            filterPointer = Marshal.StringToHGlobalUni(filter + "\0");
+            extensionPointer = Marshal.StringToHGlobalUni(extension);
+            Marshal.WriteInt16(file, 0);
+            var chars = (name + '\0').ToCharArray();
+            Marshal.Copy(chars, 0, file, chars.Length);
+            var options = new OpenFileName
+            {
+                Size = Marshal.SizeOf<OpenFileName>(),
+                Owner = windows.OwnerHandle,
+                Filter = filterPointer,
+                File = file,
+                MaximumFile = maxFileChars,
+                Flags = 0x00080000 | 0x00000008 | (save ? (overwritePrompt ? 0x2 : 0) : 0x1000),
+                DefaultExtension = extensionPointer
+            };
             var success = save ? GetSaveFileNameW(ref options) : GetOpenFileNameW(ref options);
             if (success) return Marshal.PtrToStringUni(file);
             var error = CommDlgExtendedError(); if (error != 0) throw new IOException($"Windows file dialog failed: 0x{error:X}");
             return null;
         }
-        finally { Marshal.FreeHGlobal(file); Marshal.FreeHGlobal(filterPointer); Marshal.FreeHGlobal(extensionPointer); }
+        finally
+        {
+            if (file != 0) Marshal.FreeHGlobal(file);
+            if (filterPointer != 0) Marshal.FreeHGlobal(filterPointer);
+            if (extensionPointer != 0) Marshal.FreeHGlobal(extensionPointer);
+        }
     }
-    [StructLayout(LayoutKind.Sequential)] private struct OpenFileName
+    [StructLayout(LayoutKind.Sequential)]
+    private struct OpenFileName
     {
-        public int Size; public nint Owner, Instance, Filter, CustomFilter; public int MaximumCustomFilter, FilterIndex; public nint File; public int MaximumFile; public nint FileTitle; public int MaximumFileTitle; public nint InitialDirectory, Title; public int Flags; public short FileOffset, FileExtension; public nint DefaultExtension, CustomData, Hook, TemplateName, Reserved; public int Reserved2, FlagsEx;
+        public int Size;
+        public nint Owner, Instance, Filter, CustomFilter;
+        public int MaximumCustomFilter, FilterIndex;
+        public nint File;
+        public int MaximumFile;
+        public nint FileTitle;
+        public int MaximumFileTitle;
+        public nint InitialDirectory, Title;
+        public int Flags;
+        public short FileOffset, FileExtension;
+        public nint DefaultExtension, CustomData, Hook, TemplateName, Reserved;
+        public int Reserved2, FlagsEx;
     }
-    [DllImport("comdlg32.dll", ExactSpelling = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetOpenFileNameW(ref OpenFileName options);
-    [DllImport("comdlg32.dll", ExactSpelling = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetSaveFileNameW(ref OpenFileName options);
-    [DllImport("comdlg32.dll")] private static extern int CommDlgExtendedError();
+    [LibraryImport("comdlg32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetOpenFileNameW(
+        ref OpenFileName options);
+    [LibraryImport("comdlg32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetSaveFileNameW(
+        ref OpenFileName options);
+    [LibraryImport("comdlg32.dll")]
+    private static partial int CommDlgExtendedError();
 }
-internal sealed class ClipboardTextService : IClipboardTextService
+internal sealed partial class ClipboardTextService(IMainWindowAccessor windows) : IClipboardTextService
 {
-    public Task SetTextAsync(string text) => App.Window?.Clipboard?.SetTextAsync(text)
+    public Task SetTextAsync(string text) => windows.Window?.Clipboard?.SetTextAsync(text)
         ?? throw new InvalidOperationException("Clipboard is unavailable.");
 
     internal static bool HasAttachment() => IsClipboardFormatAvailable(8) || IsClipboardFormatAvailable(15);
-    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsClipboardFormatAvailable(uint format);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsClipboardFormatAvailable(uint format);
     public string? LoadFromClipboard()
     {
-        if (!Open()) return null;
+        if (!Open(windows.OwnerHandle)) return null;
         try { var data = GetClipboardData(13); return data == 0 ? null : ReadLocked(data, ClipboardPayloads.DecodeUnicodeText); }
         finally { CloseClipboard(); }
     }
-    internal static bool Open() => ClipboardPayloads.TryOpen(() => OpenClipboard(App.OwnerHandle));
+    internal static bool Open(nint owner) => ClipboardPayloads.TryOpen(() => OpenClipboard(owner));
     internal delegate T LockedReader<T>(ReadOnlySpan<byte> memory);
     /// <summary>Exposes only the bytes GlobalSize reports, so a lying header cannot read past the block.</summary>
     internal static unsafe T? ReadLocked<T>(nint handle, LockedReader<T> read) where T : class
@@ -61,16 +103,36 @@ internal sealed class ClipboardTextService : IClipboardTextService
         try { return read(new ReadOnlySpan<byte>((void*)pointer, (int)size)); }
         finally { GlobalUnlock(handle); }
     }
-    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool OpenClipboard(nint owner);
-    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool CloseClipboard();
-    [DllImport("user32.dll")] internal static extern nint GetClipboardData(uint format);
-    [DllImport("kernel32.dll")] internal static extern nint GlobalLock(nint handle);
-    [DllImport("kernel32.dll")] private static extern nuint GlobalSize(nint handle);
-    [DllImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool GlobalUnlock(nint handle);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool OpenClipboard(nint owner);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool CloseClipboard();
+    [LibraryImport("user32.dll")]
+    internal static partial nint GetClipboardData(uint format);
+    [LibraryImport("kernel32.dll")]
+    internal static partial nint GlobalLock(nint handle);
+    [LibraryImport("kernel32.dll")]
+    private static partial nuint GlobalSize(nint handle);
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GlobalUnlock(nint handle);
 }
 internal sealed class FileLocationService : IFileLocationService
 {
-    public bool CanOpenContainingFolder(string? path) { try { return !string.IsNullOrWhiteSpace(path) && Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(path))); } catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException) { return false; } }
-    public void OpenContainingFolder(string path) { if (CanOpenContainingFolder(path)) Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{Path.GetFullPath(path)}\"") { UseShellExecute = true }); }
+    public bool CanOpenContainingFolder(string? path)
+    {
+        try
+        {
+            return !string.IsNullOrWhiteSpace(path) && Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(path)));
+        }
+        catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException) { return false; }
+    }
+    public void OpenContainingFolder(string path)
+    {
+        if (CanOpenContainingFolder(path))
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{Path.GetFullPath(path)}\"") { UseShellExecute = true });
+    }
 }
 

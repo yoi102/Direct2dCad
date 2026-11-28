@@ -2,8 +2,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Geometry;
+using Direct2dCad.Editor;
 
 namespace Direct2dCad.ViewModels.Toolboxes.EntityProperty;
 
@@ -62,7 +62,7 @@ public partial class CirclePropertyViewModel : EntityPropertyViewModel,
     [ObservableProperty]
     public partial bool IsVisible { get; set; }
 
-    public bool ColorControlsEnabled => !UseByLayerColor;
+    public bool ColorControlsEnabled => SupportsColorSourceSelection ? IsExplicitColorSource : !UseByLayerColor;
 
     public bool FillColorControlsEnabled => SupportsFillColor(SelectedFillStyleOption);
 
@@ -117,11 +117,7 @@ public partial class CirclePropertyViewModel : EntityPropertyViewModel,
         if (_isRefreshing || !TryGetCircle(out var circle))
             return;
 
-        var fillStyleId = ResolveFillStyleId(_documentViewModel.CadEditor.Document, value, FillColor);
-        if (Nullable.Equals(circle.FillStyleId, fillStyleId))
-            return;
-
-        _documentViewModel.CadEditor.SetEntityFillStyle(EntityId, fillStyleId);
+        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel.CadEditor, EntityId, circle.FillStyleId, value, FillColor);
     }
 
     partial void OnFillColorChanged(CadColor value)
@@ -129,11 +125,7 @@ public partial class CirclePropertyViewModel : EntityPropertyViewModel,
         if (_isRefreshing || !SupportsFillColor(SelectedFillStyleOption) || !TryGetCircle(out var circle))
             return;
 
-        var fillStyleId = ResolveFillStyleId(_documentViewModel.CadEditor.Document, SelectedFillStyleOption, value);
-        if (Nullable.Equals(circle.FillStyleId, fillStyleId))
-            return;
-
-        _documentViewModel.CadEditor.SetEntityFillStyle(EntityId, fillStyleId);
+        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel.CadEditor, EntityId, circle.FillStyleId, SelectedFillStyleOption, value);
     }
 
     partial void OnStrokeColorChanged(CadColor value)
@@ -274,6 +266,10 @@ public partial class CirclePropertyViewModel : EntityPropertyViewModel,
     internal static StyleId? ResolveFillStyleId(CadDocument document, FillStyleOption? option, CadColor fillColor)
         => FillStyleCatalog.ResolveFillStyleId(document, option, fillColor);
 
+    // Missing styles are created by commands in the assignment's undo batch; see FillStyleCatalog.ApplyFillStyle.
+    internal static void ApplyFillStyle(CadEditor editor, EntityId entityId, StyleId? currentFillStyleId, FillStyleOption? option, CadColor fillColor)
+        => FillStyleCatalog.ApplyFillStyle(editor, [entityId], option, fillColor, id => Nullable.Equals(currentFillStyleId, id));
+
     internal static CadColor ResolveFillColor(CadDocument document, StyleId? styleId)
         => FillStyleCatalog.ResolveFillColor(document, styleId, FillStyleCatalog.DefaultFillColor);
 
@@ -345,7 +341,7 @@ public partial class TransientCirclePropertyViewModel : EntityPropertyViewModel,
 
     public bool FillColorControlsEnabled => CirclePropertyViewModel.SupportsFillColor(SelectedFillStyleOption);
     public bool FillControlsEnabled => true;
-    public bool ColorControlsEnabled => !UseByLayerColor;
+    public bool ColorControlsEnabled => SupportsColorSourceSelection ? IsExplicitColorSource : !UseByLayerColor;
     public bool LineWeightControlsEnabled => !UseByLayerLineWeight;
 
     public void RefreshFromDocument()
@@ -376,7 +372,8 @@ public partial class TransientCirclePropertyViewModel : EntityPropertyViewModel,
         if (_isRefreshing)
             return;
 
-        _documentViewModel.DrawingDefaults.CircleFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(_documentViewModel.CadEditor.Document, value, FillColor);
+        _documentViewModel.DrawingDefaults.CircleFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(
+            _documentViewModel.CadEditor.Document, value, FillColor);
     }
 
     partial void OnFillColorChanged(CadColor value)

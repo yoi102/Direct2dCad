@@ -56,9 +56,17 @@ public sealed class LayerToolTests
         var byId = await workspace.Run("rename_layer", new { layer = id.ToString(), new_name = "Shell" });
         Assert.Equal("Shell", byId.GetProperty("Name").GetString());
 
-        // One workspace executor records its calls as one history batch: undo and redo cover all three.
+        // Each mutating tool call creates its own undo/redo step.
+        await workspace.Run("undo", new { });
+        Assert.Equal("Partitions", workspace.Document.GetLayer(new LayerId(id)).Name);
+        await workspace.Run("undo", new { });
+        Assert.Equal("Walls", workspace.Document.GetLayer(new LayerId(id)).Name);
         await workspace.Run("undo", new { });
         Assert.False(workspace.Document.Layers.ContainsKey(new LayerId(id)));
+        await workspace.Run("redo", new { });
+        Assert.Equal("Walls", workspace.Document.GetLayer(new LayerId(id)).Name);
+        await workspace.Run("redo", new { });
+        Assert.Equal("Partitions", workspace.Document.GetLayer(new LayerId(id)).Name);
         await workspace.Run("redo", new { });
         Assert.Equal("Shell", workspace.Document.GetLayer(new LayerId(id)).Name);
         var missing = await workspace.Run("rename_layer", new { layer = "Nope", new_name = "X" }, success: false);

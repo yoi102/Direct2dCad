@@ -4,7 +4,6 @@ using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor;
 using Direct2dCad.Editor.Commands;
 using Direct2dCad.HitTesting;
-using Direct2dCad.Rendering;
 using Direct2dCad.Rendering.Transient;
 using Direct2dCad.ViewModels.Services.Styling;
 

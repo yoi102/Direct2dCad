@@ -1,0 +1,167 @@
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+
+namespace Direct2dCad.ViewModels.Tests;
+
+/// <summary>
+/// Source checks that the Avalonia host presents what the WPF host does. The Avalonia project has no test project
+/// of its own; its behaviour is exercised end to end by its headless smoke run (--smoke-test-headless).
+/// </summary>
+public sealed class AvaloniaParityReviewTests
+{
+    private static readonly string[] InputTags = ["TextBox", "ComboBox", "CheckBox", "CadPropertyNumberBox", "ColorPicker", "DataGrid", "ListBox", "ToggleButton", "NumericUpDown"];
+    private static readonly XName ClassName = XName.Get("Class", "http://schemas.microsoft.com/winfx/2006/xaml");
+    private static readonly XName ElementName = XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml");
+
+    [Fact]
+    public void EveryGeneratedFormInputHasAnAccessibleName()
+    {
+        var inputs = GeneratedViews().SelectMany(view => view.Root.Descendants().Where(e => InputTags.Contains(e.Name.LocalName))
+            .Select(input => (view.Name, Input: input))).ToArray();
+        Assert.True(inputs.Length > 250, $"Only {inputs.Length} generated inputs were found.");
+        var unnamed = inputs.Where(entry => string.IsNullOrWhiteSpace((string?)entry.Input.Attribute("AutomationProperties.Name")))
+            .Select(entry => $"{entry.Name}: {entry.Input.Name.LocalName} {(string?)entry.Input.Attribute("AutomationProperties.AutomationId")}").ToArray();
+        Assert.True(unnamed.Length == 0, "Generated inputs without AutomationProperties.Name:\n" + string.Join("\n", unnamed));
+    }
+
+    [Fact]
+    public void GeneratedLabelsAreLocalizedRatherThanPropertyNames()
+    {
+        // Axis letters, the column index, the WPF "ID" label and the paper template names are literal in WPF too.
+        static bool Literal(string value) => value is "X" or "Y" or "#" or "ID" or "▾" or "LT" || Regex.IsMatch(value, @"^(A\d|Letter)\b");
+        var raw = GeneratedViews().SelectMany(view => view.Root.DescendantsAndSelf().SelectMany(e => e.Attributes())
+                .Where(a => a.Name.LocalName is "Text" or "Content" or "Header" or "ToolTip.Tip" or "PlaceholderText" or "AutomationProperties.Name")
+                .Where(a => !a.Value.StartsWith('{') && !Literal(a.Value))
+                .Select(a => $"{view.Name}: {a.Name.LocalName}=\"{a.Value}\"")).ToArray();
+        Assert.True(raw.Length == 0, "Unlocalized generated labels:\n" + string.Join("\n", raw));
+        Assert.Equal("", File.ReadAllText(Path.Combine(Root(), "Direct2dCad.Avalonia", "view-generation-audit.txt")).Trim());
+    }
+
+    [Fact]
+    public void EveryGeneratedViewIsReachable()
+    {
+        var client = Path.Combine(Root(), "Direct2dCad.Avalonia");
+        var known = Regex.Matches(File.ReadAllText(Path.Combine(client, "KnownViews.cs")), @"([\w.]+)\s+vm\s*=>")
+            .Select(m => m.Groups[1].Value.Split('.')[^1]).ToHashSet(StringComparer.Ordinal);
+        var dispatched = Regex.Matches(File.ReadAllText(Path.Combine(client, "GeneratedViews.cs")), @"([\w.]+)\s+vm\s*=>\s*new Views\.Generated\.(\w+)")
+            .Select(m => (Model: m.Groups[1].Value.Split('.')[^1], View: m.Groups[2].Value)).ToArray();
+        var shadowed = dispatched.Where(entry => known.Contains(entry.Model)).Select(entry => entry.View).ToArray();
+        Assert.True(shadowed.Length == 0, "Generated views KnownViews handles first: " + string.Join(", ", shadowed));
+
+        var handWritten = string.Join("\n", Directory.EnumerateFiles(client, "*", SearchOption.AllDirectories)
+            .Where(f => f.EndsWith(".cs", StringComparison.Ordinal) || f.EndsWith(".axaml", StringComparison.Ordinal))
+            .Where(f => Path.GetRelativePath(client, f).Split(Path.DirectorySeparatorChar) is var parts && parts[0] is not ("bin" or "obj") &&
+                !(parts.Length > 1 && parts[0] == "Views" && parts[1] == "Generated") && Path.GetFileName(f) != "GeneratedViews.cs")
+            .Select(File.ReadAllText));
+        var unused = GeneratedViews().Select(view => view.Name)
+            .Where(name => !dispatched.Any(entry => entry.View == name) && !Regex.IsMatch(handWritten, $@"(?:Generated\.|\b\w+:){name}\b")).ToArray();
+        Assert.True(unused.Length == 0, "Generated views nothing uses: " + string.Join(", ", unused));
+    }
+
+    [Fact]
+    public void StatusBarShowsTheStepPromptAndInputErrorLikeWpf()
+    {
+        var window = XElement.Load(Path.Combine(Root(), "Direct2dCad.Avalonia", "MainWindow.axaml"));
+        var step = window.Descendants().Single(e => (string?)e.Attribute(ElementName) == "StepText");
+        Assert.Contains(step.Elements(), e => (string?)e.Attribute(ElementName) == "StepError");
+        Assert.Contains(step.Elements(), e => (string?)e.Attribute(ElementName) == "StepPrompt");
+        var code = Source("Direct2dCad.Avalonia", "MainWindow.axaml.cs");
+        Assert.Matches(@"StepError\.Text\s*=\s*_statusDocument\?\.StepInputError", code);
+        Assert.Matches(@"StepPrompt\.Text\s*=\s*_statusDocument\?\.CurrentStepPrompt", code);
+        Assert.Matches(@"showStep\s*=.*HasActiveDrawingTool.*IsGripEditing.*IsPastePreviewActive", code);
+        Assert.Contains("StepPrompt.IsVisible = showStep", code);
+        // Like the WPF 20 px row, the line is always laid out so a tool change does not resize the canvas.
+        Assert.Null(step.Attribute("IsVisible"));
+        Assert.NotNull(step.Attribute("Height"));
+    }
+
+    [Fact]
+    public void BothHostsRunTheSharedRecoveryStartup()
+    {
+        Assert.Contains("_model.ShowRecoveryAtStartup();", Source("Direct2dCad.Avalonia", "MainWindow.axaml.cs"));
+        Assert.Contains("_viewModel.ShowRecoveryAtStartup();", Source("Direct2dCad.wpf", "MainWindow.xaml.cs"));
+    }
+
+    [Fact]
+    public void DocumentTabMenuUsesTheSharedCloseCommands()
+    {
+        var menus = Source("Direct2dCad.Avalonia", "MainWindow.Menus.cs");
+        Assert.Contains("_model.CloseOtherEditorDocumentsCommand, document", menus);
+        Assert.Contains("_model.CloseAllEditorDocumentsCommand", menus);
+        Assert.DoesNotContain("CloseDocumentsAsync", menus);
+    }
+
+    [Fact]
+    public void UnsavedDrawingsDialogShowsTitleMessagePathsAndSaveAll()
+    {
+        var dialogs = Source("Direct2dCad.Avalonia", "Services", "DialogService.cs");
+        foreach (var key in new[] { "UnsavedDocumentsTitle", "UnsavedDocumentsMessage", "UnsavedDocumentNoPath", "SaveAll", "UnsavedDocumentTitle", "UnsavedDocumentMessageFormat" })
+            Assert.Contains($"T(\"{key}\")", dialogs);
+        Assert.Contains("document.FilePath", dialogs);
+    }
+
+    [Fact]
+    public void DxfUnitDialogIsLocalizedWithNothingChosen()
+    {
+        var dialogs = Source("Direct2dCad.Avalonia", "Services", "DialogService.cs");
+        var method = Regex.Match(dialogs, @"ChooseDxfSourceUnitAsync\(\)[\s\S]*?\n    }").Value;
+        Assert.Contains("T(\"DxfSourceUnit\")", method);
+        Assert.Contains("T(\"DxfUnitDescription\")", method);
+        Assert.Contains("CadOptionText.WithSymbol", method);
+        Assert.Contains("unit != CadUnit.Unitless", method);
+        Assert.Contains("SelectedIndex = -1", method);
+        Assert.DoesNotContain("CadUnit.Millimeter", method);
+    }
+
+    [Fact]
+    public void ErrorDialogsAreKeptInTheMessagesPanel()
+    {
+        var dialogs = Source("Direct2dCad.Avalonia", "Services", "DialogService.cs");
+        Assert.Matches(@"ShowOrReplaceMessageDialogAsync\(string message[^\n]*\n\s*\{[\s\S]{0,200}messageLog\.Add\(message, CadMessageLevel\.Error", dialogs);
+    }
+
+    [Fact]
+    public void RecoveryPanelSaysWhenThereIsNothingToRecover()
+    {
+        var view = XElement.Load(Path.Combine(Root(), "Direct2dCad.Avalonia", "Views", "Toolboxes", "RecoveryView.axaml"));
+        var hint = Assert.Single(view.Descendants(), e => (string?)e.Attribute("Text") == "{local:Loc NoRecoveryDrawings}");
+        Assert.Equal("{Binding !Workspace.RecoveryEntries.Count}", (string?)hint.Attribute("IsVisible"));
+        Assert.Equal("False", (string?)hint.Attribute("IsHitTestVisible"));
+    }
+
+    [Fact]
+    public void AiPanelCanPasteAnImage()
+    {
+        var view = XElement.Load(Path.Combine(Root(), "Direct2dCad.Avalonia", "Views", "Toolboxes", "AiView.axaml"));
+        var paste = Assert.Single(view.Descendants(), e => e.Name.LocalName == "Button" && (string?)e.Attribute("Command") == "{Binding PasteFileCommand}");
+        Assert.Equal("{local:Loc AiPasteImage}", (string?)paste.Attribute("ToolTip.Tip"));
+        Assert.Contains(paste.Descendants(), e => (string?)e.Attribute("Kind") == "ContentPaste");
+        Assert.Contains("\"ContentPaste\" =>", Source("Direct2dCad.Avalonia", "CadIconData.cs"));
+    }
+
+    [Fact]
+    public void AvaloniaReadsEveryWpfSettingsStoreUntilItSavesItsOwn()
+    {
+        var app = Source("Direct2dCad.Avalonia", "App.axaml.cs");
+        foreach (var option in new[] { "UserSettingsFallbackPath", "WorkspaceSettingsFallbackPath", "ToolboxSettingsFallbackPath", "AiSettingsFallbackPath" })
+            Assert.Matches(option + @" = settings\.IsOverridden \? null : SettingsPath\.Wpf", app);
+    }
+
+    private static IEnumerable<(string Name, XElement Root)> GeneratedViews() =>
+        Directory.EnumerateFiles(Path.Combine(Root(), "Direct2dCad.Avalonia", "Views", "Generated"), "*.axaml").Order(StringComparer.Ordinal)
+            .Select(file => XElement.Load(file))
+            .Select(root => (((string?)root.Attribute(ClassName) ?? "").Split('.')[^1], root));
+
+    private static string Source(params string[] path) => File.ReadAllText(Path.Combine([Root(), .. path]));
+
+    private static string Root()
+    {
+        var configuredRoot = Environment.GetEnvironmentVariable("DIRECT2DCAD_REPOSITORY_ROOT");
+        if (!string.IsNullOrWhiteSpace(configuredRoot) && File.Exists(Path.Combine(configuredRoot, "Direct2dCad.slnx")))
+            return Path.GetFullPath(configuredRoot);
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+            if (File.Exists(Path.Combine(directory.FullName, "Direct2dCad.slnx")))
+                return directory.FullName;
+        throw new DirectoryNotFoundException("Could not locate the Direct2dCad checkout for Avalonia parity checks.");
+    }
+}

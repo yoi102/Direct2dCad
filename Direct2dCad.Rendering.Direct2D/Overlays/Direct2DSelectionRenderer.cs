@@ -25,7 +25,9 @@ internal sealed class Direct2DSelectionRenderer(
     Direct2DRenderStatisticsCollector statistics)
 {
     private const byte SelectedSolidFillMaximumAlpha = 64;
+    private const int MaximumExpandedBlockInstances = 1_000_000;
     private readonly HashSet<BlockId> _visitedBlocks = [];
+    private int _remainingBlockExpansions = MaximumExpandedBlockInstances;
 
     public void Draw(
         ID2D1DeviceContext context,
@@ -47,6 +49,7 @@ internal sealed class Direct2DSelectionRenderer(
         bool cullToViewport = true)
     {
         _visitedBlocks.Clear();
+        _remainingBlockExpansions = MaximumExpandedBlockInstances;
         CadRectD? renderWorldBounds = !cullToViewport ? null : options.DirtyWorldBounds is { IsEmpty: false } dirty
             ? dirty : viewport.VisibleWorldBounds;
         DrawSelectionReference(
@@ -353,7 +356,7 @@ internal sealed class Direct2DSelectionRenderer(
                     text.ObliqueAngleRadians,
                     style,
                     text.IsInverted,
-                    document.ViewSettings.BackgroundColor,
+                    options.BackgroundColorOverride ?? document.ViewSettings.BackgroundColor,
                     text.InvertedMarginFactor,
                     text.ShapeFontId);
                 break;
@@ -368,7 +371,7 @@ internal sealed class Direct2DSelectionRenderer(
                     text.TextBounds.Translate(offset),
                     style,
                     text.IsInverted,
-                    document.ViewSettings.BackgroundColor,
+                    options.BackgroundColorOverride ?? document.ViewSettings.BackgroundColor,
                     text.InvertedMarginFactor,
                     text.TextStyleId,
                     text.RotationRadians,
@@ -475,17 +478,20 @@ internal sealed class Direct2DSelectionRenderer(
         {
             Position = reference.Position + offset
         };
-        if (!visitedBlocks.Add(reference.DefinitionBlockId) ||
+        if (_remainingBlockExpansions <= 0 ||
             !document.TryGetBlock(reference.DefinitionBlockId, out var definition) ||
             definition is null ||
             !Direct2DBlockReferenceStyleResolver.TryResolve(
                 document,
                 referenceState,
                 parentStyle,
-                out var referenceStyle))
+                out var referenceStyle) ||
+            !visitedBlocks.Add(reference.DefinitionBlockId))
         {
             return;
         }
+
+        _remainingBlockExpansions--;
 
         using var coordinates = Direct2DCoordinateSystem.Push(context,
             Direct2DBlockReferenceRenderer.CreateWorldTransform(definition.BasePoint, referenceState.Position,
@@ -874,7 +880,7 @@ internal sealed class Direct2DSelectionRenderer(
         CadColor? fillColor = resources?.FillBrush is not null
             ? WithMaximumAlpha(style.StrokeColor, SelectedSolidFillMaximumAlpha)
             : null;
-        CadTransientHatchFill? hatchFill = resources is
+        var hatchFill = resources is
         {
             HatchRenderData: { } hatch,
             HatchBrush: not null

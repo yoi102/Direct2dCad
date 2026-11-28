@@ -18,7 +18,7 @@ public sealed class VisiblePreparationIntegrationTests
         while(preparation.HasVisiblePending)
         {
             if(preparation.TryTakeNext(out var item)){preparation.MarkApplied(item!.EntityId);item.Dispose();}
-            if(stop.Elapsed>TimeSpan.FromSeconds(5))throw new TimeoutException("Visible preparation did not complete.");Thread.Sleep(1);
+            if(stop.Elapsed>TimeSpan.FromSeconds(30))throw new TimeoutException("Visible preparation did not complete.");Thread.Sleep(1);
         }
         Assert.True(preparation.IsPending); // Offscreen entities have not been captured yet.
     }

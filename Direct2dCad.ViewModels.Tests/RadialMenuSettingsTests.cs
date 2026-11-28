@@ -65,7 +65,7 @@ public sealed class RadialMenuSettingsTests
     [InlineData(CadRadialMenuAction.Line, CadCanvasToolMode.Line)]
     [InlineData(CadRadialMenuAction.CircleCenterRadius, CadCanvasToolMode.CircleCenterRadius)]
     [InlineData(CadRadialMenuAction.EllipseArc, CadCanvasToolMode.EllipseArc)]
-    [InlineData(CadRadialMenuAction.ArcCenterStartLength, CadCanvasToolMode.ArcCenterStartLength)]
+    [InlineData(CadRadialMenuAction.ArcCenterStartEnd, CadCanvasToolMode.ArcCenterStartEnd)]
     [InlineData(CadRadialMenuAction.Rectangle, CadCanvasToolMode.Rectangle)]
     [InlineData(CadRadialMenuAction.Polyline, CadCanvasToolMode.Polyline)]
     [InlineData(CadRadialMenuAction.Polygon, CadCanvasToolMode.Polygon)]
@@ -109,7 +109,41 @@ public sealed class RadialMenuSettingsTests
         Assert.Equal(CadRadialMenuAction.SplineCv, restored.Profiles[0].Slots[0].SelectedAction.Action);
         Assert.Equal(original, reloaded.Interaction.RadialMenu.ControlMiddleActions);
         // Stored numeric identifiers from configurations predating these additions.
+        Assert.Equal(21, (int)CadRadialMenuAction.Rectangle);
         Assert.Equal(24, (int)CadRadialMenuAction.Spline);
         Assert.Equal(39, (int)CadRadialMenuAction.CreateBlock);
+    }
+
+    [Fact]
+    public void Normalize_MigratesLegacyRemovedArcActionIds()
+    {
+        var settings = new CadRadialMenuSettings
+        {
+            ControlMiddleActions =
+            [
+                (CadRadialMenuAction)11,
+                (CadRadialMenuAction)12,
+                (CadRadialMenuAction)13,
+                (CadRadialMenuAction)14,
+                (CadRadialMenuAction)18,
+                (CadRadialMenuAction)19,
+                CadRadialMenuAction.ArcThreePoint,
+                CadRadialMenuAction.ArcContinue
+            ]
+        };
+
+        settings.Normalize();
+
+        Assert.Equal(
+        [
+            CadRadialMenuAction.ArcCenterStartEnd,
+            CadRadialMenuAction.ArcCenterStartEnd,
+            CadRadialMenuAction.ArcCenterStartEnd,
+            CadRadialMenuAction.ArcStartEndRadius,
+            CadRadialMenuAction.ArcCenterStartEnd,
+            CadRadialMenuAction.ArcCenterStartEnd,
+            CadRadialMenuAction.ArcThreePoint,
+            CadRadialMenuAction.ArcContinue
+        ], settings.ControlMiddleActions);
     }
 }

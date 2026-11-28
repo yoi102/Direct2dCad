@@ -32,6 +32,7 @@
                     Command="{Binding RefreshCommand}"
                     Style="{StaticResource MaterialDesignFlatButton}"
                     ToolTip="{I18N {x:Static r:LangKeys.Refresh}}"
+                    AutomationProperties.Name="{I18N {x:Static r:LangKeys.Refresh}}"
                     DockPanel.Dock="Right">
                 <md:PackIcon Kind="Refresh"
                              Width="16"

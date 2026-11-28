@@ -1,10 +1,10 @@
-using System.Resources;
-using Direct2dCad.ChangeTracking;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles;
+using Direct2dCad.Lang;
+using Direct2dCad.ViewModels.Localization;
 using Direct2dCad.ViewModels.Services.Interactions;
 
 namespace Direct2dCad.ViewModels.Toolboxes.EntityProperty;
@@ -30,6 +30,7 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
         _entityIdSet = _entityIds.ToHashSet();
 
         RefreshFromEntities();
+        CadUiText.Track(this, static model => model.OnLanguageChanged());
     }
 
     public int SelectedCount => _entityIds.Length;
@@ -125,17 +126,40 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
     [ObservableProperty]
     public partial bool HasMixedFillColor { get; private set; }
 
-    public IReadOnlyList<StrokeCapOption> StrokeCapOptions { get; } = Enum.GetValues<CadStrokeCap>()
-        .Select(value => new StrokeCapOption(value, value.ToString()))
-        .ToArray();
+    public IReadOnlyList<StrokeCapOption> StrokeCapOptions { get; private set; } = CreateStrokeCapOptions();
 
-    public IReadOnlyList<StrokeDashStyleOption> StrokeDashStyleOptions { get; } = Enum.GetValues<CadStrokeDashStyle>()
-        .Select(value => new StrokeDashStyleOption(value, value.ToString()))
-        .ToArray();
+    public IReadOnlyList<StrokeDashStyleOption> StrokeDashStyleOptions { get; private set; } = CreateStrokeDashStyleOptions();
 
-    public IReadOnlyList<StrokeLineJoinOption> StrokeLineJoinOptions { get; } = Enum.GetValues<CadStrokeLineJoin>()
-        .Select(value => new StrokeLineJoinOption(value, value.ToString()))
-        .ToArray();
+    public IReadOnlyList<StrokeLineJoinOption> StrokeLineJoinOptions { get; private set; } = CreateStrokeLineJoinOptions();
+
+    private static StrokeCapOption[] CreateStrokeCapOptions() =>
+        Enum.GetValues<CadStrokeCap>().Select(value => new StrokeCapOption(value, CadOptionText.Get(value))).ToArray();
+
+    private static StrokeDashStyleOption[] CreateStrokeDashStyleOptions() =>
+        Enum.GetValues<CadStrokeDashStyle>().Select(value => new StrokeDashStyleOption(value, CadOptionText.Get(value))).ToArray();
+
+    private static StrokeLineJoinOption[] CreateStrokeLineJoinOptions() =>
+        Enum.GetValues<CadStrokeLineJoin>().Select(value => new StrokeLineJoinOption(value, CadOptionText.Get(value))).ToArray();
+
+    private void OnLanguageChanged()
+    {
+        _isRefreshing = true;
+        try
+        {
+            StrokeCapOptions = CreateStrokeCapOptions();
+            StrokeDashStyleOptions = CreateStrokeDashStyleOptions();
+            StrokeLineJoinOptions = CreateStrokeLineJoinOptions();
+            OnPropertyChanged(nameof(StrokeCapOptions));
+            OnPropertyChanged(nameof(StrokeDashStyleOptions));
+            OnPropertyChanged(nameof(StrokeLineJoinOptions));
+        }
+        finally
+        {
+            _isRefreshing = false;
+        }
+        RefreshFromEntities();
+        OnPropertyChanged(nameof(SelectionCountText));
+    }
 
     [ObservableProperty]
     public partial StrokeCapOption? SelectedStartCapOption { get; set; }
@@ -364,9 +388,7 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
         if (_isRefreshing || !SupportsFill || value is null)
             return;
 
-        var document = _documentViewModel.CadEditor.Document;
-        var fillStyleId = FillStyleCatalog.ResolveFillStyleId(document, value, FillColor);
-        _documentViewModel.CadEditor.SetEntityFillStyle(_entityIds, fillStyleId);
+        FillStyleCatalog.ApplyFillStyle(_documentViewModel.CadEditor, _entityIds, value, FillColor);
     }
 
     partial void OnFillColorChanged(CadColor value)
@@ -374,9 +396,7 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
         if (_isRefreshing || !FillColorControlsEnabled || SelectedFillStyleOption is null)
             return;
 
-        var document = _documentViewModel.CadEditor.Document;
-        var fillStyleId = FillStyleCatalog.ResolveFillStyleId(document, SelectedFillStyleOption, value);
-        _documentViewModel.CadEditor.SetEntityFillStyle(_entityIds, fillStyleId);
+        FillStyleCatalog.ApplyFillStyle(_documentViewModel.CadEditor, _entityIds, SelectedFillStyleOption, value);
     }
 
     partial void OnSelectedStartCapOptionChanged(StrokeCapOption? value) =>
@@ -438,16 +458,16 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
 
         var document = _documentViewModel.CadEditor.Document;
         FillStyleOptions = FillStyleCatalog.BuildFillStyleOptions(document);
-        var firstOption = FillStyleCatalog.FindFillStyleOption(document, FillStyleOptions, GetFillStyleId(entities[0]));
+        var firstOption = FillStyleCatalog.FindFillStyleOption(document, FillStyleOptions, entities[0].GetFillStyleId());
         SelectedFillStyleOption = entities.Skip(1).All(entity => Equals(firstOption,
-            FillStyleCatalog.FindFillStyleOption(document, FillStyleOptions, GetFillStyleId(entity))))
+            FillStyleCatalog.FindFillStyleOption(document, FillStyleOptions, entity.GetFillStyleId())))
             ? firstOption
             : null;
         HasMixedFillStyle = SelectedFillStyleOption is null;
 
-        FillColor = FillStyleCatalog.ResolveFillColor(document, GetFillStyleId(entities[0]), FillStyleCatalog.DefaultFillColor);
+        FillColor = FillStyleCatalog.ResolveFillColor(document, entities[0].GetFillStyleId(), FillStyleCatalog.DefaultFillColor);
         HasMixedFillColor = entities.Skip(1).Any(entity =>
-            FillStyleCatalog.ResolveFillColor(document, GetFillStyleId(entity), FillStyleCatalog.DefaultFillColor) != FillColor);
+            FillStyleCatalog.ResolveFillColor(document, entity.GetFillStyleId(), FillStyleCatalog.DefaultFillColor) != FillColor);
     }
 
     private void RefreshStrokeAppearanceProperties(IReadOnlyList<CadEntity> entities)
@@ -563,7 +583,7 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
         if (entity.ColorSource != CadColorSource.Explicit)
             return ResolveGraphicStyle(document, layer.DefaultGraphicStyleId)?.StrokeColor ?? layer.Color;
 
-        return ResolveGraphicStyle(document, GetGraphicStyleId(entity))?.StrokeColor ??
+        return ResolveGraphicStyle(document, entity.GetGraphicStyleId())?.StrokeColor ??
                ResolveGraphicStyle(document, layer.DefaultGraphicStyleId)?.StrokeColor ??
                layer.Color;
     }
@@ -575,7 +595,7 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
 
         var document = _documentViewModel.CadEditor.Document;
         var layer = document.GetLayer(entity.LayerId);
-        var style = ResolveGraphicStyle(document, GetGraphicStyleId(entity) ?? layer.DefaultGraphicStyleId);
+        var style = ResolveGraphicStyle(document, entity.GetGraphicStyleId() ?? layer.DefaultGraphicStyleId);
         return style?.LineWeight is { IsByLayer: false } styleWeight && styleWeight.Value > 0
             ? styleWeight
             : CadLineWeight.Default;
@@ -586,41 +606,11 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
             ? graphic
             : null;
 
-    private static StyleId? GetGraphicStyleId(CadEntity entity) => entity switch
-    {
-        CadLine value => value.GraphicStyleId,
-        CadCircle value => value.GraphicStyleId,
-        CadEllipse value => value.GraphicStyleId,
-        CadEllipseArc value => value.GraphicStyleId,
-        CadRectangle value => value.GraphicStyleId,
-        CadArc value => value.GraphicStyleId,
-        CadPolyline value => value.GraphicStyleId,
-        CadSpline value => value.GraphicStyleId,
-        CadCompositePath value => value.GraphicStyleId,
-        CadRegion value => value.GraphicStyleId,
-        CadText value => value.GraphicStyleId,
-        CadShapeText value => value.GraphicStyleId,
-        CadBlockReference value => value.GraphicStyleId,
-        _ => null
-    };
-
     private static double ResolveOpacity(CadEntity entity) => entity switch
     {
         CadImage image => image.Opacity,
         CadOleObject oleObject => oleObject.Opacity,
         _ => 1
-    };
-
-    private static StyleId? GetFillStyleId(CadEntity entity) => entity switch
-    {
-        CadCircle circle => circle.FillStyleId,
-        CadEllipse ellipse => ellipse.FillStyleId,
-        CadRectangle rectangle => rectangle.FillStyleId,
-        CadPolyline polyline => polyline.FillStyleId,
-        CadSpline spline => spline.FillStyleId,
-        CadCompositePath path => path.FillStyleId,
-        CadRegion path => path.FillStyleId,
-        _ => null
     };
 
     private static TOption? FindCommonOption<TValue, TOption>(
@@ -653,11 +643,8 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
             : GetLocalizedText(descriptor.ResourceKey, descriptor.FallbackName);
     }
 
-    private static string GetLocalizedText(string resourceKey, string fallback)
-    {
-        var resourceManager = new ResourceManager(typeof(Lang.Strings.Strings));
-        return resourceManager.GetString(resourceKey) ?? fallback;
-    }
+    private static string GetLocalizedText(string resourceKey, string fallback) =>
+        CadUiText.GetOrDefault(resourceKey, fallback);
 }
 
 internal static class MultiEntityPropertyStringExtensions

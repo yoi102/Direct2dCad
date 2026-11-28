@@ -1,7 +1,26 @@
+using System.ComponentModel;
 using System.Windows.Input;
-using Direct2dCad.ViewModels.Services.Input;
 
 namespace Direct2dCad.wpf.Services.Input;
+
+/// <summary>Observable display strings for menu <c>InputGestureText</c> bindings; refreshes automatically when shortcuts change.</summary>
+public sealed class CadShortcutDisplay : INotifyPropertyChanged
+{
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    internal CadShortcutDisplay()
+    {
+        CadShortcuts.Changed += (_, _) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+    }
+
+    public string New => CadShortcuts.NewGesture;
+    public string Open => CadShortcuts.OpenGesture;
+    public string Save => CadShortcuts.SaveGesture;
+    public string SaveAs => CadShortcuts.SaveAsGesture;
+    public string Print => CadShortcuts.PrintGesture;
+    public string CloseDocument => CadShortcuts.CloseDocumentGesture;
+    public string OpenSettings => CadShortcuts.OpenSettingsGesture;
+}
 
 /// <summary>
 /// WPF view of the shared <see cref="CadShortcuts"/> catalog: maps WPF keys onto <see cref="CadKey"/>. The gesture
@@ -9,6 +28,8 @@ namespace Direct2dCad.wpf.Services.Input;
 /// </summary>
 public static class CadShortcutCatalog
 {
+    public static CadShortcutDisplay Display { get; } = new();
+
     public static IReadOnlyList<CadShortcut> All => CadShortcuts.All;
 
     public static CadShortcut? Find(CadShortcutScope scope, Key key, ModifierKeys modifiers) =>
@@ -19,19 +40,40 @@ public static class CadShortcutCatalog
     public static string SaveGesture => CadShortcuts.SaveGesture;
     public static string SaveAsGesture => CadShortcuts.SaveAsGesture;
     public static string PrintGesture => CadShortcuts.PrintGesture;
+    public static string CloseDocumentGesture => CadShortcuts.CloseDocumentGesture;
+    public static string OpenSettingsGesture => CadShortcuts.OpenSettingsGesture;
 
     public static CadKey ToCadKey(Key key) => key switch
     {
         >= Key.A and <= Key.Z => CadKey.A + (key - Key.A),
+        >= Key.D0 and <= Key.D9 => CadKey.D0 + (key - Key.D0),
+        >= Key.NumPad0 and <= Key.NumPad9 => CadKey.D0 + (key - Key.NumPad0),
+        >= Key.F1 and <= Key.F12 => CadKey.F1 + (key - Key.F1),
         Key.Escape => CadKey.Escape,
         Key.Enter => CadKey.Enter,
         Key.Back => CadKey.Back,
         Key.Delete => CadKey.Delete,
         Key.Tab => CadKey.Tab,
+        Key.Space => CadKey.Space,
+        Key.Insert => CadKey.Insert,
+        Key.Home => CadKey.Home,
+        Key.End => CadKey.End,
+        Key.PageUp => CadKey.PageUp,
+        Key.PageDown => CadKey.PageDown,
         Key.Up => CadKey.Up,
         Key.Down => CadKey.Down,
-        Key.F4 => CadKey.F4,
+        Key.Left => CadKey.Left,
+        Key.Right => CadKey.Right,
         Key.Oem3 => CadKey.Backtick,
+        Key.OemMinus or Key.Subtract => CadKey.Minus,
+        Key.OemPlus or Key.Add => CadKey.Plus,
+        Key.OemComma => CadKey.Comma,
+        Key.OemPeriod or Key.Decimal => CadKey.Period,
+        Key.OemQuestion or Key.Divide => CadKey.Slash,
+        Key.Oem1 => CadKey.Semicolon,
+        Key.OemOpenBrackets => CadKey.OpenBracket,
+        Key.OemCloseBrackets => CadKey.CloseBracket,
+        Key.OemPipe or Key.Oem5 => CadKey.Backslash,
         _ => CadKey.None,
     };
 

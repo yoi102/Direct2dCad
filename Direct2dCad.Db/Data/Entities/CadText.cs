@@ -2,7 +2,7 @@ using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Db.Data.Entities;
 
-public sealed class CadText : CadEntity
+public sealed class CadText : CadEntity, ICadGraphicStyledEntity
 {
     public const double FontSizeScale = 0.78;
     public const double DefaultInvertedMarginFactor = 0.12;
@@ -51,25 +51,25 @@ public sealed class CadText : CadEntity
         MarkBoundsForMeasurement();
     }
 
-    public void SetText(string text)
+    internal void SetText(string text)
     {
         Text = text ?? string.Empty;
         MarkBoundsForMeasurement();
     }
 
-    public void SetPosition(CadPointD position)
+    internal void SetPosition(CadPointD position)
     {
         Position = position;
         RebuildBounds();
     }
 
-    public void SetHeight(double height)
+    internal void SetHeight(double height)
     {
         Height = GuardPositive(height, nameof(height));
         MarkBoundsForMeasurement();
     }
 
-    public void SetRotation(double rotationRadians)
+    internal void SetRotation(double rotationRadians)
     {
         RotationRadians = GuardFinite(rotationRadians, nameof(rotationRadians));
         RebuildBounds();
@@ -80,13 +80,13 @@ public sealed class CadText : CadEntity
         return RotateAround(point, Position, -RotationRadians);
     }
 
-    public void SetInverted(bool isInverted)
+    internal void SetInverted(bool isInverted)
     {
         IsInverted = isInverted;
         RebuildBounds();
     }
 
-    public void SetInvertedMarginFactor(double invertedMarginFactor)
+    internal void SetInvertedMarginFactor(double invertedMarginFactor)
     {
         InvertedMarginFactor = GuardNonNegative(invertedMarginFactor, nameof(invertedMarginFactor));
         RebuildBounds();
@@ -97,7 +97,8 @@ public sealed class CadText : CadEntity
         return Height * InvertedMarginFactor;
     }
 
-    public void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    internal void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    void ICadGraphicStyledEntity.SetGraphicStyleInternal(StyleId? styleId) => SetGraphicStyleInternal(styleId);
 
     internal void SetTextStyleInternal(StyleId? textStyleId)
     {
@@ -127,7 +128,7 @@ public sealed class CadText : CadEntity
         return true;
     }
 
-    public void MarkBoundsForMeasurement()
+    internal void MarkBoundsForMeasurement()
     {
         _localBounds = CreateUnmeasuredLocalBounds(Height);
         _requiresBoundsMeasurement = true;

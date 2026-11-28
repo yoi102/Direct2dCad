@@ -10,9 +10,9 @@ public sealed class CadRibbonDropDownButton : Button
 
     public CadRibbonDropDownButton()
     {
-        ContextRequested += (_,e) =>
+        ContextRequested += (_, e) =>
         {
-            if (!e.Handled && Flyout is MenuFlyout menu) {menu.ShowAt(this, true);e.Handled=true;}
+            if (!e.Handled && Flyout is MenuFlyout menu) { menu.ShowAt(this, true); e.Handled = true; }
         };
     }
 
@@ -21,7 +21,9 @@ public sealed class CadRibbonDropDownButton : Button
         if (!e.Handled && e.Key == Key.Down && e.KeyModifiers == KeyModifiers.None && Flyout is MenuFlyout menu)
         {
             menu.ShowAt(this);
-            Dispatcher.UIThread.Post(() => menu.Items.OfType<MenuItem>().FirstOrDefault(item => item.IsEffectivelyEnabled && item.IsEffectivelyVisible)?.Focus(), DispatcherPriority.Loaded);
+            Dispatcher.UIThread.Post(
+                () => menu.Items.OfType<MenuItem>().FirstOrDefault(item => item.IsEffectivelyEnabled && item.IsEffectivelyVisible)?.Focus(),
+                DispatcherPriority.Loaded);
             e.Handled = true;
         }
         base.OnKeyDown(e);

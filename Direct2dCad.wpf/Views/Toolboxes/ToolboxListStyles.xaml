@@ -37,4 +37,16 @@
             </Setter.Value>
         </Setter>
     </Style>
+
+    <!-- Keyboard focus on read-only list rows (command output, AI messages); the theme foreground keeps it visible in high contrast. -->
+    <Style x:Key="CadListItemFocusVisual" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Rectangle Margin="1" RadiusX="3" RadiusY="3" StrokeThickness="1.5" StrokeDashArray="2,1.5"
+                               Stroke="{DynamicResource MaterialDesign.Brush.Foreground}" SnapsToDevicePixels="True" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 </ResourceDictionary>

@@ -5,7 +5,7 @@ using System.Windows.Input;
 namespace Direct2dCad.wpf.Views;
 
 /// <summary>
-/// MainRibbonView.xaml 的交互逻辑
+/// Interaction logic for MainRibbonView.xaml
 /// </summary>
 public partial class MainRibbonView : UserControl
 {

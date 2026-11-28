@@ -1,3 +1,5 @@
+using Direct2dCad.ViewModels.Tools;
+
 namespace Direct2dCad.ViewModels;
 
 public partial class MainViewModel
@@ -9,7 +11,9 @@ public partial class MainViewModel
         _disposed = true;
 
         _dockLayoutService.AnchorableStateChanged -= OnAnchorableStateChanged;
+        (_activeEditorContext as ActiveEditorContext)?.DetachHost(this);
         CurrentEditorTabViewModel = null;
+        DocumentExplorer.Dispose();
         OpenOperation.Dispose();
 
         List<Exception>? errors = null;

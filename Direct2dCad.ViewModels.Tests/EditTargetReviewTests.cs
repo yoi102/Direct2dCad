@@ -4,7 +4,6 @@ using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Rendering.Transient;
 using Direct2dCad.ViewModels.Enums;
-using Xunit.Abstractions;
 
 namespace Direct2dCad.ViewModels.Tests;
 
@@ -78,6 +77,7 @@ public sealed class EditTargetReviewTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Perf")]
     public void TrimPreviewWithManyBoundariesDoesNotIntersectEveryBoundaryOnEachMove()
     {
         using var context = new CadToolboxTestContext(); var vm = Prepare(context);

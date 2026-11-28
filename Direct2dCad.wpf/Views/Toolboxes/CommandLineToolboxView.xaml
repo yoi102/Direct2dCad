@@ -40,7 +40,7 @@
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                     <Setter Property="VerticalContentAlignment" Value="Top" />
                     <Setter Property="AutomationProperties.Name" Value="{Binding Text}" />
-                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                    <Setter Property="FocusVisualStyle" Value="{DynamicResource CadListItemFocusVisual}" />
                     <Setter Property="Background" Value="Transparent" />
                     <Setter Property="Template">
                         <Setter.Value>
@@ -78,13 +78,13 @@
                             <Setter TargetName="EntryText" Property="FontWeight" Value="SemiBold" />
                         </DataTrigger>
                         <DataTrigger Binding="{Binding Kind}" Value="Activity">
-                            <Setter TargetName="EntryText" Property="Foreground" Value="#FF64B5F6" />
+                            <Setter TargetName="EntryText" Property="Foreground" Value="{DynamicResource Cad.Brush.ActivityText}" />
                         </DataTrigger>
                         <DataTrigger Binding="{Binding Kind}" Value="Warning">
-                            <Setter TargetName="EntryText" Property="Foreground" Value="#FFFFC857" />
+                            <Setter TargetName="EntryText" Property="Foreground" Value="{DynamicResource Cad.Brush.WarningText}" />
                         </DataTrigger>
                         <DataTrigger Binding="{Binding Kind}" Value="Error">
-                            <Setter TargetName="EntryText" Property="Foreground" Value="#FFFF6B6B" />
+                            <Setter TargetName="EntryText" Property="Foreground" Value="{DynamicResource Cad.Brush.ErrorText}" />
                         </DataTrigger>
                     </DataTemplate.Triggers>
                 </DataTemplate>
@@ -102,7 +102,8 @@
                 HorizontalAlignment="Right"
                 VerticalAlignment="Bottom"
                 Padding="0"
-                ToolTip="Scroll to latest output"
+                ToolTip="{I18N {x:Static r:LangKeys.A11yScrollToLatestOutput}}"
+                AutomationProperties.Name="{I18N {x:Static r:LangKeys.A11yScrollToLatestOutput}}"
                 Visibility="Collapsed">
             <md:PackIcon Kind="ArrowBottomBold"
                          Width="24"
@@ -179,7 +180,7 @@
                             <Setter Property="Padding" Value="0" />
                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                             <Setter Property="VerticalContentAlignment" Value="Center" />
-                            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                            <Setter Property="FocusVisualStyle" Value="{DynamicResource CadListItemFocusVisual}" />
                         </Style>
                     </ListBox.ItemContainerStyle>
                     <ListBox.ItemTemplate>

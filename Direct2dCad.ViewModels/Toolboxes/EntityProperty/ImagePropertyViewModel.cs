@@ -22,9 +22,15 @@ public partial class ImagePropertyViewModel : EntityPropertyViewModel,
     }
 
     public EntityId EntityId { get; }
-    public string Title => "Image";
+    public string Title => Direct2dCad.Lang.CadUiText.GetOrDefault(Direct2dCad.Lang.LangKeys.Image, "Image");
     public string EntityIdText => EntityId.ToString();
     public bool SupportsRotation => true;
+
+    protected override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        OnPropertyChanged(nameof(Title));
+    }
 
     [ObservableProperty]
     public partial string SourceName { get; private set; } = string.Empty;

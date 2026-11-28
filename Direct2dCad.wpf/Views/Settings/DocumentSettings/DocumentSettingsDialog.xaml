@@ -36,7 +36,7 @@
 
         <TextBlock Grid.Row="1"
                    Margin="4,8,4,0"
-                   Foreground="{DynamicResource MaterialDesign.Brush.Error}"
+                   Foreground="{DynamicResource Cad.Brush.ErrorText}"
                    Text="{Binding ValidationError}"
                    TextWrapping="Wrap" />
 

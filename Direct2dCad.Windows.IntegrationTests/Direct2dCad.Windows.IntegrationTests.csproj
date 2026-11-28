@@ -12,11 +12,18 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Direct2dCad.Db\Direct2dCad.Db.csproj" />
-    <ProjectReference Include="..\Direct2dCad.Ole.Windows\Direct2dCad.Ole.Windows.csproj" />
     <ProjectReference Include="..\Direct2dCad.Rendering\Direct2dCad.Rendering.csproj" />
     <ProjectReference Include="..\Direct2dCad.Rendering.Direct2D\Direct2dCad.Rendering.Direct2D.csproj" />
     <ProjectReference Include="..\Direct2dCad.wpf\Direct2dCad.wpf.csproj" />
     <ProjectReference Include="..\Direct2dCad.Windows.Interop\Direct2dCad.Windows.Interop.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Accessibility tests load the real application theme and check the main window source. -->
+    <EmbeddedResource Include="..\Direct2dCad.wpf\App.xaml" Link="Embedded\App.xaml" LogicalName="Direct2dCad.wpf.App.xaml" />
+    <EmbeddedResource Include="..\Direct2dCad.wpf\MainWindow.xaml" Link="Embedded\MainWindow.xaml" LogicalName="Direct2dCad.wpf.MainWindow.xaml" />
+    <EmbeddedResource Include="..\Direct2dCad.wpf\Views\Toolboxes\CommandLineToolboxView.xaml" Link="Embedded\CommandLineToolboxView.xaml" LogicalName="Direct2dCad.wpf.CommandLineToolboxView.xaml" />
+    <EmbeddedResource Include="..\Direct2dCad.wpf\Views\Toolboxes\AiAssistantToolboxView.xaml" Link="Embedded\AiAssistantToolboxView.xaml" LogicalName="Direct2dCad.wpf.AiAssistantToolboxView.xaml" />
   </ItemGroup>
 
 </Project>

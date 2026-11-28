@@ -16,7 +16,7 @@ namespace Direct2dCad.ViewModels.Tests;
 /// Print, print preview and view capture render on their own STA threads. OLE objects and the
 /// host's render-session cache belong to the UI thread, so those draws must be marshalled there.
 /// </summary>
-public sealed class CadOleSessionThreadingReviewTests
+public sealed partial class CadOleSessionThreadingReviewTests
 {
     [Fact]
     public void DrawFromAPrintThreadRunsOnTheOwnerThread()
@@ -47,18 +47,15 @@ public sealed class CadOleSessionThreadingReviewTests
     public void BlockedOwnerSkipsTheTileInsteadOfDrawingOffThread()
     {
         using var owner = new OwnerThread();
-        using var context = owner.Invoke(() => new Context());
+        using var context = owner.Invoke(() => new Context(TimeSpan.FromMilliseconds(100)));
         using var release = new ManualResetEventSlim();
         owner.Post(release.Wait);
-        var timeout = CadOleSessionController.OwnerDrawTimeout;
-        CadOleSessionController.OwnerDrawTimeout = TimeSpan.FromMilliseconds(100);
         try
         {
             Assert.Null(RunOnPrintThread(() => context.Controller.Draw(context.Request())));
         }
         finally
         {
-            CadOleSessionController.OwnerDrawTimeout = timeout;
             release.Set();
         }
 
@@ -99,13 +96,14 @@ public sealed class CadOleSessionThreadingReviewTests
         public Host Host { get; } = new();
         public CadOleSessionController Controller { get; }
 
-        public Context()
+        public Context(TimeSpan? ownerDrawTimeout = null)
         {
             var services = new ServiceCollection();
             services.AddMessagePipe();
             _provider = services.BuildServiceProvider();
             Entity = Editor.Document.AddOleObject(CadRectD.FromXYWH(0, 0, 10, 10), [1]);
-            Controller = new(Editor, Host, _provider.GetRequiredService<ISubscriber<CadOleObjectUpdatedMessage>>(), _ => { });
+            Controller = new(Editor, Host, _provider.GetRequiredService<ISubscriber<CadOleObjectUpdatedMessage>>(), _ => { },
+                ownerDrawTimeout);
         }
 
         public CadOleRenderRequest Request() =>

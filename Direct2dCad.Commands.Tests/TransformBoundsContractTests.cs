@@ -171,10 +171,11 @@ public sealed class TransformBoundsContractTests
         var document = CadDocument.Create("Overflow");
         var small = document.AddLine(new CadPointD(1, 1), new CadPointD(4, 5));
         var huge = Create(document, kind);
-        new MoveEntitiesCommand([huge.Id], new CadVectorD(1e306, 1e306)).Execute(document);
+        // Scaled out rather than moved far away: there the entity's size would round away, which the commands refuse.
+        new ScaleEntitiesCommand([huge.Id], CadPointD.Origin, 1e150).Execute(document);
         var hugeBounds = huge.Bounds;
 
-        Assert.ThrowsAny<ArgumentException>(() => new ScaleEntitiesCommand([small.Id, huge.Id], CadPointD.Origin, 1e5).Execute(document));
+        Assert.ThrowsAny<ArgumentException>(() => new ScaleEntitiesCommand([small.Id, huge.Id], CadPointD.Origin, 1e158).Execute(document));
 
         Assert.Equal(new CadPointD(1, 1), small.Start);
         Assert.Equal(new CadPointD(4, 5), small.End);

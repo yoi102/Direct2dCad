@@ -60,7 +60,7 @@ public sealed class ToolSessionRecoveryTests
     }
 
     public static IEnumerable<object[]> StagedModes => Enum.GetValues<CadCanvasToolMode>()
-        .Where(mode => mode is >= CadCanvasToolMode.Line and <= CadCanvasToolMode.ArcCenterStartLength || mode == CadCanvasToolMode.Rectangle)
+        .Where(mode => mode is >= CadCanvasToolMode.Line and <= CadCanvasToolMode.ArcCenterStartEnd || mode == CadCanvasToolMode.Rectangle)
         .Select(mode => new object[] { mode });
 
     [Theory]
@@ -299,7 +299,7 @@ public sealed class ToolSessionRecoveryTests
     {
         CadCanvasToolMode.EllipseArc => [new(-20, 0), new(20, 0), new(0, 10), new(20, 0)],
         CadCanvasToolMode.CircleThreePoint or CadCanvasToolMode.EllipseCenter or CadCanvasToolMode.EllipseAxisEnd or
-            >= CadCanvasToolMode.ArcThreePoint and <= CadCanvasToolMode.ArcCenterStartLength => [new(0, 0), new(20, 0)],
+            >= CadCanvasToolMode.ArcThreePoint and <= CadCanvasToolMode.ArcCenterStartEnd => [new(0, 0), new(20, 0)],
         _ => [new(0, 0)]
     };
 

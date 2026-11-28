@@ -108,7 +108,7 @@ internal static partial class CadEntityQuery
         if (options.IsClosed is { } isClosed)
             entities = entities.Where(entity => entity is Curve curve && curve.IsClosed == isClosed);
         if (options.HasFill is { } hasFill)
-            entities = entities.Where(entity => SupportsFill(entity) && (FillStyleId(entity) is not null) == hasFill);
+            entities = entities.Where(entity => SupportsFill(entity) && (entity.GetFillStyleId() is not null) == hasFill);
         if (!string.IsNullOrWhiteSpace(options.FillKind))
             entities = entities.Where(entity => string.Equals(
                 SupportsFill(entity) ? ResolveFillKind(document, entity) : null,
@@ -131,10 +131,10 @@ internal static partial class CadEntityQuery
         if (!string.IsNullOrWhiteSpace(options.GraphicStyle))
             entities = entities.Where(entity =>
                 CadEntityCapabilities.SupportsGraphicStyle(entity) &&
-                StyleMatches(document, GraphicStyleId(entity), options.GraphicStyle));
+                StyleMatches(document, entity.GetGraphicStyleId(), options.GraphicStyle));
         if (!string.IsNullOrWhiteSpace(options.FillStyle))
             entities = entities.Where(entity =>
-                SupportsFill(entity) && StyleMatches(document, FillStyleId(entity), options.FillStyle));
+                SupportsFill(entity) && StyleMatches(document, entity.GetFillStyleId(), options.FillStyle));
         if (!string.IsNullOrWhiteSpace(options.DashStyle))
             entities = entities.Where(entity => string.Equals(
                 CadEntityCapabilities.SupportsStrokeStyle(entity)

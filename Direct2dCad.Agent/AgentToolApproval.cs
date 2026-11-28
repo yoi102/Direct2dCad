@@ -60,11 +60,17 @@ public static class AgentToolApprovalPolicy
             case "close_document":
                 if (IsEnumValue(arguments, "on_unsaved", "discard"))
                     kinds.Add(AgentToolApprovalKind.DiscardUnsavedChanges);
-                AddOverwrite();
+                if (IsEnumValue(arguments, "on_unsaved", "save") || IsTrue(arguments, "overwrite"))
+                    kinds.Add(AgentToolApprovalKind.OverwriteFile);
                 break;
             case "save_document":
+                if (arguments is { } &&
+                    (IsTrue(arguments, "overwrite") || IsFalse(arguments, "interactive") || !HasNonEmptyString(arguments, "file_path")))
+                    kinds.Add(AgentToolApprovalKind.OverwriteFile);
+                break;
             case "export_dxf":
-                AddOverwrite();
+                if (IsTrue(arguments, "overwrite") || IsFalse(arguments, "interactive"))
+                    kinds.Add(AgentToolApprovalKind.OverwriteFile);
                 break;
         }
         return kinds;
@@ -121,6 +127,17 @@ public static class AgentToolApprovalPolicy
         (property.ValueKind == JsonValueKind.True ||
          property.ValueKind == JsonValueKind.String &&
          string.Equals(property.GetString()?.Trim(), "true", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsFalse(JsonElement? arguments, string name) =>
+        arguments is { } root && root.TryGetProperty(name, out var property) &&
+        (property.ValueKind == JsonValueKind.False ||
+         property.ValueKind == JsonValueKind.String &&
+         string.Equals(property.GetString()?.Trim(), "false", StringComparison.OrdinalIgnoreCase));
+
+    private static bool HasNonEmptyString(JsonElement? arguments, string name) =>
+        arguments is { } root && root.TryGetProperty(name, out var property) &&
+        property.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(property.GetString());
 
     private static string EnumKey(string text) =>
         text.Trim().Replace("_", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal);

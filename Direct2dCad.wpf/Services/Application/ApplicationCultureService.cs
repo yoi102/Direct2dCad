@@ -7,17 +7,19 @@ internal sealed class ApplicationCultureService : IApplicationCultureService
 {
     public void ChangeCulture(string language)
     {
-        var culture = new System.Globalization.CultureInfo(language);
-        Thread.CurrentThread.CurrentCulture = culture;
-        Thread.CurrentThread.CurrentUICulture = culture;
-        I18NExtension.Culture = culture;
+        Apply(new System.Globalization.CultureInfo(language));
     }
 
-    public void ChangeCulture(int lcid)
+    public void ChangeCulture(int lcid) => Apply(new System.Globalization.CultureInfo(lcid));
+
+    // Text built on pool threads (tool and terminal results, async continuations) uses the default thread
+    // culture, so it follows the UI language as well, as in the Avalonia host.
+    private static void Apply(System.Globalization.CultureInfo culture)
     {
-        var culture = new System.Globalization.CultureInfo(lcid);
         Thread.CurrentThread.CurrentCulture = culture;
         Thread.CurrentThread.CurrentUICulture = culture;
+        System.Globalization.CultureInfo.DefaultThreadCurrentCulture = culture;
+        System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = culture;
         I18NExtension.Culture = culture;
     }
 

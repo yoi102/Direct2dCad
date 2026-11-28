@@ -79,6 +79,7 @@ public sealed class CadPeriodicWork : IDisposable
     private readonly Func<Task> _work;
     private readonly Action<Exception> _onError;
     private CancellationTokenSource? _cancellation;
+    private Task _activeRun = Task.CompletedTask;
 
     public CadPeriodicWork(TimeSpan interval, Func<Task> work, Action<Exception> onError)
     {
@@ -98,7 +99,8 @@ public sealed class CadPeriodicWork : IDisposable
         if (SynchronizationContext.Current is null)
             throw new InvalidOperationException("Start periodic work on the UI thread, so each run resumes on it.");
         _cancellation = new CancellationTokenSource();
-        _ = RunAsync(_cancellation.Token);
+        var previousRun = _activeRun;
+        _activeRun = RunAsync(previousRun, _cancellation.Token);
     }
 
     public void Stop()
@@ -112,8 +114,11 @@ public sealed class CadPeriodicWork : IDisposable
 
     public void Dispose() => Stop();
 
-    private async Task RunAsync(CancellationToken cancellationToken)
+    private async Task RunAsync(Task previousRun, CancellationToken cancellationToken)
     {
+        // Wait for any in-flight tick from an earlier Start/Stop cycle before scheduling the next one.
+        try { await previousRun; }
+        catch { /* Earlier run already reported its own error. */ }
         while (true)
         {
             try { await Task.Delay(_interval, cancellationToken); }
@@ -121,7 +126,11 @@ public sealed class CadPeriodicWork : IDisposable
             if (cancellationToken.IsCancellationRequested)
                 return;
             try { await _work(); }
-            catch (Exception exception) { _onError(exception); }
+            catch (Exception exception)
+            {
+                try { _onError(exception); }
+                catch { /* Error callbacks must never kill the periodic loop or leak unobserved exceptions. */ }
+            }
         }
     }
 }

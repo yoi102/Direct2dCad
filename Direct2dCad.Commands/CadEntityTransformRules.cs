@@ -33,7 +33,8 @@ public static class CadEntityTransformRules
         _ => "Any finite angle in degrees is supported."
     };
 
-    public static string GetScaleConstraint(CadEntity entity) => "The factor must be greater than zero. Block references may use negative scale only through exact geometry editing.";
+    public static string GetScaleConstraint(CadEntity entity) =>
+        "The factor must be greater than zero. Block references may use negative scale only through exact geometry editing.";
 
     public static string GetMirrorConstraint(CadEntity entity) => entity switch
     {

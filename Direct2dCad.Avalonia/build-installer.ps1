@@ -11,7 +11,7 @@ $portable = (Resolve-Path -LiteralPath $PackageDirectory).Path
 $validation = Get-Content -LiteralPath (Join-Path $portable 'validation.json') -Raw | ConvertFrom-Json
 $portableExe = Join-Path $portable 'Direct2dCad.Avalonia.exe'
 $actualExeHash = (Get-FileHash -LiteralPath $portableExe -Algorithm SHA256).Hash
-if (!$validation.NativeAot -or $validation.Failure -or $validation.ExecutableSha256 -ne $actualExeHash) {
+if (!$validation.NativeAot -or $validation.Failure -or $validation.ProductExecutableSha256 -ne $actualExeHash) {
     throw 'The MSI input is not a verified NativeAOT package.'
 }
 

@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
-using System.Text;
 using Direct2dCad.Client.Common.Attributes;
 using Direct2dCad.Client.Common.Converters;
 using Direct2dCad.Lang.Strings;
@@ -32,24 +29,12 @@ public enum CadCanvasToolMode
     EllipseArc,
     [LocalizedDescription("ArcThreePoint", typeof(Strings))]
     ArcThreePoint,
-    [LocalizedDescription("ArcStartCenterEnd", typeof(Strings))]
-    ArcStartCenterEnd,
-    [LocalizedDescription("ArcStartCenterAngle", typeof(Strings))]
-    ArcStartCenterAngle,
-    [LocalizedDescription("ArcStartCenterLength", typeof(Strings))]
-    ArcStartCenterLength,
-    [LocalizedDescription("ArcStartEndAngle", typeof(Strings))]
-    ArcStartEndAngle,
     [LocalizedDescription("ArcStartEndDirection", typeof(Strings))]
     ArcStartEndDirection,
     [LocalizedDescription("ArcStartEndRadius", typeof(Strings))]
     ArcStartEndRadius,
     [LocalizedDescription("ArcCenterStartEnd", typeof(Strings))]
     ArcCenterStartEnd,
-    [LocalizedDescription("ArcCenterStartAngle", typeof(Strings))]
-    ArcCenterStartAngle,
-    [LocalizedDescription("ArcCenterStartLength", typeof(Strings))]
-    ArcCenterStartLength,
     [LocalizedDescription("ArcContinue", typeof(Strings))]
     ArcContinue,
     [LocalizedDescription("Rectangle", typeof(Strings))]
@@ -77,8 +62,16 @@ public enum CadCanvasToolMode
     [LocalizedDescription("Break", typeof(Strings))] Break,
     [LocalizedDescription("RectArray", typeof(Strings))] RectArray,
     [LocalizedDescription("PolarArray", typeof(Strings))] PolarArray,
-    DimLinearX, DimLinearY, DimAligned, DimRadius, DimDiameter, DimAngular, Leader,
-    BooleanUnion, BooleanIntersection, BooleanDifference,
+    [LocalizedDescription("DimLinearX", typeof(Strings))] DimLinearX,
+    [LocalizedDescription("DimLinearY", typeof(Strings))] DimLinearY,
+    [LocalizedDescription("DimAligned", typeof(Strings))] DimAligned,
+    [LocalizedDescription("DimRadius", typeof(Strings))] DimRadius,
+    [LocalizedDescription("DimDiameter", typeof(Strings))] DimDiameter,
+    [LocalizedDescription("DimAngular", typeof(Strings))] DimAngular,
+    [LocalizedDescription("Leader", typeof(Strings))] Leader,
+    [LocalizedDescription("BooleanUnion", typeof(Strings))] BooleanUnion,
+    [LocalizedDescription("BooleanIntersection", typeof(Strings))] BooleanIntersection,
+    [LocalizedDescription("BooleanDifference", typeof(Strings))] BooleanDifference,
     [LocalizedDescription("SplineCv", typeof(Strings))]
     SplineCv
 }

@@ -1,8 +1,6 @@
 using System.Collections.ObjectModel;
 using AvalonDock.Core;
-using AvalonDock.Mvvm.CommunityToolkit;
 using CommunityToolkit.Mvvm.ComponentModel;
-using Direct2dCad.Lang.Strings;
 using Direct2dCad.ViewModels.Services.Events;
 using Direct2dCad.ViewModels.Services.Interactions;
 using Direct2dCad.ViewModels.Services.Platform;
@@ -22,7 +20,7 @@ public partial class SelectionFilterToolboxViewModel : CadToolboxViewModelBase, 
         ISubscriber<CadSelectionFilterChangedMessage> selectionFilterChangedSubscriber)
         : base(toolboxLayoutSettingsStore, "toolbox.selection-filter", DockZone.RightTop, isOpenByDefault: false)
     {
-        Title = Strings.SelectionFilter;
+        TitleKey = Direct2dCad.Lang.LangKeys.SelectionFilter;
         Icon = toolboxIconProvider.Filter;
         Shortcut = "Ctrl+Shift+F";
         CanClose = false;
@@ -112,6 +110,16 @@ public partial class SelectionFilterToolboxViewModel : CadToolboxViewModelBase, 
         _selectionFilterChangedSubscription.Dispose();
     }
 
+    protected override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        for (var index = 0; index < Types.Count && index < CadSelectionEntityTypeCatalog.All.Count; index++)
+        {
+            var descriptor = CadSelectionEntityTypeCatalog.All[index];
+            Types[index].DisplayName = GetLocalizedText(descriptor.ResourceKey, descriptor.FallbackName);
+        }
+    }
+
     private void RefreshHeaderState()
     {
         var enabledCount = Types.Count(item => item.IsEnabled);
@@ -157,7 +165,8 @@ public partial class SelectionFilterTypeItemViewModel : ObservableObject
 
     public Type EntityType { get; }
 
-    public string DisplayName { get; }
+    [ObservableProperty]
+    public partial string DisplayName { get; internal set; }
 
     [ObservableProperty]
     public partial bool IsEnabled { get; set; } = true;

@@ -7,7 +7,7 @@ namespace Direct2dCad.ViewModels.Toolboxes;
 public partial class CommandLineToolboxViewModel
 {
     private async Task<CadCommandLineResult> DispatchLineAsync(string commandLine,
-        CadDocumentViewModel? document, CadEditor? editor, CancellationToken token)
+        CadDocumentViewModel? document, CadEditor? editor, CancellationToken token, bool emitUnavailableWarning = true)
     {
         var tool = await _toolCommandLineService.TryExecuteAsync(commandLine, token);
         token.ThrowIfCancellationRequested();
@@ -15,8 +15,13 @@ public partial class CommandLineToolboxViewModel
         // A delayed dispatcher may decline an input after its tab was closed or replaced.
         if (document is not null && (document.IsDisposed || !ReferenceEquals(document.CadEditor, editor)))
         {
-            AddMessage(CadCommandLineEntryKind.Warning, CadUiText.Get("TerminalDocumentUnavailable"));
-            return new(false, CadUiText.Get("TerminalDocumentUnavailable"));
+            var message = CadUiText.Get("TerminalDocumentUnavailable");
+            if (emitUnavailableWarning)
+            {
+                AddMessage(CadCommandLineEntryKind.Warning, message);
+                return new(false, string.Empty);
+            }
+            return new(false, message);
         }
         var result = _commandLineService.Execute(commandLine, document);
         if (commandLine.Equals("HELP", StringComparison.OrdinalIgnoreCase) || commandLine == "?")
@@ -50,7 +55,7 @@ public partial class CommandLineToolboxViewModel
             if (CommandName(line) == "SCRIPT") return Stopped(index, "Nested SCRIPT commands are not supported.");
             AddEntry(CadCommandLineEntryKind.Input, $"[{Path.GetFileName(path)}:{index + 1}] > {line}");
             CadCommandLineResult result;
-            try { result = await DispatchLineAsync(line, expectedDocument, expectedDocument?.CadEditor, token); }
+            try { result = await DispatchLineAsync(line, expectedDocument, expectedDocument?.CadEditor, token, emitUnavailableWarning: false); }
             catch (OperationCanceledException) { throw; }
             catch (Exception exception) { return Stopped(index, exception.Message); }
             token.ThrowIfCancellationRequested();

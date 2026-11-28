@@ -269,7 +269,8 @@ public sealed class CadHandleSceneBuilder
 
             case CadEllipse ellipse:
                 AddGrip(items, entity.Id, ellipse.Center, CadHandleType.Center, gripStyle);
-                foreach(var angle in new[]{0.0,Math.PI/2,Math.PI,Math.PI*1.5}) AddGrip(items,entity.Id,ellipse.GetPointAtAngle(angle),CadHandleType.Radius,gripStyle);
+                foreach (var angle in new[] { 0.0, Math.PI / 2, Math.PI, Math.PI * 1.5 }) AddGrip(
+                    items, entity.Id, ellipse.GetPointAtAngle(angle), CadHandleType.Radius, gripStyle);
                 break;
 
             case CadEllipseArc ellipseArc:
@@ -284,10 +285,10 @@ public sealed class CadHandleSceneBuilder
                 break;
 
             case CadRectangle rectangle:
-                var b=rectangle.FrameBounds;
-                foreach(var point in new CadPointD[]{new(b.MinX,b.MinY),new(b.MaxX,b.MinY),new(b.MaxX,b.MaxY),new(b.MinX,b.MaxY)})
-                    AddGrip(items,entity.Id,rectangle.GeometryTransform.TransformPoint(point),CadHandleType.BoundsCorner,gripStyle);
-                AddGrip(items,entity.Id,b.Center,CadHandleType.Center,gripStyle);
+                var b = rectangle.FrameBounds;
+                foreach (var point in new CadPointD[] { new(b.MinX, b.MinY), new(b.MaxX, b.MinY), new(b.MaxX, b.MaxY), new(b.MinX, b.MaxY) })
+                    AddGrip(items, entity.Id, rectangle.GeometryTransform.TransformPoint(point), CadHandleType.BoundsCorner, gripStyle);
+                AddGrip(items, entity.Id, b.Center, CadHandleType.Center, gripStyle);
                 break;
 
             case CadPolyline polyline:

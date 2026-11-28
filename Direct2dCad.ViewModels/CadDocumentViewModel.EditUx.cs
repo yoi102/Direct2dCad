@@ -1,5 +1,5 @@
-using Direct2dCad.Db.Geometry;
 using CommunityToolkit.Mvvm.Input;
+using Direct2dCad.Db.Geometry;
 using Direct2dCad.Lang;
 using Direct2dCad.ViewModels.Enums;
 
@@ -41,7 +41,9 @@ public partial class CadDocumentViewModel
         (!HasChamferParameter || double.IsFinite(Millimetres(EditSecondDistance)) && Millimetres(EditSecondDistance) > CadGeometryTolerance.Absolute) &&
         (!HasRectArrayParameters || ArrayRows is >= 1 and <= 1000 && ArrayColumns is >= 1 and <= 1000 &&
             (long)ArrayRows * ArrayColumns is >= 2 && (long)ArrayRows * ArrayColumns * Math.Max(1, _editTargets.Count) <= 10000 &&
-            double.IsFinite(Millimetres(ArraySpacingX) * Math.Max(1, ArrayColumns-1)) && double.IsFinite(Millimetres(ArraySpacingY) * Math.Max(1, ArrayRows-1)) &&
+            double.IsFinite(Millimetres(ArraySpacingX) * Math.Max(1, ArrayColumns - 1))
+            && double.IsFinite(Millimetres(ArraySpacingY) * Math.Max(1, ArrayRows - 1))
+            &&
             (ArrayColumns == 1 || Math.Abs(Millimetres(ArraySpacingX)) > CadGeometryTolerance.Absolute) &&
             (ArrayRows == 1 || Math.Abs(Millimetres(ArraySpacingY)) > CadGeometryTolerance.Absolute)) &&
         (!HasPolarArrayParameters || ArrayCount is >= 2 and <= 1000 && (long)ArrayCount * Math.Max(1, _editTargets.Count) <= 10000 &&
@@ -51,13 +53,23 @@ public partial class CadDocumentViewModel
     {
         if (_editParameterInputValid == valid) return;
         _editParameterInputValid = valid;
-        if (valid) { StepInputError=""; EditErrorDetail=""; }
+        if (valid) { StepInputError = ""; EditErrorDetail = ""; }
         NotifyEditUx();
         RequestOverlayRender();
     }
     private void NotifyEditUx()
     {
-        foreach (var name in new[] { nameof(EditInstruction), nameof(EditDistanceLabel), nameof(EditSelectionDisplay), nameof(EditReselectText), nameof(EditKeyboardHint), nameof(EditActionText), nameof(CanAdvanceEdit), nameof(EditFeedback) })
+        foreach (var name in new[]
+        {
+            nameof(EditInstruction),
+            nameof(EditDistanceLabel),
+            nameof(EditSelectionDisplay),
+            nameof(EditReselectText),
+            nameof(EditKeyboardHint),
+            nameof(EditActionText),
+            nameof(CanAdvanceEdit),
+            nameof(EditFeedback)
+        })
             OnPropertyChanged(name);
     }
     private void EditParametersChanged()
@@ -91,15 +103,18 @@ public partial class CadDocumentViewModel
     partial void OnEditWholePolylineChanged(bool value)
     {
         OnPropertyChanged(nameof(CanChangeCornerTrim));
-        if(value && _editTargets.Count>1)
-        { _editTargets.RemoveRange(1,_editTargets.Count-1); _editPicks.RemoveRange(1,_editPicks.Count-1); }
-        _editCornerPreviewTarget=null;
-        var applying=_applyingEditDynamicInput;
-        _applyingEditDynamicInput=true;
-        try { if(value) TrimCornerLines=true; }
-        finally { _applyingEditDynamicInput=applying; }
+        if (value && _editTargets.Count > 1)
+        {
+            _editTargets.RemoveRange(1, _editTargets.Count - 1);
+            _editPicks.RemoveRange(1, _editPicks.Count - 1);
+        }
+        _editCornerPreviewTarget = null;
+        var applying = _applyingEditDynamicInput;
+        _applyingEditDynamicInput = true;
+        try { if (value) TrimCornerLines = true; }
+        finally { _applyingEditDynamicInput = applying; }
         CadEditor.Selection.Replace(_editTargets);
-        StepInputError=""; EditErrorDetail="";
+        StepInputError = ""; EditErrorDetail = "";
         NotifyDrawingUx();
         RequestOverlayRender();
     }
@@ -107,11 +122,11 @@ public partial class CadDocumentViewModel
     [RelayCommand]
     private void ReselectEditObjects()
     {
-        var valid=_editParameterInputValid;
+        var valid = _editParameterInputValid;
         var distanceLocked = _offsetDistanceLockedByParameter;
-        ClearEditInteraction(); _editParameterInputValid=valid;
+        ClearEditInteraction(); _editParameterInputValid = valid;
         _offsetDistanceLockedByParameter = distanceLocked;
-        CadEditor.Selection.Clear(); StepInputError=""; EditErrorDetail="";
-        NotifyDrawingUx(); RequestOverlayRender(updateHandleScene:true);
+        CadEditor.Selection.Clear(); StepInputError = ""; EditErrorDetail = "";
+        NotifyDrawingUx(); RequestOverlayRender(updateHandleScene: true);
     }
 }

@@ -5,8 +5,8 @@ using Antelcat.I18N.WPF;
 using AvalonDock;
 using AvalonDock.DependencyInjection;
 using CommunityToolkit.Mvvm.DependencyInjection;
-using Direct2dCad.Application.Platform;
 using Direct2dCad.Desktop;
+using Direct2dCad.ViewModels.Services.Events;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
 using Direct2dCad.ViewModels.Services.Platform.Printing;
@@ -19,6 +19,7 @@ using Direct2dCad.wpf.Services.Notifications;
 using Direct2dCad.wpf.Services.Ole;
 using Direct2dCad.wpf.Services.Printing;
 using Direct2dCad.wpf.Services.Toolboxes;
+using MessagePipe;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Direct2dCad;
@@ -51,6 +52,24 @@ public partial class App : System.Windows.Application
         MainWindow = mainWindow;
         mainWindow.Show();
         _ = CadDesktopServices.StartMcpAsync(_serviceProvider, e.Args);
+        // Drawings passed as arguments ("Open with", a shortcut) open once the window has settled.
+        var files = Direct2dCad.ViewModels.Start.CadStartFiles.ParseCommandLine(e.Args);
+        if (files.Count > 0)
+            _ = mainWindow.Dispatcher.InvokeAsync(
+                () => OpenStartupFilesAsync(files),
+                DispatcherPriority.ApplicationIdle);
+    }
+
+    private async void OpenStartupFilesAsync(IReadOnlyList<string> files)
+    {
+        try
+        {
+            await _serviceProvider.GetRequiredService<Direct2dCad.ViewModels.MainViewModel>().OpenFilesAsync(files);
+        }
+        catch (Exception exception)
+        {
+            WpfCrashLog.Write(exception, "Startup open files");
+        }
     }
 
     /// <summary>The WPF host's composition (internal so the integration tests can validate the container).</summary>
@@ -88,12 +107,14 @@ public partial class App : System.Windows.Application
         services.AddSingleton<ICadViewCaptureService, CadViewCaptureService>();
         services.AddSingleton<IAiFileImportService, AiFileImportService>();
         services.AddSingleton<IClipboardTextService, ClipboardTextService>();
-        services.AddSingleton<IOleHostService, OleHostService>();
+        services.AddSingleton<IOleHostService>(sp =>
+            new OleHostService(sp.GetRequiredService<IPublisher<CadOleObjectUpdatedMessage>>(), dispatcher));
         services.AddSingleton<ICadPrintService, CadPrintService>();
         services.AddSingleton<IDialogService, DialogService>();
         services.AddSingleton<ToolboxLayoutPersistenceService>();
         services.AddSingleton<ISystemFontCatalog, WpfSystemFontCatalog>();
         services.AddSingleton<ISnackbarService, SnackbarService>();
+        services.AddSingleton<IAccessibilityAnnouncer>(_ => new WpfAccessibilityAnnouncer(dispatcher));
         services.AddSingleton<IToolboxIconProvider, ToolboxIconProvider>();
 
         services.AddTransient<MainWindow>();
@@ -108,7 +129,8 @@ public partial class App : System.Windows.Application
 
     private sealed class DockToolboxRegistrar(DockLayoutBuilder dock) : ICadToolboxRegistrar
     {
-        public void Add<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TToolbox>()
+        public void Add<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(
+            System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TToolbox>()
             where TToolbox : CadToolboxViewModelBase => dock.AddToolbox<TToolbox>();
     }
 }

@@ -316,7 +316,9 @@ internal static class CadAgentToolSelector
             priority.Add(ContainsAny(normalized, "edit", "replace", "修改", "替换") ? "set_ole_object_data" : "add_ole_object");
         }
         if (ContainsAny(normalized, "layout", "paper space", "布局", "图纸空间", "视口"))
-            Add(availableTools.Where(tool => tool.Name.Contains("layout", StringComparison.Ordinal) || tool.Name == "activate_space").Select(tool => tool.Name));
+            Add(
+                availableTools.Where(tool => tool.Name.Contains("layout", StringComparison.Ordinal) || tool.Name == "activate_space")
+                    .Select(tool => tool.Name));
         if (ContainsAny(normalized, "reassociate", "重新关联", "重关联")) priority.Add("reassociate_dimension");
         if (ContainsAny(normalized, "capture", "screenshot", "render", "截图", "画面", "看图")) priority.Add("capture_view");
         if (ContainsAny(normalized, "print", "打印")) priority.Add("print_document");

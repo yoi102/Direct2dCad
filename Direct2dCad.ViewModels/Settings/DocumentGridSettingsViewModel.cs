@@ -114,7 +114,8 @@ public partial class DocumentGridSettingsViewModel : DocumentSettingsSectionView
             result.Name,
             result.SpacingX,
             result.SpacingY,
-            result.LinkAxes);
+            result.LinkAxes,
+            DisplayUnit: _displayUnit);
         GridSpacingPresets.Add(item);
         SelectedGridSpacingPreset = item;
         NotifyListCommandStateChanged();
@@ -139,13 +140,17 @@ public partial class DocumentGridSettingsViewModel : DocumentSettingsSectionView
         if (result is null)
             return;
 
+        var index = GridSpacingPresets.IndexOf(current);
+        if (index < 0)
+            return;
+
         var replacement = new GridSpacingPresetItemViewModel(
             current.Id,
             result.Name,
             result.SpacingX,
             result.SpacingY,
-            result.LinkAxes);
-        var index = GridSpacingPresets.IndexOf(current);
+            result.LinkAxes,
+            DisplayUnit: _displayUnit);
         GridSpacingPresets[index] = replacement;
         if (ReferenceEquals(SelectedMajorGridPreset, current))
             SelectedMajorGridPreset = replacement;

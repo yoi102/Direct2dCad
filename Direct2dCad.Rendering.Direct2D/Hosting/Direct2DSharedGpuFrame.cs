@@ -18,10 +18,16 @@ public sealed unsafe class Direct2DSharedGpuFrame : IDisposable
         Width = width; Height = height; DevicePointer = device.NativePointer;
         _texture = device.CreateTexture2D(new Texture2DDescription
         {
-            Width = (uint)width, Height = (uint)height, MipLevels = 1, ArraySize = 1,
-            Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
-            Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
-            CPUAccessFlags = CpuAccessFlags.None, MiscFlags = ResourceOptionFlags.SharedKeyedMutex
+            Width = (uint)width,
+            Height = (uint)height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
+            CPUAccessFlags = CpuAccessFlags.None,
+            MiscFlags = ResourceOptionFlags.SharedKeyedMutex
         });
         try
         {

@@ -22,9 +22,29 @@ public abstract class CadToolboxViewModelBase : ObservableToolboxBase
             ? savedZone
             : defaultZone;
         IsOpenByDefault = savedState?.IsOpen ?? isOpenByDefault;
+        Direct2dCad.Lang.CadUiText.Track(this, static toolbox => toolbox.OnLanguageChanged());
     }
 
     public string ContentId { get; }
+
+    private string? _titleKey;
+
+    /// <summary>The resource key of <c>Title</c>; set it instead of the title so a language change retitles the panel.</summary>
+    protected string? TitleKey
+    {
+        get => _titleKey;
+        set
+        {
+            _titleKey = value;
+            if (value is not null) Title = Direct2dCad.Lang.CadUiText.Get(value);
+        }
+    }
+
+    /// <summary>Runs after the UI language changes. Overrides refresh the text they built from resources.</summary>
+    protected virtual void OnLanguageChanged()
+    {
+        if (_titleKey is not null) Title = Direct2dCad.Lang.CadUiText.Get(_titleKey);
+    }
 
     private static bool TryParseDockZone(string? value, out DockZone zone)
     {

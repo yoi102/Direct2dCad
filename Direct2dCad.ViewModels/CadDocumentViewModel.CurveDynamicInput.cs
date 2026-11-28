@@ -22,16 +22,16 @@ public readonly record struct CadDynamicInputMeasurement(
 public partial class CadDocumentViewModel
 {
     private bool IsEllipseDrawing => CadCanvasToolMode is CadCanvasToolMode.EllipseCenter or CadCanvasToolMode.EllipseAxisEnd or CadCanvasToolMode.EllipseArc;
-    private bool IsCenterArcDrawing => CadCanvasToolMode is CadCanvasToolMode.ArcStartCenterEnd or CadCanvasToolMode.ArcStartCenterAngle or
-        CadCanvasToolMode.ArcStartCenterLength or CadCanvasToolMode.ArcCenterStartEnd or CadCanvasToolMode.ArcCenterStartAngle or CadCanvasToolMode.ArcCenterStartLength;
-    private bool IsCenterFirstArcDrawing => CadCanvasToolMode is CadCanvasToolMode.ArcCenterStartEnd or CadCanvasToolMode.ArcCenterStartAngle or CadCanvasToolMode.ArcCenterStartLength;
+    private bool IsCenterArcDrawing => CadCanvasToolMode == CadCanvasToolMode.ArcCenterStartEnd;
 
     private string[] GetCurveDynamicInputKeys()
     {
         if (IsEllipseDrawing && _drawingState.PendingEllipsePoints.Count >= 2)
             return _drawingState.PendingEllipsePoints.Count switch
             {
-                2 => ["AxisX", "AxisY"], 3 => ["AxisX", "AxisY", "StartAngle"], _ => ["AxisX", "AxisY", "Angle"]
+                2 => ["AxisX", "AxisY"],
+                3 => ["AxisX", "AxisY", "StartAngle"],
+                _ => ["AxisX", "AxisY", "Angle"]
             };
         if (CadCanvasToolMode == CadCanvasToolMode.CircleThreePoint && _drawingState.PendingCircleSecondPoint is not null)
             return ["Radius"];
@@ -42,11 +42,9 @@ public partial class CadDocumentViewModel
         return CadCanvasToolMode switch
         {
             CadCanvasToolMode.ArcThreePoint => ["Radius", "Angle"],
-            CadCanvasToolMode.ArcStartCenterLength or CadCanvasToolMode.ArcCenterStartLength => ["Length"],
             CadCanvasToolMode.ArcStartEndRadius => ["Radius"],
             CadCanvasToolMode.ArcStartEndDirection => ["Direction"],
-            CadCanvasToolMode.ArcStartCenterEnd or CadCanvasToolMode.ArcStartCenterAngle or CadCanvasToolMode.ArcStartEndAngle or
-                CadCanvasToolMode.ArcCenterStartEnd or CadCanvasToolMode.ArcCenterStartAngle => ["Angle"],
+            CadCanvasToolMode.ArcCenterStartEnd => ["Angle"],
             _ => []
         };
     }
@@ -61,7 +59,8 @@ public partial class CadDocumentViewModel
             if (state.PendingEllipsePoints.Count == 2) return axes;
             var angle = EllipseAngleFrom(ellipse.Center, ellipse.RadiusX, ellipse.RadiusY, pointer, ellipse.RotationRadians);
             if (state.PendingEllipsePoints.Count == 4)
-                angle = ResolveSweepAngle(EllipseAngleFrom(ellipse.Center, ellipse.RadiusX, ellipse.RadiusY, state.PendingEllipsePoints[3], ellipse.RotationRadians), angle, true);
+                angle = ResolveSweepAngle(
+                    EllipseAngleFrom(ellipse.Center, ellipse.RadiusX, ellipse.RadiusY, state.PendingEllipsePoints[3], ellipse.RotationRadians), angle, true);
             return [.. axes, NormalizePositive(angle) * 180 / Math.PI];
         }
         if (CadCanvasToolMode == CadCanvasToolMode.CircleThreePoint)
@@ -80,8 +79,6 @@ public partial class CadDocumentViewModel
             CadCanvasToolMode.ArcThreePoint or CadCanvasToolMode.ArcContinue => [Display(valid ? arc.Radius : fallbackRadius), sweep],
             CadCanvasToolMode.ArcStartEndRadius => [Display(valid ? arc.Radius : fallbackRadius)],
             CadCanvasToolMode.ArcStartEndDirection => [NormalizePositive(AngleFrom(state.PendingWorldPoint!.Value, pointer)) * 180 / Math.PI],
-            CadCanvasToolMode.ArcStartCenterLength or CadCanvasToolMode.ArcCenterStartLength =>
-                [valid ? Display(GetArcPoint(arc.Center, arc.Radius, arc.StartAngleRadians).DistanceTo(GetArcPoint(arc.Center, arc.Radius, arc.StartAngleRadians + arc.SweepAngleRadians))) : 0],
             _ => [sweep]
         };
     }
@@ -142,7 +139,9 @@ public partial class CadDocumentViewModel
         }
         if (CadCanvasToolMode is CadCanvasToolMode.CircleThreePoint or CadCanvasToolMode.ArcThreePoint)
         {
-            var second = CadCanvasToolMode == CadCanvasToolMode.CircleThreePoint ? _drawingState.PendingCircleSecondPoint!.Value : _drawingState.PendingArcStartPoint!.Value;
+            var second = CadCanvasToolMode == CadCanvasToolMode.CircleThreePoint
+                ? _drawingState.PendingCircleSecondPoint!.Value
+                : _drawingState.PendingArcStartPoint!.Value;
             var hasRaw = TryCreateCircleFromThreePoints(first, second, point, out var rawCenter, out _);
             if (!TryInputCircleCenter(first, second, World(values[0]), hasRaw ? rawCenter : point, out var center)) return false;
             if (CadCanvasToolMode == CadCanvasToolMode.ArcThreePoint && IsDynamicFieldLocked("Angle"))
@@ -164,18 +163,8 @@ public partial class CadDocumentViewModel
         var next = _drawingState.PendingArcStartPoint!.Value;
         if (IsCenterArcDrawing)
         {
-            var center = IsCenterFirstArcDrawing ? first : next;
-            var start = IsCenterFirstArcDrawing ? next : first;
-            if (CadCanvasToolMode is CadCanvasToolMode.ArcStartCenterLength or CadCanvasToolMode.ArcCenterStartLength)
-            {
-                if (values[0] <= 0 || World(values[0]) > center.DistanceTo(start) * 2) return false;
-                point = start + InputDirection(start, point) * World(values[0]);
-            }
-            else
-            {
-                if (!IsInputSweep(values[0])) return false;
-                point = GetArcPoint(center, center.DistanceTo(start), AngleFrom(center, start) + values[0] * Math.PI / 180);
-            }
+            if (!IsInputSweep(values[0])) return false;
+            point = GetArcPoint(first, first.DistanceTo(next), AngleFrom(first, next) + values[0] * Math.PI / 180);
         }
         else
         {
@@ -184,10 +173,6 @@ public partial class CadDocumentViewModel
             var side = (point - midpoint).Dot(normal) < 0 ? -1 : 1;
             switch (CadCanvasToolMode)
             {
-                case CadCanvasToolMode.ArcStartEndAngle:
-                    if (!IsInputSweep(values[0])) return false;
-                    point = midpoint + normal * (side * first.DistanceTo(next) * .5 * Math.Tan(values[0] * Math.PI / 720));
-                    break;
                 case CadCanvasToolMode.ArcStartEndRadius:
                     if (values[0] <= 0 || World(values[0]) < first.DistanceTo(next) * .5) return false;
                     point = first + normal * (side * World(values[0]));
@@ -284,14 +269,14 @@ public partial class CadDocumentViewModel
             }
             if (_dynamicInputKind == DynamicInputKind.Grip && GripDynamicInputAnchor is { } gripAnchor)
             {
-                var keys=GetGripDynamicInputKeys();
-                if(keys[0] is "Length" or "Radius" or "AxisX" or "AxisY") Add(keys[0],gripAnchor,point);
-                if(keys.Length>1 && keys[1]=="Angle") AddAbsoluteAngle("Angle",gripAnchor,point);
-                if(keys[0]=="Width" && GripEntity is Direct2dCad.Db.Data.Entities.CadRectangle rectangle)
+                var keys = GetGripDynamicInputKeys();
+                if (keys[0] is "Length" or "Radius" or "AxisX" or "AxisY") Add(keys[0], gripAnchor, point);
+                if (keys.Length > 1 && keys[1] == "Angle") AddAbsoluteAngle("Angle", gripAnchor, point);
+                if (keys[0] == "Width" && GripEntity is Direct2dCad.Db.Data.Entities.CadRectangle rectangle)
                 {
-                    var local=CadMatrixD.CreateRotation(-rectangle.RotationRadians).TransformVector(point-gripAnchor);
-                    var corner=gripAnchor+CadMatrixD.CreateRotation(rectangle.RotationRadians).TransformVector(new(local.X,0));
-                    Add("Width",gripAnchor,corner); Add("Height",corner,point);
+                    var local = CadMatrixD.CreateRotation(-rectangle.RotationRadians).TransformVector(point - gripAnchor);
+                    var corner = gripAnchor + CadMatrixD.CreateRotation(rectangle.RotationRadians).TransformVector(new(local.X, 0));
+                    Add("Width", gripAnchor, corner); Add("Height", corner, point);
                 }
             }
             else if (_dynamicInputKind == DynamicInputKind.Curve)
@@ -321,7 +306,6 @@ public partial class CadDocumentViewModel
                         {
                             case "Radius": Add(inputField.Key, arc.Center, start); break;
                             case "Angle": AddAngle(inputField.Key, arc.Center, start, end, arc.SweepAngleRadians * 180 / Math.PI); break;
-                            case "Length": Add(inputField.Key, start, end); break;
                             case "Direction": AddAbsoluteAngle(inputField.Key, state.PendingWorldPoint!.Value, point); break;
                         }
                 }

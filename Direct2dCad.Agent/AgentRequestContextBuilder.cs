@@ -156,7 +156,8 @@ internal static class AgentRequestContextBuilder
         // smaller retry). An image request fails here instead, before an incomplete request is sent.
         if (messages.Sum(EstimateMessageTokens) > tokenBudget &&
             messages.Any(message => (message.ContentParts ?? []).Any(part => part.Type == AiChatContentPartType.Image)))
-            throw new InvalidOperationException("The image input cannot fit in the configured context window together with the current request. Increase the context window, attach fewer images, or start a new conversation.");
+            throw new InvalidOperationException(
+                "The image input cannot fit in the configured context window together with the current request. Increase the context window, attach fewer images, or start a new conversation.");
     }
 
     private static void RemoveAssistantExchange(List<AiChatMessage> messages, int assistantIndex)
@@ -253,7 +254,8 @@ internal static class AgentRequestContextBuilder
             contentParts.Any(part => part.Type == AiChatContentPartType.Image) &&
             contentParts.Count(part => part.Type == AiChatContentPartType.Image) * 1024 + 8 >= tokenBudget)
         {
-            throw new InvalidOperationException("The image input cannot fit in the configured context window. Increase the context window or reduce the attached images.");
+            throw new InvalidOperationException(
+                "The image input cannot fit in the configured context window. Increase the context window or reduce the attached images.");
         }
 
         var textLength = (message.Content?.Length ?? 0) +

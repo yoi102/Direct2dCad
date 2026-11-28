@@ -7,6 +7,9 @@ permissions:
 jobs:
   desktop:
     runs-on: [self-hosted, Windows, X64, interactive-desktop]
+    # Build, managed and Windows integration tests take about 15 minutes and the UI automation suite another
+    # 20-25 minutes on the dedicated desktop; Run-IsolatedUi.ps1 itself gives up after an hour.
+    timeout-minutes: 90
     env:
       ContinuousIntegrationBuild: true
     steps:
@@ -18,7 +21,13 @@ jobs:
       # only on this dedicated desktop. managed-regression.yml runs the Windows integration tests on hosted runners.
       - name: Native and UI regression on dedicated unlocked desktop
         shell: pwsh
-        run: ./scripts/testing/Run-Regression.ps1 -IncludeWindowsIntegration -IncludeUiAutomation -IncludeClipboardTests -ResultsDirectory TestResults/desktop-ci
+        run: >-
+          ./scripts/testing/Run-Regression.ps1 -IncludeWindowsIntegration -IncludeUiAutomation -IncludeClipboardTests
+          -ExcludeCategories Scale,Perf -BlameHangTimeout 10m -ResultsDirectory TestResults/desktop-ci
+      - name: Summarize results
+        if: always()
+        shell: pwsh
+        run: ./scripts/testing/Write-TestSummary.ps1 -ResultsDirectory ./TestResults/desktop-ci -Title 'Windows desktop regression'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

@@ -41,7 +41,7 @@
             <TextBlock AutomationProperties.AutomationId="EditStepPrompt" Text="{Binding EditInstruction}"
                        Margin="0,4,0,0" TextWrapping="Wrap" FontSize="11" Opacity="0.8" />
             <TextBlock AutomationProperties.AutomationId="EditFeedback" Text="{Binding EditFeedback}" ToolTip="{Binding EditErrorDetail}"
-                       TextWrapping="Wrap" FontSize="11" Foreground="#F07178">
+                       TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Cad.Brush.ErrorText}">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock">
                         <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger></Style.Triggers>

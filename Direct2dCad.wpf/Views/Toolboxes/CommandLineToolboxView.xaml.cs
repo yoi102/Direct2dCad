@@ -219,53 +219,27 @@ public partial class CommandLineToolboxView : UserControl
         if (DataContext is not CommandLineToolboxViewModel viewModel)
             return;
         if (HandleTerminalKey(viewModel, key, modifiers, MoveCaretToCommandEnd,
-            moveNext => MoveSuggestionSelection(viewModel, moveNext),
+            _ => ShowSelectedSuggestion(viewModel),
             key == Key.Enter && modifiers == ModifierKeys.None
                 ? CadEnterKeyGuard.ShouldIgnoreRepeat(e, modifiers) : e.IsRepeat)) e.Handled = true;
     }
 
     internal static bool HandleTerminalKey(CommandLineToolboxViewModel viewModel, Key key, ModifierKeys modifiers,
-        Action moveCaret, Action<bool> moveSuggestion, bool isRepeat = false)
+        Action moveCaret, Action<bool> showSuggestion, bool isRepeat = false)
     {
         var shortcut = CadShortcutCatalog.Find(CadShortcutScope.Terminal, key, modifiers);
         if (shortcut is null) return false;
-        if (isRepeat && shortcut.Action is CadShortcutAction.Confirm or CadShortcutAction.Cancel) return true;
-        switch (shortcut.Action)
+        // The decisions are shared with the Avalonia terminal; this view only moves its caret and list.
+        switch (viewModel.HandleShortcut(shortcut.Action, isRepeat))
         {
-            case CadShortcutAction.Confirm:
-                if (viewModel.SelectedSuggestion is not null && viewModel.AcceptSelectedSuggestion())
-                {
-                    moveCaret();
-                    break;
-                }
-                viewModel.SubmitCommandInput();
-                break;
-            case CadShortcutAction.SuggestionUp:
-                if (viewModel.HasSuggestions && !viewModel.IsNavigatingHistory)
-                    moveSuggestion(false);
-                else
-                    viewModel.ShowPreviousCommand();
+            case CadTerminalKeyOutcome.NotHandled:
+                return false;
+            case CadTerminalKeyOutcome.SuggestionMoved:
+                showSuggestion(shortcut.Action == CadShortcutAction.SuggestionDown);
                 moveCaret();
                 break;
-            case CadShortcutAction.SuggestionDown:
-                if (viewModel.HasSuggestions && !viewModel.IsNavigatingHistory)
-                    moveSuggestion(true);
-                else
-                    viewModel.ShowNextCommand();
+            case CadTerminalKeyOutcome.CaretToEnd:
                 moveCaret();
-                break;
-            case CadShortcutAction.Complete:
-                if (!viewModel.HasSuggestions) return false; // Normal focus navigation when there is nothing to complete.
-                viewModel.CompleteCommand();
-                moveCaret();
-                break;
-            case CadShortcutAction.Cancel:
-                if (viewModel.HasSuggestions)
-                    viewModel.DismissSuggestions();
-                else if (viewModel.IsCommandExecuting)
-                    viewModel.CancelCurrentCommand(preserveDraft: true);
-                else
-                    return false; // The window cancels the CAD interaction and returns focus to its canvas.
                 break;
         }
         return true;
@@ -293,13 +267,8 @@ public partial class CommandLineToolboxView : UserControl
         CommandInput.CaretIndex = CommandInput.Text.Length;
     }
 
-    private void MoveSuggestionSelection(CommandLineToolboxViewModel viewModel, bool moveNext)
+    private void ShowSelectedSuggestion(CommandLineToolboxViewModel viewModel)
     {
-        if (moveNext)
-            viewModel.SelectNextSuggestion();
-        else
-            viewModel.SelectPreviousSuggestion();
-
         if (viewModel.SelectedSuggestion is not null)
             SuggestionList.ScrollIntoView(viewModel.SelectedSuggestion);
     }
@@ -317,7 +286,13 @@ public partial class CommandLineToolboxView : UserControl
         if (text.Length == 0)
             return;
 
-        Clipboard.SetText(text);
+        try
+        {
+            Clipboard.SetText(text);
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+        }
         e.Handled = true;
     }
 }

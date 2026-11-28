@@ -350,8 +350,11 @@ internal static class CadDocumentMapper
                     FitPoints = x.FitPoints.Select(ToData).ToList(),
                     Nurbs = new CadNurbsData
                     {
-                        Degree = x.Degree, ControlPoints = x.ControlPoints.Select(ToData).ToList(),
-                        Knots = x.Knots.ToList(), Weights = x.Weights.ToList(), Periodic = x.Nurbs.IsPeriodic
+                        Degree = x.Degree,
+                        ControlPoints = x.ControlPoints.Select(ToData).ToList(),
+                        Knots = x.Knots.ToList(),
+                        Weights = x.Weights.ToList(),
+                        Periodic = x.Nurbs.IsPeriodic
                     },
                     Closed = x.Closed,
                     GraphicStyleId = x.GraphicStyleId?.Value,
@@ -519,7 +522,9 @@ internal static class CadDocumentMapper
         CadShapeTextsSection shapeTexts,
         CadImagesSection images,
         CadOleObjectsSection oleObjects,
-        CadBlockReferencesSection blockReferences, CancellationToken cancellationToken = default)
+        CadBlockReferencesSection blockReferences,
+        CancellationToken cancellationToken = default,
+        bool validateAndRefresh = true)
     {
         var document = new CadDocument(
             new DocumentId(documentInfo.Id),
@@ -550,20 +555,24 @@ internal static class CadDocumentMapper
             layouts.Layouts.Count + 1,
             blockReferences.BlockReferences.Count);
 
-        ApplySettings(document, settings,cancellationToken);
-        ApplyStyles(document, styles,cancellationToken);
-        ApplyLayers(document, layers,cancellationToken);
-        ApplyLayouts(document, layouts,cancellationToken);
-        ApplyBlocks(document, blocks,cancellationToken);
-        ApplyEntities(document, lines, circles, ellipses, arcs, rectangles, polylines, splines, compositePaths, texts, shapeTexts, images, oleObjects, cancellationToken);
+        ApplySettings(document, settings, cancellationToken);
+        ApplyStyles(document, styles, cancellationToken);
+        ApplyLayers(document, layers, cancellationToken);
+        ApplyLayouts(document, layouts, cancellationToken);
+        ApplyBlocks(document, blocks, cancellationToken);
+        ApplyEntities(
+            document, lines, circles, ellipses, arcs, rectangles, polylines, splines, compositePaths, texts, shapeTexts, images, oleObjects, cancellationToken);
         ApplyBlockReferences(document, blockReferences, cancellationToken);
-        CadDocumentReferenceValidation.ValidateKnownReferences(document,cancellationToken);
-        document.RefreshBlockReferenceBounds(cancellationToken);
+        if (validateAndRefresh)
+        {
+            CadDocumentReferenceValidation.ValidateKnownReferences(document, cancellationToken);
+            document.RefreshBlockReferenceBounds(cancellationToken);
+        }
 
         return document;
     }
 
-    private static void ApplyBlocks(CadDocument document, CadBlocksSection section,CancellationToken cancellationToken=default)
+    private static void ApplyBlocks(CadDocument document, CadBlocksSection section, CancellationToken cancellationToken = default)
     {
         foreach (var block in section.Blocks)
         {
@@ -601,13 +610,16 @@ internal static class CadDocumentMapper
         }
     }
 
-    private static void ApplySettings(CadDocument document, CadSettingsSection settings,CancellationToken cancellationToken=default)
+    private static void ApplySettings(CadDocument document, CadSettingsSection settings, CancellationToken cancellationToken = default)
     {
         document.ViewSettings.Snap = new CadSnapSettings
         {
-            GridEnabled = settings.GridSnapEnabled, ObjectsEnabled = settings.ObjectSnapEnabled,
-            OrthoEnabled = settings.OrthoEnabled, PolarEnabled = settings.PolarEnabled,
-            PolarIncrementDegrees = settings.PolarIncrementDegrees, ScreenTolerance = settings.SnapScreenTolerance,
+            GridEnabled = settings.GridSnapEnabled,
+            ObjectsEnabled = settings.ObjectSnapEnabled,
+            OrthoEnabled = settings.OrthoEnabled,
+            PolarEnabled = settings.PolarEnabled,
+            PolarIncrementDegrees = settings.PolarIncrementDegrees,
+            ScreenTolerance = settings.SnapScreenTolerance,
             Modes = settings.ObjectSnapModes
         };
         document.ViewSettings.Snap.Validate();
@@ -722,7 +734,7 @@ internal static class CadDocumentMapper
             : 1.0;
     }
 
-    private static void ApplyLayers(CadDocument document, CadLayerSection section,CancellationToken cancellationToken=default)
+    private static void ApplyLayers(CadDocument document, CadLayerSection section, CancellationToken cancellationToken = default)
     {
         // The default layer may be deleted while another layer remains; it must stay deleted.
         if (section.Layers.Count > 0 && section.Layers.All(layer => layer.Id != LayerId.Default.Value))
@@ -759,7 +771,7 @@ internal static class CadDocumentMapper
         }
     }
 
-    private static void ApplyStyles(CadDocument document, CadStylesSection section,CancellationToken cancellationToken=default)
+    private static void ApplyStyles(CadDocument document, CadStylesSection section, CancellationToken cancellationToken = default)
     {
         foreach (var lineTypeData in section.LineTypes ?? [])
         {
@@ -1096,7 +1108,7 @@ internal static class CadDocumentMapper
         }
     }
 
-    private static void ApplyLayouts(CadDocument document, CadLayoutsSection section,CancellationToken cancellationToken=default)
+    private static void ApplyLayouts(CadDocument document, CadLayoutsSection section, CancellationToken cancellationToken = default)
     {
         if (section.Layouts.Count == 0)
             return;
@@ -1126,7 +1138,7 @@ internal static class CadDocumentMapper
             layout.SetPaperColor(UnpackColor(data.PaperColorArgb));
             foreach (var viewportData in data.Viewports)
             {
-            cancellationToken.ThrowIfCancellationRequested();
+                cancellationToken.ThrowIfCancellationRequested();
                 var viewport = new CadLayoutViewport(
                     new LayoutViewportId(viewportData.Id),
                     CadRectD.FromLTRB(
@@ -1346,7 +1358,7 @@ internal static class CadDocumentMapper
         entity.SetVisible(data.IsVisible);
         var storedLineWeight = ToStoredLineWeight(data.LineWeight);
         var hasStoredByLayerLineWeight = data.LineWeight is { } rawLineWeight && rawLineWeight < 0;
-        var hasGraphicLineWeight = HasExplicitGraphicLineWeight(document, GetGraphicStyleId(entity));
+        var hasGraphicLineWeight = HasExplicitGraphicLineWeight(document, entity.GetGraphicStyleId());
         var useLayerLineWeight = data.UseLayerLineWeight ??
                                  (hasStoredByLayerLineWeight ||
                                   storedLineWeight is null && !hasGraphicLineWeight);
@@ -1354,7 +1366,7 @@ internal static class CadDocumentMapper
         entity.SetLineWeightState(storedLineWeight, useLayerLineWeight);
         entity.SetColorSource(ToColorSource(
             data.ColorSource,
-            data.UseLayerColor ?? (GetGraphicStyleId(entity) is null)));
+            data.UseLayerColor ?? (entity.GetGraphicStyleId() is null)));
         entity.SetStrokeStyle(ToStrokeStyle(data));
         entity.SetZIndex(data.ZIndex);
 
@@ -1399,27 +1411,6 @@ internal static class CadDocumentMapper
 
         var lineWeight = new CadLineWeight(value.Value);
         return lineWeight.IsByLayer ? null : lineWeight;
-    }
-
-    private static StyleId? GetGraphicStyleId(CadEntity entity)
-    {
-        return entity switch
-        {
-            CadLine line => line.GraphicStyleId,
-            CadCircle circle => circle.GraphicStyleId,
-            CadEllipse ellipse => ellipse.GraphicStyleId,
-            CadEllipseArc ellipseArc => ellipseArc.GraphicStyleId,
-            CadRectangle rectangle => rectangle.GraphicStyleId,
-            CadArc arc => arc.GraphicStyleId,
-            CadPolyline polyline => polyline.GraphicStyleId,
-            CadSpline spline => spline.GraphicStyleId,
-            CadCompositePath path => path.GraphicStyleId,
-            CadRegion path => path.GraphicStyleId,
-            CadText text => text.GraphicStyleId,
-            CadShapeText shapeText => shapeText.GraphicStyleId,
-            CadBlockReference blockReference => blockReference.GraphicStyleId,
-            _ => null
-        };
     }
 
     private static bool HasExplicitGraphicLineWeight(CadDocument document, StyleId? styleId)

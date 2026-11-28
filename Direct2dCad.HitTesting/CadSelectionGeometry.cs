@@ -56,7 +56,9 @@ public sealed class CadSelectionRegion
     private readonly double _flatness;
     private readonly HashSet<BlockId> _visited = [];
     private readonly List<CadEdgePrimitive> _primitives = [];
+    private const int MaximumExpandedBlockInstances = 1_000_000;
     private readonly Dictionary<BlockId, DefinitionSummary> _definitions = [];
+    private int _remainingBlockExpansions = MaximumExpandedBlockInstances;
 
     public CadSelectionRegion(CadDocument document, IReadOnlyList<CadPointD> region, CadHitTestOptions options)
     {
@@ -78,6 +80,7 @@ public sealed class CadSelectionRegion
     public bool Touches(CadEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
+        _remainingBlockExpansions = MaximumExpandedBlockInstances;
         return Touches(entity, CadMatrixD.Identity, 0);
     }
 
@@ -85,6 +88,7 @@ public sealed class CadSelectionRegion
     public bool IsContained(CadEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
+        _remainingBlockExpansions = MaximumExpandedBlockInstances;
         return Contained(entity, CadMatrixD.Identity, 0) == Containment.Inside;
     }
 
@@ -210,7 +214,8 @@ public sealed class CadSelectionRegion
         childTransform = default;
         summary = default;
         var definitionId = reference.DefinitionBlockId;
-        if (depth >= MaxBlockDepth ||
+        if (_remainingBlockExpansions <= 0 ||
+            depth >= MaxBlockDepth ||
             !_document.TryGetBlock(definitionId, out var definition) ||
             definition is null ||
             !_visited.Add(definitionId))
@@ -218,8 +223,10 @@ public sealed class CadSelectionRegion
             return false;
         }
 
+        _remainingBlockExpansions--;
+
         childTransform = CadBlockTransform.Create(definition, reference) * transform;
-        summary = Summarize(definitionId, depth);
+        summary = Summarize(definitionId, depth, out _);
         return true;
     }
 
@@ -228,11 +235,15 @@ public sealed class CadSelectionRegion
     /// conservative (the spatial index relies on them) and padding is a world length, so the summary
     /// bounds a reference's drawn content whatever its transform.
     /// </summary>
-    private DefinitionSummary Summarize(BlockId definitionId, int depth)
+    private DefinitionSummary Summarize(BlockId definitionId, int depth, out bool truncated)
     {
         if (_definitions.TryGetValue(definitionId, out var cached))
+        {
+            truncated = false;
             return cached;
+        }
 
+        truncated = false;
         var bounds = CadRectD.Empty;
         var padding = 0.0;
         var hasGeometry = false;
@@ -243,17 +254,27 @@ public sealed class CadSelectionRegion
 
             if (child is CadBlockReference nested)
             {
-                if (depth + 1 >= MaxBlockDepth ||
-                    !_document.TryGetBlock(nested.DefinitionBlockId, out var nestedDefinition) ||
-                    nestedDefinition is null ||
-                    !_visited.Add(nested.DefinitionBlockId))
+                if (depth + 1 >= MaxBlockDepth)
                 {
+                    truncated = true;
+                    continue;
+                }
+                if (!_document.TryGetBlock(nested.DefinitionBlockId, out var nestedDefinition) ||
+                    nestedDefinition is null)
+                {
+                    continue;
+                }
+                if (!_visited.Add(nested.DefinitionBlockId))
+                {
+                    truncated = true;
                     continue;
                 }
 
                 try
                 {
-                    var inner = Summarize(nested.DefinitionBlockId, depth + 1);
+                    var inner = Summarize(nested.DefinitionBlockId, depth + 1, out var nestedTruncated);
+                    if (nestedTruncated)
+                        truncated = true;
                     if (!inner.HasGeometry)
                         continue;
                     hasGeometry = true;
@@ -275,7 +296,8 @@ public sealed class CadSelectionRegion
         }
 
         var summary = new DefinitionSummary(bounds, padding, hasGeometry && !bounds.IsEmpty);
-        _definitions[definitionId] = summary;
+        if (!truncated)
+            _definitions[definitionId] = summary;
         return summary;
     }
 

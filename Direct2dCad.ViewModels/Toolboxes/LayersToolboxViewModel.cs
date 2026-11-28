@@ -1,12 +1,11 @@
-using Direct2dCad.ViewModels.Collections;
 using AvalonDock.Core;
-using AvalonDock.Mvvm.CommunityToolkit;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Lang;
 using Direct2dCad.Lang.Strings;
+using Direct2dCad.ViewModels.Collections;
 using Direct2dCad.ViewModels.Services.Events;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
@@ -32,7 +31,7 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
         ISubscriber<CadDocumentInteractionStateChangedMessage> interactionStateChangedSubscriber)
         : base(toolboxLayoutSettingsStore, "toolbox.layers", DockZone.BottomLeft, isOpenByDefault: true)
     {
-        Title = Strings.Layers;
+        TitleKey = LangKeys.Layers;
         _interactionStateChangedSubscription = interactionStateChangedSubscriber.Subscribe(OnInteractionStateChanged);
         Icon = toolboxIconProvider.Layers;
         Shortcut = "Ctrl+Shift+L";
@@ -64,9 +63,23 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
         RefreshLayers();
     }
 
-    public void MoveLayer(LayerItemViewModel layer, int insertIndex)
+    private bool CanEditDocument => _documentViewModel is { CadEditor.Document.IsReadOnly: false };
+
+    private bool GuardEditable(LayerId? restoreLayerId = null)
     {
         if (_documentViewModel is null)
+            return false;
+        if (!_documentViewModel.CadEditor.Document.IsReadOnly)
+            return true;
+        if (restoreLayerId is { } id)
+            RestoreLayerItems(id);
+        _snackbarService.Enqueue(_documentViewModel.CadEditor.Document.CompatibilityNotice ?? "The document is read-only.", level: CadMessageLevel.Warning);
+        return false;
+    }
+
+    public void MoveLayer(LayerItemViewModel layer, int insertIndex)
+    {
+        if (!GuardEditable(layer.LayerId))
             return;
 
         var oldIndex = Layers.IndexOf(layer);
@@ -91,6 +104,8 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
     internal void RenameLayer(LayerItemViewModel layer, string name)
     {
         if (_documentViewModel is null || !Layers.Contains(layer))
+            return;
+        if (!GuardEditable(layer.LayerId))
             return;
 
         if (string.IsNullOrWhiteSpace(name))
@@ -126,6 +141,8 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
     {
         if (_documentViewModel is null || !Layers.Contains(layer))
             return;
+        if (!GuardEditable(layer.LayerId))
+            return;
 
         ExecuteAndRefresh(
             () => _documentViewModel.CadEditor.SetLayerState(
@@ -139,6 +156,8 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
     internal void SetLayerAppearance(LayerItemViewModel layer)
     {
         if (_documentViewModel is null || !Layers.Contains(layer))
+            return;
+        if (!GuardEditable(layer.LayerId))
             return;
 
         var lineWeight = ResolveLayerLineWeight(layer.LineWeight);
@@ -165,6 +184,8 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
     internal void SetLayerPriority(LayerItemViewModel layer)
     {
         if (_documentViewModel is null || !Layers.Contains(layer))
+            return;
+        if (!GuardEditable(layer.LayerId))
             return;
 
         // Reorder the existing items immediately so the toolbox stays in sync
@@ -203,10 +224,10 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
     [RelayCommand(CanExecute = nameof(CanAddLayer))]
     private void AddLayer()
     {
-        if (_documentViewModel is null)
+        if (!GuardEditable())
             return;
 
-        var document = _documentViewModel.CadEditor.Document;
+        var document = _documentViewModel!.CadEditor.Document;
         var name = CreateUniqueLayerName(document);
         var priority = Layers.Count == 0 ? 0 : Layers.Min(x => x.Priority) - 1;
         var layerId = _documentViewModel.CadEditor.CreateLayer(
@@ -220,13 +241,15 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
 
     private bool CanAddLayer()
     {
-        return _documentViewModel is not null;
+        return CanEditDocument;
     }
 
     [RelayCommand(CanExecute = nameof(CanDeleteSelectedLayer))]
     private async Task DeleteSelectedLayer()
     {
         if (_documentViewModel is null || SelectedLayer is not { } layer || !Layers.Contains(layer) || Layers.Count <= 1)
+            return;
+        if (!GuardEditable(layer.LayerId))
             return;
 
         var documentViewModel = _documentViewModel;
@@ -242,7 +265,7 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
             Strings.LayerDeleteConfirmTitle,
             ViewServiceIdentifiers.RootDialogHost);
 
-        if (!deleteConfirmed || attachmentVersion != _attachmentVersion)
+        if (!deleteConfirmed || attachmentVersion != _attachmentVersion || !CanEditDocument)
             return;
 
         var fallbackSelection = Layers.FirstOrDefault(x => !ReferenceEquals(x, layer))?.LayerId;
@@ -253,7 +276,7 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
 
     private bool CanDeleteSelectedLayer()
     {
-        return Layers.Count > 1;
+        return CanEditDocument && Layers.Count > 1;
     }
 
     [RelayCommand(CanExecute = nameof(CanMoveSelectedLayerUp))]
@@ -267,7 +290,7 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
 
     private bool CanMoveSelectedLayerUp()
     {
-        return SelectedLayer is { } selected && Layers.IndexOf(selected) > 0;
+        return CanEditDocument && SelectedLayer is { } selected && Layers.IndexOf(selected) > 0;
     }
 
     [RelayCommand(CanExecute = nameof(CanMoveSelectedLayerDown))]
@@ -276,12 +299,13 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
         if (SelectedLayer is null)
             return;
 
-        MoveLayer(SelectedLayer, Layers.IndexOf(SelectedLayer) + 2);
+        MoveLayer(SelectedLayer, Math.Max(0, Layers.IndexOf(SelectedLayer) + 2));
     }
 
     private bool CanMoveSelectedLayerDown()
     {
-        return SelectedLayer is { } selected &&
+        return CanEditDocument &&
+               SelectedLayer is { } selected &&
                Layers.IndexOf(selected) >= 0 &&
                Layers.IndexOf(selected) < Layers.Count - 1;
     }
@@ -430,6 +454,7 @@ public sealed partial class LayerItemViewModel : ObservableObject
         _owner = owner ?? throw new ArgumentNullException(nameof(owner));
         LayerId = layer.Id;
         RefreshFromLayer(layer, priority, entityCount);
+        Direct2dCad.Lang.CadUiText.Track(this, static item => item.OnPropertyChanged(nameof(ToolTipText)));
     }
 
     public LayerId LayerId { get; }
@@ -438,7 +463,10 @@ public sealed partial class LayerItemViewModel : ObservableObject
 
     public bool IsDefaultLayer => LayerId.Equals(LayerId.Default);
 
-    public string ToolTipText => $"Id: {LayerIdText}, Entities: {EntityCount}";
+    public string ToolTipText => string.Format(
+        Direct2dCad.Lang.CadUiText.GetOrDefault(Direct2dCad.Lang.LangKeys.LayerTooltipFormat, "Id: {0}, Entities: {1}"),
+        LayerIdText,
+        EntityCount);
 
     [ObservableProperty]
     public partial string Name { get; set; } = string.Empty;

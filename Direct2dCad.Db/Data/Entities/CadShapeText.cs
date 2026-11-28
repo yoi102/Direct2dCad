@@ -3,7 +3,7 @@ using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Db.Data.Entities;
 
-public sealed class CadShapeText : CadEntity
+public sealed class CadShapeText : CadEntity, ICadGraphicStyledEntity
 {
     public const double DefaultInvertedMarginFactor = CadText.DefaultInvertedMarginFactor;
     private IReadOnlyList<CadStrokeTextSegment>? _strokeSegments;
@@ -69,57 +69,57 @@ public sealed class CadShapeText : CadEntity
             ShapeFontId);
     }
 
-    public void SetText(string text)
+    internal void SetText(string text)
     {
         Text = text ?? string.Empty;
         RebuildDerivedGeometry();
     }
 
-    public void SetPosition(CadPointD position)
+    internal void SetPosition(CadPointD position)
     {
         Position = position;
         RebuildDerivedGeometry();
     }
 
-    public void SetHeight(double height)
+    internal void SetHeight(double height)
     {
         Height = GuardPositive(height, nameof(height));
         RebuildDerivedGeometry();
     }
 
-    public void SetRotation(double rotationRadians)
+    internal void SetRotation(double rotationRadians)
     {
         RotationRadians = GuardFinite(rotationRadians, nameof(rotationRadians));
         RebuildDerivedGeometry();
     }
 
-    public void SetWidthFactor(double widthFactor)
+    internal void SetWidthFactor(double widthFactor)
     {
         WidthFactor = GuardPositive(widthFactor, nameof(widthFactor));
         RebuildDerivedGeometry();
     }
 
-    public void SetCharacterSpacingFactor(double characterSpacingFactor)
+    internal void SetCharacterSpacingFactor(double characterSpacingFactor)
     {
         CharacterSpacingFactor = GuardNonNegative(characterSpacingFactor, nameof(characterSpacingFactor));
         RebuildDerivedGeometry();
     }
 
-    public void SetObliqueAngle(double obliqueAngleRadians)
+    internal void SetObliqueAngle(double obliqueAngleRadians)
     {
         ObliqueAngleRadians = GuardFinite(obliqueAngleRadians, nameof(obliqueAngleRadians));
         RebuildDerivedGeometry();
     }
 
-    public void SetInverted(bool isInverted) => IsInverted = isInverted;
+    internal void SetInverted(bool isInverted) => IsInverted = isInverted;
 
-    public void SetShapeFont(CadShapeFontId shapeFontId)
+    internal void SetShapeFont(CadShapeFontId shapeFontId)
     {
         ShapeFontId = CadShapeFontRegistry.GetOrDefault(shapeFontId).Id;
         RebuildDerivedGeometry();
     }
 
-    public void SetInvertedMarginFactor(double invertedMarginFactor)
+    internal void SetInvertedMarginFactor(double invertedMarginFactor)
     {
         InvertedMarginFactor = GuardNonNegative(invertedMarginFactor, nameof(invertedMarginFactor));
     }
@@ -129,7 +129,7 @@ public sealed class CadShapeText : CadEntity
         return Height * InvertedMarginFactor;
     }
 
-    public void SetGeometry(
+    internal void SetGeometry(
         CadPointD position,
         double height,
         double rotationRadians,
@@ -152,7 +152,8 @@ public sealed class CadShapeText : CadEntity
         RebuildDerivedGeometry();
     }
 
-    public void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    internal void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    void ICadGraphicStyledEntity.SetGraphicStyleInternal(StyleId? styleId) => SetGraphicStyleInternal(styleId);
 
     private void RebuildDerivedGeometry()
     {

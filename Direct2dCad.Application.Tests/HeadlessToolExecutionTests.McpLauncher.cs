@@ -22,14 +22,14 @@ public sealed partial class HeadlessToolExecutionTests
         var name = $@"Local\Direct2dCad.Tests.Launch.{Guid.NewGuid():N}";
         var held = await CadMcpInstanceLauncher.AcquireNamedLockAsync(name, TimeSpan.FromSeconds(5), timeout.Token);
 
+        // The waiter that gives up proves the lock stayed exclusive for its whole wait, during which the patient
+        // waiter below was waiting too; no fixed delay decides whether it had a chance to take the lock.
+        var next = CadMcpInstanceLauncher.AcquireNamedLockAsync(name, TimeSpan.FromSeconds(10), timeout.Token);
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         bounded.CancelAfter(TimeSpan.FromSeconds(5));
         var gaveUp = await Assert.ThrowsAsync<TimeoutException>(() =>
             CadMcpInstanceLauncher.AcquireNamedLockAsync(name, TimeSpan.FromMilliseconds(300), bounded.Token));
         Assert.Contains("Another Direct2dCad MCP bridge", gaveUp.Message);
-
-        var next = CadMcpInstanceLauncher.AcquireNamedLockAsync(name, TimeSpan.FromSeconds(10), timeout.Token);
-        await Task.Delay(300, timeout.Token);
         Assert.False(next.IsCompleted);
         held.Dispose();
         held.Dispose(); // Releasing twice is harmless.

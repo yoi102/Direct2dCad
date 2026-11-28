@@ -2,16 +2,16 @@ using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Db.Data.Entities;
 
-public sealed class CadRectangle : Curve
+public sealed class CadRectangle : Curve, ICadGraphicStyledEntity, ICadFillStyledEntity
 {
     private CadRectD _bounds;
     private double _cornerRadiusX;
     private double _cornerRadiusY;
     public double RotationRadians { get; private set; }
     public CadRectD FrameBounds => _bounds;
-    public CadMatrixD GeometryTransform => CadMatrixD.CreateRotation(RotationRadians,_bounds.Center);
-    public CadPointD ToLocal(CadPointD point) => CadMatrixD.CreateRotation(-RotationRadians,_bounds.Center).TransformPoint(point);
-    public void SetRotation(double angle) => RotationRadians=double.IsFinite(angle) ? angle : throw new ArgumentOutOfRangeException(nameof(angle));
+    public CadMatrixD GeometryTransform => CadMatrixD.CreateRotation(RotationRadians, _bounds.Center);
+    public CadPointD ToLocal(CadPointD point) => CadMatrixD.CreateRotation(-RotationRadians, _bounds.Center).TransformPoint(point);
+    internal void SetRotation(double angle) => RotationRadians = double.IsFinite(angle) ? angle : throw new ArgumentOutOfRangeException(nameof(angle));
 
     public override bool IsClosed => true;
 
@@ -26,7 +26,7 @@ public sealed class CadRectangle : Curve
         }
     }
 
-    public override CadRectD Bounds => RotationRadians==0 ? _bounds : _bounds.Transform(GeometryTransform);
+    public override CadRectD Bounds => RotationRadians == 0 ? _bounds : _bounds.Transform(GeometryTransform);
 
     public double CornerRadiusX => _cornerRadiusX;
 
@@ -52,13 +52,13 @@ public sealed class CadRectangle : Curve
         SetCornerRadius(cornerRadiusX, cornerRadiusY);
     }
 
-    public void SetBounds(CadRectD bounds)
+    internal void SetBounds(CadRectD bounds)
     {
         _bounds = GuardBounds(bounds);
         NormalizeCornerRadius();
     }
 
-    public void SetGeometry(CadPointD firstCorner, CadPointD oppositeCorner)
+    internal void SetGeometry(CadPointD firstCorner, CadPointD oppositeCorner)
     {
         SetBounds(CadRectD.FromLTRB(
             firstCorner.X,
@@ -67,28 +67,30 @@ public sealed class CadRectangle : Curve
             oppositeCorner.Y));
     }
 
-    public void SetCornerRadius(double radiusX, double radiusY)
+    internal void SetCornerRadius(double radiusX, double radiusY)
     {
         _cornerRadiusX = GuardRadius(radiusX, nameof(radiusX));
         _cornerRadiusY = GuardRadius(radiusY, nameof(radiusY));
         NormalizeCornerRadius();
     }
 
-    public void SetCornerRadiusX(double radiusX)
+    internal void SetCornerRadiusX(double radiusX)
     {
         _cornerRadiusX = GuardRadius(radiusX, nameof(radiusX));
         NormalizeCornerRadius();
     }
 
-    public void SetCornerRadiusY(double radiusY)
+    internal void SetCornerRadiusY(double radiusY)
     {
         _cornerRadiusY = GuardRadius(radiusY, nameof(radiusY));
         NormalizeCornerRadius();
     }
 
-    public void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    internal void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    void ICadGraphicStyledEntity.SetGraphicStyleInternal(StyleId? styleId) => SetGraphicStyleInternal(styleId);
 
-    public void SetFillStyleInternal(StyleId? styleId) => FillStyleId = styleId;
+    internal void SetFillStyleInternal(StyleId? styleId) => FillStyleId = styleId;
+    void ICadFillStyledEntity.SetFillStyleInternal(StyleId? styleId) => SetFillStyleInternal(styleId);
 
     private static CadRectD GuardBounds(CadRectD bounds)
     {

@@ -1,5 +1,3 @@
-using BenchmarkDotNet.Running;
-
 namespace Direct2dCad.Benchmarks;
 
 public static class Program
@@ -26,12 +24,12 @@ public static class Program
         }
         if (args.Length == 3 && args[0] == "--dxf-zoom")
         { DxfZoomRunner.Run(args[1], args[2]); return; }
-        if(args.Length==2 && args[0]=="--m1-m3-baseline")
-        { MilestoneBaselineRunner.Run(args[1]);return; }
-        if(args.Length==2 && args[0]=="--m4-m6-evidence")
-        { MilestoneDeliveryRunner.Run(args[1]);return; }
-        if(args.Length==2 && args[0]=="--region-dxf-evidence")
-        { RegionDxfExportRunner.Run(args[1]);return; }
+        if (args.Length == 2 && args[0] == "--m1-m3-baseline")
+        { MilestoneBaselineRunner.Run(args[1]); return; }
+        if (args.Length == 2 && args[0] == "--m4-m6-evidence")
+        { MilestoneDeliveryRunner.Run(args[1]); return; }
+        if (args.Length == 2 && args[0] == "--region-dxf-evidence")
+        { RegionDxfExportRunner.Run(args[1]); return; }
         var effectiveArgs = new List<string>(args.Length);
         var smoke = false;
         for (var index = 0; index < args.Length; index++)
@@ -62,7 +60,7 @@ public static class Program
             effectiveArgs.Add("Dry");
         }
 
-        BenchmarkSwitcher
+        BenchmarkDotNet.Running.BenchmarkSwitcher
             .FromAssembly(typeof(Program).Assembly)
             .Run([.. effectiveArgs]);
 #endif

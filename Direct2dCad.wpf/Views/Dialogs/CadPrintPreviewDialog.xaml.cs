@@ -2,9 +2,9 @@ using System.Printing;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using Direct2dCad.wpf.Services.Printing;
-using Direct2dCad.ViewModels.Services.Platform.Printing;
 using Direct2dCad.Lang;
+using Direct2dCad.ViewModels.Services.Platform.Printing;
+using Direct2dCad.wpf.Services.Printing;
 
 namespace Direct2dCad.wpf.Views.Dialogs;
 
@@ -16,7 +16,7 @@ public partial class CadPrintPreviewDialog
     private readonly CadPrintRequest _request;
     private int _previewVersion;
     private bool _closed;
-    private readonly SemaphoreSlim _previewGate=new(1,1);
+    private readonly SemaphoreSlim _previewGate = new(1, 1);
 
     internal CadPrintPreviewDialog(
         ImageSource preview,
@@ -27,9 +27,9 @@ public partial class CadPrintPreviewDialog
     {
         ArgumentNullException.ThrowIfNull(preview);
         ArgumentNullException.ThrowIfNull(printers);
-        _request=request;
+        _request = request;
         InitializeComponent();
-        Closed+=(_,_)=>{_closed=true;_previewVersion++;};
+        Closed += (_, _) => { _closed = true; _previewVersion++; };
 
         _printers = printers;
         DocumentNameText.Text = documentName;
@@ -37,10 +37,10 @@ public partial class CadPrintPreviewDialog
 
         OrientationCombo.SelectedValue = initialOrientation;
         DpiInput.Value = CadPrintService.DefaultRenderDpi;
-        ScalingCombo.SelectedIndex=0;
-        RangeCombo.Visibility=request.IsModelSpace?Visibility.Visible:Visibility.Collapsed;
-        RangeLabel.Visibility=RangeCombo.Visibility;
-        RangeCombo.SelectedIndex=0;
+        ScalingCombo.SelectedIndex = 0;
+        RangeCombo.Visibility = request.IsModelSpace ? Visibility.Visible : Visibility.Collapsed;
+        RangeLabel.Visibility = RangeCombo.Visibility;
+        RangeCombo.SelectedIndex = 0;
 
         PrinterCombo.ItemsSource = _printers;
         PrinterCombo.SelectedItem = _printers.FirstOrDefault(printer => printer.IsDefault) ?? _printers[0];
@@ -73,34 +73,38 @@ public partial class CadPrintPreviewDialog
             return;
         }
 
-        if(PrinterCombo.SelectedItem is not CadPrinterChoice printer || ScalingCombo is null || PercentInput is null || PrintButton is null)return;
-        var version=++_previewVersion;Selection=null;PrintButton.IsEnabled=false;
-        PercentInput.Visibility=ScalingCombo.SelectedIndex==2?Visibility.Visible:Visibility.Collapsed;
+        if (PrinterCombo.SelectedItem is not CadPrinterChoice printer || ScalingCombo is null || PercentInput is null || PrintButton is null) return;
+        var version = ++_previewVersion; Selection = null; PrintButton.IsEnabled = false;
+        PercentInput.Visibility = ScalingCombo.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
         try
         {
             await Task.Delay(100);
-            if(_closed || version!=_previewVersion)return;
-            var candidate=new CadPrintPreviewSelection(printer.QueueName,paper.MediaSize,orientation,
-                Math.Clamp((int)Math.Round(CopiesInput.Value??1),1,999),Math.Clamp((int)Math.Round(DpiInput.Value??300),72,1200))
-            {Scaling=(CadPaperScaling)Math.Max(0,ScalingCombo.SelectedIndex),Percent=PercentInput.Value??100,UseCurrentView=RangeCombo.SelectedIndex==1};
+            if (_closed || version != _previewVersion) return;
+            var candidate = new CadPrintPreviewSelection(printer.QueueName, paper.MediaSize, orientation,
+                Math.Clamp((int)Math.Round(CopiesInput.Value ?? 1), 1, 999), Math.Clamp((int)Math.Round(DpiInput.Value ?? 300), 72, 1200))
+            {
+                Scaling = (CadPaperScaling)Math.Max(0, ScalingCombo.SelectedIndex),
+                Percent = PercentInput.Value ?? 100,
+                UseCurrentView = RangeCombo.SelectedIndex == 1
+            };
             await _previewGate.WaitAsync();
             CadValidatedPrintPreview result;
             try
             {
-                if(_closed || version!=_previewVersion)return;
-                result=await CadPrintService.ValidatePreviewAsync(_request,candidate);
+                if (_closed || version != _previewVersion) return;
+                result = await CadPrintService.ValidatePreviewAsync(_request, candidate);
             }
-            finally{_previewGate.Release();}
-            if(_closed || version!=_previewVersion)return;
-            Selection=result.Selection;PreviewImage.Source=result.Image;PrintButton.IsEnabled=true;
-            ClippingText.Text=CadUiText.Get(result.Selection.Placement!.IsClipped?"PrintClipped":"PrintInsideBounds");
-            SetPageAspect(result.Selection.PageWidth,result.Selection.PageHeight);
+            finally { _previewGate.Release(); }
+            if (_closed || version != _previewVersion) return;
+            Selection = result.Selection; PreviewImage.Source = result.Image; PrintButton.IsEnabled = true;
+            ClippingText.Text = CadUiText.Get(result.Selection.Placement!.IsClipped ? "PrintClipped" : "PrintInsideBounds");
+            SetPageAspect(result.Selection.PageWidth, result.Selection.PageHeight);
         }
-        catch(Exception ex){if(!_closed && version==_previewVersion)ClippingText.Text=ex.Message;}
+        catch (Exception ex) { if (!_closed && version == _previewVersion) ClippingText.Text = ex.Message; }
     }
 
-    private void OptionsChanged(object sender,RoutedEventArgs e)=>UpdatePreviewPageSize();
-    private void SetPageAspect(double width,double height)
+    private void OptionsChanged(object sender, RoutedEventArgs e) => UpdatePreviewPageSize();
+    private void SetPageAspect(double width, double height)
     {
 
         var aspect = width / Math.Max(height, double.Epsilon);
@@ -159,12 +163,12 @@ internal sealed record CadPrintPreviewSelection(
     int Copies,
     int RenderDpi)
 {
-    public CadPaperScaling Scaling {get;init;}=CadPaperScaling.ActualSize;
-    public double Percent {get;init;}=100;
-    public bool UseCurrentView {get;init;}
-    public byte[]? ValidatedTicket {get;init;}
-    public CadPrintPlacement? Placement {get;init;}
-    public double PageWidth {get;init;}
-    public double PageHeight {get;init;}
+    public CadPaperScaling Scaling { get; init; } = CadPaperScaling.ActualSize;
+    public double Percent { get; init; } = 100;
+    public bool UseCurrentView { get; init; }
+    public byte[]? ValidatedTicket { get; init; }
+    public CadPrintPlacement? Placement { get; init; }
+    public double PageWidth { get; init; }
+    public double PageHeight { get; init; }
 }
-internal sealed record CadValidatedPrintPreview(CadPrintPreviewSelection Selection,ImageSource Image);
+internal sealed record CadValidatedPrintPreview(CadPrintPreviewSelection Selection, ImageSource Image);

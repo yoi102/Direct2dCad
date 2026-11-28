@@ -34,7 +34,9 @@ internal sealed class CadLayerTools(
                 ["layer"] = LayerSchema(),
                 ["new_name"] = StringSchema("New unique layer name")
             }, ["layer", "new_name"])),
-        Tool("delete_layer", "Delete a layer and all entities on it with an undoable command. Requires delete_entities=true and confirm=true. A document must retain at least one layer.",
+        Tool(
+            "delete_layer",
+            "Delete a layer and all entities on it with an undoable command. Requires delete_entities=true and confirm=true. A document must retain at least one layer.",
             ObjectSchema(new Dictionary<string, object>
             {
                 ["document_id"] = DocumentIdSchema(),
@@ -52,7 +54,9 @@ internal sealed class CadLayerTools(
                     description = "Must be true to confirm the deletion, as for delete_entities"
                 }
             }, ["layer", "delete_entities", "confirm"])),
-        Tool("set_layer_properties", "Set layer appearance, visibility, lock, frozen state, or drawing priority with undoable commands. Omitted properties are preserved.",
+        Tool(
+            "set_layer_properties",
+            "Set layer appearance, visibility, lock, frozen state, or drawing priority with undoable commands. Omitted properties are preserved.",
             ObjectSchema(new Dictionary<string, object>
             {
                 ["document_id"] = DocumentIdSchema(),
@@ -301,12 +305,12 @@ internal sealed class CadLayerTools(
     private static object ObjectSchema(
         IReadOnlyDictionary<string, object> properties,
         IReadOnlyList<string>? required = null) => new
-    {
-        type = "object",
-        properties,
-        required = required ?? [],
-        additionalProperties = false
-    };
+        {
+            type = "object",
+            properties,
+            required = required ?? [],
+            additionalProperties = false
+        };
 
     private static object DocumentIdSchema() => StringSchema("Stable open-document ID from list_documents");
     private static object LayerSchema() => StringSchema("Existing layer name or ID");

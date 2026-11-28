@@ -86,7 +86,7 @@ public sealed record CadEllipseClipboardSnapshot(
     CadEntityStateClipboardSnapshot State,
     CadPointD Center,
     double RadiusX,
-    double RadiusY, double RotationRadians=0) : CadEntityClipboardSnapshot(State);
+    double RadiusY, double RotationRadians = 0) : CadEntityClipboardSnapshot(State);
 
 public sealed record CadEllipseArcClipboardSnapshot(
     CadEntityStateClipboardSnapshot State,
@@ -94,7 +94,7 @@ public sealed record CadEllipseArcClipboardSnapshot(
     double RadiusX,
     double RadiusY,
     double StartAngleRadians,
-    double SweepAngleRadians, double RotationRadians=0) : CadEntityClipboardSnapshot(State);
+    double SweepAngleRadians, double RotationRadians = 0) : CadEntityClipboardSnapshot(State);
 
 public sealed record CadArcClipboardSnapshot(
     CadEntityStateClipboardSnapshot State,
@@ -107,7 +107,7 @@ public sealed record CadRectangleClipboardSnapshot(
     CadEntityStateClipboardSnapshot State,
     CadRectD Bounds,
     double CornerRadiusX,
-    double CornerRadiusY, double RotationRadians=0) : CadEntityClipboardSnapshot(State);
+    double CornerRadiusY, double RotationRadians = 0) : CadEntityClipboardSnapshot(State);
 
 public sealed record CadPolylineClipboardSnapshot(
     CadEntityStateClipboardSnapshot State,
@@ -343,9 +343,10 @@ public static class CadClipboardSnapshotFactory
         item = new CadClipboardEntityItem(
             entitySnapshot,
             layerSnapshot,
-            CreateStyleSnapshot(document, ResolveGraphicStyleId(entity)),
-            CreateStyleSnapshot(document, ResolveFillStyleId(entity)),
-            CreateStyleSnapshot(document, ResolveTextStyleId(entity))) { SourceEntityId = entity.Id };
+            CreateStyleSnapshot(document, entity.GetGraphicStyleId()),
+            CreateStyleSnapshot(document, entity.GetFillStyleId()),
+            CreateStyleSnapshot(document, ResolveTextStyleId(entity)))
+        { SourceEntityId = entity.Id };
         return true;
     }
 
@@ -424,14 +425,14 @@ public static class CadClipboardSnapshotFactory
                 blockReference.ScaleY),
             CadLine line => new CadLineClipboardSnapshot(state, line.Start, line.End),
             CadCircle circle => new CadCircleClipboardSnapshot(state, circle.Center, circle.Radius),
-            CadEllipse ellipse => new CadEllipseClipboardSnapshot(state, ellipse.Center, ellipse.RadiusX, ellipse.RadiusY,ellipse.RotationRadians),
+            CadEllipse ellipse => new CadEllipseClipboardSnapshot(state, ellipse.Center, ellipse.RadiusX, ellipse.RadiusY, ellipse.RotationRadians),
             CadEllipseArc ellipseArc => new CadEllipseArcClipboardSnapshot(
                 state,
                 ellipseArc.Center,
                 ellipseArc.RadiusX,
                 ellipseArc.RadiusY,
                 ellipseArc.StartAngleRadians,
-                ellipseArc.SweepAngleRadians,ellipseArc.RotationRadians),
+                ellipseArc.SweepAngleRadians, ellipseArc.RotationRadians),
             CadArc arc => new CadArcClipboardSnapshot(
                 state,
                 arc.Center,
@@ -442,7 +443,7 @@ public static class CadClipboardSnapshotFactory
                 state,
                 rectangle.FrameBounds,
                 rectangle.CornerRadiusX,
-                rectangle.CornerRadiusY,rectangle.RotationRadians),
+                rectangle.CornerRadiusY, rectangle.RotationRadians),
             CadPolyline polyline => new CadPolylineClipboardSnapshot(
                 state,
                 polyline.Points.ToArray(),
@@ -559,38 +560,6 @@ public static class CadClipboardSnapshotFactory
 
         return snapshot is null ? null : snapshot with { SourceStyleId = style.Id };
     }
-
-    private static StyleId? ResolveGraphicStyleId(CadEntity entity)
-        => entity switch
-        {
-            CadLine line => line.GraphicStyleId,
-            CadCircle circle => circle.GraphicStyleId,
-            CadEllipse ellipse => ellipse.GraphicStyleId,
-            CadEllipseArc ellipseArc => ellipseArc.GraphicStyleId,
-            CadArc arc => arc.GraphicStyleId,
-            CadRectangle rectangle => rectangle.GraphicStyleId,
-            CadPolyline polyline => polyline.GraphicStyleId,
-            CadSpline spline => spline.GraphicStyleId,
-            CadCompositePath path => path.GraphicStyleId,
-            CadRegion path => path.GraphicStyleId,
-            CadText text => text.GraphicStyleId,
-            CadShapeText shapeText => shapeText.GraphicStyleId,
-            CadBlockReference blockReference => blockReference.GraphicStyleId,
-            _ => null
-        };
-
-    private static StyleId? ResolveFillStyleId(CadEntity entity)
-        => entity switch
-        {
-            CadCircle circle => circle.FillStyleId,
-            CadEllipse ellipse => ellipse.FillStyleId,
-            CadRectangle rectangle => rectangle.FillStyleId,
-            CadPolyline polyline => polyline.FillStyleId,
-            CadSpline spline => spline.FillStyleId,
-            CadCompositePath path => path.FillStyleId,
-            CadRegion path => path.FillStyleId,
-            _ => null
-        };
 
     private static StyleId? ResolveTextStyleId(CadEntity entity)
         => entity is CadText text ? text.TextStyleId : null;

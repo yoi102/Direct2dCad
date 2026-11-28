@@ -21,7 +21,7 @@
     <Border Background="#B0202429" Padding="8,4" IsVisible="{Binding CadDocumentViewModel.IsEditingBlock}"><StackPanel Orientation="Horizontal" Spacing="8">
      <TextBlock Text="{Binding CadDocumentViewModel.EditingBlockName}" Foreground="White" VerticalAlignment="Center" />
      <TextBlock Text="{local:Loc BlockEditing}" Foreground="White" VerticalAlignment="Center" />
-     <Button Content="×" ToolTip.Tip="{local:Loc ExitBlockEditor}" Command="{Binding CadDocumentViewModel.ExitBlockEditingCommand}" />
+     <Button Content="×" Foreground="White" ToolTip.Tip="{local:Loc ExitBlockEditor}" AutomationProperties.Name="{local:Loc ExitBlockEditor}" Command="{Binding CadDocumentViewModel.ExitBlockEditingCommand}" />
     </StackPanel></Border>
    </StackPanel>
    <Canvas x:Name="Overlay" IsHitTestVisible="True" ClipToBounds="True">
@@ -38,7 +38,7 @@
        </Border>
       </DataTemplate></ItemsControl.ItemTemplate>
      </ItemsControl>
-     <TextBlock x:Name="DynamicError" Text="{Binding CadDocumentViewModel.DynamicInputError}" Foreground="OrangeRed" FontSize="12" MaxWidth="180" TextWrapping="Wrap" IsHitTestVisible="False" />
+     <TextBlock x:Name="DynamicError" Text="{Binding CadDocumentViewModel.DynamicInputError}" Foreground="{DynamicResource CadErrorTextBrush}" FontSize="12" MaxWidth="180" TextWrapping="Wrap" IsHitTestVisible="False" />
     </Canvas>
    </Canvas>
   </Grid>

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using Direct2dCad.AI.Contracts;
 using Direct2dCad.Commands;
@@ -47,7 +46,7 @@ internal static class CadGraphicStyleTools
             changed = changed.Count > 0,
             changed_fields = changed,
             color = color is { } parsedColor ? ColorText(parsedColor) : null,
-            line_weight = (object?) (lineWeight is { } parsedWeight
+            line_weight = (object?)(lineWeight is { } parsedWeight
                 ? parsedWeight.IsByLayer ? "by_layer" : parsedWeight.Value
                 : null),
             line_type_id = lineTypeId?.Value

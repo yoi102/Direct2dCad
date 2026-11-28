@@ -74,7 +74,14 @@ public sealed class CadToolWorkspaceBehaviorTests
         Assert.True(await workspace.CloseDocumentAsync(first.DocumentId, new("discard"), default));
         Assert.Equal(second.DocumentId, Assert.Single(workspace.GetDocuments()).DocumentId);
         Assert.Same(second.Host, context.ActiveEditor.Current);
+        Assert.Same(second.Host, context.ViewModel.CurrentEditorTabViewModel);
         Assert.True(((EditorTabViewModel)first.Host).CadDocumentViewModel.IsDisposed);
+
+        // Closing the last document clears MainViewModel.CurrentEditorTabViewModel too.
+        Assert.True(await workspace.CloseDocumentAsync(second.DocumentId, new("discard"), default));
+        Assert.Empty(workspace.GetDocuments());
+        Assert.Null(context.ActiveEditor.Current);
+        Assert.Null(context.ViewModel.CurrentEditorTabViewModel);
 
         Assert.Throws<ArgumentException>(() => workspace.GetRequiredDocument(first.DocumentId));
         Assert.Throws<ArgumentException>(() => workspace.ActivateDocument("missing"));

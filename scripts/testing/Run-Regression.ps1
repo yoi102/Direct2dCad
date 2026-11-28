@@ -6,6 +6,10 @@
 # - Its clipboard test CadImageAndOleClipboardContentEnterMovablePasteAndCanBePlaced (-IncludeClipboardTests):
 #   it overwrites the system clipboard and cannot restore third-party OLE content, so it runs only on that
 #   dedicated desktop.
+#
+# -ExcludeCategories / -IncludeCategories select xUnit Category traits, e.g. -ExcludeCategories Scale,Perf for pull
+# requests and -IncludeCategories Scale,Perf for the scheduled run (scheduled-extended.yml). -BlameHangTimeout 5m
+# makes a test that runs longer than that, or a crashing test host, fail with a mini dump beside its TRX.
 param(
     [ValidateSet('Debug', 'Release')] [string] $Configuration = 'Release',
     [switch] $CollectCoverage,
@@ -14,15 +18,24 @@ param(
     [switch] $IsolateUiAutomation,
     [switch] $IncludeClipboardTests,
     [switch] $NoBuild,
-    [string] $ResultsDirectory
+    [string] $ResultsDirectory,
+    [string[]] $ExcludeCategories,
+    [string[]] $IncludeCategories,
+    [string] $BlameHangTimeout
 )
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+. (Join-Path $PSScriptRoot 'TestFilter.ps1')
+$blameArguments = @(Get-BlameArguments $BlameHangTimeout)
+$null = Get-TestFilter -IncludeCategories $IncludeCategories -ExcludeCategories $ExcludeCategories
 & (Join-Path $PSScriptRoot 'Test-Architecture.ps1') -RepositoryRoot $root
 & (Join-Path $PSScriptRoot 'Test-ArchitectureGuard.ps1')
 & (Join-Path $PSScriptRoot 'Test-CoverageSummary.ps1')
+& (Join-Path $PSScriptRoot 'Test-TestFilter.ps1')
+& (Join-Path $PSScriptRoot 'Test-TestSummary.ps1')
 & (Join-Path $root 'scripts/delivery/Test-ReleaseVersion.ps1')
+& (Join-Path $root 'scripts/delivery/Test-ReleaseAssets.ps1')
 & (Join-Path $root 'scripts/delivery/Test-LocalShortcut.ps1')
 if (!$ResultsDirectory) {
     $ResultsDirectory = Join-Path $root "TestResults/regression-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
@@ -44,18 +57,20 @@ foreach ($project in $projects) {
     $arguments = @('test', $project.FullName, '-c', $Configuration, '--no-build', '--nologo', '-v', 'minimal',
         '--logger', 'trx', '--results-directory', (Join-Path $ResultsDirectory $project.BaseName))
     if ($CollectCoverage -and !$isUi) { $arguments += '--collect:XPlat Code Coverage' }
+    $clauses = @()
     if ($isUi -and !$IncludeClipboardTests) {
         Write-Warning 'Clipboard UI test excluded. Run it only in a dedicated test desktop with -IncludeClipboardTests.'
-        $arguments += @('--filter', 'FullyQualifiedName!~CadImageAndOleClipboardContentEnterMovablePasteAndCanBePlaced')
+        $clauses += 'FullyQualifiedName!~CadImageAndOleClipboardContentEnterMovablePasteAndCanBePlaced'
     }
+    $filter = Get-TestFilter -IncludeCategories $IncludeCategories -ExcludeCategories $ExcludeCategories -AdditionalClauses $clauses
+    if ($filter) { $arguments += @('--filter', $filter) }
+    $arguments += $blameArguments
     if ($isUi -and $IsolateUiAutomation) {
         $uiArguments = @{
             Configuration = $Configuration
             ResultsDirectory = (Join-Path $ResultsDirectory $project.BaseName)
         }
-        if (!$IncludeClipboardTests) {
-            $uiArguments.Filter = 'FullyQualifiedName!~CadImageAndOleClipboardContentEnterMovablePasteAndCanBePlaced'
-        }
+        if ($filter) { $uiArguments.Filter = $filter }
         try {
             & (Join-Path $PSScriptRoot 'Run-IsolatedUi.ps1') @uiArguments
         }

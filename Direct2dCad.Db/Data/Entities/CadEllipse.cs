@@ -2,7 +2,7 @@ using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Db.Data.Entities;
 
-public sealed class CadEllipse : Curve
+public sealed class CadEllipse : Curve, ICadGraphicStyledEntity, ICadFillStyledEntity
 {
     public CadPointD Center { get; private set; }
     public double RadiusX { get; private set; }
@@ -10,8 +10,9 @@ public sealed class CadEllipse : Curve
     public double RotationRadians { get; private set; }
     public CadMatrixD GeometryTransform => CadMatrixD.CreateRotation(RotationRadians, Center);
     public CadPointD ToLocal(CadPointD point) => CadMatrixD.CreateRotation(-RotationRadians, Center).TransformPoint(point);
-    public CadPointD GetPointAtAngle(double angle) => GeometryTransform.TransformPoint(new(Center.X+RadiusX*Math.Cos(angle),Center.Y+RadiusY*Math.Sin(angle)));
-    public void SetRotation(double angle) => RotationRadians = double.IsFinite(angle) ? angle : throw new ArgumentOutOfRangeException(nameof(angle));
+    public CadPointD GetPointAtAngle(double angle) =>
+        GeometryTransform.TransformPoint(new(Center.X + RadiusX * Math.Cos(angle), Center.Y + RadiusY * Math.Sin(angle)));
+    internal void SetRotation(double angle) => RotationRadians = double.IsFinite(angle) ? angle : throw new ArgumentOutOfRangeException(nameof(angle));
 
     public override bool IsClosed => true;
 
@@ -31,10 +32,12 @@ public sealed class CadEllipse : Curve
     {
         get
         {
-            var c=Math.Cos(RotationRadians);var s=Math.Sin(RotationRadians);
-            var x=Math.Sqrt(RadiusX*RadiusX*c*c+RadiusY*RadiusY*s*s);
-            var y=Math.Sqrt(RadiusX*RadiusX*s*s+RadiusY*RadiusY*c*c);
-            return CadRectD.FromLTRB(Center.X-x,Center.Y-y,Center.X+x,Center.Y+y);
+            var c = Math.Cos(RotationRadians); var s = Math.Sin(RotationRadians);
+            var max = Math.Max(RadiusX, RadiusY);
+            var rx = RadiusX / max; var ry = RadiusY / max;
+            var x = max * Math.Sqrt(rx * rx * c * c + ry * ry * s * s);
+            var y = max * Math.Sqrt(rx * rx * s * s + ry * ry * c * c);
+            return CadRectD.FromLTRB(Center.X - x, Center.Y - y, Center.X + x, Center.Y + y);
         }
     }
 
@@ -53,13 +56,13 @@ public sealed class CadEllipse : Curve
         RadiusY = GuardRadius(radiusY, nameof(radiusY));
     }
 
-    public void SetCenter(CadPointD center) => Center = center;
+    internal void SetCenter(CadPointD center) => Center = center;
 
-    public void SetRadiusX(double radiusX) => RadiusX = GuardRadius(radiusX, nameof(radiusX));
+    internal void SetRadiusX(double radiusX) => RadiusX = GuardRadius(radiusX, nameof(radiusX));
 
-    public void SetRadiusY(double radiusY) => RadiusY = GuardRadius(radiusY, nameof(radiusY));
+    internal void SetRadiusY(double radiusY) => RadiusY = GuardRadius(radiusY, nameof(radiusY));
 
-    public void SetGeometry(CadPointD center, double radiusX, double radiusY)
+    internal void SetGeometry(CadPointD center, double radiusX, double radiusY)
     {
         // Validate before assigning so a rejected value leaves the ellipse unchanged.
         var checkedRadiusX = GuardRadius(radiusX, nameof(radiusX));
@@ -69,9 +72,11 @@ public sealed class CadEllipse : Curve
         RadiusY = checkedRadiusY;
     }
 
-    public void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    internal void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    void ICadGraphicStyledEntity.SetGraphicStyleInternal(StyleId? styleId) => SetGraphicStyleInternal(styleId);
 
-    public void SetFillStyleInternal(StyleId? styleId) => FillStyleId = styleId;
+    internal void SetFillStyleInternal(StyleId? styleId) => FillStyleId = styleId;
+    void ICadFillStyledEntity.SetFillStyleInternal(StyleId? styleId) => SetFillStyleInternal(styleId);
 
     private static double GuardRadius(double radius, string paramName)
     {

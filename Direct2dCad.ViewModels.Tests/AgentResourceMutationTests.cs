@@ -52,9 +52,16 @@ public sealed class AgentResourceMutationTests
         Assert.Equal(style, two.TextStyleId);
         Assert.Equal(count + 1, editor.Document.Styles.Count);
         editor.Undo();
+        Assert.Equal(style, one.TextStyleId);
+        Assert.Null(two.TextStyleId);
+        Assert.Equal(count + 1, editor.Document.Styles.Count);
+        editor.Undo();
         Assert.Null(one.TextStyleId);
         Assert.Null(two.TextStyleId);
         Assert.Equal(count, editor.Document.Styles.Count);
+        editor.Redo();
+        Assert.Equal(style, one.TextStyleId);
+        Assert.Null(two.TextStyleId);
         editor.Redo();
         Assert.Equal(style, one.TextStyleId);
         Assert.Equal(style, two.TextStyleId);
@@ -101,11 +108,16 @@ public sealed class AgentResourceMutationTests
         Assert.Equal(new byte[] { 4, 5, 6 }, ole.CopyOleBytes());
         Assert.Equal(0.8, ole.Opacity);
         editor.Undo();
+        Assert.Equal(new byte[] { 4, 5, 6 }, ole.CopyOleBytes());
+        Assert.Equal(0.4, ole.Opacity);
+        editor.Undo();
         Assert.Equal(new byte[] { 1, 2, 3 }, ole.CopyOleBytes());
         Assert.Equal(0.4, ole.Opacity);
         editor.Redo();
         Assert.Equal(new byte[] { 4, 5, 6 }, ole.CopyOleBytes());
         Assert.Equal("Changed", ole.SourceName);
+        Assert.Equal(0.4, ole.Opacity);
+        editor.Redo();
         Assert.Equal(0.8, ole.Opacity);
     }
 

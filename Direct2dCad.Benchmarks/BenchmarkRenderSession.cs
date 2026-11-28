@@ -1,8 +1,8 @@
+using System.Diagnostics;
 using Direct2dCad.Db;
 using Direct2dCad.Indexing;
 using Direct2dCad.Rendering;
 using Direct2dCad.Rendering.Direct2D.Hosting;
-using System.Diagnostics;
 
 namespace Direct2dCad.Benchmarks;
 
@@ -58,7 +58,7 @@ internal sealed class BenchmarkRenderSession : IDisposable
             EntityBoundsQueryInto = (ownerBlockId, bounds, results) =>
                 SpatialIndex.Query(ownerBlockId, bounds, results)
         });
-        if(!progressivePreparation)RenderHost.RebuildAll(data.Document);
+        if (!progressivePreparation) RenderHost.RebuildAll(data.Document);
     }
 
     public void WarmUp(int frameCount = 2)

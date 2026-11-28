@@ -27,8 +27,16 @@ public sealed partial class RadialMenuSettingsViewModel : ObservableObject
         Profiles =
         [
             new(CadRadialMenuGesture.Middle, Localized("RadialMenuMiddleMouse"), settings.GetActions(CadRadialMenuGesture.Middle), ActionOptions),
-            new(CadRadialMenuGesture.ShiftMiddle, Localized("RadialMenuShiftMiddleMouse"), settings.GetActions(CadRadialMenuGesture.ShiftMiddle), ActionOptions),
-            new(CadRadialMenuGesture.ControlMiddle, Localized("RadialMenuControlMiddleMouse"), settings.GetActions(CadRadialMenuGesture.ControlMiddle), ActionOptions),
+            new(
+                CadRadialMenuGesture.ShiftMiddle,
+                Localized("RadialMenuShiftMiddleMouse"),
+                settings.GetActions(CadRadialMenuGesture.ShiftMiddle),
+                ActionOptions),
+            new(
+                CadRadialMenuGesture.ControlMiddle,
+                Localized("RadialMenuControlMiddleMouse"),
+                settings.GetActions(CadRadialMenuGesture.ControlMiddle),
+                ActionOptions),
             new(CadRadialMenuGesture.AltMiddle, Localized("RadialMenuAltMiddleMouse"), settings.GetActions(CadRadialMenuGesture.AltMiddle), ActionOptions)
         ];
         IsEnabled = settings.IsEnabled;

@@ -1,6 +1,5 @@
 using BenchmarkDotNet.Attributes;
 using Direct2dCad.ChangeTracking;
-using Direct2dCad.Db;
 
 namespace Direct2dCad.Benchmarks;
 

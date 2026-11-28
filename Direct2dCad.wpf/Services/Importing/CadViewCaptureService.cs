@@ -1,7 +1,6 @@
 using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using Direct2dCad.Application.Tools;
 using Direct2dCad.AI.Contracts;
 using Direct2dCad.Rendering.Direct2D.Hosting;
 using Direct2dCad.ViewModels.Services.Platform;
@@ -24,7 +23,7 @@ internal sealed class CadViewCaptureService : ICadViewCaptureService
                 var frame = Direct2DOffscreenRenderer.Render(request.Document, request.Viewport, request.Options,
                     request.Width, request.Height, request.OleDrawCallback);
                 cancellationToken.ThrowIfCancellationRequested();
-                BitmapSource bitmap = BitmapSource.Create(frame.PixelWidth, frame.PixelHeight, 96, 96,
+                var bitmap = BitmapSource.Create(frame.PixelWidth, frame.PixelHeight, 96, 96,
                     PixelFormats.Pbgra32, null, frame.Pixels, frame.Stride);
                 while (true)
                 {
@@ -43,7 +42,8 @@ internal sealed class CadViewCaptureService : ICadViewCaptureService
             }
             catch (OperationCanceledException) { completion.TrySetCanceled(cancellationToken); }
             catch (Exception exception) { completion.TrySetException(exception); }
-        }) { IsBackground = true, Name = "CAD view capture" };
+        })
+        { IsBackground = true, Name = "CAD view capture" };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         return completion.Task;

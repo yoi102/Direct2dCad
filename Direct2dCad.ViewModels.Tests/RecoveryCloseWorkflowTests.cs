@@ -2,6 +2,7 @@ using Direct2dCad.Db.Cad;
 using Direct2dCad.Editor;
 using Direct2dCad.ViewModels.Services.Documents;
 using Direct2dCad.ViewModels.Services.Platform;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Direct2dCad.ViewModels.Tests;
 
@@ -136,7 +137,8 @@ public sealed class RecoveryCloseWorkflowTests
             context.Dialogs.CloseResult = UnsavedDocumentDialogResult.Discard;
             var (tab, _) = context.AddDocument("Pending");
             for (var i = 0; i < 1000; i++) tab.CadDocumentViewModel.CadEditor.AddLine(new(i, 0), new(i, 10));
-            await Task.Delay(5100); // Exercise the real idle threshold before starting the snapshot.
+            // The idle threshold has passed since the last edit, on the tab's clock instead of after a real 5 s wait.
+            tab.RecoveryClock = new FakeTimeProvider(tab.CadDocumentViewModel.LastInteractionAtUtc + EditorTabViewModel.RecoveryIdleDelay);
             var writing = tab.TryWriteRecoveryAsync(store);
             Assert.False(writing.IsCompleted);
             Assert.True(await tab.ConfirmCloseAsync());

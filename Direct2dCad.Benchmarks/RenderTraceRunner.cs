@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Cad.Settings;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.IO;
@@ -110,8 +109,11 @@ internal static class RenderTraceRunner
             }
             rows.Add(new
             {
-                iteration, load_ms = loadMilliseconds, first_visible_present_ms = firstPresent,
-                all_resources_ready_ms = allReady, entity_count = data.Document.Entities.Count,
+                iteration,
+                load_ms = loadMilliseconds,
+                first_visible_present_ms = firstPresent,
+                all_resources_ready_ms = allReady,
+                entity_count = data.Document.Entities.Count,
                 using_warp = host.UsingWarp,
                 types = data.Document.Entities.Values.GroupBy(e => e.GetType().Name)
                     .OrderByDescending(g => g.Count()).Select(g => new { type = g.Key, count = g.Count() })
@@ -126,8 +128,12 @@ internal static class RenderTraceRunner
             double Median(Func<Frame, double> value) => Percentile(measured.Select(value).ToArray(), .5);
             return new
             {
-                mode, frame_count = measured.Length,
-                median_ms = Percentile(times, .5), mean_ms = times.Average(), p95_ms = Percentile(times, .95), max_ms = times.Max(),
+                mode,
+                frame_count = measured.Length,
+                median_ms = Percentile(times, .5),
+                mean_ms = times.Average(),
+                p95_ms = Percentile(times, .95),
+                max_ms = times.Max(),
                 median_allocated_bytes = Median(f => f.AllocatedBytes),
                 median_entity_submissions = Median(f => f.Statistics.EntitySubmissionCount),
                 max_entity_submissions = measured.Max(f => f.Statistics.EntitySubmissionCount),
@@ -149,18 +155,35 @@ internal static class RenderTraceRunner
 
         var report = new
         {
-            label, source, source_sha256 = hash, recorded_at = DateTimeOffset.UtcNow,
-            machine = Environment.MachineName, runtime = Environment.Version.ToString(), surface = $"{Width}x{Height}",
+            label,
+            source,
+            source_sha256 = hash,
+            recorded_at = DateTimeOffset.UtcNow,
+            machine = Environment.MachineName,
+            runtime = Environment.Version.ToString(),
+            surface = $"{Width}x{Height}",
             rendering_assembly_sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(
                 typeof(Direct2dCad.Rendering.Direct2D.Hosting.Direct2DImageRenderHost).Assembly.Location))),
-            rows, summaries,
+            rows,
+            summaries,
             frames = frames.Select(f => new
             {
-                f.Iteration, f.Mode, f.Step, f.Zoom, f.ElapsedMilliseconds, f.AllocatedBytes,
-                f.Statistics.EntitySubmissionCount, f.Statistics.VisibleEntityCount, f.Statistics.TileReplayCount,
-                f.Statistics.TileBuildCount, f.Statistics.CommandListReplayCount, f.Statistics.CommandListBuildCount,
-                f.Statistics.RenderCacheMissCount, f.Statistics.GeometryRealizationBuildCount,
-                f.Statistics.CpuEntitySubmissionMilliseconds, f.Statistics.VisibilityQueryMilliseconds
+                f.Iteration,
+                f.Mode,
+                f.Step,
+                f.Zoom,
+                f.ElapsedMilliseconds,
+                f.AllocatedBytes,
+                f.Statistics.EntitySubmissionCount,
+                f.Statistics.VisibleEntityCount,
+                f.Statistics.TileReplayCount,
+                f.Statistics.TileBuildCount,
+                f.Statistics.CommandListReplayCount,
+                f.Statistics.CommandListBuildCount,
+                f.Statistics.RenderCacheMissCount,
+                f.Statistics.GeometryRealizationBuildCount,
+                f.Statistics.CpuEntitySubmissionMilliseconds,
+                f.Statistics.VisibilityQueryMilliseconds
             }),
             limitations = "Native offscreen Direct2D host, LOD on, 1600x900. CPU wall clock includes EndDraw and the " +
                 "shared-texture Present callback; no GPU timestamps, WPF composition, input latency or Dispatcher pacing."
@@ -188,11 +211,12 @@ internal static class RenderTraceRunner
         var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
         return (Path.GetFileName(path), hash, () =>
         {
-            CadDocument document = Path.GetExtension(path).Equals(".dxf", StringComparison.OrdinalIgnoreCase)
+            var document = Path.GetExtension(path).Equals(".dxf", StringComparison.OrdinalIgnoreCase)
                 ? new CadDxfStorage().Import(path, CadUnit.Millimeter).Document
                 : new CadDocumentStorage().Load(path);
             return BenchmarkDocumentFactory.FromDocument(document);
-        });
+        }
+        );
     }
 
     private static double Percentile(double[] values, double fraction)

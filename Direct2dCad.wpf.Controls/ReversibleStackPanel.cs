@@ -54,8 +54,8 @@ public class ReversibleStackPanel : Panel
         double x = 0;
         double y = 0;
 
-        IEnumerable<UIElement> children = ReverseOrder ? InternalChildren.Cast<UIElement>().Reverse() : InternalChildren.Cast<UIElement>();
-        foreach (UIElement child in children)
+        var children = ReverseOrder ? InternalChildren.Cast<UIElement>().Reverse() : InternalChildren.Cast<UIElement>();
+        foreach (var child in children)
         {
             Size size;
 

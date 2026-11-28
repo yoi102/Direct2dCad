@@ -9,7 +9,6 @@ using Direct2dCad.Db.Geometry;
 using Direct2dCad.Rendering;
 using Direct2dCad.Rendering.Direct2D.Hosting;
 using Direct2dCad.Rendering.Direct2D.Resources;
-using Xunit.Abstractions;
 
 namespace Direct2dCad.Windows.IntegrationTests;
 

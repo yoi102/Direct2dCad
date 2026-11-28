@@ -1,0 +1,119 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Direct2dCad.ViewModels.Settings.UserSettings;assembly=Direct2dCad.ViewModels"
+             xmlns:local="clr-namespace:Direct2dCad.Avalonia"
+             x:Class="Direct2dCad.Avalonia.Views.ShortcutsSettingsView"
+             x:DataType="vm:ShortcutsUserSettingsViewModel"
+             x:CompileBindings="True">
+    <UserControl.Styles>
+        <Style Selector="Button.shortcutKey">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Padding" Value="8,2" />
+        </Style>
+        <Style Selector="Button.shortcutKey.recording">
+            <Setter Property="BorderBrush" Value="{DynamicResource CadRibbonAccentBrush}" />
+            <Setter Property="BorderThickness" Value="2" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </UserControl.Styles>
+    <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="0,0,4,0">
+        <TextBlock Grid.Row="0"
+                   Text="{local:Loc ShortcutsHelp}"
+                   TextWrapping="Wrap"
+                   Opacity="0.8"
+                   Margin="0,0,0,10" />
+
+        <Grid Grid.Row="1" ColumnDefinitions="*,10,175" Margin="0,0,0,10">
+            <TextBox Grid.Column="0"
+                     AutomationProperties.AutomationId="ShortcutsSearchTextBox"
+                     AutomationProperties.Name="{local:Loc ShortcutsSearchPlaceholder}"
+                     PlaceholderText="{local:Loc ShortcutsSearchPlaceholder}"
+                     Text="{Binding SearchText}" />
+            <ComboBox Grid.Column="2"
+                      AutomationProperties.AutomationId="ShortcutsCategoryComboBox"
+                      AutomationProperties.Name="{local:Loc ShortcutCategoryAll}"
+                      ItemsSource="{Binding CategoryOptions}"
+                      SelectedItem="{Binding SelectedCategory, Mode=TwoWay}">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ShortcutCategoryFilterOption">
+                        <TextBlock Text="{Binding DisplayName}" />
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+        </Grid>
+
+        <Border Grid.Row="2"
+                Margin="0,0,0,10"
+                Padding="10,8"
+                CornerRadius="4"
+                BorderThickness="1"
+                BorderBrush="{DynamicResource CadErrorTextBrush}"
+                IsVisible="{Binding HasConflictMessage}">
+            <DockPanel LastChildFill="True">
+                <Button DockPanel.Dock="Right"
+                        AutomationProperties.AutomationId="ReplaceShortcutConflictButton"
+                        Margin="10,0,0,0"
+                        Padding="10,2"
+                        Height="26"
+                        Content="{local:Loc ShortcutReplaceConflict}"
+                        Command="{Binding ReplaceConflictingBindingCommand}"
+                        IsVisible="{Binding HasPendingConflict}" />
+                <TextBlock AutomationProperties.AutomationId="ShortcutConflictMessageText"
+                           VerticalAlignment="Center"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource CadErrorTextBrush}"
+                           Text="{Binding ConflictMessage}" />
+            </DockPanel>
+        </Border>
+
+        <ListBox Grid.Row="3"
+                 AutomationProperties.AutomationId="ShortcutsListBox"
+                 Classes="cadList"
+                 ItemsSource="{Binding FilteredItems}"
+                 BorderThickness="1"
+                 BorderBrush="{DynamicResource MaterialDividerBrush}"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:ShortcutBindingItemViewModel">
+                    <Grid ColumnDefinitions="*,150,Auto,Auto" Margin="4,3">
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                            <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                            <StackPanel Orientation="Horizontal" Spacing="4" Opacity="0.65">
+                                <TextBlock FontSize="11" Text="{Binding CategoryName}" />
+                                <TextBlock FontSize="11" Text="·" />
+                                <TextBlock FontSize="11" Text="{Binding ScopeName}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <Button Grid.Column="1"
+                                Classes="shortcutKey"
+                                Classes.recording="{Binding IsRecording}"
+                                Margin="0,0,6,0"
+                                AutomationProperties.Name="{Binding DisplayName}"
+                                Content="{Binding DisplayGesture}"
+                                Command="{Binding $parent[UserControl].((vm:ShortcutsUserSettingsViewModel)DataContext).BeginRecordingCommand}"
+                                CommandParameter="{Binding}" />
+
+                        <Button Grid.Column="2"
+                                Height="28"
+                                Padding="8,2"
+                                Margin="0,0,4,0"
+                                Content="{local:Loc ShortcutClear}"
+                                IsEnabled="{Binding HasBinding}"
+                                Command="{Binding $parent[UserControl].((vm:ShortcutsUserSettingsViewModel)DataContext).ClearBindingCommand}"
+                                CommandParameter="{Binding}" />
+
+                        <Button Grid.Column="3"
+                                Height="28"
+                                Padding="8,2"
+                                Content="{local:Loc ShortcutResetItem}"
+                                IsEnabled="{Binding IsModified}"
+                                Command="{Binding $parent[UserControl].((vm:ShortcutsUserSettingsViewModel)DataContext).ResetItemCommand}"
+                                CommandParameter="{Binding}" />
+                    </Grid>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </Grid>
+</UserControl>

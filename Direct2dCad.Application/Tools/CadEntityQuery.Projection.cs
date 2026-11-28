@@ -84,19 +84,19 @@ internal static partial class CadEntityQuery
             : null,
         entity.ZIndex,
         graphic_style_id = CadEntityCapabilities.SupportsGraphicStyle(entity)
-            ? GraphicStyleId(entity)?.Value
+            ? entity.GetGraphicStyleId()?.Value
             : null,
         graphic_style = CadEntityCapabilities.SupportsGraphicStyle(entity)
-            ? StyleName(document, GraphicStyleId(entity))
+            ? StyleName(document, entity.GetGraphicStyleId())
             : null,
         graphic_style_details = CadEntityCapabilities.SupportsGraphicStyle(entity)
             ? GraphicStyleDto(document, entity)
             : null,
         fill_style_id = CadEntityCapabilities.SupportsFill(entity)
-            ? FillStyleId(entity)?.Value
+            ? entity.GetFillStyleId()?.Value
             : null,
         fill_style = CadEntityCapabilities.SupportsFill(entity)
-            ? StyleName(document, FillStyleId(entity))
+            ? StyleName(document, entity.GetFillStyleId())
             : null,
         fill_kind = CadEntityCapabilities.SupportsFill(entity)
             ? ResolveFillKind(document, entity)
@@ -157,10 +157,10 @@ internal static partial class CadEntityQuery
                 result["boundary_edge_count"] = region.Contours.Sum(c => c.Edges.Count);
                 break;
             case CadDimension dimension:
-                result["dimension_kind"]=dimension.Definition.Kind.ToString();
-                result["measurement"]=dimension.Measurement;
-                result["text"]=dimension.DisplayText;
-                result["association"]=dimension.AssociationState.ToString();
+                result["dimension_kind"] = dimension.Definition.Kind.ToString();
+                result["measurement"] = dimension.Measurement;
+                result["text"] = dimension.DisplayText;
+                result["association"] = dimension.AssociationState.ToString();
                 break;
             case CadLine line:
                 result["start"] = PointDto(line.Start);
@@ -290,43 +290,12 @@ internal static partial class CadEntityQuery
         _ => entity.GetType().Name
     };
 
-    private static StyleId? GraphicStyleId(CadEntity entity) => entity switch
-    {
-        CadLine value => value.GraphicStyleId,
-        CadCircle value => value.GraphicStyleId,
-        CadArc value => value.GraphicStyleId,
-        CadEllipse value => value.GraphicStyleId,
-        CadEllipseArc value => value.GraphicStyleId,
-        CadRectangle value => value.GraphicStyleId,
-        CadPolyline value => value.GraphicStyleId,
-        CadSpline value => value.GraphicStyleId,
-        CadCompositePath value => value.GraphicStyleId,
-        CadRegion value => value.GraphicStyleId,
-        CadText value => value.GraphicStyleId,
-        CadShapeText value => value.GraphicStyleId,
-        CadBlockReference value => value.GraphicStyleId,
-        _ => null
-    };
-
-    private static StyleId? FillStyleId(CadEntity entity) => entity switch
-    {
-        CadCircle value => value.FillStyleId,
-        CadEllipse value => value.FillStyleId,
-        CadRectangle value => value.FillStyleId,
-        CadPolyline value => value.FillStyleId,
-        CadSpline value => value.FillStyleId,
-        CadCompositePath value => value.FillStyleId,
-        CadRegion value => value.FillStyleId,
-        _ => null
-    };
-
-    private static bool SupportsFill(CadEntity entity) => entity is
-        CadCircle or CadEllipse or CadRectangle or CadPolyline or CadSpline or CadCompositePath or CadRegion;
+    private static bool SupportsFill(CadEntity entity) => entity is ICadFillStyledEntity;
 
     private static CadColor ResolveStrokeColor(CadDocument document, CadEntity entity)
     {
         var layer = document.GetLayer(entity.LayerId);
-        var styleId = GraphicStyleId(entity) ?? layer.DefaultGraphicStyleId;
+        var styleId = entity.GetGraphicStyleId() ?? layer.DefaultGraphicStyleId;
         return entity.ColorSource == CadColorSource.Explicit
             ? ResolveGraphicStyle(document, styleId)?.StrokeColor ?? ResolveLayerStrokeColor(document, layer)
             : ResolveLayerStrokeColor(document, layer);
@@ -343,7 +312,7 @@ internal static partial class CadEntityQuery
             return explicitWeight;
 
         var layer = document.GetLayer(entity.LayerId);
-        var style = ResolveGraphicStyle(document, GraphicStyleId(entity) ?? layer.DefaultGraphicStyleId);
+        var style = ResolveGraphicStyle(document, entity.GetGraphicStyleId() ?? layer.DefaultGraphicStyleId);
         return style?.LineWeight is { IsByLayer: false } styleWeight && styleWeight.Value > 0
             ? styleWeight
             : layer.LineWeight is { IsByLayer: false } layerWeight && layerWeight.Value > 0
@@ -354,7 +323,7 @@ internal static partial class CadEntityQuery
     private static LineTypeId? ResolveLineTypeId(CadDocument document, CadEntity entity)
     {
         var layer = document.GetLayer(entity.LayerId);
-        var style = ResolveGraphicStyle(document, GraphicStyleId(entity) ?? layer.DefaultGraphicStyleId);
+        var style = ResolveGraphicStyle(document, entity.GetGraphicStyleId() ?? layer.DefaultGraphicStyleId);
         return IsByBlockContextDependent(document, entity)
             ? null
             : style?.LineTypeId ?? LineTypeId.Continuous;
@@ -413,7 +382,7 @@ internal static partial class CadEntityQuery
             return null;
 
         var layer = document.GetLayer(entity.LayerId);
-        return GraphicStyleId(entity) ?? layer.DefaultGraphicStyleId;
+        return entity.GetGraphicStyleId() ?? layer.DefaultGraphicStyleId;
     }
 
     private static object? LayerDto(CadDocument document, LayerId layerId)
@@ -440,7 +409,7 @@ internal static partial class CadEntityQuery
 
     private static string ResolveFillKind(CadDocument document, CadEntity entity)
     {
-        var styleId = FillStyleId(entity);
+        var styleId = entity.GetFillStyleId();
         if (styleId is null)
             return "none";
         if (!document.TryGetStyle(styleId.Value, out var style) || style is null)
@@ -456,7 +425,7 @@ internal static partial class CadEntityQuery
 
     private static object? GraphicStyleDto(CadDocument document, CadEntity entity)
     {
-        return GraphicStyleDto(document, GraphicStyleId(entity));
+        return GraphicStyleDto(document, entity.GetGraphicStyleId());
     }
 
     private static object? GraphicStyleDto(CadDocument document, StyleId? styleId)
@@ -476,7 +445,7 @@ internal static partial class CadEntityQuery
 
     private static object? FillDto(CadDocument document, CadEntity entity)
     {
-        var styleId = FillStyleId(entity);
+        var styleId = entity.GetFillStyleId();
         if (styleId is null || !document.TryGetStyle(styleId.Value, out var style) || style is not CadFillStyle fill)
             return null;
 

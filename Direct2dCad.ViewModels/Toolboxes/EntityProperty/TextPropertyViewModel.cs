@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using Direct2dCad.Commands;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
@@ -78,7 +79,7 @@ public partial class TextPropertyViewModel : EntityPropertyViewModel,
     [ObservableProperty]
     public partial double InvertedMarginFactor { get; set; }
 
-    public bool ColorControlsEnabled => !UseByLayerColor;
+    public bool ColorControlsEnabled => SupportsColorSourceSelection ? IsExplicitColorSource : !UseByLayerColor;
 
     public bool LineWeightControlsEnabled => !UseByLayerLineWeight;
 
@@ -145,8 +146,7 @@ public partial class TextPropertyViewModel : EntityPropertyViewModel,
             return;
         }
 
-        var styleId = ResolveOrCreateFontStyle(_documentViewModel.CadEditor.Document, fontFamily);
-        _documentViewModel.CadEditor.SetTextStyle(EntityId, styleId);
+        ApplyFontStyle(fontFamily);
         RefreshFromEntity();
     }
 
@@ -340,7 +340,27 @@ public partial class TextPropertyViewModel : EntityPropertyViewModel,
             : "Meiryo";
     }
 
-    internal static StyleId? ResolveOrCreateFontStyle(CadDocument document, string fontFamily)
+    internal static StyleId? ResolveOrCreateFontStyle(CadDocument document, string fontFamily) =>
+        ResolveFontStyle(document, fontFamily, (name, family) => document.CreateTextStyle(name, family, textHeight: 1.0));
+
+    // A missing font style is created by a command in the assignment's undo batch, so undo removes both.
+    private void ApplyFontStyle(string fontFamily)
+    {
+        var editor = _documentViewModel.CadEditor;
+        var batchId = Guid.NewGuid();
+        editor.DocumentCommands.ExecuteAtomicBatch(batchId, () =>
+        {
+            var styleId = ResolveFontStyle(editor.Document, fontFamily, (name, family) =>
+            {
+                var command = new CreateTextStyleCommand(name, family, textHeight: 1.0);
+                editor.ExecuteInBatch(command, batchId);
+                return command.CreatedStyleId!.Value;
+            });
+            return editor.ExecuteInBatch(new SetTextStyleCommand(EntityId, styleId), batchId);
+        });
+    }
+
+    private static StyleId? ResolveFontStyle(CadDocument document, string fontFamily, Func<string, string, StyleId> create)
     {
         var normalizedFontFamily = fontFamily.Trim();
         if (string.Equals(normalizedFontFamily, "Meiryo", StringComparison.OrdinalIgnoreCase))
@@ -358,10 +378,7 @@ public partial class TextPropertyViewModel : EntityPropertyViewModel,
         if (existingStyle is not null)
             return existingStyle.Id;
 
-        return document.CreateTextStyle(
-            CreateFontStyleName(document, normalizedFontFamily),
-            normalizedFontFamily,
-            textHeight: 1.0);
+        return create(CreateFontStyleName(document, normalizedFontFamily), normalizedFontFamily);
     }
 
     private static string CreateFontStyleName(CadDocument document, string fontFamily)
@@ -459,7 +476,7 @@ public partial class TransientTextPropertyViewModel : EntityPropertyViewModel,
     [ObservableProperty]
     public partial double InvertedMarginFactor { get; set; }
 
-    public bool ColorControlsEnabled => !UseByLayerColor;
+    public bool ColorControlsEnabled => SupportsColorSourceSelection ? IsExplicitColorSource : !UseByLayerColor;
     public bool LineWeightControlsEnabled => !UseByLayerLineWeight;
 
     public void RefreshFromDocument()

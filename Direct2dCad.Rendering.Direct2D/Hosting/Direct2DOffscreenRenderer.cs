@@ -1,5 +1,4 @@
 using Direct2dCad.Db.Cad;
-using Direct2dCad.Rendering.Direct2D.Ole;
 
 namespace Direct2dCad.Rendering.Direct2D.Hosting;
 

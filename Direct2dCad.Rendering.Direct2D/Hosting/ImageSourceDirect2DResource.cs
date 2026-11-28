@@ -10,8 +10,6 @@ using Vortice.Direct3D9;
 using Vortice.DirectWrite;
 using Vortice.DXGI;
 using Vortice.Mathematics;
-using Direct2dCad.Rendering;
-
 using D3D9Api = Vortice.Direct3D9.D3D9;
 using D3D9Format = Vortice.Direct3D9.Format;
 using DXGIFormat = Vortice.DXGI.Format;
@@ -47,6 +45,7 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
 
     private IDirect3DTexture9? _sharedTexture9;
     private IDirect3DSurface9? _sharedSurface9;
+    internal nint SharedSurface9Pointer => _sharedSurface9?.NativePointer ?? 0; // Diagnostics for tests.
 
     private IDWriteFactory? _dwriteFactory;
     private ID3D11ImageSource? _imageSource;
@@ -159,10 +158,18 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
         _endDrawOverride = endDrawOverride;
         _beforeDeviceResourcesReleased = beforeDeviceResourcesReleased;
         _presentBackBuffer = PresentBackBuffer;
-        CreateD2DFactory();
-        CreateD3D11Device();
-        CreateD2DDeviceAndContext();
-        GetDWriteFactory();
+        try
+        {
+            CreateD2DFactory();
+            CreateD3D11Device();
+            CreateD2DDeviceAndContext();
+            GetDWriteFactory();
+        }
+        catch
+        {
+            ReleaseDeviceResources();
+            throw;
+        }
     }
 
     public void SetTarget(ID3D11ImageSource imageSource) => SetTarget(imageSource, _pixelScale);
@@ -281,18 +288,27 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
 
         ReleaseImageTarget();
 
-        CreateD3D11RenderTargetTexture();
-        CreateD2DTargetBitmap();
-        if (UsesD3D9Surface)
-            CreateD3D9SharedSurface();
+        try
+        {
+            CreateD3D11RenderTargetTexture();
+            CreateD2DTargetBitmap();
+            if (UsesD3D9Surface)
+                CreateD3D9SharedSurface();
 
-        if (_d2dFactory is null || _dwriteFactory is null || _d2dContext is null)
-            throw new InvalidOperationException("Failed to create necessary Direct2D resources.");
+            if (_d2dFactory is null || _dwriteFactory is null || _d2dContext is null)
+                throw new InvalidOperationException("Failed to create necessary Direct2D resources.");
 
-        _d2dContext.Target = _targetBitmap;
-        ApplyContextDpi();
+            _d2dContext.Target = _targetBitmap;
+            ApplyContextDpi();
 
-        BindImageSurface();
+            BindImageSurface();
+        }
+        catch
+        {
+            _surfaceBound = false;
+            ReleaseImageTarget();
+            throw;
+        }
     }
 
     /// <summary>Supported range of physical pixels per DIP; anything else is treated as 1.</summary>
@@ -511,9 +527,13 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
                 dirtyRects);
             return true;
         }
-        catch
+        catch (Exception exception)
         {
+            // A lost device or failed GPU copy only costs the cache: the next frame redraws in full.
+            // Anything else is a defect and is logged and rethrown, not retried as if the device were lost.
             ReleaseBaseScene();
+            if (!Direct2DFailureFilter.IsGraphicsFailure(exception, "base scene capture"))
+                throw;
             return false;
         }
     }
@@ -533,9 +553,11 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
                 dirtyRects);
             return true;
         }
-        catch
+        catch (Exception exception)
         {
             ReleaseBaseScene();
+            if (!Direct2DFailureFilter.IsGraphicsFailure(exception, "base scene restore"))
+                throw;
             return false;
         }
     }
@@ -570,6 +592,7 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
     {
         if (_d3dContext is null)
             throw new InvalidOperationException("Direct3D device context is not ready.");
+        BeforeSnapshotCopyForTesting?.Invoke();
 
         if (dirtyRects is not { Count: > 0 })
         {
@@ -606,13 +629,16 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
         try
         {
             EnsureFrameSnapshotResources();
+            BeforeSnapshotCopyForTesting?.Invoke();
             _d3dContext.CopyResource(_interactionSnapshotTexture, _d3d11BackBuffer);
             _d3dContext.Flush();
             return true;
         }
-        catch
+        catch (Exception exception)
         {
             ReleaseFrameSnapshot();
+            if (!Direct2DFailureFilter.IsGraphicsFailure(exception, "frame snapshot capture"))
+                throw;
             return false;
         }
     }
@@ -1037,7 +1063,7 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
             BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
             CPUAccessFlags = CpuAccessFlags.None,
 
-            // D3D11 -> D3D9Ex 共享必须要这个
+            // Required for D3D11 -> D3D9Ex sharing
             MiscFlags = ResourceOptionFlags.Shared
         };
 
@@ -1118,6 +1144,9 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
 
     /// <summary>Test hook: when it returns true, recreating the device fails as a driver reset would.</summary>
     internal Func<bool>? FailDeviceCreationForTesting { get; set; }
+
+    /// <summary>Test hook: runs before the base scene or frame snapshot texture is copied, and may throw.</summary>
+    internal Action? BeforeSnapshotCopyForTesting { get; set; }
 
     /// <summary>Retries a failed device recreation. Returns true once the device and target exist again.</summary>
     internal bool TryRecoverDevice()
@@ -1353,4 +1382,62 @@ internal sealed class Direct2DDeviceResourcesRecreatedException : Exception
     }
 
     public Result Result { get; }
+}
+
+/// <summary>
+/// Sorts the exceptions caught around optional GPU work. A lost device is expected and handled by device
+/// recovery; another Direct3D or Direct2D failure is logged; anything else is a defect, which is logged and
+/// must reach the caller instead of being retried as if the device had been lost.
+/// </summary>
+internal static class Direct2DFailureFilter
+{
+    /// <summary>True for a native failure whose HRESULT means the device was removed, reset or must be recreated.</summary>
+    internal static bool IsDeviceLoss(Exception exception) => exception switch
+    {
+        SharpGenException native => Direct2DDeviceFailureClassifier.IsRecoverable(native.ResultCode),
+        COMException native => Direct2DDeviceFailureClassifier.IsRecoverable(new Result(native.HResult)),
+        _ => false
+    };
+
+    /// <summary>
+    /// True when the operation may give up and fall back: a lost device (not logged) or another native
+    /// graphics failure (logged as a warning). False, after logging it as an error, for any other exception,
+    /// which the caller must rethrow.
+    /// </summary>
+    internal static bool IsGraphicsFailure(Exception exception, string operation)
+    {
+        Log(exception, operation);
+        return exception is SharpGenException or COMException;
+    }
+
+    /// <summary>Logs a caught failure: nothing for a lost device, a warning for another native failure, an error otherwise.</summary>
+    internal static void Log(Exception exception, string operation)
+    {
+        if (IsDeviceLoss(exception))
+            return;
+        if (exception is SharpGenException or COMException)
+            System.Diagnostics.Trace.TraceWarning($"Direct2D {operation} failed: {exception.Message}");
+        else
+            System.Diagnostics.Trace.TraceError($"Direct2D {operation} failed with an unexpected error: {exception}");
+    }
+
+    /// <summary>
+    /// Runs a release step whose failure must not hide the error being handled or stop the remaining
+    /// releases. A lost device or an already released object is expected; anything else is logged.
+    /// </summary>
+    internal static void Release<T>(T state, Action<T> release, string operation)
+    {
+        try
+        {
+            release(state);
+        }
+        catch (Exception exception) when (exception is ObjectDisposedException || IsDeviceLoss(exception))
+        {
+            // Device recovery rebuilds what could not be released.
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Trace.TraceError($"Direct2D {operation} failed during cleanup: {exception}");
+        }
+    }
 }

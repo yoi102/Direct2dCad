@@ -1,4 +1,5 @@
 using Direct2dCad.IO.FileFormat.Common;
+using Direct2dCad.IO.FileFormat.Entities;
 using Direct2dCad.IO.FileFormat.Sections;
 
 namespace Direct2dCad.IO;
@@ -14,136 +15,238 @@ internal static class CadDocumentFiniteValidation
         switch (section)
         {
             case CadLinesSection s:
-                foreach (var e in s.Lines) { token.ThrowIfCancellationRequested(); P(e.Start, "Line", e.Entity.Id, "start point"); P(e.End, "Line", e.Entity.Id, "end point"); }
+                foreach (var e in NonNull(s.Lines, "Line"))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var id = EntityId(e, e?.Entity, "Line");
+                    P(e!.Start, "Line", id, "start point");
+                    P(e.End, "Line", id, "end point");
+                }
                 break;
             case CadCirclesSection s:
-                foreach (var e in s.Circles) { P(e.Center, "Circle", e.Entity.Id, "center"); D(e.Radius, "Circle", e.Entity.Id, "radius"); }
+                foreach (var e in NonNull(s.Circles, "Circle"))
+                {
+                    var id = EntityId(e, e?.Entity, "Circle");
+                    P(e!.Center, "Circle", id, "center");
+                    D(e.Radius, "Circle", id, "radius");
+                }
                 break;
             case CadArcsSection s:
-                foreach (var e in s.Arcs)
+                foreach (var e in NonNull(s.Arcs, "Arc"))
                 {
-                    P(e.Center, "Arc", e.Entity.Id, "center"); D(e.Radius, "Arc", e.Entity.Id, "radius");
-                    D(e.StartAngleRadians, "Arc", e.Entity.Id, "start angle"); D(e.SweepAngleRadians, "Arc", e.Entity.Id, "sweep angle");
+                    var id = EntityId(e, e?.Entity, "Arc");
+                    P(e!.Center, "Arc", id, "center");
+                    D(e.Radius, "Arc", id, "radius");
+                    D(e.StartAngleRadians, "Arc", id, "start angle");
+                    D(e.SweepAngleRadians, "Arc", id, "sweep angle");
                 }
                 break;
             case CadEllipsesSection s:
-                foreach (var e in s.Ellipses)
+                foreach (var e in NonNull(s.Ellipses, "Ellipse"))
                 {
-                    P(e.Center, "Ellipse", e.Entity.Id, "center"); D(e.RadiusX, "Ellipse", e.Entity.Id, "X radius");
-                    D(e.RadiusY, "Ellipse", e.Entity.Id, "Y radius"); D(e.RotationRadians, "Ellipse", e.Entity.Id, "rotation");
+                    var id = EntityId(e, e?.Entity, "Ellipse");
+                    P(e!.Center, "Ellipse", id, "center");
+                    D(e.RadiusX, "Ellipse", id, "X radius");
+                    D(e.RadiusY, "Ellipse", id, "Y radius");
+                    D(e.RotationRadians, "Ellipse", id, "rotation");
                 }
                 foreach (var e in s.EllipseArcs ?? [])
                 {
-                    P(e.Center, "Elliptical arc", e.Entity.Id, "center"); D(e.RadiusX, "Elliptical arc", e.Entity.Id, "X radius");
-                    D(e.RadiusY, "Elliptical arc", e.Entity.Id, "Y radius"); D(e.RotationRadians, "Elliptical arc", e.Entity.Id, "rotation");
-                    D(e.StartAngleRadians, "Elliptical arc", e.Entity.Id, "start angle"); D(e.SweepAngleRadians, "Elliptical arc", e.Entity.Id, "sweep angle");
+                    var id = EntityId(e, e?.Entity, "Elliptical arc");
+                    P(e!.Center, "Elliptical arc", id, "center");
+                    D(e.RadiusX, "Elliptical arc", id, "X radius");
+                    D(e.RadiusY, "Elliptical arc", id, "Y radius");
+                    D(e.RotationRadians, "Elliptical arc", id, "rotation");
+                    D(e.StartAngleRadians, "Elliptical arc", id, "start angle");
+                    D(e.SweepAngleRadians, "Elliptical arc", id, "sweep angle");
                 }
                 break;
             case CadRectanglesSection s:
-                foreach (var e in s.Rectangles)
+                foreach (var e in NonNull(s.Rectangles, "Rectangle"))
                 {
-                    Frame(e.Min, e.Max, "Rectangle", e.Entity.Id); D(e.CornerRadiusX, "Rectangle", e.Entity.Id, "X corner radius");
-                    D(e.CornerRadiusY, "Rectangle", e.Entity.Id, "Y corner radius"); D(e.RotationRadians, "Rectangle", e.Entity.Id, "rotation");
+                    var id = EntityId(e, e?.Entity, "Rectangle");
+                    Frame(e!.Min, e.Max, "Rectangle", id);
+                    D(e.CornerRadiusX, "Rectangle", id, "X corner radius");
+                    D(e.CornerRadiusY, "Rectangle", id, "Y corner radius");
+                    D(e.RotationRadians, "Rectangle", id, "rotation");
                 }
                 break;
             case CadPolylinesSection s:
-                foreach (var e in s.Polylines) { token.ThrowIfCancellationRequested(); Points(e.Points, "Polyline", e.Entity.Id, "point"); }
-                break;
-            case CadSplinesSection s:
-                foreach (var e in s.Splines)
+                foreach (var e in NonNull(s.Polylines, "Polyline"))
                 {
                     token.ThrowIfCancellationRequested();
-                    Points(e.FitPoints, "Spline", e.Entity.Id, "fit point");
-                    if (e.Nurbs is not { } nurbs) continue;
-                    Points(nurbs.ControlPoints, "Spline", e.Entity.Id, "control point");
-                    Values(nurbs.Knots, "Spline", e.Entity.Id, "knot"); Values(nurbs.Weights, "Spline", e.Entity.Id, "weight");
+                    var id = EntityId(e, e?.Entity, "Polyline");
+                    Points(NonNull(e!.Points, "Polyline points"), "Polyline", id, "point");
+                }
+                break;
+            case CadSplinesSection s:
+                foreach (var e in NonNull(s.Splines, "Spline"))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var id = EntityId(e, e?.Entity, "Spline");
+                    Points(NonNull(e!.FitPoints, "Spline fit points"), "Spline", id, "fit point");
+                    if (e.Nurbs is not { } nurbs)
+                        continue;
+                    Points(NonNull(nurbs.ControlPoints, "Spline control points"), "Spline", id, "control point");
+                    Values(NonNull(nurbs.Knots, "Spline knots"), "Spline", id, "knot");
+                    Values(NonNull(nurbs.Weights, "Spline weights"), "Spline", id, "weight");
                 }
                 break;
             case CadCompositePathsSection s:
-                foreach (var e in s.CompositePaths)
+                foreach (var e in NonNull(s.CompositePaths, "Composite path"))
                 {
                     token.ThrowIfCancellationRequested();
-                    P(e.StartPoint, "Composite path", e.Entity.Id, "start point");
-                    for (var i = 0; i < e.Segments.Count; i++)
+                    var id = EntityId(e, e?.Entity, "Composite path");
+                    P(e!.StartPoint, "Composite path", id, "start point");
+                    var segments = NonNull(e.Segments, "Composite path segments");
+                    for (var i = 0; i < segments.Count; i++)
                     {
-                        var segment = e.Segments[i];
-                        if (!Finite(segment.Point) || !double.IsFinite(segment.SweepAngleRadians)) throw NonFinite("Composite path", e.Entity.Id, $"segment {i}");
-                        foreach (var point in segment.FitPoints) if (!Finite(point)) throw NonFinite("Composite path", e.Entity.Id, $"segment {i} fit point");
+                        var segment = segments[i] ?? throw MissingData("Composite path segment");
+                        if (!Finite(segment.Point) || !double.IsFinite(segment.SweepAngleRadians))
+                            throw NonFinite("Composite path", id, $"segment {i}");
+                        foreach (var point in NonNull(segment.FitPoints, "Composite path segment fit points"))
+                        {
+                            if (!Finite(point))
+                                throw NonFinite("Composite path", id, $"segment {i} fit point");
+                        }
                     }
                 }
                 break;
             case CadTextsSection s:
-                foreach (var e in s.Texts)
+                foreach (var e in NonNull(s.Texts, "Text"))
                 {
-                    P(e.Position, "Text", e.Entity.Id, "position"); D(e.Height, "Text", e.Entity.Id, "height");
-                    D(e.RotationRadians, "Text", e.Entity.Id, "rotation");
+                    var id = EntityId(e, e?.Entity, "Text");
+                    P(e!.Position, "Text", id, "position");
+                    D(e.Height, "Text", id, "height");
+                    D(e.RotationRadians, "Text", id, "rotation");
+                    if (e.InvertedMarginFactor is { } margin)
+                        D(margin, "Text", id, "inverted margin factor");
+                    if (e.LocalBoundsMin is { } localMin)
+                        P(localMin, "Text", id, "local bounds min");
+                    if (e.LocalBoundsMax is { } localMax)
+                        P(localMax, "Text", id, "local bounds max");
                 }
                 break;
             case CadShapeTextsSection s:
-                foreach (var e in s.ShapeTexts)
+                foreach (var e in NonNull(s.ShapeTexts, "Shape text"))
                 {
-                    P(e.Position, "Shape text", e.Entity.Id, "position"); D(e.Height, "Shape text", e.Entity.Id, "height");
-                    D(e.RotationRadians, "Shape text", e.Entity.Id, "rotation"); D(e.WidthFactor, "Shape text", e.Entity.Id, "width factor");
-                    D(e.CharacterSpacingFactor, "Shape text", e.Entity.Id, "character spacing"); D(e.ObliqueAngleRadians, "Shape text", e.Entity.Id, "oblique angle");
+                    var id = EntityId(e, e?.Entity, "Shape text");
+                    P(e!.Position, "Shape text", id, "position");
+                    D(e.Height, "Shape text", id, "height");
+                    D(e.RotationRadians, "Shape text", id, "rotation");
+                    D(e.WidthFactor, "Shape text", id, "width factor");
+                    D(e.CharacterSpacingFactor, "Shape text", id, "character spacing");
+                    D(e.ObliqueAngleRadians, "Shape text", id, "oblique angle");
+                    if (e.InvertedMarginFactor is { } margin)
+                        D(margin, "Shape text", id, "inverted margin factor");
                 }
                 break;
             case CadImagesSection s:
-                foreach (var e in s.Images)
+                foreach (var e in NonNull(s.Images, "Image"))
                 {
-                    Frame(e.Min, e.Max, "Image", e.Entity.Id); D(e.Opacity, "Image", e.Entity.Id, "opacity");
-                    D(e.RotationRadians, "Image", e.Entity.Id, "rotation");
+                    var id = EntityId(e, e?.Entity, "Image");
+                    Frame(e!.Min, e.Max, "Image", id);
+                    D(e.Opacity, "Image", id, "opacity");
+                    D(e.RotationRadians, "Image", id, "rotation");
                 }
                 break;
             case CadOleObjectsSection s:
-                foreach (var e in s.OleObjects) { Frame(e.Min, e.Max, "OLE object", e.Entity.Id); D(e.Opacity, "OLE object", e.Entity.Id, "opacity"); }
+                foreach (var e in NonNull(s.OleObjects, "OLE object"))
+                {
+                    var id = EntityId(e, e?.Entity, "OLE object");
+                    Frame(e!.Min, e.Max, "OLE object", id);
+                    D(e.Opacity, "OLE object", id, "opacity");
+                }
                 break;
             case CadBlockReferencesSection s:
-                foreach (var e in s.BlockReferences)
+                foreach (var e in NonNull(s.BlockReferences, "Block reference"))
                 {
-                    P(e.Position, "Block reference", e.Entity.Id, "position"); D(e.RotationRadians, "Block reference", e.Entity.Id, "rotation");
-                    D(e.ScaleX, "Block reference", e.Entity.Id, "X scale"); D(e.ScaleY, "Block reference", e.Entity.Id, "Y scale");
+                    var id = EntityId(e, e?.Entity, "Block reference");
+                    P(e!.Position, "Block reference", id, "position");
+                    D(e.RotationRadians, "Block reference", id, "rotation");
+                    D(e.ScaleX, "Block reference", id, "X scale");
+                    D(e.ScaleY, "Block reference", id, "Y scale");
                 }
                 break;
             case CadRegionsSection s:
-                foreach (var e in s.Regions)
+                foreach (var e in NonNull(s.Regions, "Region"))
                 {
                     token.ThrowIfCancellationRequested();
-                    foreach (var contour in e.Contours) foreach (var p in contour)
-                        if (!(Finite(p.Start) && Finite(p.End) && Finite(p.Center) && double.IsFinite(p.Radius) && double.IsFinite(p.StartAngle) &&
+                    var id = EntityId(e, e?.Entity, "Region");
+                    foreach (var contour in NonNull(e!.Contours, "Region contours"))
+                    {
+                        foreach (var p in NonNull(contour, "Region contour"))
+                        {
+                            if (p is null)
+                                throw MissingData("Region edge");
+                            if (!(Finite(p.Start) && Finite(p.End) && Finite(p.Center) && double.IsFinite(p.Radius) && double.IsFinite(p.StartAngle) &&
                               double.IsFinite(p.Sweep) && double.IsFinite(p.EllipseRadiusY) && double.IsFinite(p.EllipseRotation)))
-                            throw NonFinite("Region", e.Entity.Id, "boundary edge");
+                                throw NonFinite("Region", id, "boundary edge");
+                        }
+                    }
+                }
+                break;
+            case CadDimensionsSection s:
+                foreach (var e in NonNull(s.Dimensions, "Dimension"))
+                {
+                    token.ThrowIfCancellationRequested();
+                    _ = EntityId(e, e?.Entity, "Dimension");
+                    if (e!.DefinitionJson is null)
+                        throw MissingData("Dimension definition");
                 }
                 break;
         }
     }
 
+    private static List<T> NonNull<T>(List<T>? items, string what) =>
+        items ?? throw MissingData(what);
+
+    private static long EntityId(object? entry, CadEntityData? entity, string kind)
+    {
+        if (entry is null || entity is null)
+            throw MissingData(kind);
+        return entity.Id;
+    }
+
+    private static InvalidDataException MissingData(string what) =>
+        new($"The drawing contains incomplete {what} data.");
+
     private static bool Finite(CadPointData p) => double.IsFinite(p.X) && double.IsFinite(p.Y);
 
     private static void P(CadPointData point, string entity, long id, string field)
     {
-        if (!Finite(point)) throw NonFinite(entity, id, field);
+        if (!Finite(point))
+            throw NonFinite(entity, id, field);
     }
 
     private static void D(double value, string entity, long id, string field)
     {
-        if (!double.IsFinite(value)) throw NonFinite(entity, id, field);
+        if (!double.IsFinite(value))
+            throw NonFinite(entity, id, field);
     }
 
     private static void Frame(CadPointData min, CadPointData max, string entity, long id)
     {
-        if (!Finite(min) || !Finite(max)) throw NonFinite(entity, id, "frame");
+        if (!Finite(min) || !Finite(max))
+            throw NonFinite(entity, id, "frame");
     }
 
     private static void Points(List<CadPointData> points, string entity, long id, string field)
     {
         for (var i = 0; i < points.Count; i++)
-            if (!Finite(points[i])) throw NonFinite(entity, id, $"{field} {i}");
+        {
+            if (!Finite(points[i]))
+                throw NonFinite(entity, id, $"{field} {i}");
+        }
     }
 
     private static void Values(List<double> values, string entity, long id, string field)
     {
         for (var i = 0; i < values.Count; i++)
-            if (!double.IsFinite(values[i])) throw NonFinite(entity, id, $"{field} {i}");
+        {
+            if (!double.IsFinite(values[i]))
+                throw NonFinite(entity, id, $"{field} {i}");
+        }
     }
 
     private static InvalidDataException NonFinite(string entity, long id, string field) =>

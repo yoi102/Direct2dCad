@@ -5,7 +5,7 @@
   <Grid ColumnDefinitions="22,*,Auto" Margin="2" Background="Transparent" ToolTip.Tip="{Binding ToolTipText}">
    <controls:CadIcon Kind="FileDocumentOutline" VerticalAlignment="Center" />
    <controls:CadEditableText Grid.Column="1" Text="{Binding DocumentName, Mode=TwoWay}" FontSize="13" FontWeight="SemiBold" MinHeight="22" ToolTip.Tip="{Binding DisplayPath}" />
-   <TextBlock Grid.Column="2" Text="*" IsVisible="{Binding IsModified}" Foreground="#E53935" FontWeight="Bold" FontSize="16" />
+   <TextBlock Grid.Column="2" Text="*" IsVisible="{Binding IsModified}" Classes="modifiedMarker" FontWeight="Bold" FontSize="16" />
   </Grid>
  </DataTemplate></ListBox.ItemTemplate></ListBox></DockPanel>
 </UserControl>

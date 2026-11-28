@@ -2,7 +2,7 @@ using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Db.Data.Entities;
 
-public sealed class CadLine : Curve
+public sealed class CadLine : Curve, ICadGraphicStyledEntity
 {
     public CadPointD Start { get; private set; }
     public CadPointD End { get; private set; }
@@ -24,15 +24,16 @@ public sealed class CadLine : Curve
         End = end;
     }
 
-    public void SetStart(CadPointD start) => Start = start;
+    internal void SetStart(CadPointD start) => Start = start;
 
-    public void SetEnd(CadPointD end) => End = end;
+    internal void SetEnd(CadPointD end) => End = end;
 
-    public void SetGeometry(CadPointD start, CadPointD end)
+    internal void SetGeometry(CadPointD start, CadPointD end)
     {
         Start = start;
         End = end;
     }
 
-    public void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    internal void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    void ICadGraphicStyledEntity.SetGraphicStyleInternal(StyleId? styleId) => SetGraphicStyleInternal(styleId);
 }

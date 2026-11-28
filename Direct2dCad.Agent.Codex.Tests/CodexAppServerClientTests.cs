@@ -7,7 +7,7 @@ using Direct2dCad.AI.Contracts;
 
 namespace Direct2dCad.Agent.Codex.Tests;
 
-public sealed class CodexAppServerClientTests
+public sealed partial class CodexAppServerClientTests
 {
     [Fact]
     public void CreateStartInfo_UsesBomlessUtf8ForStdio()
@@ -134,10 +134,9 @@ public sealed class CodexAppServerClientTests
             Assert.Null(await transport.ReadLineAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10)));
             Assert.Contains("not logged in", transport.GetErrorSummary());
 
-            var watch = Stopwatch.StartNew();
+            // How long Dispose takes here is checked by the Perf-category test in CodexAppServerClientTests.DisposeTiming.cs.
             transport.Dispose();
             transport = null;
-            Assert.True(watch.Elapsed < TimeSpan.FromMilliseconds(900), $"Dispose took {watch.Elapsed}.");
         }
         finally
         {

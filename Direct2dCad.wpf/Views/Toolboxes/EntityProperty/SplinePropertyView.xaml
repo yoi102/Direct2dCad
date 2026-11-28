@@ -71,7 +71,7 @@
                 <Button Style="{DynamicResource PropertyAction}" Content="{I18N {x:Static r:LangKeys.NurbsUniform}}" Command="{Binding ApplyUniformKnotsCommand}" Margin="0,4" />
                 <TextBlock Style="{StaticResource PropertyLabel}" Text="{I18N {x:Static r:LangKeys.NurbsRebuildHint}}" TextWrapping="Wrap" />
             </StackPanel>
-            <TextBlock Text="{Binding GeometryError}" TextWrapping="Wrap" Foreground="{DynamicResource MaterialDesignValidationErrorBrush}" />
+            <TextBlock Text="{Binding GeometryError}" TextWrapping="Wrap" Foreground="{DynamicResource Cad.Brush.ErrorText}" />
         </StackPanel>
         <ep:EntitySettingsPropertySection ViewModel="{Binding}" EntityIdText="{Binding EntityIdText, Mode=OneWay}">
             <ep:EntitySettingsPropertySection.Details>

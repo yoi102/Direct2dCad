@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Direct2dCad.Application.Tools;
-using Xunit.Abstractions;
 
 namespace Direct2dCad.Application.Tests.ToolFuzzing;
 

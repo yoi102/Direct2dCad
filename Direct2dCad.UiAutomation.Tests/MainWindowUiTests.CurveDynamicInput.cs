@@ -83,7 +83,7 @@ public sealed partial class MainWindowUiTests
     {
         CreateNewDocument();
         var input = GetOrOpenCommandLineInput(); var output = fixture.WaitForElement("CommandLineOutput");
-        ExecuteCommandAndWaitForOutput(input, output, "ARC CSA", "ArcCenterStartAngle mode active.");
+        ExecuteCommandAndWaitForOutput(input, output, "ARC CSE", "ArcCenterStartEnd mode active.");
         ShowDynamicInputOnCanvas(); EnterDynamicCoordinates("0", "0");
         EnterDynamicFields(("Radius", "150"));
         var angle = fixture.WaitForElement("DynamicInputAngle").AsTextBox();

@@ -33,14 +33,31 @@ public sealed partial class CadWorkspaceToolExecutor
         foreach (var key in new[] { "margin_left", "margin_top", "margin_right", "margin_bottom" })
             paper[key] = new { type = "number", minimum = 0 };
         paper["color"] = StringSchema("Paper color, #RRGGBB or #AARRGGBB");
-        Add("set_layout_paper", "Set paper size, margins and color with undo. Omitted values are preserved; margins must leave positive printable area.", paper, ["layout_id"]);
+        Add(
+            "set_layout_paper",
+            "Set paper size, margins and color with undo. Omitted values are preserved; margins must leave positive printable area.",
+            paper,
+            ["layout_id"]);
         // The IDs each space needs are part of the schema, so a missing one is a validation error.
-        tools.Add(Tool("activate_space", "Switch editable space. model needs no IDs; paper requires layout_id; viewport requires layout_id and viewport_id. Clears transient drawing and selection.",
-            ObjectSchema(Properties(("space", new { type = "string", @enum = new[] { "model", "paper", "viewport" } }), ("layout_id", Id()), ("viewport_id", Id())), ["space"],
+        tools.Add(
+            Tool(
+                "activate_space",
+                "Switch editable space. model needs no IDs; paper requires layout_id; viewport requires layout_id and viewport_id. Clears transient drawing and selection.",
+            ObjectSchema(
+                Properties(("space", new { type = "string", @enum = new[] { "model", "paper", "viewport" } }), ("layout_id", Id()), ("viewport_id", Id())),
+                ["space"],
                 allOf:
                 [
-                    new { @if = new { properties = new { space = new { @const = "paper" } }, required = new[] { "space" } }, then = new { required = new[] { "layout_id" } } },
-                    new { @if = new { properties = new { space = new { @const = "viewport" } }, required = new[] { "space" } }, then = new { required = new[] { "layout_id", "viewport_id" } } }
+                    new
+                    {
+                        @if = new { properties = new { space = new { @const = "paper" } }, required = new[] { "space" } },
+                        then = new { required = new[] { "layout_id" } }
+                    },
+                    new
+                    {
+                        @if = new { properties = new { space = new { @const = "viewport" } }, required = new[] { "space" } },
+                        then = new { required = new[] { "layout_id", "viewport_id" } }
+                    }
                 ])));
         Dictionary<string, object> ViewportProperties(bool update)
         {
@@ -58,33 +75,48 @@ public sealed partial class CadWorkspaceToolExecutor
         }
         Add("add_layout_viewport", "Create an undoable paper viewport of the model. Scale is paper mm per model mm (0.01 is 1:100).",
             ViewportProperties(false), ["layout_id", "x", "y", "width", "height", "model_center_x", "model_center_y", "scale"]);
-        Add("set_layout_viewport", "Update a paper viewport with undo; omitted fields are preserved. A locked viewport must be explicitly unlocked before changing its view.",
+        Add(
+            "set_layout_viewport",
+            "Update a paper viewport with undo; omitted fields are preserved. A locked viewport must be explicitly unlocked before changing its view.",
             ViewportProperties(true), ["layout_id", "viewport_id"]);
         Add("delete_layout_viewport", "Remove a paper viewport with undo; model entities are preserved.",
             Properties(("layout_id", Id()), ("viewport_id", Id())), ["layout_id", "viewport_id"]);
-        tools.Add(Tool("reassociate_dimension", "Rebind an existing dimension to explicit source geometry, preserving placement and style. Use source_entity_id for a line or circle/arc; use references for explicit endpoints/vertices. Never guesses topology.",
+        tools.Add(Tool("reassociate_dimension", CadWorkspaceToolPrompts.ToolDescriptions.ReassociateDimension,
             new
             {
-                type = "object", properties = Properties(("entity_id", Id()), ("source_entity_id", Id()),
-                    ("references", new { type = "array", minItems = 2, maxItems = 3, items = new
+                type = "object",
+                properties = Properties(("entity_id", Id()), ("source_entity_id", Id()),
+                    ("references", new
                     {
-                        type = "object", properties = new Dictionary<string, object>
+                        type = "array",
+                        minItems = 2,
+                        maxItems = 3,
+                        items = new
                         {
-                            ["entity_id"] = Id(), ["feature"] = new { type = "string", @enum = Enum.GetNames<CadReferenceFeature>() },
-                            ["angle_degrees"] = NumberSchema("CirclePoint angle; only valid for CirclePoint"),
-                            ["vertex_index"] = new { type = "integer", minimum = 0 }
-                        }, required = new[] { "entity_id", "feature" }, additionalProperties = false,
-                        allOf = new object[]
+                            type = "object",
+                            properties = new Dictionary<string, object>
+                            {
+                                ["entity_id"] = Id(),
+                                ["feature"] = new { type = "string", @enum = Enum.GetNames<CadReferenceFeature>() },
+                                ["angle_degrees"] = NumberSchema("CirclePoint angle; only valid for CirclePoint"),
+                                ["vertex_index"] = new { type = "integer", minimum = 0 }
+                            },
+                            required = new[] { "entity_id", "feature" },
+                            additionalProperties = false,
+                            allOf = new object[]
                         {
                             new { @if = new { properties = new { feature = new { @const = "PolylineVertex" } }, required = new[] { "feature" } },
                                 then = new { required = new[] { "vertex_index" } } }
                         }
-                    } })), required = new[] { "entity_id" }, additionalProperties = false,
+                        }
+                    })),
+                required = new[] { "entity_id" },
+                additionalProperties = false,
                 oneOf = new[] { new { required = new[] { "source_entity_id" } }, new { required = new[] { "references" } } }
             }));
-        Add("capture_view", "Render a PNG of the committed drawing in the current canvas view, including layout viewports. Returns a real image for visual inspection, plus document_version. Transient previews/cursor/grips are excluded. Requires a rendering host.",
+        Add("capture_view", CadWorkspaceToolPrompts.ToolDescriptions.CaptureView,
             Properties(("maximum_size", new { type = "integer", minimum = 128, maximum = 1024 })));
-        Add("print_document", "Open the host's print preview for the current model/layout. The user chooses printer/settings and submits or cancels. submitted means queued, not physically printed. Requires a desktop printing host.", Properties());
+        Add("print_document", CadWorkspaceToolPrompts.ToolDescriptions.PrintDocument, Properties());
     }
 
     private static object ExecutePresentationTool(CadDocumentToolExecutor executor, string name, JsonElement args)
@@ -96,7 +128,8 @@ public sealed partial class CadWorkspaceToolExecutor
         if (name == "reassociate_dimension") return ReassociateDimension(executor, args);
         if (name == "create_layout")
         {
-            var command = new CreateLayoutCommand(RequiredString(args, "name"), PresentationNumber(args, "width", 420), PresentationNumber(args, "height", 297));
+            var command = new CreateLayoutCommand(
+                RequiredString(args, "name"), PresentationNumber(args, "width", 420), PresentationNumber(args, "height", 297));
             executor.ExecuteCommand(command);
             return new { layout_id = command.CreatedLayoutId!.Value.Value };
         }
@@ -118,15 +151,23 @@ public sealed partial class CadWorkspaceToolExecutor
             case "set_layout_paper":
                 RequirePresentationChange(args, "layout_id");
                 var color = args.TryGetProperty("color", out var value) ? ParseColor(value.GetString()!) : (CadColor?)null;
-                executor.ExecuteCommand(new SetLayoutPaperCommand(layout.Id, new(
+                var paperTarget = new CadLayoutPaperSnapshot(
                     PresentationNumber(args, "width", layout.PaperWidth), PresentationNumber(args, "height", layout.PaperHeight),
                     PresentationNumber(args, "margin_left", layout.MarginLeft), PresentationNumber(args, "margin_top", layout.MarginTop),
-                    PresentationNumber(args, "margin_right", layout.MarginRight), PresentationNumber(args, "margin_bottom", layout.MarginBottom))));
-                if (color is { } paperColor) executor.ExecuteCommand(new SetLayoutPaperColorCommand(layout.Id, paperColor));
+                    PresentationNumber(args, "margin_right", layout.MarginRight), PresentationNumber(args, "margin_bottom", layout.MarginBottom));
+                var paperChanged = paperTarget != CadLayoutPaperSnapshot.From(layout);
+                var colorChanged = color is { } targetColor && targetColor != layout.PaperColor;
+                changed = paperChanged || colorChanged;
+                if (paperChanged) executor.ExecuteCommand(new SetLayoutPaperCommand(layout.Id, paperTarget));
+                if (colorChanged) executor.ExecuteCommand(new SetLayoutPaperColorCommand(layout.Id, color!.Value));
                 break;
             case "add_layout_viewport":
                 var add = new AddLayoutViewportCommand(layout.Id,
-                    CadRectD.FromXYWH(args.GetProperty("x").GetDouble(), args.GetProperty("y").GetDouble(), args.GetProperty("width").GetDouble(), args.GetProperty("height").GetDouble()),
+                    CadRectD.FromXYWH(
+                        args.GetProperty("x").GetDouble(),
+                        args.GetProperty("y").GetDouble(),
+                        args.GetProperty("width").GetDouble(),
+                        args.GetProperty("height").GetDouble()),
                     new(args.GetProperty("model_center_x").GetDouble(), args.GetProperty("model_center_y").GetDouble()),
                     args.GetProperty("scale").GetDouble(), CadAngles.ToRadians(PresentationNumber(args, "rotation_degrees", 0)));
                 executor.ExecuteCommand(add);
@@ -191,7 +232,7 @@ public sealed partial class CadWorkspaceToolExecutor
                 throw new ArgumentException("Paper space does not accept viewport_id.");
             if (space == "viewport" && !args.TryGetProperty("viewport_id", out _))
                 throw new ArgumentException("viewport space requires viewport_id.");
-            CadLayoutViewport? viewport = space == "viewport" ? layout.GetViewport(new(args.GetProperty("viewport_id").GetInt64())) : null;
+            var viewport = space == "viewport" ? layout.GetViewport(new(args.GetProperty("viewport_id").GetInt64())) : null;
             if (viewport is { IsVisible: false }) throw new InvalidOperationException("A hidden viewport cannot be activated.");
             session.ActivateLayout(layout.Id);
             if (viewport is not null) session.ActivateLayoutViewport(viewport.Id);
@@ -203,19 +244,34 @@ public sealed partial class CadWorkspaceToolExecutor
 
     private static object LayoutsDto(ICadToolDocumentSession session) => new
     {
-        active_layout_id = session.ActiveLayoutId?.Value, active_viewport_id = session.ActiveLayoutViewportId?.Value,
+        active_layout_id = session.ActiveLayoutId?.Value,
+        active_viewport_id = session.ActiveLayoutViewportId?.Value,
         active_owner_block_id = session.CadEditor.ActiveOwnerBlockId.Value,
         layouts = session.CadEditor.Document.Layouts.Values.Select(layout => new
         {
-            layout_id = layout.Id.Value, name = layout.Name, owner_block_id = layout.PaperSpaceBlockId.Value,
-            width = layout.PaperWidth, height = layout.PaperHeight, margin_left = layout.MarginLeft, margin_top = layout.MarginTop,
-            margin_right = layout.MarginRight, margin_bottom = layout.MarginBottom, color = ColorText(layout.PaperColor),
+            layout_id = layout.Id.Value,
+            name = layout.Name,
+            owner_block_id = layout.PaperSpaceBlockId.Value,
+            width = layout.PaperWidth,
+            height = layout.PaperHeight,
+            margin_left = layout.MarginLeft,
+            margin_top = layout.MarginTop,
+            margin_right = layout.MarginRight,
+            margin_bottom = layout.MarginBottom,
+            color = ColorText(layout.PaperColor),
             viewports = layout.Viewports.Select(viewport => new
             {
-                viewport_id = viewport.Id.Value, x = viewport.Bounds.MinX, y = viewport.Bounds.MinY,
-                width = viewport.Bounds.Width, height = viewport.Bounds.Height, model_center_x = viewport.ModelCenter.X,
-                model_center_y = viewport.ModelCenter.Y, scale = viewport.Scale, rotation_degrees = viewport.RotationRadians * 180 / Math.PI,
-                visible = viewport.IsVisible, locked = viewport.IsLocked
+                viewport_id = viewport.Id.Value,
+                x = viewport.Bounds.MinX,
+                y = viewport.Bounds.MinY,
+                width = viewport.Bounds.Width,
+                height = viewport.Bounds.Height,
+                model_center_x = viewport.ModelCenter.X,
+                model_center_y = viewport.ModelCenter.Y,
+                scale = viewport.Scale,
+                rotation_degrees = viewport.RotationRadians * 180 / Math.PI,
+                visible = viewport.IsVisible,
+                locked = viewport.IsLocked
             }).ToArray()
         }).ToArray()
     };
@@ -254,7 +310,9 @@ public sealed partial class CadWorkspaceToolExecutor
                 throw new ArgumentException("vertex_index is only valid for PolylineVertex.");
             // A vertex reference needs its index; reading it unchecked failed with "key not present".
             var parameter = feature == CadReferenceFeature.PolylineVertex
-                ? item.TryGetProperty("vertex_index", out var vertex) ? vertex.GetInt32() : throw new ArgumentException("references: vertex_index is required for PolylineVertex.") :
+                ? item.TryGetProperty("vertex_index", out var vertex)
+                    ? vertex.GetInt32()
+                    : throw new ArgumentException("references: vertex_index is required for PolylineVertex.") :
                 CadAngles.ToRadians(PresentationNumber(item, "angle_degrees", 0));
             return Anchor(executor.GetEntityForTool(new(item.GetProperty("entity_id").GetInt64())), feature, parameter);
         }).ToArray();
@@ -265,7 +323,14 @@ public sealed partial class CadWorkspaceToolExecutor
         var changed = CadJson.Serialize(definition) != CadJson.Serialize(dimension.Definition);
         if (changed)
             executor.ExecuteCommand(new SetDimensionCommand(dimension.Id, definition));
-        return new { entity_id = dimension.Id.Value, association = dimension.AssociationState.ToString(), measurement = dimension.Measurement, text = dimension.DisplayText, changed };
+        return new
+        {
+            entity_id = dimension.Id.Value,
+            association = dimension.AssociationState.ToString(),
+            measurement = dimension.Measurement,
+            text = dimension.DisplayText,
+            changed
+        };
     }
 
     private async Task<string> CaptureViewAsync(JsonElement args, CancellationToken token)
@@ -281,10 +346,20 @@ public sealed partial class CadWorkspaceToolExecutor
         if (session.IsDisposed || !ReferenceEquals(_workspace.GetRequiredDocument(document.DocumentId).Session, session) ||
             !ReferenceEquals(session.CadEditor, editor) || editor.DocumentChangeVersion != version || editor.ActiveOwnerBlockId != owner)
             throw new InvalidOperationException("The document changed while capturing. Capture again.");
-        if (image.Data.Length is 0 or > AiToolResultContent.MaximumImageBytes || image.MimeType != "image/png" || image.Width <= 0 || image.Height <= 0 || image.Width > size || image.Height > size)
+        if (image.Data.Length is 0 or > AiToolResultContent.MaximumImageBytes
+            || image.MimeType != "image/png"
+            || image.Width <= 0
+            || image.Height <= 0
+            || image.Width > size
+            || image.Height > size)
             throw new InvalidDataException("The rendering host returned an invalid or oversized PNG.");
-        return Success(new { document_id = document.DocumentId, document_version = version, active_owner_block_id = owner.Value,
-            image = new { mime_type = image.MimeType, data_base64 = Convert.ToBase64String(image.Data), width = image.Width, height = image.Height } });
+        return Success(new
+        {
+            document_id = document.DocumentId,
+            document_version = version,
+            active_owner_block_id = owner.Value,
+            image = new { mime_type = image.MimeType, data_base64 = Convert.ToBase64String(image.Data), width = image.Width, height = image.Height }
+        });
     }
 
     private async Task<string> PrintDocumentAsync(JsonElement args, CancellationToken token)
@@ -293,10 +368,18 @@ public sealed partial class CadWorkspaceToolExecutor
         var submitted = await _workspace.PrintDocumentAsync(document.DocumentId, token);
         if (!submitted) token.ThrowIfCancellationRequested();
         return submitted ? Success(new { document_id = document.DocumentId, submitted = true, status = "submitted", completed = false }) :
-            Direct2dCad.AI.Contracts.CadJson.Serialize(new { success = false, error = "Print preview was cancelled; no job was submitted.", code = "cancelled", document_id = document.DocumentId, submitted = false });
+            Direct2dCad.AI.Contracts.CadJson.Serialize(new
+            {
+                success = false,
+                error = "Print preview was cancelled; no job was submitted.",
+                code = "cancelled",
+                document_id = document.DocumentId,
+                submitted = false
+            });
     }
 
-    private static double PresentationNumber(JsonElement args, string key, double fallback) => args.TryGetProperty(key, out var value) ? value.GetDouble() : fallback;
+    private static double PresentationNumber(JsonElement args, string key, double fallback) =>
+        args.TryGetProperty(key, out var value) ? value.GetDouble() : fallback;
     private static void RequirePresentationChange(JsonElement args, params string[] identifiers)
     {
         if (!args.EnumerateObject().Any(p => p.Name != "document_id" && !identifiers.Contains(p.Name)))

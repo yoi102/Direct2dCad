@@ -22,7 +22,23 @@ public sealed class CadDocumentCommandManager
     public bool CanRedo => _historyRecoveryFailure is null && _history.CanRedo;
     public bool IsHistoryHealthy => _historyRecoveryFailure is null;
     public CommandHistorySettings Settings => _settings;
-    public long EstimatedHistoryBytes=>_history.EstimatedRetainedBytes;
+    public long EstimatedHistoryBytes => _history.EstimatedRetainedBytes;
+    /// <summary>The name of what Undo would revert (a batch of different commands is "Command Batch"), or null when nothing can be undone.</summary>
+    public string? NextUndoName => CanUndo ? GetHistoryName(_history.PeekUndo(_settings.UndoMode)) : null;
+    /// <summary>The name of what Redo would reapply, or null when nothing can be redone.</summary>
+    public string? NextRedoName => CanRedo ? GetHistoryName(_history.PeekRedo(_settings.RedoMode)) : null;
+    // A batch is named after its one action; table entries it had to create first (a style, pattern, line type or
+    // layer) do not count, so "create the fill style, then assign it" is named after the assignment.
+    private static readonly HashSet<string> SupportingCreations =
+        ["Create Fill Style", "Create Graphic Style", "Create Hatch Pattern", "Create Text Style", "Create Line Type", "Create Layer"];
+    private static string? GetHistoryName(IReadOnlyList<CommandHistoryEntry<ICadCommand>> entries)
+    {
+        if (entries.Count == 0) return null;
+        var names = entries.Select(entry => entry.Command.Name).Distinct().ToArray();
+        if (names.Length == 1) return names[0];
+        var actions = names.Where(name => !SupportingCreations.Contains(name)).ToArray();
+        return actions.Length == 1 ? actions[0] : "Command Batch";
+    }
     private void EnsureEditable()
     {
         if (_document.IsReadOnly) throw new InvalidOperationException(_document.CompatibilityNotice);
@@ -373,12 +389,8 @@ public sealed class CadDocumentCommandManager
     {
         foreach (var change in executedResults.SelectMany(result => result.EntityChanges))
         {
-            if ((change.Kind & CadEntityChangeKind.Created) != 0 &&
-                _document.TryGetEntity(change.EntityId, out var entity) &&
-                entity is { IsErased: true })
-            {
-                _document.RemoveEntity(change.EntityId);
-            }
+            if ((change.Kind & CadEntityChangeKind.Created) != 0)
+                _document.PurgeErasedEntity(change.EntityId);
         }
     }
 

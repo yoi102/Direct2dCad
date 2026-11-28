@@ -50,7 +50,9 @@
 
 ## 证据与复验
 
-[验收程序](code-review/drawing-fixes-2026-10-07/Program.cs.txt) · [项目配置](code-review/drawing-fixes-2026-10-07/Probe.csproj.txt) · [原始场景修复输出](code-review/drawing-fixes-2026-10-07/probe-output.txt) · [最终回归日志](code-review/drawing-fixes-2026-10-07/regression.txt) · [真实窗口日志](code-review/drawing-fixes-2026-10-07/ui-smoke.txt) · [源码、二进制及证据哈希](code-review/drawing-fixes-2026-10-07/verification.json)
+[最终回归日志](code-review/drawing-fixes-2026-10-07/regression.txt) · [真实窗口日志](code-review/drawing-fixes-2026-10-07/ui-smoke.txt) · [源码、二进制及证据哈希](code-review/drawing-fixes-2026-10-07/verification.json)
+
+复现程序 `Program.cs.txt`、项目配置 `Probe.csproj.txt` 与原始输出 `probe-output.txt` 已移出工作树，保留在 git 历史中（如标签 `0.2.1`），可用 `git show 0.2.1:docs/code-review/drawing-fixes-2026-10-07/Program.cs.txt` 取出。
 
 [多段线预览](code-review/drawing-fixes-2026-10-07/polyline-preview.png) · [提交实体](code-review/drawing-fixes-2026-10-07/polyline-committed.png) · [样条图案预览](code-review/drawing-fixes-2026-10-07/spline-hatch-preview.png) · [提交样条](code-review/drawing-fixes-2026-10-07/spline-hatch-committed.png) · [百万坐标短线](code-review/drawing-fixes-2026-10-07/far-from-origin-million.png)
 

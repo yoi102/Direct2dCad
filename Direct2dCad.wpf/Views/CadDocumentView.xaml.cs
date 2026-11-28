@@ -1,28 +1,19 @@
-using System;
-using System.Collections.Generic;
-using System.Text;
+using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Navigation;
-using System.Windows.Shapes;
-using System.ComponentModel;
-using System.Linq;
-using System.Globalization;
 using System.Windows.Threading;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.ViewModels;
-using Direct2dCad.wpf.Controls;
 using Direct2dCad.ViewModels.Enums;
+using Direct2dCad.wpf.Controls;
 using Direct2dCad.wpf.Services.Input;
 
 namespace Direct2dCad.wpf.Views;
 /// <summary>
-/// CadDocumentView.xaml 的交互逻辑
+/// Interaction logic for CadDocumentView.xaml
 /// </summary>
 public partial class CadDocumentView : IDisposable
 {
@@ -86,11 +77,16 @@ public partial class CadDocumentView : IDisposable
     {
         if (e.PropertyName is nameof(CadDocumentViewModel.HasDynamicInput) or nameof(CadDocumentViewModel.IsPanning))
             UpdateDynamicInputVisibility();
-        if (e.PropertyName is nameof(CadDocumentViewModel.DynamicInputScreenGeometry) or nameof(CadDocumentViewModel.DynamicInputScreenMeasurements) or nameof(CadDocumentViewModel.DynamicInputError))
+        if (e.PropertyName is nameof(CadDocumentViewModel.DynamicInputScreenGeometry)
+            or nameof(CadDocumentViewModel.DynamicInputScreenMeasurements)
+            or nameof(CadDocumentViewModel.DynamicInputError))
             ScheduleDynamicInputPosition();
     }
     private void DynamicInputCanvas_OnPresentationChanged(object? sender, EventArgs e)
-    { UpdateDynamicInputVisibility(); ScheduleDynamicInputPosition(); }
+    {
+        UpdateDynamicInputVisibility();
+        ScheduleDynamicInputPosition();
+    }
     private void UpdateDynamicInputVisibility()
     {
         var visible = _dynamicInputDocument is { HasDynamicInput: true, IsPanning: false } && !cadCanvas.IsRadialMenuActive &&
@@ -183,7 +179,9 @@ public partial class CadDocumentView : IDisposable
         }
     }
     private void DynamicInputField_OnGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
-    { if (sender is TextBox box) box.SelectAll(); }
+    {
+        if (sender is TextBox box) box.SelectAll();
+    }
     private void DynamicInputField_OnPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (sender is not TextBox box || box.IsKeyboardFocusWithin && box.DataContext is CadDynamicInputField { IsLocked: true }) return;
@@ -204,49 +202,48 @@ public partial class CadDocumentView : IDisposable
     internal void HandleDynamicInputKey(Key key, ModifierKeys modifiers, KeyEventArgs e)
     {
         if (e.Handled || key is Key.ImeProcessed or Key.DeadCharProcessed) return;
+        var focused = dynamicInputSurface.IsKeyboardFocusWithin;
         var shortcut = CadShortcutCatalog.Find(CadShortcutScope.DynamicInput, key, modifiers);
+        if (shortcut is null && focused &&
+            CadShortcutCatalog.Find(CadShortcutScope.Canvas, key, modifiers) is
+            {
+                Action: CadShortcutAction.ToggleObjectSnap or CadShortcutAction.ToggleGridDisplay or
+                CadShortcutAction.ToggleOrtho or CadShortcutAction.ToggleGridSnap or CadShortcutAction.TogglePolar
+            } draftingAid)
+        {
+            shortcut = draftingAid;
+        }
         if (shortcut is null) return;
         if (_dynamicInputDocument is not { } document) return;
-        if (HandleSnapCandidateKey(document, key, modifiers))
+        // Only a confirmation from a field consults (and clears) the forwarded-Enter guard.
+        var isRepeat = shortcut.Action == CadShortcutAction.Confirm && focused
+            ? CadEnterKeyGuard.ShouldIgnoreRepeat(e, modifiers) : e.IsRepeat;
+        switch (document.HandleDynamicInputShortcut(shortcut.Action, isRepeat,
+            dynamicInputSurface.Visibility == Visibility.Visible, focused))
         {
-            e.Handled = true;
-            return;
-        }
-        if (!document.HasDynamicInput || dynamicInputSurface.Visibility != Visibility.Visible) return;
-        if (shortcut.Action is CadShortcutAction.NextField or CadShortcutAction.PreviousField)
-        {
-            var boxes = DynamicInputBoxes();
-            if (boxes.Length == 0) return;
-            var current = Array.FindIndex(boxes, b => b.IsKeyboardFocusWithin);
-            var backwards = shortcut.Action == CadShortcutAction.PreviousField;
-            var next = (current + (backwards ? -1 : 1) + boxes.Length) % boxes.Length;
-            if (current < 0) next = backwards ? boxes.Length - 1 : 0;
-            boxes[next].Focus(); boxes[next].SelectAll();
-            e.Handled = true;
-        }
-        else if (shortcut.Action == CadShortcutAction.Confirm && dynamicInputSurface.IsKeyboardFocusWithin)
-        {
-            if (!CadEnterKeyGuard.ShouldIgnoreRepeat(e, modifiers) && document.SubmitDynamicInput()) cadCanvas.Focus();
-            e.Handled = true;
-        }
-        else if (shortcut.Action == CadShortcutAction.Cancel && dynamicInputSurface.IsKeyboardFocusWithin)
-        {
-            if (!e.IsRepeat)
-            {
+            case CadDynamicInputKeyOutcome.NotHandled:
+                return;
+            case CadDynamicInputKeyOutcome.NextField or CadDynamicInputKeyOutcome.PreviousField:
+                var boxes = DynamicInputBoxes();
+                if (boxes.Length == 0) return;
+                var next = CadDocumentViewModel.NextDynamicInputField(Array.FindIndex(boxes, b => b.IsKeyboardFocusWithin),
+                    boxes.Length, shortcut.Action == CadShortcutAction.PreviousField);
+                boxes[next].Focus(); boxes[next].SelectAll();
+                break;
+            case CadDynamicInputKeyOutcome.FocusCanvas:
+                cadCanvas.Focus();
+                break;
+            case CadDynamicInputKeyOutcome.CancelInteraction:
                 cadCanvas.CancelInteraction();
                 cadCanvas.Focus();
-            }
-            e.Handled = true;
+                break;
         }
+        e.Handled = true;
     }
 
-    internal static bool HandleSnapCandidateKey(CadDocumentViewModel document, Key key, ModifierKeys modifiers)
-    {
-        if (CadShortcutCatalog.Find(CadShortcutScope.DynamicInput, key, modifiers)?.Action !=
-            CadShortcutAction.NextSnapCandidate || !document.HasSnapCandidates) return false;
-        document.CycleSnapCandidateCommand.Execute(null);
-        return true;
-    }
+    internal static bool HandleSnapCandidateKey(CadDocumentViewModel document, Key key, ModifierKeys modifiers) =>
+        CadShortcutCatalog.Find(CadShortcutScope.DynamicInput, key, modifiers)?.Action == CadShortcutAction.NextSnapCandidate &&
+        document.HandleDynamicInputShortcut(CadShortcutAction.NextSnapCandidate, false, false, false) == CadDynamicInputKeyOutcome.Handled;
 
     private void DynamicInput_OnPreviewTextInput(object sender, TextCompositionEventArgs e)
     {
@@ -270,7 +267,7 @@ public partial class CadDocumentView : IDisposable
     public ICommand? SaveCommand
     {
         get => (ICommand?)GetValue(SaveCommandProperty);
-            set => SetValue(SaveCommandProperty, value);
+        set => SetValue(SaveCommandProperty, value);
     }
 
     private void EditParameters_OnRequestCanvasFocus(object? sender, EventArgs e) => cadCanvas.Focus();

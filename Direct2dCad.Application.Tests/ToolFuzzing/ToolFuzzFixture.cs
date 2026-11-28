@@ -38,7 +38,7 @@ public sealed class ToolFuzzFixture : IAsyncLifetime
 
     internal static bool UseMcp => Environment.GetEnvironmentVariable("D2CAD_TOOL_FUZZ_MCP") != "0";
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         Workspace = new FuzzWorkspace(FuzzSeed.Shared);
         if (!UseMcp) return;
@@ -87,7 +87,7 @@ public sealed class ToolFuzzFixture : IAsyncLifetime
         }
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_server is not null) await _server.DisposeAsync();
         _http.Dispose();

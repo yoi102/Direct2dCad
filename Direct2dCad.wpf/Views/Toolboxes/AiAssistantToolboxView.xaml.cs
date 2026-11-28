@@ -111,51 +111,24 @@ public partial class AiAssistantToolboxView : UserControl
         // IME confirmation belongs to the text editor; never reinterpret ImeProcessedKey as Enter.
         if (e.Handled || key is Key.ImeProcessed or Key.DeadCharProcessed) return;
 
-        var shortcut = CadShortcutCatalog.Find(CadShortcutScope.AiPrompt, key, modifiers);
-        if (shortcut?.Action == CadShortcutAction.PasteAttachment &&
-            viewModel is not null &&
-            TryPasteAttachment(viewModel))
+        if (CadShortcutCatalog.Find(CadShortcutScope.AiPrompt, key, modifiers) is not { } shortcut)
+            return;
+        // A disabled send still owns Enter, so it cannot confirm a drawing underneath (see the view model).
+        if (viewModel is null)
         {
+            e.Handled = shortcut.Action == CadShortcutAction.SendPrompt;
+            return;
+        }
+
+        var isRepeat = shortcut.Action == CadShortcutAction.SendPrompt
+            ? CadEnterKeyGuard.ShouldIgnoreRepeat(e, modifiers) : e.IsRepeat;
+        if (viewModel.HandlePromptShortcut(shortcut.Action, isRepeat, ClipboardHasAttachment))
             e.Handled = true;
-            return;
-        }
-
-        if (shortcut?.Action != CadShortcutAction.SendPrompt)
-            return;
-
-        // A disabled send still owns this gesture, so it cannot confirm a drawing underneath.
-        e.Handled = true;
-        if (!CadEnterKeyGuard.ShouldIgnoreRepeat(e, modifiers) && viewModel?.SendCommand.CanExecute(null) == true)
-        {
-            viewModel.SendCommand.Execute(null);
-        }
     }
 
-    private static bool TryPasteAttachment(AiAssistantToolboxViewModel viewModel)
-    {
-        if (viewModel.IsBusy)
-            return false;
-
-        if (Clipboard.ContainsImage())
-        {
-            viewModel.PasteFileCommand.Execute(null);
-            return true;
-        }
-
-        if (!Clipboard.ContainsFileDropList())
-            return false;
-
-        var files = Clipboard.GetFileDropList()
-            .Cast<string>()
-            .Where(file => !string.IsNullOrWhiteSpace(file))
-            .ToArray();
-        if (files.Length == 0)
-            return false;
-
-        foreach (var file in files)
-            viewModel.AttachFile(file);
-        return true;
-    }
+    private static bool ClipboardHasAttachment() =>
+        Clipboard.ContainsImage() ||
+        Clipboard.ContainsFileDropList() && Clipboard.GetFileDropList().Cast<string>().Any(file => !string.IsNullOrWhiteSpace(file));
 
     private void OnUnloaded(object sender, RoutedEventArgs e) => DetachMessages();
 

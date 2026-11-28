@@ -52,7 +52,8 @@ public partial class CommonEntityPropertyViewModel : EntityPropertyViewModel,
     [ObservableProperty]
     public partial bool UseByLayerLineWeight { get; set; }
 
-    public bool ColorControlsEnabled => SupportsStrokeAppearance && !UseByLayerColor;
+    public bool ColorControlsEnabled =>
+        SupportsStrokeAppearance && (SupportsColorSourceSelection ? IsExplicitColorSource : !UseByLayerColor);
     public bool LineWeightControlsEnabled => SupportsStrokeAppearance && !UseByLayerLineWeight;
 
     public void RefreshFromEntity()
@@ -75,7 +76,7 @@ public partial class CommonEntityPropertyViewModel : EntityPropertyViewModel,
 
             if (SupportsStrokeAppearance)
             {
-                var graphicStyleId = GetGraphicStyleId(entity);
+                var graphicStyleId = entity.GetGraphicStyleId();
                 StrokeColor = ResolveStrokeColor(_documentViewModel.CadEditor.Document, entity, graphicStyleId);
                 LineWeight = ResolveEntityLineWeight(_documentViewModel.CadEditor.Document, entity, graphicStyleId).Value;
             }
@@ -112,6 +113,7 @@ public partial class CommonEntityPropertyViewModel : EntityPropertyViewModel,
             return;
 
         _documentViewModel.CadEditor.SetEntityUseLayerColor(EntityId, value);
+        RefreshFromEntity();
     }
 
     partial void OnStrokeColorChanged(CadColor value)
@@ -162,16 +164,6 @@ public partial class CommonEntityPropertyViewModel : EntityPropertyViewModel,
 
     private static bool SupportsGraphicStyle(CadEntity entity) =>
         entity is CadEllipseArc or CadShapeText or CadBlockReference or CadCompositePath or CadRegion;
-
-    private static StyleId? GetGraphicStyleId(CadEntity entity) => entity switch
-    {
-        CadEllipseArc ellipseArc => ellipseArc.GraphicStyleId,
-        CadShapeText shapeText => shapeText.GraphicStyleId,
-        CadBlockReference blockReference => blockReference.GraphicStyleId,
-        CadCompositePath path => path.GraphicStyleId,
-        CadRegion path => path.GraphicStyleId,
-        _ => null
-    };
 
     private static string GetEntityTypeDisplayName(Type entityType)
     {

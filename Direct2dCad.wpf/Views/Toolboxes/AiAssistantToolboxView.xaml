@@ -45,7 +45,7 @@
                     Padding="0"
                     Command="{Binding OpenSettingsCommand}"
                     Style="{StaticResource MaterialDesignFlatButton}"
-                    ToolTip="{I18N {x:Static r:LangKeys.Settings}}">
+                    ToolTip="{I18N {x:Static r:LangKeys.Settings}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Settings}}">
                 <md:PackIcon Kind="CogOutline" Width="17" Height="17" />
             </Button>
             <Button Grid.Column="2"
@@ -54,7 +54,7 @@
                     Padding="0"
                     Command="{Binding ClearConversationCommand}"
                     Style="{StaticResource MaterialDesignFlatButton}"
-                    ToolTip="{I18N {x:Static r:LangKeys.ClearConversation}}">
+                    ToolTip="{I18N {x:Static r:LangKeys.ClearConversation}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.ClearConversation}}">
                 <md:PackIcon Kind="DeleteSweepOutline" Width="17" Height="17" />
             </Button>
         </Grid>
@@ -74,7 +74,7 @@
             <ListBox.ItemContainerStyle>
                 <Style TargetType="ListBoxItem">
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                    <Setter Property="FocusVisualStyle" Value="{DynamicResource CadListItemFocusVisual}" />
                     <Setter Property="Padding" Value="0" />
                     <Setter Property="Margin" Value="0" />
                 </Style>
@@ -85,7 +85,7 @@
                             Margin="4,3"
                             Padding="9,7"
                             CornerRadius="6"
-                            Background="#12000000">
+                            Background="{DynamicResource Cad.Brush.ChatAssistantBackground}">
                         <StackPanel>
                             <TextBlock x:Name="RoleText"
                                        Margin="0,0,0,3"
@@ -101,6 +101,25 @@
                                      IsReadOnlyCaretVisible="False"
                                      Text="{Binding Content, Mode=OneWay}"
                                      TextWrapping="Wrap" />
+                            <Expander Margin="0,4,0,0"
+                                      Padding="0"
+                                      Background="Transparent"
+                                      Header="{I18N {x:Static r:LangKeys.StartAiDetails}}"
+                                      md:ExpanderAssist.HeaderBackground="Transparent"
+                                      md:ExpanderAssist.HeaderFontSize="11"
+                                      Visibility="{Binding HasDetails, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBox Padding="0"
+                                         BorderThickness="0"
+                                         Background="Transparent"
+                                         FontSize="11"
+                                         Opacity="0.8"
+                                         IsReadOnly="True"
+                                         IsReadOnlyCaretVisible="False"
+                                         MaxHeight="160"
+                                         VerticalScrollBarVisibility="Auto"
+                                         Text="{Binding Details, Mode=OneWay}"
+                                         TextWrapping="Wrap" />
+                            </Expander>
                             <ItemsControl Margin="0,6,0,0"
                                           ItemsSource="{Binding Attachments}">
                                 <ItemsControl.ItemsPanel>
@@ -129,7 +148,7 @@
                     </Border>
                     <DataTemplate.Triggers>
                         <DataTrigger Binding="{Binding Kind}" Value="{x:Static toolboxes:AiChatItemKind.User}">
-                            <Setter TargetName="MessageBorder" Property="Background" Value="#243F51B5" />
+                            <Setter TargetName="MessageBorder" Property="Background" Value="{DynamicResource Cad.Brush.ChatUserBackground}" />
                         </DataTrigger>
                         <DataTrigger Binding="{Binding Kind}" Value="{x:Static toolboxes:AiChatItemKind.System}">
                             <Setter TargetName="MessageBorder" Property="Background" Value="Transparent" />
@@ -137,11 +156,11 @@
                             <Setter TargetName="ContentText" Property="Opacity" Value="0.72" />
                         </DataTrigger>
                         <DataTrigger Binding="{Binding Kind}" Value="{x:Static toolboxes:AiChatItemKind.Tool}">
-                            <Setter TargetName="MessageBorder" Property="Background" Value="#1828A745" />
+                            <Setter TargetName="MessageBorder" Property="Background" Value="{DynamicResource Cad.Brush.ChatToolBackground}" />
                         </DataTrigger>
                         <DataTrigger Binding="{Binding Kind}" Value="{x:Static toolboxes:AiChatItemKind.Error}">
-                            <Setter TargetName="MessageBorder" Property="Background" Value="#20D32F2F" />
-                            <Setter TargetName="RoleText" Property="Foreground" Value="#EF5350" />
+                            <Setter TargetName="MessageBorder" Property="Background" Value="{DynamicResource Cad.Brush.ChatErrorBackground}" />
+                            <Setter TargetName="RoleText" Property="Foreground" Value="{DynamicResource Cad.Brush.ErrorText}" />
                         </DataTrigger>
                     </DataTemplate.Triggers>
                 </DataTemplate>
@@ -152,19 +171,43 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
+
+            <Border Grid.Row="0"
+                    Margin="0,0,0,6"
+                    Padding="9,7"
+                    CornerRadius="6"
+                    Background="{DynamicResource Cad.Brush.SetupBannerBackground}"
+                    BorderBrush="{DynamicResource Cad.Brush.SetupBannerBorder}"
+                    BorderThickness="1"
+                    AutomationProperties.AutomationId="AiSetupMessage"
+                    Visibility="{Binding NeedsSetup, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right"
+                            Margin="6,0,0,0"
+                            VerticalAlignment="Center"
+                            Command="{Binding OpenSettingsCommand}"
+                            Content="{I18N {x:Static r:LangKeys.StartAiConfigure}}"
+                            Style="{StaticResource MaterialDesignFlatButton}"
+                            AutomationProperties.AutomationId="AiConfigureButton" />
+                    <TextBlock VerticalAlignment="Center"
+                               Text="{Binding SetupMessage}"
+                               TextWrapping="Wrap" />
+                </DockPanel>
+            </Border>
 
             <!--<ProgressBar Grid.Row="0"
                          Height="2"
                          Margin="0,0,0,5"
                          IsIndeterminate="True"
                          Visibility="{Binding IsBusy, Converter={StaticResource BooleanToVisibilityConverter}}" />-->
-            <Border Grid.Row="0"
+            <Border Grid.Row="1"
                     Margin="0,0,0,6"
                     Padding="9,7"
                     CornerRadius="6"
-                    Background="#20FFA000"
-                    BorderBrush="#80FFA000"
+                    Background="{DynamicResource Cad.Brush.ApprovalBannerBackground}"
+                    BorderBrush="{DynamicResource Cad.Brush.ApprovalBannerBorder}"
                     BorderThickness="1"
                     AutomationProperties.AutomationId="AiToolApproval"
                     Visibility="{Binding HasPendingToolApproval, Converter={StaticResource BooleanToVisibilityConverter}}">
@@ -191,7 +234,7 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
-            <Grid Grid.Row="1">
+            <Grid Grid.Row="2">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -233,6 +276,8 @@
                                                               RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                             CommandParameter="{Binding}"
                                             Content="×"
+                                            ToolTip="{I18N {x:Static r:LangKeys.A11yRemoveAttachment}}"
+                                            AutomationProperties.Name="{I18N {x:Static r:LangKeys.A11yRemoveAttachment}}"
                                             Style="{StaticResource MaterialDesignFlatButton}" />
                                 </Grid>
                             </Border>
@@ -262,7 +307,7 @@
                             Padding="0"
                             Command="{Binding AddFileFromFileCommand}"
                             Style="{StaticResource MaterialDesignFlatButton}"
-                            ToolTip="{I18N {x:Static r:LangKeys.AiAttachImage}}">
+                            ToolTip="{I18N {x:Static r:LangKeys.AiAttachImage}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.AiAttachImage}}">
                         <md:PackIcon Kind="Paperclip" Width="19" Height="19" />
                     </Button>
                     <!--<Button Width="34"
@@ -279,6 +324,7 @@
                             Command="{Binding SendCommand}"
                             Style="{StaticResource MaterialDesignFlatButton}"
                             ToolTip="{I18N {x:Static r:LangKeys.Send}}"
+                            AutomationProperties.Name="{I18N {x:Static r:LangKeys.Send}}"
                             Visibility="{Binding IsBusy, Converter={x:Static cv:DefaultToVisibilityConverter.CollapsedInstance }}">
                         <md:PackIcon Kind="Send" Width="19" Height="19" />
                     </Button>
@@ -296,7 +342,7 @@
                             Padding="0"
                             Command="{Binding StopCommand}"
                             Style="{StaticResource MaterialDesignFlatButton}"
-                            ToolTip="{I18N {x:Static r:LangKeys.Stop}}">
+                            ToolTip="{I18N {x:Static r:LangKeys.Stop}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Stop}}">
                         <md:PackIcon Kind="Stop" Width="19" Height="19" />
                     </Button>
                 </StackPanel>

@@ -1,6 +1,3 @@
-using System;
-using Direct2dCad.Db.Cad;
-
 namespace Direct2dCad.Db.Cad.Settings;
 
 public enum CadGridType

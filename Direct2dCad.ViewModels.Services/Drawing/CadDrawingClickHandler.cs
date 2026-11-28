@@ -52,15 +52,9 @@ internal sealed class CadDrawingClickHandler(
                 return HandleEllipseDrawingClick(world);
 
             case CadCanvasToolMode.ArcThreePoint:
-            case CadCanvasToolMode.ArcStartCenterEnd:
-            case CadCanvasToolMode.ArcStartCenterAngle:
-            case CadCanvasToolMode.ArcStartCenterLength:
-            case CadCanvasToolMode.ArcStartEndAngle:
             case CadCanvasToolMode.ArcStartEndDirection:
             case CadCanvasToolMode.ArcStartEndRadius:
             case CadCanvasToolMode.ArcCenterStartEnd:
-            case CadCanvasToolMode.ArcCenterStartAngle:
-            case CadCanvasToolMode.ArcCenterStartLength:
             case CadCanvasToolMode.ArcContinue:
                 return HandleArcDrawingClick(world);
 

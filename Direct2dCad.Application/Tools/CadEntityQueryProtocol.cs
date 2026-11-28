@@ -9,7 +9,11 @@ internal static class CadEntityQueryProtocol
     {
         var properties = new Dictionary<string, object>
         {
-            ["expected_document_version"]=new{type="integer",description="Use the document_version from the previous page. It changes with the drawing, the active space, the block being edited and, for selected_only, the selection; a changed one is rejected (code stale_document_version) instead of mixing pages."},
+            ["expected_document_version"] = new
+            {
+                type = "integer",
+                description = "Use the document_version from the previous page. It changes with the drawing, the active space, the block being edited and, for selected_only, the selection; a changed one is rejected (code stale_document_version) instead of mixing pages."
+            },
             ["scope"] = new
             {
                 type = "string",
@@ -17,7 +21,14 @@ internal static class CadEntityQueryProtocol
                 description = "Current editing space or every entity owned by any model, paper, or block space."
             },
             ["type"] = new { type = "string", @enum = CadEntityQuery.EntityTypeNames, description = "One entity type. Omit it when asking which types exist." },
-            ["types"] = new { type = "array", minItems = 1, uniqueItems = true, items = new { type = "string", @enum = CadEntityQuery.EntityTypeNames }, description = "Match any of these entity types." },
+            ["types"] = new
+            {
+                type = "array",
+                minItems = 1,
+                uniqueItems = true,
+                items = new { type = "string", @enum = CadEntityQuery.EntityTypeNames },
+                description = "Match any of these entity types."
+            },
             ["layer"] = String("One layer name or ID."),
             ["layers"] = StringArray("Match any of these layer names or IDs."),
             ["capability"] = String("One entity capability, such as fill, stroke_style, or rotation."),
@@ -144,8 +155,18 @@ internal static class CadEntityQueryProtocol
         properties["max_height"] = NonNegativeNumber("Maximum world-coordinate bounds height.");
         properties["min_radius"] = NonNegativeNumber("Minimum radius for Circle and Arc entities.");
         properties["max_radius"] = NonNegativeNumber("Maximum radius for Circle and Arc entities.");
-        properties["min_point_count"] = new { type = "integer", minimum = 0, description = "Minimum Polyline points, Spline editable points, or CompositePath segments." };
-        properties["max_point_count"] = new { type = "integer", minimum = 0, description = "Maximum Polyline points, Spline editable points, or CompositePath segments." };
+        properties["min_point_count"] = new
+        {
+            type = "integer",
+            minimum = 0,
+            description = "Minimum Polyline points, Spline editable points, or CompositePath segments."
+        };
+        properties["max_point_count"] = new
+        {
+            type = "integer",
+            minimum = 0,
+            description = "Maximum Polyline points, Spline editable points, or CompositePath segments."
+        };
         properties["min_opacity"] = UnitNumber("Minimum Image or OleObject opacity.");
         properties["max_opacity"] = UnitNumber("Maximum Image or OleObject opacity.");
         properties["bounds"] = BoundsSchema();

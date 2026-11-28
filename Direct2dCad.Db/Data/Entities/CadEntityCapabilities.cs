@@ -24,18 +24,16 @@ public static class CadEntityCapabilities
         ArgumentNullException.ThrowIfNull(entity);
 
         var capabilities = CadEntityCapability.None;
-        if (entity is CadRegion) capabilities |= CadEntityCapability.GraphicStyle | CadEntityCapability.StrokeStyle | CadEntityCapability.LineJoin | CadEntityCapability.Fill | CadEntityCapability.GripHandles;
+        if (entity is CadRegion) capabilities |= CadEntityCapability.StrokeStyle | CadEntityCapability.LineJoin | CadEntityCapability.GripHandles;
         if (entity is CadDimension) capabilities |= CadEntityCapability.GripHandles;
         if (entity is CadLine or CadCircle or CadEllipse or CadEllipseArc or CadRectangle or CadArc or
             CadPolyline or CadSpline or CadCompositePath or CadText or CadShapeText or CadImage or CadOleObject or CadBlockReference)
         {
             capabilities |= CadEntityCapability.GripHandles;
         }
-        if (entity is CadLine or CadCircle or CadEllipse or CadEllipseArc or CadRectangle or CadArc or
-            CadPolyline or CadSpline or CadCompositePath or CadText or CadShapeText or CadBlockReference)
-        {
+        // Style support follows the style interfaces, so a new styled entity type cannot miss it.
+        if (entity is ICadGraphicStyledEntity)
             capabilities |= CadEntityCapability.GraphicStyle;
-        }
 
         if (entity is CadLine or CadCircle or CadEllipse or CadEllipseArc or CadRectangle or CadArc or
             CadPolyline or CadSpline or CadCompositePath)
@@ -55,13 +53,9 @@ public static class CadEntityCapabilities
         if (entity is CadRectangle or CadPolyline or CadSpline or CadCompositePath)
             capabilities |= CadEntityCapability.LineJoin;
 
-        if (entity is CadCircle or CadEllipse or CadRectangle ||
-            entity is CadPolyline { Closed: true } ||
-            entity is CadSpline { Closed: true } ||
-            entity is CadCompositePath { Closed: true })
-        {
+        // A fill-styled curve takes a fill only while it is closed.
+        if (entity is ICadFillStyledEntity and Curve { IsClosed: true })
             capabilities |= CadEntityCapability.Fill;
-        }
 
         if (entity is CadImage or CadOleObject)
             capabilities |= CadEntityCapability.Opacity | CadEntityCapability.EmbeddedContent;

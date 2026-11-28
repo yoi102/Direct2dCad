@@ -41,6 +41,12 @@ public partial class DocumentSettingsViewModel : ObservableObject, IDocumentSett
 
     public bool TryApply()
     {
+        if (_editorTab.CadDocumentViewModel.CadEditor.Document.IsReadOnly)
+        {
+            ValidationError = _editorTab.CadDocumentViewModel.CadEditor.Document.CompatibilityNotice;
+            return false;
+        }
+
         var settings = new CadViewSettings();
         foreach (var section in Sections)
         {

@@ -123,4 +123,38 @@ public sealed class NurbsTests
         Assert.Throws<ArgumentException>(() => curve.WithControlPoint(1, new(0, 0), -1));
         Assert.Equal(new CadPointD(10, 5), curve.Evaluate(.5));
     }
+
+    [Fact]
+    public void MultiKnotInteriorCubicDisplayBeziersMatchExactEvaluation()
+    {
+        var curve = new CadNurbsCurve(
+            3,
+            [new(0, 0), new(5, 10), new(10, 10), new(15, 0), new(20, -10), new(25, 0)],
+            [0, 0, 0, 0, 1, 1, 2, 2, 2, 2]);
+        var beziers = curve.CreateDisplayBeziers();
+        Assert.Equal(2, beziers.Count);
+        for (var span = 0; span < 2; span++)
+        {
+            for (var step = 0; step <= 10; step++)
+            {
+                var local = step / 10.0;
+                var expected = curve.Evaluate(span + local);
+                var actual = beziers[span].Evaluate(local);
+                Assert.InRange(actual.DistanceTo(expected), 0, 1e-10);
+            }
+        }
+    }
+
+    [Fact]
+    public void ArcStartPointWrapAroundPreservesIntersectionAndContains()
+    {
+        var arc = CadPlanarPrimitive.Arc(new(0, 0), 10, 0, Math.PI / 2);
+        var slightlyBeforeStart = new CadPointD(10 * Math.Cos(-1e-15), 10 * Math.Sin(-1e-15));
+        Assert.True(arc.Contains(slightlyBeforeStart));
+        Assert.InRange(arc.Parameter(slightlyBeforeStart), -1e-10, 1e-10);
+        var tangentAtStart = CadPlanarPrimitive.Line(new(10, -5), new(10, 5));
+        var hits = CadPlanarGeometry.Intersections(arc, tangentAtStart);
+        var hit = Assert.Single(hits);
+        Assert.InRange(hit.DistanceTo(new(10, 0)), 0, 1e-9);
+    }
 }

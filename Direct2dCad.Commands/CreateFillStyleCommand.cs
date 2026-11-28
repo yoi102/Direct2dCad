@@ -1,7 +1,5 @@
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
-using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 

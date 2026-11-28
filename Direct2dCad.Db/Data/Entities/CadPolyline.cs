@@ -2,7 +2,7 @@ using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Db.Data.Entities;
 
-public sealed class CadPolyline : Curve
+public sealed class CadPolyline : Curve, ICadGraphicStyledEntity, ICadFillStyledEntity
 {
     private readonly List<CadPointD> _points = new();
     private CadRectD _bounds = CadRectD.Empty;
@@ -35,7 +35,7 @@ public sealed class CadPolyline : Curve
         Closed = isClosed;
     }
 
-    public void AddPoint(CadPointD point)
+    internal void AddPoint(CadPointD point)
     {
         if (_points.Count > 0)
             _openLength += _points[^1].DistanceTo(point);
@@ -43,7 +43,7 @@ public sealed class CadPolyline : Curve
         _bounds = _bounds.ExpandToInclude(point);
     }
 
-    public bool RemovePoint(CadPointD point)
+    internal bool RemovePoint(CadPointD point)
     {
         if (!_points.Remove(point))
             return false;
@@ -52,9 +52,9 @@ public sealed class CadPolyline : Curve
         return true;
     }
 
-    public void SetClosed(bool closed) => Closed = closed;
+    internal void SetClosed(bool closed) => Closed = closed;
 
-    public void ReplacePoints(IEnumerable<CadPointD> points)
+    internal void ReplacePoints(IEnumerable<CadPointD> points)
     {
         ArgumentNullException.ThrowIfNull(points);
 
@@ -67,9 +67,11 @@ public sealed class CadPolyline : Curve
         RebuildDerivedGeometry();
     }
 
-    public void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    internal void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    void ICadGraphicStyledEntity.SetGraphicStyleInternal(StyleId? styleId) => SetGraphicStyleInternal(styleId);
 
-    public void SetFillStyleInternal(StyleId? styleId) => FillStyleId = styleId;
+    internal void SetFillStyleInternal(StyleId? styleId) => FillStyleId = styleId;
+    void ICadFillStyledEntity.SetFillStyleInternal(StyleId? styleId) => SetFillStyleInternal(styleId);
 
     private void RebuildDerivedGeometry()
     {

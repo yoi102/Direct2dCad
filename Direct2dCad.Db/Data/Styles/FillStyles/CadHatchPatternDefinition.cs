@@ -3,9 +3,9 @@ using Direct2dCad.Db.Geometry;
 namespace Direct2dCad.Db.Data.Styles.FillStyles;
 
 /// <summary>
-/// Hatch 图案定义。
-/// 这里只描述“图案本身”，不保存颜色、缩放、旋转、原点。
-/// 颜色、缩放、旋转、原点由 CadHatchFillStyle 保存。
+/// Hatch pattern definition.
+/// Describes only the pattern itself; it does not store color, scale, rotation or origin.
+/// Color, scale, rotation and origin are stored by CadHatchFillStyle.
 /// </summary>
 public sealed class CadHatchPatternDefinition : IEquatable<CadHatchPatternDefinition>
 {
@@ -67,9 +67,9 @@ public sealed class CadHatchPatternDefinition : IEquatable<CadHatchPatternDefini
 }
 
 /// <summary>
-/// Hatch 图案中的一组重复线定义，类似 AutoCAD .pat 中的一行 pattern line。
-/// Angle 建议统一使用 degree。
-/// DashPattern：空数组为实线；正数为绘制长度；负数为空白长度；0 可表示点。
+/// One family of repeating lines in a hatch pattern, like one pattern line in an AutoCAD .pat file.
+/// Angle should always be in degrees.
+/// DashPattern: an empty array is a solid line; positive values are dash lengths, negative values are gap lengths, and 0 can represent a dot.
 /// </summary>
 public readonly struct CadHatchLineDefinition : IEquatable<CadHatchLineDefinition>
 {

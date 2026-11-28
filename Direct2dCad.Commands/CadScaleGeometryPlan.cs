@@ -35,17 +35,21 @@ internal sealed class CadScaleGeometryPlan(CadEntity[] before, CadEntity[] after
         var rollback = undo ? after : before;
         var entities = target.Select(e => document.GetEntity(e.Id)).ToArray();
         for (var i = 0; i < entities.Length; i++)
+        {
             if (entities[i].GetType() != target[i].GetType())
                 throw new InvalidOperationException("The entity type changed after scale preparation.");
+        }
         var applied = 0;
         try
         {
-            for (; applied < entities.Length; applied++) CopyTo(target[applied], entities[applied]);
+            for (; applied < entities.Length; applied++)
+                CopyTo(target[applied], entities[applied]);
         }
         catch
         {
             // Include the current entity: some setters validate after assigning another field.
-            for (var i = Math.Min(applied, entities.Length - 1); i >= 0; i--) CopyTo(rollback[i], entities[i]);
+            for (var i = Math.Min(applied, entities.Length - 1); i >= 0; i--)
+                CopyTo(rollback[i], entities[i]);
             throw;
         }
     }
@@ -72,7 +76,8 @@ internal sealed class CadScaleGeometryPlan(CadEntity[] before, CadEntity[] after
             // Only geometry is retained. Raster/OLE contents stay owned by the live entity.
             CadImage v => new CadImage(e.Id, e.LayerId, e.OwnerBlockId, v.FrameBounds, 1, 1, 4, [0, 0, 0, 0], rotationRadians: v.RotationRadians),
             CadOleObject v => new CadOleObject(e.Id, e.LayerId, e.OwnerBlockId, v.Bounds, [0]),
-            CadBlockReference v => new CadBlockReference(e.Id, e.LayerId, e.OwnerBlockId, v.DefinitionBlockId, v.Position, v.RotationRadians, v.ScaleX, v.ScaleY),
+            CadBlockReference v => new CadBlockReference(
+                e.Id, e.LayerId, e.OwnerBlockId, v.DefinitionBlockId, v.Position, v.RotationRadians, v.ScaleX, v.ScaleY),
             CadDimension v => new CadDimension(e.Id, e.LayerId, e.OwnerBlockId, v.Definition),
             _ => throw new NotSupportedException($"Entity type is not scalable: {e.GetType().Name}")
         };
@@ -84,32 +89,71 @@ internal sealed class CadScaleGeometryPlan(CadEntity[] before, CadEntity[] after
     {
         switch (source, target)
         {
-            case (CadLine s, CadLine t): t.SetGeometry(s.Start, s.End); break;
-            case (CadCircle s, CadCircle t): t.SetGeometry(s.Center, s.Radius); break;
-            case (CadEllipse s, CadEllipse t): t.SetGeometry(s.Center, s.RadiusX, s.RadiusY); t.SetRotation(s.RotationRadians); break;
+            case (CadLine s, CadLine t):
+                t.SetGeometry(s.Start, s.End);
+                break;
+            case (CadCircle s, CadCircle t):
+                t.SetGeometry(s.Center, s.Radius);
+                break;
+            case (CadEllipse s, CadEllipse t):
+                t.SetGeometry(s.Center, s.RadiusX, s.RadiusY);
+                t.SetRotation(s.RotationRadians);
+                break;
             case (CadEllipseArc s, CadEllipseArc t):
-                t.SetGeometry(s.Center, s.RadiusX, s.RadiusY, s.StartAngleRadians, s.SweepAngleRadians); t.SetRotation(s.RotationRadians); break;
-            case (CadArc s, CadArc t): t.SetGeometry(s.Center, s.Radius, s.StartAngleRadians, s.SweepAngleRadians); break;
+                t.SetGeometry(s.Center, s.RadiusX, s.RadiusY, s.StartAngleRadians, s.SweepAngleRadians);
+                t.SetRotation(s.RotationRadians);
+                break;
+            case (CadArc s, CadArc t):
+                t.SetGeometry(s.Center, s.Radius, s.StartAngleRadians, s.SweepAngleRadians);
+                break;
             case (CadRectangle s, CadRectangle t):
-                t.SetBounds(s.FrameBounds); t.SetCornerRadius(s.CornerRadiusX, s.CornerRadiusY); t.SetRotation(s.RotationRadians); break;
-            case (CadPolyline s, CadPolyline t): t.ReplacePoints(s.Points); t.SetClosed(s.Closed); break;
-            case (CadSpline s, CadSpline t): t.SetGeometry(s.Geometry); break;
-            case (CadRegion s, CadRegion t): t.ReplaceGeometry(s.Contours); break;
-            case (CadCompositePath s, CadCompositePath t): t.ReplaceGeometry(s.StartPoint, s.Segments, s.Closed); break;
+                t.SetBounds(s.FrameBounds);
+                t.SetCornerRadius(s.CornerRadiusX, s.CornerRadiusY);
+                t.SetRotation(s.RotationRadians);
+                break;
+            case (CadPolyline s, CadPolyline t):
+                t.ReplacePoints(s.Points);
+                t.SetClosed(s.Closed);
+                break;
+            case (CadSpline s, CadSpline t):
+                t.SetGeometry(s.Geometry);
+                break;
+            case (CadRegion s, CadRegion t):
+                t.ReplaceGeometry(s.Contours);
+                break;
+            case (CadCompositePath s, CadCompositePath t):
+                t.ReplaceGeometry(s.StartPoint, s.Segments, s.Closed);
+                break;
             case (CadText s, CadText t):
-                t.SetPosition(s.Position); t.SetHeight(s.Height); t.SetRotation(s.RotationRadians);
-                if (!s.RequiresBoundsMeasurement) t.SetLocalBounds(s.LocalBounds);
+                t.SetPosition(s.Position);
+                t.SetHeight(s.Height);
+                t.SetRotation(s.RotationRadians);
+                if (!s.RequiresBoundsMeasurement)
+                    t.SetLocalBounds(s.LocalBounds);
                 break;
             case (CadShapeText s, CadShapeText t):
-                t.SetGeometry(s.Position, s.Height, s.RotationRadians, s.WidthFactor, s.CharacterSpacingFactor, s.ObliqueAngleRadians); break;
-            case (CadImage s, CadImage t): t.SetBounds(s.FrameBounds); t.SetRotation(s.RotationRadians); break;
-            case (CadOleObject s, CadOleObject t): t.SetBounds(s.Bounds); break;
+                t.SetGeometry(s.Position, s.Height, s.RotationRadians, s.WidthFactor, s.CharacterSpacingFactor, s.ObliqueAngleRadians);
+                break;
+            case (CadImage s, CadImage t):
+                t.SetBounds(s.FrameBounds);
+                t.SetRotation(s.RotationRadians);
+                break;
+            case (CadOleObject s, CadOleObject t):
+                t.SetBounds(s.Bounds);
+                break;
             case (CadBlockReference s, CadBlockReference t):
-                t.SetPosition(s.Position); t.SetRotation(s.RotationRadians); t.SetScale(s.ScaleX, s.ScaleY); t.SetResolvedBounds(s.Bounds); break;
+                t.SetPosition(s.Position);
+                t.SetRotation(s.RotationRadians);
+                t.SetScale(s.ScaleX, s.ScaleY);
+                t.SetResolvedBounds(s.Bounds);
+                break;
             case (CadDimension s, CadDimension t):
-                t.SetDefinition(s.Definition); t.RestoreAssociationState(s.AssociationState);
-                t.SetLineWeightState(s.LineWeight, s.UseLayerLineWeight); break;
-            default: throw new InvalidOperationException("Mismatched scale geometry.");
+                t.SetDefinition(s.Definition);
+                t.RestoreAssociationState(s.AssociationState);
+                t.SetLineWeightState(s.LineWeight, s.UseLayerLineWeight);
+                break;
+            default:
+                throw new InvalidOperationException("Mismatched scale geometry.");
         }
     }
 
@@ -126,7 +170,7 @@ internal sealed class CadScaleGeometryPlan(CadEntity[] before, CadEntity[] after
         GuardPoint(new(bounds.MaxX, bounds.MaxY));
         if (!double.IsFinite(bounds.Width) || !double.IsFinite(bounds.Height))
             throw new ArgumentException("Scale produces non-finite bounds.");
-        IEnumerable<CadPointD> points = entity switch
+        var points = entity switch
         {
             CadLine v => [v.Start, v.End],
             CadPolyline v => v.Points,
@@ -134,6 +178,7 @@ internal sealed class CadScaleGeometryPlan(CadEntity[] before, CadEntity[] after
             CadDimension v => v.Strokes.SelectMany(s => new[] { s.Start, s.End }),
             _ => []
         };
-        foreach (var point in points) GuardPoint(point);
+        foreach (var point in points)
+            GuardPoint(point);
     }
 }

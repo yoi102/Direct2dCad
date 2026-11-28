@@ -6,7 +6,6 @@ using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.IO.Dxf;
-using Xunit.Abstractions;
 
 namespace Direct2dCad.IO.Tests;
 
@@ -264,6 +263,7 @@ public sealed class DxfReviewTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Scale")]
     public async Task ALargeGeneratedDrawingRoundTripsWithinTheDefaultLimits()
     {
         // 200k lines need 3.2M groups; the old 3M group default rejected the export of a drawing far below the entity limit.
@@ -292,6 +292,37 @@ public sealed class DxfReviewTests(ITestOutputHelper output)
             Assert.Empty(Directory.GetFiles(directory));
         }
         finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public async Task UnitScaledCoordinateOverflowIsSkippedForEntitiesAndRejectedForBlocks()
+    {
+        // $INSUNITS=6 (meters) scales coordinates by 1000x into millimeters; 1e307 * 1000 overflows to Infinity.
+        var overflowLine = "0\nLINE\n8\n0\n10\n1e307\n20\n0\n30\n0\n11\n1\n21\n1\n31\n0\n";
+        var meterDxf = Dxf(overflowLine + Line).Replace("$INSUNITS\n70\n4\n", "$INSUNITS\n70\n6\n");
+        var result = await ImportAsync(meterDxf);
+        Assert.Equal(1, result.Imported);
+        Assert.Single(result.Document.Entities.Values.OfType<CadLine>());
+
+        var overflowBlock = "0\nBLOCK\n8\n0\n2\nOVERFLOW\n70\n0\n10\n1e307\n20\n0\n30\n0\n" + Line + "0\nENDBLK\n8\n0\n";
+        var blockDxf = Dxf(Line, overflowBlock).Replace("$INSUNITS\n70\n4\n", "$INSUNITS\n70\n6\n");
+        await Assert.ThrowsAsync<InvalidDataException>(() => ImportAsync(blockDxf));
+    }
+
+    [Fact]
+    public async Task CompositePathWithFullCircleArcRoundTripsViaDxf()
+    {
+        var doc = CadDocument.Create("full-arc-path");
+        var path = doc.AddCompositePath(
+            new CadPointD(5, 0),
+            [new CadCompositeArcSegment(CadPointD.Origin, Math.PI * 2)],
+            closed: true);
+
+        var loaded = (await RoundTripAsync(doc)).Document;
+        var copy = Assert.Single(loaded.Entities.Values.OfType<CadCompositePath>());
+        Assert.True(copy.Closed);
+        Assert.Equal(path.Length, copy.Length, 6);
+        Assert.True(path.Bounds.NearEquals(copy.Bounds, 1e-6));
     }
 
     [Fact]

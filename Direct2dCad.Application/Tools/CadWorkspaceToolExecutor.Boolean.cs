@@ -13,16 +13,26 @@ public sealed partial class CadWorkspaceToolExecutor
     {
         ["document_id"] = DocumentIdSchema(),
         ["operation"] = new { type = "string", @enum = new[] { "union", "intersection", "difference" } },
-        ["entity_ids"] = new { type = "array", minItems = 2, maxItems = CadRegionBoolean.MaximumInputEdges,
-            uniqueItems = true, items = new { type = "integer", minimum = 1 } },
-        ["subject_entity_id"] = new { type = "integer", minimum = 1,
-            description = "Required for difference: the operand to keep, minus all other operands." }
+        ["entity_ids"] = new
+        {
+            type = "array",
+            minItems = 2,
+            maxItems = CadRegionBoolean.MaximumInputEdges,
+            uniqueItems = true,
+            items = new { type = "integer", minimum = 1 }
+        },
+        ["subject_entity_id"] = new
+        {
+            type = "integer",
+            minimum = 1,
+            description = "Required for difference: the operand to keep, minus all other operands."
+        }
     }, ["operation", "entity_ids"]);
 
     private async Task<string> BooleanRegionsAsync(JsonElement arguments, CancellationToken token)
     {
         var document = ResolveDocument(arguments);
-        var executor = GetExecutor(document);
+        var executor = CreateDocumentExecutor(document);
         var ids = executor.ResolveEntityIdsForTool(arguments, allowSelectionFallback: false);
         var operation = RequiredString(arguments, "operation").ToLowerInvariant() switch
         {
@@ -31,7 +41,9 @@ public sealed partial class CadWorkspaceToolExecutor
             "difference" => CadBooleanOperation.Difference,
             _ => throw new ArgumentException("Use union, intersection, or difference.")
         };
-        EntityId? subject = arguments.TryGetProperty("subject_entity_id", out var value) && value.ValueKind != JsonValueKind.Null ? new(value.GetInt64()) : null;
+        EntityId? subject = arguments.TryGetProperty("subject_entity_id", out var value) && value.ValueKind != JsonValueKind.Null
+            ? new(value.GetInt64())
+            : null;
         if (ids.Length > CadRegionBoolean.MaximumInputEdges) throw new ArgumentException("Too many Boolean operands.");
         var session = document.Session;
         var editor = session.CadEditor;
@@ -60,9 +72,15 @@ public sealed partial class CadWorkspaceToolExecutor
                 executor.ExecuteCommand(command);
                 var region = (CadRegion)editor.Document.GetEntity(command.ResultEntityId!.Value);
                 document.Session.SelectEntities([region.Id]);
-                return new { operation = operation.ToString(), source_entity_ids = ids.Select(id => id.Value).ToArray(),
-                    subject_entity_id = subject?.Value, result_entity_id = region.Id.Value,
-                    area = region.Area, contour_count = region.Contours.Count };
+                return new
+                {
+                    operation = operation.ToString(),
+                    source_entity_ids = ids.Select(id => id.Value).ToArray(),
+                    subject_entity_id = subject?.Value,
+                    result_entity_id = region.Id.Value,
+                    area = region.Area,
+                    contour_count = region.Contours.Count
+                };
             });
         }, token);
         return Success(new { document_id = document.DocumentId, result });

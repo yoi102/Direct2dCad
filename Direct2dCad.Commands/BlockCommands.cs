@@ -83,8 +83,7 @@ public sealed class CreateBlockCommand : ICadCommand
         }
 
         // Keep the drawing's order inside the block, not the order the entities were selected in.
-        for (var index = 0; index < _originalOrder.Length; index++)
-            document.MoveEntityToBlock(_originalOrder[index].Id, blockId, _blockIndices?[index]);
+        document.MoveEntitiesToBlock(_originalOrder.Select(item => item.Id).ToArray(), blockId, _blockIndices);
 
         CadBlockReference reference;
         if (_createdReferenceId is { } referenceId &&
@@ -129,13 +128,18 @@ public sealed class CreateBlockCommand : ICadCommand
             reference.Erase();
         }
 
-        var block = document.GetBlock(blockId);
+        var blockEntityIds = document.GetBlock(blockId).EntityIds;
+        var positions = new Dictionary<EntityId, int>(blockEntityIds.Count);
+        for (var index = 0; index < blockEntityIds.Count; index++)
+            positions.TryAdd(blockEntityIds[index], index);
         _blockIndices = _originalOrder
-            .Select(item => IndexOf(block.EntityIds, item.Id))
+            .Select(item => positions.TryGetValue(item.Id, out var position) ? position : blockEntityIds.Count)
             .ToArray();
         // Ascending original indices rebuild the owner's exact draw order.
-        foreach (var (entityId, ownerIndex) in _originalOrder)
-            document.MoveEntityToBlock(entityId, _ownerBlockId, ownerIndex);
+        document.MoveEntitiesToBlock(
+            _originalOrder.Select(item => item.Id).ToArray(),
+            _ownerBlockId,
+            _originalOrder.Select(item => item.OwnerIndex).ToArray());
         _detachedBlock = document.DetachBlockDefinition(blockId);
         document.RefreshBlockReferenceBounds();
 
@@ -168,17 +172,6 @@ public sealed class CreateBlockCommand : ICadCommand
         }
 
         return order.ToArray();
-    }
-
-    private static int IndexOf(IReadOnlyList<EntityId> entityIds, EntityId entityId)
-    {
-        for (var index = 0; index < entityIds.Count; index++)
-        {
-            if (entityIds[index].Equals(entityId))
-                return index;
-        }
-
-        return entityIds.Count;
     }
 }
 

@@ -137,14 +137,21 @@ internal sealed class Direct2DLevelOfDetailPreparation : IDisposable
 
     private static CadPointD[] Flatten(Work work)
     {
-        var segments = work.Curve!.CreateDisplayBeziers();
-        var points = new CadPointD[segments.Count * 6 + 1];
-        points[0] = segments[0].Start;
-        var index = 1;
-        foreach (var segment in segments)
-            for (var step = 1; step <= 6; step++)
-                points[index++] = segment.Evaluate(step / 6.0);
-        return points;
+        try
+        {
+            var segments = work.Curve!.CreateDisplayBeziers();
+            var points = new CadPointD[segments.Count * 6 + 1];
+            points[0] = segments[0].Start;
+            var index = 1;
+            foreach (var segment in segments)
+                for (var step = 1; step <= 6; step++)
+                    points[index++] = segment.Evaluate(step / 6.0);
+            return points;
+        }
+        catch (InvalidOperationException)
+        {
+            return work.Curve!.Tessellate().Points.ToArray();
+        }
     }
 
     private static bool IsWorthCaching(int count, int sourceCount, bool closed) =>

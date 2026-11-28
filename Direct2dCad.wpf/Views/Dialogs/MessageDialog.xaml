@@ -26,7 +26,7 @@
                    Margin="0 8 0 8"
                    FontStretch="ExtraCondensed" />
 
-        <!-- 按钮 -->
+        <!-- Buttons -->
         <StackPanel Grid.Row="2"
                     x:Name="ButtonStackPanel"
                     Margin="0 50 0 0"
@@ -42,7 +42,7 @@
                     Command="{x:Static md:DialogHost.CloseDialogCommand}"
                     CommandParameter="{x:Static sys:Boolean.TrueString}" />
 
-            <!-- 取消按钮 -->
+            <!-- Cancel button -->
             <Button x:Name="CancelButton"
                     AutomationProperties.AutomationId="MessageDialogCancelButton"
                     Content="{I18N {x:Static r:LangKeys.Cancel}}"

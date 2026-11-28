@@ -52,7 +52,9 @@
 
 ## 复现证据
 
-[程序](code-review/drawing-2026-10-07/Program.cs.txt) · [项目配置](code-review/drawing-2026-10-07/Probe.csproj.txt) · [输出](code-review/drawing-2026-10-07/probe-output.txt) · [源码与证据哈希](code-review/drawing-2026-10-07/verification.json)
+[源码与证据哈希](code-review/drawing-2026-10-07/verification.json)
+
+复现程序 `Program.cs.txt`、项目配置 `Probe.csproj.txt` 与原始输出 `probe-output.txt` 已移出工作树，保留在 git 历史中（如标签 `0.2.1`），可用 `git show 0.2.1:docs/code-review/drawing-2026-10-07/Program.cs.txt` 取出。
 
 多段线：[预览](code-review/drawing-2026-10-07/polyline-preview.png) · [最终实体](code-review/drawing-2026-10-07/polyline-committed.png)
 
@@ -64,8 +66,8 @@
 
 ```powershell
 New-Item -ItemType Directory -Force TestResults/drawing-audit-2026-10-07 | Out-Null
-Copy-Item docs/code-review/drawing-2026-10-07/Program.cs.txt TestResults/drawing-audit-2026-10-07/Program.cs
-Copy-Item docs/code-review/drawing-2026-10-07/Probe.csproj.txt TestResults/drawing-audit-2026-10-07/Probe.csproj
+git show 0.2.1:docs/code-review/drawing-2026-10-07/Program.cs.txt | Set-Content -Encoding utf8 TestResults/drawing-audit-2026-10-07/Program.cs
+git show 0.2.1:docs/code-review/drawing-2026-10-07/Probe.csproj.txt | Set-Content -Encoding utf8 TestResults/drawing-audit-2026-10-07/Probe.csproj
 dotnet run --project TestResults/drawing-audit-2026-10-07/Probe.csproj -c Release
 ```
 

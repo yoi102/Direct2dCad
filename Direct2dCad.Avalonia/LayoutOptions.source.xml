@@ -1,30 +1,30 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <UserControl DataContext="{d:DesignInstance Type=layout:LayoutWorkspaceViewModel}">
-  <CheckBox IsChecked="{Binding IsSettingsOpen}" />
-  <TextBox Text="{Binding PaperWidth}" />
-  <TextBox Text="{Binding PaperHeight}" />
-  <TextBox Text="{Binding MarginLeft}" />
-  <TextBox Text="{Binding MarginTop}" />
-  <TextBox Text="{Binding MarginRight}" />
-  <TextBox Text="{Binding MarginBottom}" />
-  <ColorPicker SelectedColor="{Binding PaperColor}" />
-  <TextBox Text="{Binding ViewportLeft}" />
-  <TextBox Text="{Binding ViewportBottom}" />
-  <TextBox Text="{Binding ViewportWidth}" />
-  <TextBox Text="{Binding ViewportHeight}" />
-  <TextBox Text="{Binding ModelCenterX}" />
-  <TextBox Text="{Binding ModelCenterY}" />
-  <TextBox Text="{Binding ViewportScale}" />
-  <TextBox Text="{Binding ViewportRotationDegrees}" />
-  <CheckBox IsChecked="{Binding IsViewportVisible}" />
-  <CheckBox IsChecked="{Binding IsViewportLocked}" />
-  <Button Command="{Binding AddLayoutCommand}" />
-  <Button Command="{Binding DeleteLayoutCommand}" />
-  <Button Command="{Binding ToggleSettingsCommand}" />
-  <Button Command="{Binding SwapPaperOrientationCommand}" />
-  <Button Command="{Binding AddViewportCommand}" />
-  <Button Command="{Binding RemoveViewportCommand}" />
-  <ComboBox ItemsSource="{Binding CurrentViewportOptions}" SelectedItem="{Binding CurrentViewport}" />
-  <ComboBox ItemsSource="{Binding Viewports}" SelectedItem="{Binding SelectedViewport}" />
+  <CheckBox IsChecked="{Binding IsSettingsOpen}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.ShowLayoutSettings}}" />
+  <TextBox Text="{Binding PaperWidth}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.PaperWidth}}" />
+  <TextBox Text="{Binding PaperHeight}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.PaperHeight}}" />
+  <TextBox Text="{Binding MarginLeft}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.MarginLeft}}" />
+  <TextBox Text="{Binding MarginTop}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.MarginTop}}" />
+  <TextBox Text="{Binding MarginRight}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.MarginRight}}" />
+  <TextBox Text="{Binding MarginBottom}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.MarginBottom}}" />
+  <ColorPicker SelectedColor="{Binding PaperColor}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.PaperColor}}" />
+  <TextBox Text="{Binding ViewportLeft}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Left}}" />
+  <TextBox Text="{Binding ViewportBottom}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Bottom}}" />
+  <TextBox Text="{Binding ViewportWidth}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Width}}" />
+  <TextBox Text="{Binding ViewportHeight}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Height}}" />
+  <TextBox Text="{Binding ModelCenterX}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.ModelCenterX}}" />
+  <TextBox Text="{Binding ModelCenterY}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.ModelCenterY}}" />
+  <TextBox Text="{Binding ViewportScale}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.ViewportScale}}" />
+  <TextBox Text="{Binding ViewportRotationDegrees}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.RotationDegrees}}" />
+  <CheckBox IsChecked="{Binding IsViewportVisible}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Visible}}" />
+  <CheckBox IsChecked="{Binding IsViewportLocked}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Locked}}" />
+  <Button Command="{Binding AddLayoutCommand}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.AddLayout}}" />
+  <Button Command="{Binding DeleteLayoutCommand}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.DeleteLayout}}" />
+  <Button Command="{Binding ToggleSettingsCommand}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.ToggleLayoutSettings}}" />
+  <Button Command="{Binding SwapPaperOrientationCommand}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.SwapOrientation}}" />
+  <Button Command="{Binding AddViewportCommand}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.AddViewport}}" />
+  <Button Command="{Binding RemoveViewportCommand}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.DeleteViewport}}" />
+  <ComboBox ItemsSource="{Binding CurrentViewportOptions}" SelectedItem="{Binding CurrentViewport}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.CurrentViewport}}" />
+  <ComboBox ItemsSource="{Binding Viewports}" SelectedItem="{Binding SelectedViewport}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.SelectedViewport}}" />
   <TextBlock Text="{Binding ValidationError}" />
 </UserControl>

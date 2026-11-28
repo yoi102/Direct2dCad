@@ -3,9 +3,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using Direct2dCad.Db;
-using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Cad.Settings;
+using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.IO.Dxf;
 using Direct2dCad.Rendering;
@@ -39,8 +38,11 @@ internal static class DxfZoomRunner
             var host = render.RenderHost; var viewport = render.Viewport;
             host.SetRenderOptions(new CadRenderOptions
             {
-                DrawGrid = mode != "no-background", DrawOrigin = mode != "no-background", DrawGripHandles = false,
-                IsLevelOfDetailEnabled = mode != "no-lod", EnableGeometryRealizations = !diagnostic && mode != "no-realizations",
+                DrawGrid = mode != "no-background",
+                DrawOrigin = mode != "no-background",
+                DrawGripHandles = false,
+                IsLevelOfDetailEnabled = mode != "no-lod",
+                EnableGeometryRealizations = !diagnostic && mode != "no-realizations",
                 HiddenEntityIds = data.Document.Entities.Values.Where(e => mode.StartsWith("only-") && e.Id.ToString() != mode[5..] ||
                     mode == "no-large" && e is CadPolyline { Points.Count: >= 512 } || mode == "empty" ||
                     mode == "no-polyline" && e is CadPolyline || mode == "no-composite" && e is CadCompositePath ||
@@ -72,10 +74,17 @@ internal static class DxfZoomRunner
             var measured = frames.Where(f => f.Mode == mode).ToArray();
             var summary = new
             {
-                mode, using_warp = host.UsingWarp, width = 516, height = 384,
-                anchor_world = anchorWorld, anchor_screen = anchor, fitted_zoom = zoom,
-                frame_count = measured.Length, median_ms = Percentile(measured.Select(f => f.ElapsedMilliseconds), .5),
-                p95_ms = Percentile(measured.Select(f => f.ElapsedMilliseconds), .95), max_ms = measured.Max(f => f.ElapsedMilliseconds),
+                mode,
+                using_warp = host.UsingWarp,
+                width = 516,
+                height = 384,
+                anchor_world = anchorWorld,
+                anchor_screen = anchor,
+                fitted_zoom = zoom,
+                frame_count = measured.Length,
+                median_ms = Percentile(measured.Select(f => f.ElapsedMilliseconds), .5),
+                p95_ms = Percentile(measured.Select(f => f.ElapsedMilliseconds), .95),
+                max_ms = measured.Max(f => f.ElapsedMilliseconds),
                 median_cache_ms = Percentile(measured.Select(f => f.Statistics.CachePreparationMilliseconds), .5),
                 median_submission_ms = Percentile(measured.Select(f => f.Statistics.CpuEntitySubmissionMilliseconds), .5),
                 median_surface_ms = Percentile(measured.Select(f => f.Statistics.SurfaceDrawMilliseconds), .5),
@@ -95,15 +104,26 @@ internal static class DxfZoomRunner
         }
         var report = new
         {
-            recorded_at = DateTimeOffset.UtcNow, source, source_bytes = new FileInfo(source).Length,
-            source_sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(source))), import_ms = importMilliseconds,
-            imported = imported.Imported, unsupported = imported.Unsupported,
+            recorded_at = DateTimeOffset.UtcNow,
+            source,
+            source_bytes = new FileInfo(source).Length,
+            source_sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(source))),
+            import_ms = importMilliseconds,
+            imported = imported.Imported,
+            unsupported = imported.Unsupported,
             entity_types = data.Document.Entities.Values.GroupBy(e => e.GetType().Name).ToDictionary(g => g.Key, g => g.Count()),
             largest_paths = data.Document.Entities.Values.OrderByDescending(e => e switch
             { CadPolyline p => p.Points.Count, CadCompositePath p => p.Segments.Count, _ => 0 })
-                .Take(20).Select(e => new { id = e.Id.ToString(), type = e.GetType().Name, bounds = e.Bounds,
-                    complexity = e switch { CadPolyline p => p.Points.Count, CadCompositePath p => p.Segments.Count, _ => 0 } }),
-            bounds = data.Bounds, summaries, frames,
+                .Take(20).Select(e => new
+                {
+                    id = e.Id.ToString(),
+                    type = e.GetType().Name,
+                    bounds = e.Bounds,
+                    complexity = e switch { CadPolyline p => p.Points.Count, CadCompositePath p => p.Segments.Count, _ => 0 }
+                }),
+            bounds = data.Bounds,
+            summaries,
+            frames,
             limitations = "Native hardware/WARP Direct2D host with a 516x384 offscreen Present sink; full redraw per zoom tick, default screen-constant strokes, no WPF mouse/composition latency. Three repeats, 32 zoom-in and 32 zoom-out ticks around (64,40) mm. Input DXF is read-only; missing units explicitly use millimeters."
         };
         File.WriteAllText(Path.Combine(output, "zoom.json"), JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));

@@ -16,15 +16,19 @@ public sealed class CadSplineGeometry
         Closed = closed;
         FitPoints = Array.AsReadOnly(fitPoints?.ToArray() ?? []);
         EditPoints = IsFitDefined ? FitPoints : Array.AsReadOnly(Curve.ControlPoints.Take(Curve.EditablePointCount).ToArray());
-        if (FitPoints.Count == 1 || FitPoints.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y))) throw new ArgumentException("Invalid spline fit points.");
+        if (FitPoints.Count == 1 || FitPoints.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y)))
+            throw new ArgumentException("Invalid spline fit points.");
         if (IsFitDefined)
         {
             var segments = CadSpline.CreateBezierSegments(FitPoints, closed);
-            var expected = segments.Count == 0 ? [] : new[] { segments[0].Start }.Concat(segments.SelectMany(s => new[] { s.Control1, s.Control2, s.End })).ToArray();
+            var expected = segments.Count == 0
+                ? []
+                : new[] { segments[0].Start }.Concat(segments.SelectMany(s => new[] { s.Control1, s.Control2, s.End })).ToArray();
             var tolerance = Math.Max(1e-8, Math.Max(curve.Bounds.Width, curve.Bounds.Height) * 1e-10);
             if (curve.Degree != 3 || curve.IsRational || curve.IsPeriodic || expected.Length != curve.ControlPoints.Count ||
                 expected.Where((p, i) => p.DistanceTo(curve.ControlPoints[i]) > tolerance).Any() ||
-                curve.Knots.Where((k, i) => Math.Abs(k - (i < 4 ? 0 : i >= curve.Knots.Count - 4 ? 1 : (double)((i - 4) / 3 + 1) / segments.Count)) > 1e-12).Any())
+                curve.Knots.Where((k, i) => Math.Abs(k - (i < 4 ? 0 : i >= curve.Knots.Count - 4 ? 1 : (double)((i - 4) / 3 + 1) / segments.Count)) > 1e-12)
+                    .Any())
                 throw new ArgumentException("Fit points do not describe the supplied NURBS. Clear fit metadata before editing controls, weights or knots.");
         }
         if (curve.IsPeriodic && !closed) throw new ArgumentException("A periodic spline must be closed.");

@@ -1,6 +1,9 @@
+using System.Runtime.CompilerServices;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
+using Avalonia.Data;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using Direct2dCad.Avalonia.Controls;
 using Direct2dCad.Avalonia.Views;
@@ -10,6 +13,25 @@ namespace Direct2dCad.Avalonia.Services;
 
 internal static class CadPanelKeyboard
 {
+    private static readonly ConditionalWeakTable<TextBox, BoxedText> InitialPropertyText = [];
+    private static bool _installed;
+
+    private sealed class BoxedText
+    {
+        public string? Value { get; set; }
+    }
+
+    internal static void Install()
+    {
+        if (_installed) return;
+        _installed = true;
+        InputElement.GotFocusEvent.AddClassHandler<TextBox>((textBox, _) =>
+        {
+            if (textBox is not CadPropertyNumberBox && IsPropertyEditor(textBox))
+                InitialPropertyText.GetValue(textBox, static _ => new BoxedText()).Value = textBox.Text;
+        });
+    }
+
     internal static bool IsPropertyEditor(Control? control) => control is TextBox { IsReadOnly: false, AcceptsReturn: false } &&
         control.GetVisualAncestors().Any(ancestor => ancestor is PropertyInspector or
             Views.Generated.CadAnnotationParametersView or Views.Generated.CadEditParametersView ||
@@ -18,13 +40,33 @@ internal static class CadPanelKeyboard
     internal static bool TryCommitProperty(Control? control)
     {
         if (!IsPropertyEditor(control)) return true;
-        return control is CadPropertyNumberBox number ? number.TryCommitEdit() : !DataValidationErrors.GetHasErrors(control!);
+        if (control is CadPropertyNumberBox number) return number.TryCommitEdit();
+        if (control is TextBox textBox)
+        {
+            BindingOperations.GetBindingExpressionBase(textBox, TextBox.TextProperty)?.UpdateSource();
+            if (DataValidationErrors.GetHasErrors(textBox)) return false;
+            InitialPropertyText.GetValue(textBox, static _ => new BoxedText()).Value = textBox.Text;
+            return true;
+        }
+        return !DataValidationErrors.GetHasErrors(control!);
     }
 
     internal static bool CancelProperty(Control? control)
     {
         if (!IsPropertyEditor(control)) return false;
-        if (control is CadPropertyNumberBox number) number.CancelEdit();
+        if (control is CadPropertyNumberBox number)
+        {
+            number.CancelEdit();
+            return true;
+        }
+        if (control is TextBox textBox)
+        {
+            if (BindingOperations.GetBindingExpressionBase(textBox, TextBox.TextProperty) is { } binding)
+                binding.UpdateTarget();
+            else if (InitialPropertyText.TryGetValue(textBox, out var initial))
+                textBox.Text = initial.Value;
+            DataValidationErrors.SetErrors(textBox, null);
+        }
         return true;
     }
 

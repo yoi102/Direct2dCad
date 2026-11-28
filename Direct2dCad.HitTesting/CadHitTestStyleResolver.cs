@@ -1,4 +1,3 @@
-using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles;
@@ -85,33 +84,12 @@ internal static class CadHitTestStyleResolver
         CadEntity entity,
         CadLayer layer)
     {
-        var styleId = ResolveGraphicStyleId(entity) ?? layer.DefaultGraphicStyleId;
+        var styleId = entity.GetGraphicStyleId() ?? layer.DefaultGraphicStyleId;
         return styleId is { } graphicStyleId &&
                document.TryGetStyle(graphicStyleId, out var style) &&
                style is CadGraphicStyle graphic
             ? graphic
             : null;
-    }
-
-    private static StyleId? ResolveGraphicStyleId(CadEntity entity)
-    {
-        return entity switch
-        {
-            CadLine line => line.GraphicStyleId,
-            CadCircle circle => circle.GraphicStyleId,
-            CadEllipse ellipse => ellipse.GraphicStyleId,
-            CadEllipseArc ellipseArc => ellipseArc.GraphicStyleId,
-            CadRectangle rectangle => rectangle.GraphicStyleId,
-            CadArc arc => arc.GraphicStyleId,
-            CadPolyline polyline => polyline.GraphicStyleId,
-            CadSpline spline => spline.GraphicStyleId,
-            CadCompositePath path => path.GraphicStyleId,
-            CadRegion path => path.GraphicStyleId,
-            CadText text => text.GraphicStyleId,
-            CadShapeText shapeText => shapeText.GraphicStyleId,
-            CadBlockReference blockReference => blockReference.GraphicStyleId,
-            _ => null
-        };
     }
 
     private static double ResolveModelStrokeWidth(

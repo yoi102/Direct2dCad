@@ -99,4 +99,25 @@ public sealed class RecoveryStoreReviewTests : IDisposable
         Assert.Empty(store.List());
         Assert.Equal("saved drawing", await File.ReadAllTextAsync(source));
     }
+
+    [Fact]
+    public async Task CorruptOrOrphanedMetadataDoesNotThrowInvalidDataExceptionFromListOrSave()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(
+            Path.Combine(_directory, "orphan.d2cad.recovery.json"),
+            """{"DocumentId":"1","Name":"Orphan","SourcePath":"","SavedAt":"2026-01-01T00:00:00Z","SnapshotName":"missing.d2cad","DocumentVersion":1}""");
+        await File.WriteAllTextAsync(
+            Path.Combine(_directory, "oversized.d2cad.recovery.json"),
+            new string(' ', 70 * 1024));
+        await File.WriteAllTextAsync(
+            Path.Combine(_directory, "traversal.d2cad.recovery.json"),
+            """{"DocumentId":"2","Name":"Bad","SourcePath":"","SavedAt":"2026-01-01T00:00:00Z","SnapshotName":"..\\escape.d2cad","DocumentVersion":1}""");
+
+        var store = new CadRecoveryStore(_directory);
+        Assert.Empty(store.List());
+        Assert.Empty(store.ListRecoverable());
+        var saved = await store.SaveAsync(CreateEditor("Healthy"), "");
+        Assert.Equal(saved.SnapshotName, Assert.Single(store.List()).SnapshotName);
+    }
 }

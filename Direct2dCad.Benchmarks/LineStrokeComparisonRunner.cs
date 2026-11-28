@@ -2,7 +2,6 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
-using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Rendering;
 

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Rendering.Direct2D.Scene;
-using Vortice;
 using Vortice.Direct2D1;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
@@ -89,7 +88,7 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
         {
             // A worker-only failure must not take down the foreground renderer.
             // No worker texture has been submitted to the main context at this point.
-            Debug.WriteLine(exception);
+            Direct2DFailureFilter.Log(exception, "worker drawing");
             Reset();
             return false;
         }
@@ -170,18 +169,10 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
         }
         catch (Exception exception)
         {
-            Debug.WriteLine(exception);
+            Direct2DFailureFilter.Log(exception, "worker pool creation");
+            // Optimization cleanup must not hide the original initialization failure.
             foreach (var slot in newSlots)
-            {
-                try
-                {
-                    slot?.Dispose();
-                }
-                catch
-                {
-                    // Optimization cleanup must not hide the original initialization failure.
-                }
-            }
+                Direct2DFailureFilter.Release(slot, static value => value?.Dispose(), "worker slot release");
 
             _poolCreationFailed = true;
             return false;
@@ -219,14 +210,8 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
             {
                 if (Volatile.Read(ref completed[index]) == 0)
                     continue;
-                try
-                {
-                    _slots![index].ReleaseUnreadFrame();
-                }
-                catch
-                {
-                    // Device-loss handling will rebuild the pool.
-                }
+                // Device-loss handling will rebuild the pool.
+                Direct2DFailureFilter.Release(_slots![index], static slot => slot.ReleaseUnreadFrame(), "worker frame release");
             }
 
             throw;
@@ -264,14 +249,8 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
             {
                 if (acquired[index])
                     continue;
-                try
-                {
-                    _slots![index].ReleaseUnreadFrame();
-                }
-                catch
-                {
-                    // Device-loss handling will rebuild the pool.
-                }
+                // Device-loss handling will rebuild the pool.
+                Direct2DFailureFilter.Release(_slots![index], static slot => slot.ReleaseUnreadFrame(), "worker frame release");
             }
 
             throw;
@@ -288,7 +267,7 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
         }
         catch (Exception exception)
         {
-            Debug.WriteLine(exception);
+            Direct2DFailureFilter.Log(exception, "worker change update");
             Reset();
         }
     }
@@ -300,17 +279,9 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
     {
         if (_slots is not null)
         {
+            // Reset is also used during device loss.
             foreach (var slot in _slots)
-            {
-                try
-                {
-                    slot.Dispose();
-                }
-                catch
-                {
-                    // Reset is also used during device loss.
-                }
-            }
+                Direct2DFailureFilter.Release(slot, static value => value.Dispose(), "worker slot release");
         }
 
         _slots = null;
@@ -422,9 +393,9 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
                         Vortice.Direct3D.FeatureLevel.Level_10_1,
                         Vortice.Direct3D.FeatureLevel.Level_10_0
                     ],
-                    out ID3D11Device createdDevice,
+                    out var createdDevice,
                     out _,
-                    out ID3D11DeviceContext createdContext).CheckError();
+                    out var createdContext).CheckError();
                 d3dDevice = createdDevice;
                 d3dContext = createdContext;
 
@@ -458,16 +429,16 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
             }
             catch
             {
-                try { renderer?.Dispose(); } catch { }
-                try { if (d2dContext is not null) d2dContext.Target = null; } catch { }
-                try { target?.Dispose(); } catch { }
-                try { d2dContext?.Dispose(); } catch { }
-                try { d2dDevice?.Dispose(); } catch { }
-                try { d2dFactory?.Dispose(); } catch { }
-                try { dxgiDevice?.Dispose(); } catch { }
-                try { d3dContext?.ClearState(); } catch { }
-                try { d3dContext?.Dispose(); } catch { }
-                try { d3dDevice?.Dispose(); } catch { }
+                Direct2DFailureFilter.Release(renderer, static value => value?.Dispose(), "worker renderer release");
+                Direct2DFailureFilter.Release(d2dContext, static value => { if (value is not null) value.Target = null; }, "worker target unbind");
+                Direct2DFailureFilter.Release(target, static value => value?.Dispose(), "worker target release");
+                Direct2DFailureFilter.Release(d2dContext, static value => value?.Dispose(), "worker context release");
+                Direct2DFailureFilter.Release(d2dDevice, static value => value?.Dispose(), "worker device release");
+                Direct2DFailureFilter.Release(d2dFactory, static value => value?.Dispose(), "worker factory release");
+                Direct2DFailureFilter.Release(dxgiDevice, static value => value?.Dispose(), "worker DXGI device release");
+                Direct2DFailureFilter.Release(d3dContext, static value => value?.ClearState(), "worker D3D state clear");
+                Direct2DFailureFilter.Release(d3dContext, static value => value?.Dispose(), "worker D3D context release");
+                Direct2DFailureFilter.Release(d3dDevice, static value => value?.Dispose(), "worker D3D device release");
                 throw;
             }
         }
@@ -512,15 +483,20 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
                 {
                     if (drawBegun)
                     {
-                        try { _d2dContext.EndDraw(); } catch { }
+                        Direct2DFailureFilter.Release(_d2dContext, static value => value.EndDraw(), "worker EndDraw");
                     }
                     if (frameBegun)
                     {
-                        try { _renderer.CompleteFrame(); } catch { }
+                        Direct2DFailureFilter.Release(_renderer, static value => value.CompleteFrame(), "worker frame completion");
                     }
-                    try { _d2dContext.Target = null; } catch { }
+                    Direct2DFailureFilter.Release(_d2dContext, static value => value.Target = null, "worker target unbind");
                     if (mutexAcquired)
-                        _target.FinishDraw(readyForMain);
+                    {
+                        if (readyForMain)
+                            _target.FinishDraw(true);
+                        else
+                            Direct2DFailureFilter.Release(_target, static value => value.FinishDraw(false), "worker mutex release");
+                    }
                 }
             }
         }
@@ -539,14 +515,14 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
         {
             lock (_useGate)
             {
-                try { _renderer.Dispose(); } catch { }
-                try { _d2dContext.Target = null; } catch { }
+                Direct2DFailureFilter.Release(_renderer, static value => value.Dispose(), "worker renderer release");
+                Direct2DFailureFilter.Release(_d2dContext, static value => value.Target = null, "worker target unbind");
                 _target.Dispose();
                 _d2dContext.Dispose();
                 _d2dDevice.Dispose();
                 _d2dFactory.Dispose();
                 _dxgiDevice.Dispose();
-                try { _d3dContext.ClearState(); } catch { }
+                Direct2DFailureFilter.Release(_d3dContext, static value => value.ClearState(), "worker D3D state clear");
                 _d3dContext.Dispose();
                 _d3dDevice.Dispose();
             }
@@ -578,17 +554,9 @@ internal sealed class Direct2DMultiDeviceFrameLease : IDisposable
     {
         if (_disposed)
             return;
+        // Device recovery owns the worker pool after a release failure.
         for (var index = 0; index < _count; index++)
-        {
-            try
-            {
-                _slots[index].ReleaseToWorker();
-            }
-            catch
-            {
-                // Device recovery owns the worker pool after a release failure.
-            }
-        }
+            Direct2DFailureFilter.Release(_slots[index], static slot => slot.ReleaseToWorker(), "worker read release");
         _disposed = true;
     }
 }

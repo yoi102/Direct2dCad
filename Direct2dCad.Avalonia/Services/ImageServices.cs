@@ -1,15 +1,15 @@
 using System.Runtime.InteropServices;
 using Direct2dCad.AI.Contracts;
+using Direct2dCad.Application.Platform;
 using Direct2dCad.Application.Tools;
 using Direct2dCad.Rendering.Direct2D.Hosting;
 using Direct2dCad.ViewModels.Services.Platform;
-using SkiaSharp;
-using Direct2dCad.Application.Platform;
 using Direct2dCad.Windows.Interop;
+using SkiaSharp;
 
 namespace Direct2dCad.Avalonia.Services;
 
-internal sealed class ImageImportService : IImageImportService
+internal sealed class ImageImportService(IMainWindowAccessor windows) : IImageImportService
 {
     public CadImageImportData LoadFromFile(string path)
     {
@@ -19,13 +19,14 @@ internal sealed class ImageImportService : IImageImportService
         using var decoded = SKBitmap.Decode(codec) ?? throw new InvalidDataException("Unsupported or damaged image.");
         using var bitmap = new SKBitmap(new SKImageInfo(decoded.Width, decoded.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
         using (var canvas = new SKCanvas(bitmap)) canvas.DrawBitmap(decoded, 0, 0);
-        if (bitmap.Width != codec.Info.Width || bitmap.Height != codec.Info.Height || bitmap.RowBytes != stride) throw new InvalidDataException("Unsupported or damaged image.");
+        if (bitmap.Width != codec.Info.Width || bitmap.Height != codec.Info.Height || bitmap.RowBytes != stride)
+            throw new InvalidDataException("Unsupported or damaged image.");
         var pixels = new byte[byteCount]; Marshal.Copy(bitmap.GetPixels(), pixels, 0, pixels.Length);
         return new(bitmap.Width, bitmap.Height, stride, Flip(pixels, stride, bitmap.Height), "image/bgra32", Path.GetFileName(path));
     }
     public CadImageImportData? LoadFromClipboard()
     {
-        if (!ClipboardTextService.Open()) return null;
+        if (!ClipboardTextService.Open(windows.OwnerHandle)) return null;
         try
         {
             var handle = ClipboardTextService.GetClipboardData(8); if (handle == 0) return null;
@@ -34,14 +35,21 @@ internal sealed class ImageImportService : IImageImportService
         }
         finally { ClipboardTextService.CloseClipboard(); }
     }
-    internal static byte[] Flip(byte[] pixels, int stride, int height) { var result = new byte[pixels.Length]; for (var y = 0; y < height; y++) Buffer.BlockCopy(pixels, y * stride, result, (height - y - 1) * stride, stride); return result; }
+    internal static byte[] Flip(byte[] pixels, int stride, int height)
+    {
+        var result = new byte[pixels.Length];
+        for (var y = 0; y < height; y++) Buffer.BlockCopy(pixels, y * stride, result, (height - y - 1) * stride, stride);
+        return result;
+    }
     internal static byte[] Png(byte[] pixels, int width, int height, int stride)
     {
         using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
         for (var y = 0; y < height; y++) Marshal.Copy(pixels, y * stride, bitmap.GetPixels() + y * bitmap.RowBytes, width * 4);
         using var image = SKImage.FromBitmap(bitmap); using var encoded = image.Encode(SKEncodedImageFormat.Png, 100); return encoded.ToArray();
     }
-    public string CreatePngDataUrl(CadImageImportData image) => "data:image/png;base64," + Convert.ToBase64String(Png(Flip(image.Pixels, image.Stride, image.PixelHeight), image.PixelWidth, image.PixelHeight, image.Stride));
+    public string CreatePngDataUrl(CadImageImportData image) =>
+        "data:image/png;base64,"
+            + Convert.ToBase64String(Png(Flip(image.Pixels, image.Stride, image.PixelHeight), image.PixelWidth, image.PixelHeight, image.Stride));
 }
 internal sealed class ViewCaptureService : ICadViewCaptureService
 {
@@ -49,21 +57,85 @@ internal sealed class ViewCaptureService : ICadViewCaptureService
     {
         if (request.Width is < 1 or > 1024 || request.Height is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(request));
         token.ThrowIfCancellationRequested();
-        var frame = Direct2DOffscreenRenderer.Render(request.Document, request.Viewport, request.Options, request.Width, request.Height, request.OleDrawCallback);
-        var png = ImageImportService.Png(frame.Pixels, frame.PixelWidth, frame.PixelHeight, frame.Stride);
-        if (png.Length > AiToolResultContent.MaximumImageBytes) throw new InvalidOperationException("Captured image exceeds the provider image budget.");
-        return Task.FromResult(new CadToolImage(png, "image/png", frame.PixelWidth, frame.PixelHeight));
+        var frame = Direct2DOffscreenRenderer.Render(
+            request.Document, request.Viewport, request.Options, request.Width, request.Height, request.OleDrawCallback);
+        using var initial = new SKBitmap(new SKImageInfo(frame.PixelWidth, frame.PixelHeight, SKColorType.Bgra8888, SKAlphaType.Premul));
+        for (var y = 0; y < frame.PixelHeight; y++)
+            Marshal.Copy(frame.Pixels, y * frame.Stride, initial.GetPixels() + y * initial.RowBytes, frame.PixelWidth * 4);
+        var current = initial;
+        try
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                using var image = SKImage.FromBitmap(current);
+                using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
+                if (encoded.Size <= AiToolResultContent.MaximumImageBytes)
+                    return Task.FromResult(new CadToolImage(encoded.ToArray(), "image/png", current.Width, current.Height));
+
+                var nextWidth = Math.Max(1, (int)Math.Round(current.Width * 0.75));
+                var nextHeight = Math.Max(1, (int)Math.Round(current.Height * 0.75));
+                if (nextWidth == current.Width && nextHeight == current.Height)
+                    throw new InvalidOperationException("Captured image exceeds the provider image budget.");
+
+                var scaled = new SKBitmap(new SKImageInfo(nextWidth, nextHeight, SKColorType.Bgra8888, SKAlphaType.Premul));
+                using (var canvas = new SKCanvas(scaled))
+                {
+                    canvas.DrawBitmap(current, new SKRect(0, 0, nextWidth, nextHeight));
+                }
+                if (!ReferenceEquals(current, initial))
+                    current.Dispose();
+                current = scaled;
+            }
+        }
+        finally
+        {
+            if (!ReferenceEquals(current, initial))
+                current.Dispose();
+        }
     }
 }
-internal sealed class AiFileImportService(IImageImportService images) : IAiFileImportService
+internal sealed partial class AiFileImportService(IImageImportService images, IMainWindowAccessor windows) : IAiFileImportService
 {
-    public AiFileImportData Load(string path) { if (new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp" }.Contains(Path.GetExtension(path).ToLowerInvariant())) { var image = images.LoadFromFile(path); return new(image.SourceName, image.ContentType, DataUrl: images.CreatePngDataUrl(image)); } return AiTextFileReader.Read(path); }
+    public AiFileImportData Load(string path)
+    {
+        if (new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp" }.Contains(Path.GetExtension(path).ToLowerInvariant()))
+        {
+            var image = images.LoadFromFile(path);
+            return new(image.SourceName, image.ContentType, DataUrl: images.CreatePngDataUrl(image));
+        }
+        return AiTextFileReader.Read(path);
+    }
     public IReadOnlyList<AiFileImportData> LoadFilesFromClipboard()
     {
-        var files = new List<AiFileImportData>(); if (!ClipboardTextService.Open()) return files;
-        try { var drop = ClipboardTextService.GetClipboardData(15); if (drop == 0) return files; var count = DragQueryFileW(drop, uint.MaxValue, 0, 0); for (uint i = 0; i < count; i++) { var length = DragQueryFileW(drop, i, 0, 0); var buffer = Marshal.AllocHGlobal(checked((int)(length + 1) * 2)); try { DragQueryFileW(drop, i, buffer, length + 1); files.Add(Load(Marshal.PtrToStringUni(buffer)!)); } finally { Marshal.FreeHGlobal(buffer); } } }
-        finally { ClipboardTextService.CloseClipboard(); } return files;
+        var paths = new List<string>();
+        if (!ClipboardTextService.Open(windows.OwnerHandle))
+            return [];
+        try
+        {
+            var drop = ClipboardTextService.GetClipboardData(15);
+            if (drop == 0)
+                return [];
+            var count = DragQueryFileW(drop, uint.MaxValue, 0, 0);
+            for (uint i = 0; i < count; i++)
+            {
+                var length = DragQueryFileW(drop, i, 0, 0);
+                if (length == 0 || length > 32767)
+                    continue;
+                var buffer = Marshal.AllocHGlobal(checked((int)(length + 1) * 2));
+                try
+                {
+                    var copied = DragQueryFileW(drop, i, buffer, length + 1);
+                    if (copied > 0 && Marshal.PtrToStringUni(buffer, checked((int)copied)) is { Length: > 0 } path)
+                        paths.Add(path);
+                }
+                finally { Marshal.FreeHGlobal(buffer); }
+            }
+        }
+        finally { ClipboardTextService.CloseClipboard(); }
+        return paths.Select(Load).ToList();
     }
-    [DllImport("shell32.dll", ExactSpelling = true)] private static extern uint DragQueryFileW(nint drop, uint index, nint buffer, uint length);
+    [LibraryImport("shell32.dll")]
+    private static partial uint DragQueryFileW(nint drop, uint index, nint buffer, uint length);
 }
 

@@ -1,14 +1,6 @@
-using System.Globalization;
 using System.Text.Json;
-using Direct2dCad.AI.Contracts;
-using Direct2dCad.Commands;
-using Direct2dCad.Db;
-using Direct2dCad.Db.Cad;
-using Direct2dCad.Db.Cad.Settings;
 using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Text;
 using Direct2dCad.Db.Geometry;
-using Direct2dCad.Editor.Commands;
 
 namespace Direct2dCad.Application.Tools;
 
@@ -72,7 +64,7 @@ public sealed partial class CadDocumentToolExecutor
             {
                 operation,
                 approximate = entities.Any(entity => QueryPrimitives(entity).Approximate),
-                curve_tessellation_error_bound_millimeters=entities.Select(entity=>QueryPrimitives(entity).Error).DefaultIfEmpty().Max(),
+                curve_tessellation_error_bound_millimeters = entities.Select(entity => QueryPrimitives(entity).Error).DefaultIfEmpty().Max(),
                 points = FindIntersections(entities)
                     .Select(point => new { x = point.X, y = point.Y })
                     .ToArray()
@@ -89,9 +81,9 @@ public sealed partial class CadDocumentToolExecutor
         IReadOnlyList<CadEntity> entities)
     {
         var point = RequiredPoint(arguments, "point");
-        var geometry=entities.Select(QueryPrimitives).ToArray();
+        var geometry = entities.Select(QueryPrimitives).ToArray();
         var candidates = geometry
-            .SelectMany(g=>g.Primitives.Select(p=>ProjectToPrimitive(point,p)))
+            .SelectMany(g => g.Primitives.Select(p => ProjectToPrimitive(point, p)))
             .OrderBy(candidate => candidate.DistanceSquared)
             .ToArray();
         if (candidates.Length == 0)
@@ -100,8 +92,8 @@ public sealed partial class CadDocumentToolExecutor
         return Success(new
         {
             operation,
-            approximate = geometry.Any(g=>g.Approximate),
-            distance_error_bound_millimeters=geometry.Select(g=>g.Error).DefaultIfEmpty().Max(),
+            approximate = geometry.Any(g => g.Approximate),
+            distance_error_bound_millimeters = geometry.Select(g => g.Error).DefaultIfEmpty().Max(),
             source_point = new { x = point.X, y = point.Y },
             projected_point = new { x = nearest.Point.X, y = nearest.Point.Y },
             distance_millimeters = Math.Sqrt(nearest.DistanceSquared)
@@ -157,7 +149,7 @@ public sealed partial class CadDocumentToolExecutor
     private static IReadOnlyList<CadPointD> FindIntersections(IReadOnlyList<CadEntity> entities)
     {
         var points = new List<CadPointD>();
-        var geometry=entities.Select(QueryPrimitives).ToArray();var pairs=0;
+        var geometry = entities.Select(QueryPrimitives).ToArray(); var pairs = 0;
         for (var leftIndex = 0; leftIndex < entities.Count; leftIndex++)
         {
             var leftSegments = geometry[leftIndex].Primitives;
@@ -165,91 +157,36 @@ public sealed partial class CadDocumentToolExecutor
             {
                 var rightSegments = geometry[rightIndex].Primitives;
                 foreach (var left in leftSegments)
-                foreach (var right in rightSegments)
-                {
-                    if(++pairs>1000000) throw new InvalidOperationException("Intersection calculation exceeds its budget; query fewer entities.");
-                    foreach(var point in CadPlanarGeometry.Intersections(left,right))
-                        if(points.All(existing=>!CadGeometryTolerance.Coincident(existing,point))) points.Add(point);
-                }
+                    foreach (var right in rightSegments)
+                    {
+                        if (++pairs > 1000000) throw new InvalidOperationException("Intersection calculation exceeds its budget; query fewer entities.");
+                        foreach (var point in CadPlanarGeometry.Intersections(left, right))
+                            if (points.All(existing => !CadGeometryTolerance.Coincident(existing, point))) points.Add(point);
+                    }
             }
         }
         return points;
     }
 
-    private static (IReadOnlyList<CadPlanarPrimitive> Primitives,bool Approximate,double Error) QueryPrimitives(CadEntity entity)
+    private static (IReadOnlyList<CadPlanarPrimitive> Primitives, bool Approximate, double Error) QueryPrimitives(CadEntity entity)
     {
-        if(CadPlanarCurves.TryGet(entity,out var exact)) return (exact,false,0);
+        if (CadPlanarCurves.TryGet(entity, out var exact)) return (exact, false, 0);
         // Non-curves keep the original NotSupportedException from Get.
-        if(entity is not Curve curve) return (CadPlanarCurves.Get(entity),false,0);
-        var tessellation=CadCurveTessellation.Create(curve);
-        if(tessellation.ReachedBudget) throw new InvalidOperationException("Curve calculation exceeds its precision budget.");
-        return (tessellation.Points.Zip(tessellation.Points.Skip(1),CadPlanarPrimitive.Line).ToArray(),true,tessellation.ErrorBound);
+        if (entity is not Curve curve) return (CadPlanarCurves.Get(entity), false, 0);
+        var tessellation = CadCurveTessellation.Create(curve);
+        if (tessellation.ReachedBudget) throw new InvalidOperationException("Curve calculation exceeds its precision budget.");
+        return (tessellation.Points.Zip(tessellation.Points.Skip(1), CadPlanarPrimitive.Line).ToArray(), true, tessellation.ErrorBound);
     }
 
-    private static SegmentProjection ProjectToPrimitive(CadPointD point,CadPlanarPrimitive p)
+    private static SegmentProjection ProjectToPrimitive(CadPointD point, CadPlanarPrimitive p)
     {
-        var nearest=p.NearestPoint(point);return new(nearest,nearest.DistanceSquaredTo(point));
+        var nearest = p.NearestPoint(point); return new(nearest, nearest.DistanceSquaredTo(point));
     }
 
     private static IReadOnlyList<CadPointD> FlattenEntity(CadEntity entity)
     {
         return entity is Curve curve ? CadCurveTessellation.Create(curve).Points : [];
     }
-
-    private static IReadOnlyList<CadPointD> CloseIfNeeded(IReadOnlyList<CadPointD> points, bool closed) =>
-        closed && points.Count > 0 && points[0] != points[^1]
-            ? points.Concat([points[0]]).ToArray()
-            : points;
-
-    private static IReadOnlyList<CadPointD> SampleCircle(CadPointD center, double radius, double start, double sweep) =>
-        SampleParametric(center, radius, radius, start, sweep);
-
-    private static IReadOnlyList<CadPointD> SampleEllipse(CadPointD center, double radiusX, double radiusY, double start, double sweep) =>
-        SampleParametric(center, radiusX, radiusY, start, sweep);
-
-    private static IReadOnlyList<CadPointD> SampleParametric(CadPointD center, double radiusX, double radiusY, double start, double sweep)
-    {
-        var count = Math.Clamp((int)Math.Ceiling(Math.Abs(sweep) / (Math.PI / 24)), 8, 192);
-        return Enumerable.Range(0, count + 1)
-            .Select(index =>
-            {
-                var angle = start + sweep * index / count;
-                return new CadPointD(center.X + radiusX * Math.Cos(angle), center.Y + radiusY * Math.Sin(angle));
-            })
-            .ToArray();
-    }
-
-    private static SegmentProjection ProjectToSegment(CadPointD point, CadPointD start, CadPointD end)
-    {
-        var dx = end.X - start.X;
-        var dy = end.Y - start.Y;
-        var lengthSquared = dx * dx + dy * dy;
-        var t = lengthSquared <= 1e-18
-            ? 0
-            : Math.Clamp(((point.X - start.X) * dx + (point.Y - start.Y) * dy) / lengthSquared, 0, 1);
-        var projected = new CadPointD(start.X + dx * t, start.Y + dy * t);
-        return new SegmentProjection(projected, projected.DistanceSquaredTo(point));
-    }
-
-    private static bool TryIntersectSegments(CadPointD a, CadPointD b, CadPointD c, CadPointD d, out CadPointD point)
-    {
-        var denominator = (a.X - b.X) * (c.Y - d.Y) - (a.Y - b.Y) * (c.X - d.X);
-        if (Math.Abs(denominator) <= 1e-12)
-        {
-            point = default;
-            return false;
-        }
-        var first = a.X * b.Y - a.Y * b.X;
-        var second = c.X * d.Y - c.Y * d.X;
-        point = new CadPointD(
-            (first * (c.X - d.X) - (a.X - b.X) * second) / denominator,
-            (first * (c.Y - d.Y) - (a.Y - b.Y) * second) / denominator);
-        return IsBetween(point, a, b) && IsBetween(point, c, d);
-    }
-
-    private static bool IsBetween(CadPointD point, CadPointD start, CadPointD end) =>
-        point.X >= Math.Min(start.X, end.X) - 1e-9 && point.X <= Math.Max(start.X, end.X) + 1e-9 &&
-        point.Y >= Math.Min(start.Y, end.Y) - 1e-9 && point.Y <= Math.Max(start.Y, end.Y) + 1e-9;
 
     private readonly record struct SegmentProjection(CadPointD Point, double DistanceSquared);
 
@@ -302,32 +239,5 @@ public sealed partial class CadDocumentToolExecutor
                 break;
         }
         return result;
-    }
-
-    private static double? TryGetArea(CadEntity entity) => entity switch
-    {
-        CadCircle circle => Math.PI * circle.Radius * circle.Radius,
-        CadEllipse ellipse => Math.PI * ellipse.RadiusX * ellipse.RadiusY,
-        CadRectangle rectangle => rectangle.HasRoundedCorners
-            ? rectangle.Bounds.Width * rectangle.Bounds.Height - (4 - Math.PI) * rectangle.CornerRadiusX * rectangle.CornerRadiusY
-            : rectangle.Bounds.Width * rectangle.Bounds.Height,
-        CadArc arc when arc.IsFullCircle => Math.PI * arc.Radius * arc.Radius,
-        CadPolyline polyline when polyline.Closed => PolygonArea(polyline.Points),
-        CadSpline spline when spline.Closed => PolygonArea(spline.EnumerateFlattenedPoints().ToArray()),
-        CadCompositePath path when path.Closed => PolygonArea(path.EnumerateFlattenedPoints().ToArray()),
-        _ => null
-    };
-
-    private static double PolygonArea(IReadOnlyList<CadPointD> points)
-    {
-        if (points.Count < 3)
-            return 0;
-        var area = 0.0;
-        for (var index = 0; index < points.Count; index++)
-        {
-            var next = points[(index + 1) % points.Count];
-            area += points[index].X * next.Y - next.X * points[index].Y;
-        }
-        return Math.Abs(area) * 0.5;
     }
 }

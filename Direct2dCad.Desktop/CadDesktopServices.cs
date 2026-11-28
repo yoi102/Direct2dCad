@@ -11,6 +11,7 @@ using Direct2dCad.ViewModels;
 using Direct2dCad.ViewModels.Services.Events;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
+using Direct2dCad.ViewModels.Start;
 using MessagePipe;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -30,10 +31,23 @@ public sealed class CadDesktopHostOptions
 
     /// <summary>Read when the host has no user-settings.json yet; see <see cref="JsonUserSettingsStore"/>.</summary>
     public string? UserSettingsFallbackPath { get; init; }
+
+    /// <summary>Read when the host has no workspace-settings.json yet; never written.</summary>
+    public string? WorkspaceSettingsFallbackPath { get; init; }
+
+    /// <summary>Read when the host has no toolbox-settings.json yet; never written.</summary>
+    public string? ToolboxSettingsFallbackPath { get; init; }
+
+    /// <summary>Read when the host has no AI assistant settings file yet; never written.</summary>
+    public string? AiSettingsFallbackPath { get; init; }
 }
 
 public static class CadDesktopServices
 {
+    private sealed class CreatedMcpServiceTracker
+    {
+        public CadMcpService? Instance { get; set; }
+    }
     /// <summary>
     /// Registers everything the WPF and Avalonia hosts compose identically: view models, MessagePipe, the Direct2D
     /// renderer, settings stores, MCP, the command line, the message log and the AI back ends. The host adds its
@@ -53,15 +67,19 @@ public static class CadDesktopServices
         // Launch-only MCP values (--mcp-port, --mcp-token, the stdio bridge) must not reach the saved file.
         services.AddSingleton<IUserSettingsStore>(_ => new SessionMcpUserSettingsStore(
             new JsonUserSettingsStore(settings.GetPath("user-settings.json"), options.UserSettingsFallbackPath)));
-        services.AddSingleton<IWorkspaceSettingsStore>(_ => new JsonWorkspaceSettingsStore(settings.GetPath("workspace-settings.json")));
-        services.AddSingleton<IToolboxLayoutSettingsStore>(_ => new JsonToolboxLayoutSettingsStore(settings.GetPath("toolbox-settings.json")));
-        services.AddSingleton<IAiAssistantSettingsStore>(_ => new JsonAiAssistantSettingsStore(options.AiSettingsPath));
+        services.AddSingleton<IWorkspaceSettingsStore>(
+            _ => new JsonWorkspaceSettingsStore(settings.GetPath("workspace-settings.json"), options.WorkspaceSettingsFallbackPath));
+        services.AddSingleton<IToolboxLayoutSettingsStore>(
+            _ => new JsonToolboxLayoutSettingsStore(settings.GetPath("toolbox-settings.json"), options.ToolboxSettingsFallbackPath));
+        services.AddSingleton<IAiAssistantSettingsStore>(_ => new JsonAiAssistantSettingsStore(options.AiSettingsPath, options.AiSettingsFallbackPath));
+        services.AddSingleton<IRecentFilesStore>(_ => new JsonRecentFilesStore(settings.GetPath(JsonRecentFilesStore.FileName)));
 
         services.AddSingleton<ICadMessageLog, CadMessageLog>();
         services.AddSingleton<ICadCommandLineService, CadCommandLineService>();
+        services.AddSingleton<CreatedMcpServiceTracker>();
         services.AddSingleton<ICadMcpService>(sp => CreateMcpService(sp, options.CreateUiSynchronizationContext()));
 
-        services.AddSingleton(new HttpClient { Timeout = TimeSpan.FromMinutes(10) });
+        services.AddSingleton(_ => new HttpClient { Timeout = TimeSpan.FromMinutes(10) });
         services.AddSingleton<IAiChatClient, LmStudioChatClient>();
         services.AddSingleton<ICodexAgentClient, CodexAppServerClient>();
         return services;
@@ -88,8 +106,17 @@ public static class CadDesktopServices
     public static void DisposeServices(ServiceProvider services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        (services.GetService<ICadMcpService>() as IDisposable)?.Dispose();
-        services.Dispose();
+        try
+        {
+            if (services.GetService<CreatedMcpServiceTracker>() is { } tracker)
+                tracker.Instance?.Dispose();
+            else
+                (services.GetService<ICadMcpService>() as IDisposable)?.Dispose();
+        }
+        finally
+        {
+            services.Dispose();
+        }
     }
 
     private static CadMcpService CreateMcpService(IServiceProvider sp, SynchronizationContext uiContext)
@@ -97,6 +124,7 @@ public static class CadDesktopServices
         var service = new CadMcpService(uiContext,
             sp.GetRequiredService<ICadToolWorkspace>(), sp.GetService<IImageImportService>(),
             sp.GetService<IAsyncPublisher<CadToolActivityMessage>>());
+        sp.GetRequiredService<CreatedMcpServiceTracker>().Instance = service;
         var log = sp.GetRequiredService<ICadMessageLog>();
         service.StatusChanged += (_, _) =>
         {

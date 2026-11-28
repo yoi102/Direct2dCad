@@ -14,7 +14,7 @@ internal static class CadSectionMigrationRegistry
             //            .ReadsVersion<CadSettingsSection>(2)
             //            .Migrates<CadSettingsSectionV1, CadSettingsSection>(1, old => new CadSettingsSection
             //            {
-            //                // v1 -> v2 映射
+            //                // v1 -> v2 mapping
             //            });
 
             Section<CadDocumentSection>(CadSectionKind.Document, currentVersion: 2)
@@ -48,7 +48,7 @@ internal static class CadSectionMigrationRegistry
             Section<CadEllipsesSection>(CadSectionKind.Ellipses, currentVersion: 2)
                 .ReadsVersion<CadEllipsesSection>(1)
                 .ReadsVersion<CadEllipsesSection>(2)
-                .Migrates<CadEllipsesSection,CadEllipsesSection>(1, static old => old),
+                .Migrates<CadEllipsesSection, CadEllipsesSection>(1, static old => old),
 
             Section<CadArcsSection>(CadSectionKind.Arcs, currentVersion: 1)
                 .ReadsVersion<CadArcsSection>(1),
@@ -56,7 +56,7 @@ internal static class CadSectionMigrationRegistry
             Section<CadRectanglesSection>(CadSectionKind.Rectangles, currentVersion: 2)
                 .ReadsVersion<CadRectanglesSection>(1)
                 .ReadsVersion<CadRectanglesSection>(2)
-                .Migrates<CadRectanglesSection,CadRectanglesSection>(1, static old => old),
+                .Migrates<CadRectanglesSection, CadRectanglesSection>(1, static old => old),
 
             Section<CadPolylinesSection>(CadSectionKind.Polylines, currentVersion: 1)
                 .ReadsVersion<CadPolylinesSection>(1),

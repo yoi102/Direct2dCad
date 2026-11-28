@@ -56,9 +56,6 @@
     <Project Path="Direct2dCad.Mcp/Direct2dCad.Mcp.csproj" />
   </Folder>
   <Folder Name="/platform/">
-    <Project Path="Direct2dCad.Ole.Windows/Direct2dCad.Ole.Windows.csproj">
-      <Platform Solution="*|x64" Project="x64" />
-    </Project>
     <Project Path="Direct2dCad.Windows.Interop/Direct2dCad.Windows.Interop.csproj" />
   </Folder>
   <Folder Name="/clients/">

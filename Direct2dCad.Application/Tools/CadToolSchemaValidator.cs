@@ -78,7 +78,10 @@ internal static class CadToolSchemaValidator
                 // null an explicit meaning (for example clearing dimension text_override).
                 if (child is null && !required.Contains(property.Name) &&
                     FindError(Direct2dCad.AI.Contracts.CadJson.SerializeToElement<object?>(null), property.Value, "$", 0) is not null)
-                { obj.Remove(property.Name); continue; }
+                {
+                    obj.Remove(property.Name);
+                    continue;
+                }
                 var normalized = Normalize(child, property.Value);
                 if (!ReferenceEquals(child, normalized)) obj[property.Name] = normalized;
             }
@@ -134,7 +137,9 @@ internal static class CadToolSchemaValidator
         static string Clip(string text) => text.Length <= Limit ? text : text[..Limit] + "…";
         return value.ValueKind switch
         {
-            JsonValueKind.String => "string \"" + Clip(JsonEncodedText.Encode(value.GetString()!, System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping).Value) + "\"",
+            JsonValueKind.String => "string \""
+                + Clip(JsonEncodedText.Encode(value.GetString()!, System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping).Value)
+                + "\"",
             JsonValueKind.Number => "number " + Clip(value.GetRawText()),
             JsonValueKind.True or JsonValueKind.False => "boolean " + value.GetRawText(),
             JsonValueKind.Null => "null",
@@ -192,6 +197,18 @@ internal static class CadToolSchemaValidator
             if (schema.TryGetProperty("required", out var required))
                 foreach (var item in required.EnumerateArray())
                     if (!names.Contains(item.GetString()!)) return $"{path}.{item.GetString()}: required property is missing.";
+            if (schema.TryGetProperty("dependentRequired", out var dependentRequired) &&
+                dependentRequired.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var dependency in dependentRequired.EnumerateObject())
+                {
+                    if (!names.Contains(dependency.Name) || dependency.Value.ValueKind != JsonValueKind.Array)
+                        continue;
+                    foreach (var item in dependency.Value.EnumerateArray())
+                        if (item.GetString() is { } requiredName && !names.Contains(requiredName))
+                            return $"{path}.{requiredName}: required when {dependency.Name} is provided.";
+                }
+            }
         }
         if (value.ValueKind == JsonValueKind.Array)
         {
@@ -220,8 +237,10 @@ internal static class CadToolSchemaValidator
             if (!value.TryGetDouble(out var number) || !double.IsFinite(number)) return $"{path}: number must be finite.";
             if (schema.TryGetProperty("minimum", out var minimum) && number < minimum.GetDouble()) return $"{path}: must be at least {minimum}.";
             if (schema.TryGetProperty("maximum", out var maximum) && number > maximum.GetDouble()) return $"{path}: must be at most {maximum}.";
-            if (schema.TryGetProperty("exclusiveMinimum", out var exclusiveMinimum) && number <= exclusiveMinimum.GetDouble()) return $"{path}: must be greater than {exclusiveMinimum}.";
-            if (schema.TryGetProperty("exclusiveMaximum", out var exclusiveMaximum) && number >= exclusiveMaximum.GetDouble()) return $"{path}: must be less than {exclusiveMaximum}.";
+            if (schema.TryGetProperty("exclusiveMinimum", out var exclusiveMinimum) && number <= exclusiveMinimum.GetDouble())
+                return $"{path}: must be greater than {exclusiveMinimum}.";
+            if (schema.TryGetProperty("exclusiveMaximum", out var exclusiveMaximum) && number >= exclusiveMaximum.GetDouble())
+                return $"{path}: must be less than {exclusiveMaximum}.";
         }
         if (value.ValueKind == JsonValueKind.String)
         {
@@ -300,7 +319,10 @@ internal static class CadToolSchemaValidator
                 break;
             case JsonValueKind.Object:
                 foreach (var property in value.EnumerateObject().OrderBy(property => property.Name, StringComparer.Ordinal))
-                { hash.Add(property.Name, StringComparer.Ordinal); hash.Add(ValueHash(property.Value)); }
+                {
+                    hash.Add(property.Name, StringComparer.Ordinal);
+                    hash.Add(ValueHash(property.Value));
+                }
                 break;
         }
         return hash.ToHashCode();

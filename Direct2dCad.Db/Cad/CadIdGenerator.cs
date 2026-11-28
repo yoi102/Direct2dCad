@@ -1,9 +1,9 @@
 namespace Direct2dCad.Db.Cad;
 
 /// <summary>
-/// CAD 对象 ID 生成器。
-/// 默认保留：
-/// LayerId.Default = 1，BlockId.ModelSpace = 1，BlockId.PaperSpace = 2，StyleId.DefaultGraphic = 1，LineTypeId.Continuous = 1。
+/// Generates CAD object IDs.
+/// Reserved by default:
+/// LayerId.Default = 1, BlockId.ModelSpace = 1, BlockId.PaperSpace = 2, StyleId.DefaultGraphic = 1, LineTypeId.Continuous = 1.
 /// </summary>
 public sealed class CadIdGenerator
 {

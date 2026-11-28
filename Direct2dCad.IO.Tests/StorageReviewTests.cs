@@ -7,7 +7,6 @@ using Direct2dCad.IO.FileFormat.Container;
 using Direct2dCad.IO.FileFormat.Sections;
 using MessagePack;
 using MessagePack.Resolvers;
-using Xunit.Abstractions;
 
 namespace Direct2dCad.IO.Tests;
 
@@ -30,33 +29,29 @@ public sealed class StorageReviewTests(ITestOutputHelper output) : IDisposable
     // 1. Durability -----------------------------------------------------------------------------------------
 
     // FlushToDisk cannot be observed on the disk itself, so the storage reports its save steps to an
-    // AsyncLocal observer. The test asserts that every save path flushes to disk before it commits.
+    // observer injected into that storage instance. The test asserts that every save path flushes to disk before it commits.
     [Fact]
     public async Task EverySavePathFlushesToDiskBeforeCommitting()
     {
-        var storage = new CadDocumentStorage();
+        var steps = new List<CadDocumentStorage.SaveStep>();
+        var storage = new CadDocumentStorage { SaveStepObserver = step => { lock (steps) steps.Add(step); } };
         var document = CadDocument.Create("Durable");
         document.AddLine(new(0, 0), new(1, 1));
-        var steps = new List<CadDocumentStorage.SaveStep>();
-        CadDocumentStorage.SaveStepObserver.Value = step => { lock (steps) steps.Add(step); };
-        try
-        {
-            CadDocumentStorage.SaveStep[] expected = [CadDocumentStorage.SaveStep.FlushedToDisk, CadDocumentStorage.SaveStep.Committing];
-            await storage.SaveAsync(document, NewPath());
-            Assert.Equal(expected, steps);
-            steps.Clear();
-            await storage.SaveAsync(document, NewPath("recovery.d2cad"), new CadSnapshotCaptureOptions(() => true, _ => ValueTask.CompletedTask));
-            Assert.Equal(expected, steps);
-            steps.Clear();
-            storage.Save(document, NewPath());
-            Assert.Equal(expected, steps);
-        }
-        finally { CadDocumentStorage.SaveStepObserver.Value = null; }
+        CadDocumentStorage.SaveStep[] expected = [CadDocumentStorage.SaveStep.FlushedToDisk, CadDocumentStorage.SaveStep.Committing];
+        await storage.SaveAsync(document, NewPath());
+        Assert.Equal(expected, steps);
+        steps.Clear();
+        await storage.SaveAsync(document, NewPath("recovery.d2cad"), new CadSnapshotCaptureOptions(() => true, _ => ValueTask.CompletedTask));
+        Assert.Equal(expected, steps);
+        steps.Clear();
+        storage.Save(document, NewPath());
+        Assert.Equal(expected, steps);
     }
 
     // 2. Limits are consistent between save and load ----------------------------------------------------------
 
     [Fact]
+    [Trait("Category", "Scale")]
     public async Task DrawingAtTheEntityLimitRoundTripsThroughFileAndSnapshot()
     {
         var limits = new CadDocumentLoadLimits();

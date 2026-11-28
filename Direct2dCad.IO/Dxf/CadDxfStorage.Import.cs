@@ -1,0 +1,722 @@
+using System.Globalization;
+using System.Text;
+using Direct2dCad.Db;
+using Direct2dCad.Db.Cad;
+using Direct2dCad.Db.Cad.Settings;
+using Direct2dCad.Db.Data.Entities;
+using Direct2dCad.Db.Geometry;
+
+namespace Direct2dCad.IO.Dxf;
+
+public sealed partial class CadDxfStorage
+{
+    public CadDxfResult Import(string path, CadUnit? sourceUnit = null, CancellationToken token = default) =>
+        new DxfImporter(Limits, AfterEncodingDetected, token).Import(path, sourceUnit);
+
+    /// <summary>
+    /// One <see cref="Import"/> call: the group pairs and sections read from the file, the document being built and the
+    /// budgets, layers, blocks and report shared by the steps that restore it.
+    /// </summary>
+    private sealed class DxfImporter
+    {
+        private readonly CadDxfLimits _limits;
+        private readonly Action<string>? _afterEncodingDetected;
+        private readonly CancellationToken _token;
+        private Pair[] _pairs = new Pair[1024];
+        private int _pairCount;
+        private readonly Dictionary<string, ArraySegment<Pair>> _sections = new(StringComparer.OrdinalIgnoreCase);
+        private CadDocument _document = null!;
+        private double _factor;
+        private readonly Dictionary<string, int> _report = [];
+        private readonly Dictionary<string, LayerId> _layers = new(StringComparer.OrdinalIgnoreCase) { ["0"] = LayerId.Default };
+        private int _total;
+        private readonly Dictionary<LayerId, string> _layerLineTypes = [];
+        private readonly Dictionary<string, BlockId> _blocks = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<Record>> _blockItems = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (int Depth, long ExpandedInstances)> _blockStats = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<CadColor, StyleId> _explicitColorStyles = [];
+        private int _imported;
+
+        public DxfImporter(CadDxfLimits limits, Action<string>? afterEncodingDetected, CancellationToken token)
+        {
+            _limits = limits;
+            _afterEncodingDetected = afterEncodingDetected;
+            _token = token;
+        }
+
+        public CadDxfResult Import(string path, CadUnit? sourceUnit)
+        {
+            FileStream? sharedStream = null;
+            Encoding encoding;
+            var length = 0L;
+            var lastWriteUtc = DateTime.MinValue;
+            try
+            {
+                var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
+                try
+                {
+                    if (stream.Length > _limits.MaximumBytes)
+                        throw new InvalidDataException("DXF exceeds the file budget.");
+                    length = stream.Length;
+                    encoding = DetectEncoding(stream, _token);
+                    if (_afterEncodingDetected is null)
+                    {
+                        stream.Position = 0;
+                        sharedStream = stream;
+                    }
+                    else
+                    {
+                        lastWriteUtc = File.GetLastWriteTimeUtc(path);
+                        stream.Dispose();
+                    }
+                }
+                catch
+                {
+                    stream.Dispose();
+                    throw;
+                }
+                if (sharedStream is null)
+                {
+                    _afterEncodingDetected?.Invoke(path);
+                    sharedStream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
+                    if (sharedStream.Length != length || File.GetLastWriteTimeUtc(path) != lastWriteUtc)
+                        throw new InvalidDataException("The DXF file changed while it was being read.");
+                }
+                // The pairs are the bulk of the memory an import needs: one array, with sections and records as slices of it,
+                // and the short values that repeat on every entity (types, layers, subclass markers, owners, flags) shared.
+                using var reader = new StreamReader(sharedStream, encoding, detectEncodingFromByteOrderMarks: true, bufferSize: 1 << 16, leaveOpen: false);
+                sharedStream = null;
+                ReadPairs(reader, encoding);
+            }
+            finally
+            {
+                sharedStream?.Dispose();
+            }
+            ReadSections();
+            CreateDocument(path, sourceUnit);
+            ReadLayerTable();
+            ReadBlocks();
+            foreach (var name in _blocks.Keys)
+                CheckBlock(name, []);
+            var modelEntities = MergeLegacyPolylines(Records(_sections["ENTITIES"]));
+            CheckModelSpaceExpansions(modelEntities);
+            foreach (var (name, id) in _blocks)
+            {
+                foreach (var r in _blockItems[name])
+                    Restore(r, id);
+            }
+            // R2000+ keeps the entities of every layout except the active one in *Paper_SpaceN blocks; paper space is not imported.
+            foreach (var (name, items) in _blockItems)
+            {
+                if (name.StartsWith("*Paper_Space", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var r in items)
+                    {
+                        if (r.Type != "VIEWPORT" || r.Get(69) != "1")
+                            Count(_report, PaperSpaceContent);
+                    }
+                }
+            }
+            foreach (var r in modelEntities)
+                Restore(r, BlockId.ModelSpace);
+            _document.RefreshBlockReferenceBounds();
+            return new(_document, _imported, _report);
+        }
+
+        private void ReadPairs(StreamReader reader, Encoding encoding)
+        {
+            string? line;
+            var lineNumber = 0;
+            var shared = new Dictionary<string, string>(StringComparer.Ordinal);
+            string Share(int code, string value)
+            {
+                if (value.Length > 24 || code is not (0 or 2 or 3 or 6 or 7 or 8 or 62 or 67 or 70 or 100 or 330 or 370 or 410 or 1001) && value.Length > 3)
+                    return value;
+                if (shared.TryGetValue(value, out var existing))
+                    return existing;
+                if (shared.Count < 65536)
+                    shared.Add(value, value);
+                return value;
+            }
+            const int maxLineLength = 65536;
+            var lineBuffer = new StringBuilder(256);
+            var readBuffer = new char[4096];
+            var bufferPos = 0;
+            var bufferLen = 0;
+            var pendingLfAfterCr = false;
+            string? ReadBoundedLine(out bool exceeded)
+            {
+                exceeded = false;
+                lineBuffer.Clear();
+                var anyChar = false;
+                while (true)
+                {
+                    if (bufferPos >= bufferLen)
+                    {
+                        bufferPos = 0;
+                        bufferLen = reader.Read(readBuffer, 0, readBuffer.Length);
+                        if (bufferLen == 0)
+                            return anyChar ? lineBuffer.ToString() : null;
+                    }
+                    if (pendingLfAfterCr)
+                    {
+                        pendingLfAfterCr = false;
+                        if (readBuffer[bufferPos] == '\n')
+                        {
+                            bufferPos++;
+                            continue;
+                        }
+                    }
+                    anyChar = true;
+                    var start = bufferPos;
+                    while (bufferPos < bufferLen)
+                    {
+                        var ch = readBuffer[bufferPos];
+                        if (ch is '\r' or '\n')
+                        {
+                            var count = bufferPos - start;
+                            if (lineBuffer.Length + count > maxLineLength)
+                            {
+                                exceeded = true;
+                                return string.Empty;
+                            }
+                            lineBuffer.Append(readBuffer, start, count);
+                            bufferPos++;
+                            if (ch == '\r')
+                            {
+                                if (bufferPos < bufferLen)
+                                {
+                                    if (readBuffer[bufferPos] == '\n')
+                                        bufferPos++;
+                                }
+                                else
+                                {
+                                    pendingLfAfterCr = true;
+                                }
+                            }
+                            return lineBuffer.ToString();
+                        }
+                        bufferPos++;
+                    }
+                    var chunkCount = bufferPos - start;
+                    if (lineBuffer.Length + chunkCount > maxLineLength)
+                    {
+                        exceeded = true;
+                        return string.Empty;
+                    }
+                    lineBuffer.Append(readBuffer, start, chunkCount);
+                }
+            }
+            try
+            {
+                while ((line = ReadBoundedLine(out var codeExceeded)) is not null)
+                {
+                    _token.ThrowIfCancellationRequested();
+                    var codeLine = ++lineNumber;
+                    if (codeExceeded
+                        || line.Length > maxLineLength
+                        || !int.TryParse(
+                            line.Trim(), NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite | NumberStyles.AllowLeadingSign, Culture, out var code)
+                        || code is < 0 or > 1071)
+                        throw new InvalidDataException($"Invalid or binary DXF group stream near line {codeLine}.");
+                    var value = ReadBoundedLine(out var valueExceeded);
+                    if (value is null)
+                        throw new InvalidDataException("Truncated DXF group pair.");
+                    lineNumber++;
+                    if (valueExceeded || value.Length > maxLineLength || _pairCount >= _limits.MaximumGroups)
+                        throw new InvalidDataException("DXF exceeds its group/text budget.");
+                    if (_pairCount == _pairs.Length)
+                        Array.Resize(ref _pairs, (int)Math.Min(Array.MaxLength, Math.Max(1024L, _pairs.Length + (long)_pairs.Length / 2)));
+                    _pairs[_pairCount++] = new(code, Share(code, value.TrimEnd()), codeLine);
+                }
+            }
+            catch (DecoderFallbackException ex) { throw new InvalidDataException($"DXF text is not valid {encoding.WebName}.", ex); }
+        }
+
+        private void ReadSections()
+        {
+            var end = false;
+            for (var i = 0; i < _pairCount;)
+            {
+                _token.ThrowIfCancellationRequested();
+                var pair = _pairs[i++];
+                if (pair is { Code: 0, Value: "EOF" })
+                {
+                    end = true;
+                    if (i != _pairCount)
+                        throw new InvalidDataException("Trailing data after DXF EOF.");
+                    break;
+                }
+                if (pair.Code != 0 || pair.Value != "SECTION" || i >= _pairCount || _pairs[i].Code != 2)
+                    throw new InvalidDataException("Expected a DXF SECTION.");
+                var name = _pairs[i++].Value;
+                var start = i;
+                while (i < _pairCount && _pairs[i] is not { Code: 0, Value: "ENDSEC" })
+                    i++;
+                if (i == _pairCount || !_sections.TryAdd(name, new(_pairs, start, i - start)))
+                    throw new InvalidDataException("Truncated or repeated DXF section.");
+                i++;
+            }
+            if (!end || !_sections.ContainsKey("ENTITIES"))
+                throw new InvalidDataException("DXF is incomplete.");
+        }
+
+        private ArraySegment<Pair> Section(string name) =>
+            _sections.GetValueOrDefault(name) is { Array: not null } section ? section : ArraySegment<Pair>.Empty;
+
+        private void CreateDocument(string path, CadUnit? sourceUnit)
+        {
+            var header = Section("HEADER");
+            string Header(string key) => header.SkipWhile(p => p.Code != 9 || p.Value != key).Skip(1).Select(p => p.Value).FirstOrDefault() ?? "";
+            var version = Header("$ACADVER");
+            if (version.Length > 0 && version is not ("AC1009" or "AC1015" or "AC1018" or "AC1021" or "AC1024" or "AC1027" or "AC1032"))
+                throw new InvalidDataException("Unsupported DXF version: " + version);
+            var unitCode = int.TryParse(Header("$INSUNITS"), NumberStyles.Integer, Culture, out var declared) ? declared : 0;
+            var unit = sourceUnit ?? UnitFromCode(unitCode) ?? throw new CadDxfUnitRequiredException(unitCode);
+            if (!Enum.IsDefined(unit) || unit == CadUnit.Unitless)
+                throw new CadDxfUnitRequiredException(unitCode);
+            _factor = CadUnitConversion.ToMillimeters(1, unit);
+            _document = CadDocument.Create(Path.GetFileNameWithoutExtension(path));
+            _document.DocumentSettings.SetUnit(unit);
+        }
+
+        // Keys are normalized the way CreateLayer stores names, so " A" and "A" are one layer and a blank name is layer 0.
+        private LayerId Layer(string name)
+        {
+            name = Decode(name).Trim();
+            if (name.Length == 0)
+                name = "0";
+            if (_layers.TryGetValue(name, out var id))
+                return id;
+            return _layers[name] = _document.Layers.Values.FirstOrDefault(l => string.Equals(l.Name, name, StringComparison.OrdinalIgnoreCase))?.Id
+                ?? _document.CreateLayer(name, CadColor.White, CadLineWeight.Default);
+        }
+
+        private List<Record> Records(ArraySegment<Pair> contents)
+        {
+            var result = new List<Record>();
+            for (var i = 0; i < contents.Count;)
+            {
+                _token.ThrowIfCancellationRequested();
+                if (contents[i].Code != 0)
+                {
+                    i++;
+                    continue;
+                } // Groups before the first object belong to none.
+                if (++_total > _limits.MaximumEntities)
+                    throw new InvalidDataException("DXF exceeds its object budget.");
+                var start = i + 1;
+                i = start;
+                while (i < contents.Count && contents[i].Code != 0)
+                    i++;
+                result.Add(new(contents[start - 1].Value, contents.Slice(start, i - start)));
+            }
+            return result;
+        }
+
+        private void ReadLayerTable()
+        {
+            foreach (var record in Records(Section("TABLES")))
+            {
+                if (record.Type != "LAYER")
+                    continue;
+                var layer = _document.GetLayer(Layer(record.Get(2, "0")));
+                var flags = record.Integer(70);
+                layer.SetVisible(record.Number(62, 7) >= 0);
+                layer.SetFrozen((flags & 1) != 0);
+                layer.SetLocked((flags & 4) != 0);
+                layer.SetColor(ReadColor(record));
+                ReportColor(record, _report);
+                _layerLineTypes[layer.Id] = record.Get(6, "CONTINUOUS").ToUpperInvariant();
+                if (record.Number(370) > 0)
+                    layer.SetLineWeight(new(record.Number(370) / 100));
+            }
+        }
+
+        private static double FiniteScaled(double value, double factor)
+        {
+            var scaled = value * factor;
+            return double.IsFinite(scaled) ? scaled : throw new ArgumentException("Scaled DXF coordinate is not finite.");
+        }
+
+        private CadPointD Point(Record r, int x = 10) => new(FiniteScaled(r.Number(x), _factor), FiniteScaled(r.Number(x + 10), _factor));
+
+        private void ReadBlocks()
+        {
+            var blockRecords = Records(Section("BLOCKS"));
+            string? active = null;
+            foreach (var r in blockRecords)
+            {
+                if (r.Type == "BLOCK")
+                {
+                    active = Decode(r.Get(2)).Trim();
+                    if (active.Length == 0 || _blockItems.ContainsKey(active))
+                        throw new InvalidDataException("Invalid or duplicate block name.");
+                    _blockItems[active] = [];
+                    // *U blocks are anonymous copies (dynamic blocks, arrays) placed by ordinary INSERTs. Other * blocks are
+                    // spaces or belong to DIMENSION/HATCH/TABLE objects, which are reported themselves.
+                    if (!active.StartsWith('*') || IsAnonymousBlock(active))
+                    {
+                        CadPointD basePoint;
+                        try { basePoint = Point(r); }
+                        catch (ArgumentException) { throw new InvalidDataException("DXF block base point is out of finite range."); }
+                        _blocks[active] = _document.CreateBlockDefinition(active, basePoint);
+                    }
+                }
+                else if (r.Type == "ENDBLK")
+                    active = null;
+                else if (active is not null)
+                    _blockItems[active].Add(r);
+            }
+            if (active is not null)
+                throw new InvalidDataException("Unterminated DXF block.");
+            foreach (var name in _blockItems.Keys.ToArray())
+                _blockItems[name] = MergeLegacyPolylines(_blockItems[name]);
+        }
+
+        private (int Depth, long ExpandedInstances) CheckBlock(string name, HashSet<string> visiting)
+        {
+            _token.ThrowIfCancellationRequested();
+            if (_blockStats.TryGetValue(name, out var completed))
+                return completed;
+            if (visiting.Count >= _limits.MaximumBlockDepth || !visiting.Add(name))
+                throw new InvalidDataException("DXF block graph is cyclic or too deep.");
+            var depth = 1;
+            var expanded = 0L;
+            foreach (var insert in _blockItems[name].Where(r => r.Type == "INSERT"))
+            {
+                var child = Decode(insert.Get(2)).Trim();
+                if (_blockItems.ContainsKey(child))
+                {
+                    var childStats = CheckBlock(child, visiting);
+                    depth = Math.Max(depth, 1 + childStats.Depth);
+                    if (childStats.ExpandedInstances >= _limits.MaximumExpandedBlockInstances ||
+                        expanded > _limits.MaximumExpandedBlockInstances - 1 - childStats.ExpandedInstances)
+                    {
+                        throw new InvalidDataException("DXF block graph exceeds the expanded block instance budget.");
+                    }
+                    expanded += 1 + childStats.ExpandedInstances;
+                }
+            }
+            visiting.Remove(name);
+            if (depth > _limits.MaximumBlockDepth)
+                throw new InvalidDataException("DXF block graph is too deep.");
+            return _blockStats[name] = (depth, expanded);
+        }
+
+        private void CheckModelSpaceExpansions(List<Record> modelEntities)
+        {
+            var expanded = 0L;
+            foreach (var record in modelEntities)
+            {
+                if (record.Type != "INSERT")
+                    continue;
+                var name = Decode(record.Get(2)).Trim();
+                if (!_blockStats.TryGetValue(name, out var stats))
+                    continue;
+                if (stats.ExpandedInstances >= _limits.MaximumExpandedBlockInstances ||
+                    expanded > _limits.MaximumExpandedBlockInstances - 1 - stats.ExpandedInstances)
+                {
+                    throw new InvalidDataException("DXF block graph exceeds the expanded block instance budget.");
+                }
+                expanded += 1 + stats.ExpandedInstances;
+            }
+        }
+
+        private void Restore(Record r, BlockId owner)
+        {
+            _token.ThrowIfCancellationRequested();
+            if (r.Number(67) != 0)
+            {
+                // Viewport 1 is the paper sheet itself, which every initialized layout has; it is not content.
+                if (r.Type != "VIEWPORT" || r.Get(69) != "1")
+                    Count(_report, PaperSpaceContent);
+                return;
+            }
+            // A 2D entity drawn with extrusion (0,0,-1) is a mirrored copy: AutoCAD's MIRROR produces it routinely.
+            // Its OCS maps (x,y) to world (-x,y). LINE and SPLINE coordinates are already in world space.
+            var normalX = r.Number(210);
+            var normalY = r.Number(220);
+            var normalZ = r.Number(230, 1);
+            var planar = Math.Abs(normalX) < 1e-9 && Math.Abs(normalY) < 1e-9 && Math.Abs(Math.Abs(normalZ) - 1) < 1e-9;
+            var mirrored = planar && normalZ < 0;
+            if (r.Number(30) != 0 || r.Number(31) != 0 || r.Number(38) != 0 || r.Number(39) != 0 || !planar ||
+               mirrored && r.Type is not ("LINE" or "SPLINE" or "CIRCLE" or "ARC" or "ELLIPSE" or "LWPOLYLINE"))
+            {
+                Count(_report, "3D/extrusion");
+                return;
+            }
+            var ocsX = mirrored ? -1d : 1d;
+            var layer = Layer(r.Get(8, "0"));
+            CadEntity? entity = null;
+            // An entity the model rejects is skipped and reported; only malformed numbers and file structure abort the import.
+            // The Read* steps report and return null for an entity they skip.
+            try
+            {
+                switch (r.Type)
+                {
+                    case "SPLINE":
+                        entity = ReadSpline(r, layer);
+                        break;
+                    case "LINE":
+                        entity = _document.AddLine(Point(r), Point(r, 11), layer);
+                        break;
+                    case "CIRCLE" or "ARC" when !(r.Number(40) > 0):
+                        Count(_report, r.Type + " with zero or negative radius");
+                        return;
+                    case "CIRCLE":
+                        entity = _document.AddCircle(Ocs(r, ocsX), r.Number(40) * _factor, layer);
+                        break;
+                    case "ELLIPSE":
+                        entity = ReadEllipse(r, layer, mirrored);
+                        break;
+                    case "ARC":
+                        entity = ReadArc(r, layer, mirrored, ocsX);
+                        break;
+                    case "LWPOLYLINE":
+                        entity = ReadPolyline(r, layer, ocsX);
+                        break;
+                    case "TEXT":
+                        entity = ReadText(r, layer);
+                        break;
+                    case "INSERT":
+                        entity = ReadInsert(r, layer, owner);
+                        break;
+                    default:
+                        Count(_report, r.Type);
+                        return;
+                }
+            }
+            catch (ArgumentException)
+            {
+                if (entity is not null)
+                    _document.RemoveEntity(entity.Id);
+                Count(_report, "Invalid " + r.Type);
+                return;
+            }
+            if (entity is null)
+                return;
+            ApplyProperties(r, entity, layer, owner);
+            _imported++;
+        }
+
+        private CadPointD Ocs(Record source, double ocsX) => new(FiniteScaled(ocsX * source.Number(10), _factor), FiniteScaled(source.Number(20), _factor));
+
+        private CadEntity? ReadSpline(Record r, LayerId layer)
+        {
+            if (r.Values.Any(v => v.Code is 30 or 31 && Parse(v, r.Type) != 0))
+            {
+                Count(_report, "3D/extrusion");
+                return null;
+            }
+            double[] Values(int code) => r.Values.Where(v => v.Code == code).Select(v => Parse(v, r.Type)).ToArray();
+            var xs = Values(10);
+            var ys = Values(20);
+            var zs = Values(30);
+            var knots = Values(40);
+            var weights = Values(41);
+            if (xs.Length != r.Integer(73) || ys.Length != xs.Length || zs.Length != 0 && zs.Length != xs.Length ||
+                knots.Length != r.Integer(72) || weights.Length != 0 && weights.Length != xs.Length ||
+                Values(11).Length != r.Integer(74) || Values(21).Length != r.Integer(74))
+            {
+                Count(_report, "Invalid SPLINE");
+                return null;
+            }
+            var flags = r.Integer(70);
+            var nurbs = new CadNurbsCurve(r.Integer(71), xs.Select((x, i) => new CadPointD(x * _factor, ys[i] * _factor)),
+                knots, weights.Length == 0 ? null : weights, (flags & 2) != 0);
+            return _document.AddSpline(new CadSplineGeometry(nurbs, (flags & 3) != 0), layer);
+        }
+
+        private CadEntity? ReadEllipse(Record r, LayerId layer, bool mirrored)
+        {
+            var major = Point(r, 11);
+            var majorLength = major.DistanceTo(default);
+            var ratio = r.Number(40);
+            var ellipseStart = r.Number(41);
+            var ellipseEnd = r.Number(42, Math.PI * 2);
+            if (!double.IsFinite(majorLength) || majorLength <= CadGeometryTolerance.Absolute || ratio <= 0 || ratio > 1 ||
+                ellipseEnd - ellipseStart > Math.PI * 2 + 1e-10 || ellipseEnd - ellipseStart < -Math.PI * 2 - 1e-10)
+            {
+                Count(_report, "Invalid ELLIPSE");
+                return null;
+            }
+            var ellipseSweep = Math.Abs(ellipseEnd - ellipseStart) >= Math.PI * 2 - 1e-10
+                ? Math.PI * 2
+                : CadPlanarPrimitive.PositiveAngle(ellipseEnd - ellipseStart);
+            // With a -Z normal the minor axis points the other way, so parameter t sits at world parameter -t.
+            if (mirrored)
+                ellipseStart = -(ellipseStart + ellipseSweep);
+            if (ellipseSweep < 1e-12)
+            {
+                Count(_report, "Degenerate ELLIPSE");
+                return null;
+            }
+            var ellipseRotation = Math.Atan2(major.Y, major.X);
+            if (ellipseSweep >= Math.PI * 2 - 1e-10)
+            {
+                var ellipse = _document.AddEllipse(Point(r), majorLength, majorLength * ratio, layer);
+                ellipse.SetRotation(ellipseRotation);
+                return ellipse;
+            }
+            var ellipseArc = _document.AddEllipseArc(Point(r), majorLength, majorLength * ratio, ellipseStart, ellipseSweep, layer);
+            ellipseArc.SetRotation(ellipseRotation);
+            return ellipseArc;
+        }
+
+        private CadEntity? ReadArc(Record r, LayerId layer, bool mirrored, double ocsX)
+        {
+            var start = r.Number(50) * Math.PI / 180;
+            var sweep = (((r.Number(51) - r.Number(50)) % 360 + 360) % 360) * Math.PI / 180;
+            if (sweep < 1e-12)
+            {
+                Count(_report, "Degenerate ARC");
+                return null;
+            }
+            // Mirroring maps OCS angle a to world angle pi-a, so the swept interval is reflected.
+            if (mirrored)
+                start = Math.PI - start - sweep;
+            return _document.AddArc(Ocs(r, ocsX), r.Number(40) * _factor, start, sweep, layer);
+        }
+
+        private CadEntity? ReadPolyline(Record r, LayerId layer, double ocsX)
+        {
+            // Width is a display property; dropping the whole polyline lost board outlines and traces.
+            // Import the centre line and report that the width was not kept.
+            var wide = r.Values.Any(p => p.Code is 40 or 41 or 43 && Math.Abs(Parse(p, r.Type)) > 1e-12);
+            var vertices = new List<(CadPointD Point, double Bulge)>();
+            for (var i = 0; i < r.Values.Count; i++)
+            {
+                if (r.Values[i].Code != 10)
+                    continue;
+                var x = ocsX * Parse(r.Values[i], r.Type) * _factor;
+                double? y = null;
+                var bulge = 0d;
+                for (var j = i + 1; j < r.Values.Count && r.Values[j].Code != 10; j++)
+                {
+                    if (r.Values[j].Code == 20)
+                        y = Parse(r.Values[j], r.Type) * _factor;
+                    if (r.Values[j].Code == 42)
+                        bulge = ocsX * Parse(r.Values[j], r.Type);
+                }
+                if (y is null || !double.IsFinite(x) || !double.IsFinite(y.Value) || !double.IsFinite(bulge))
+                {
+                    Count(_report, "Invalid polyline");
+                    return null;
+                }
+                vertices.Add((new(x, y.Value), bulge));
+            }
+            if (vertices.Count != r.Integer(90) || vertices.Count < 2)
+            {
+                Count(_report, "Invalid polyline");
+                return null;
+            }
+            var closed = (r.Integer(70) & 1) != 0;
+            CadEntity entity;
+            if (vertices.All(v => Math.Abs(v.Bulge) < 1e-12))
+                entity = _document.AddPolyline(vertices.Select(v => v.Point), closed, layer);
+            else
+            {
+                var segments = new List<CadCompositePathSegment>();
+                for (var i = 0; i < (closed ? vertices.Count : vertices.Count - 1); i++)
+                {
+                    var a = vertices[i];
+                    var b = vertices[(i + 1) % vertices.Count].Point;
+                    if (Math.Abs(a.Bulge) < 1e-12)
+                        segments.Add(new CadCompositeLineSegment(b));
+                    else
+                    {
+                        var chord = b - a.Point;
+                        var offset = (1 - a.Bulge * a.Bulge) / (4 * a.Bulge);
+                        var center = new CadPointD((a.Point.X + b.X) / 2 - chord.Y * offset, (a.Point.Y + b.Y) / 2 + chord.X * offset);
+                        segments.Add(new CadCompositeArcSegment(center, 4 * Math.Atan(a.Bulge)));
+                    }
+                }
+                entity = _document.AddCompositePath(vertices[0].Point, segments, closed, layer);
+            }
+            if (wide)
+                Count(_report, "Polyline width omitted");
+            return entity;
+        }
+
+        private CadEntity? ReadText(Record r, LayerId layer)
+        {
+            if (r.Integer(72) != 0 || r.Integer(73) != 0 || r.Integer(71) != 0 || r.Number(51) != 0 || Math.Abs(r.Number(41, 1) - 1) > 1e-12)
+            {
+                Count(_report, "TEXT alignment/shape");
+                return null;
+            }
+            if (!(r.Number(40) > 0))
+            {
+                Count(_report, "TEXT with zero or negative height");
+                return null;
+            }
+            var text = _document.AddText(Decode(r.Get(1)), Point(r), r.Number(40) * _factor, r.Number(50) * Math.PI / 180, layer);
+            Count(_report, "TEXT font substituted");
+            return text;
+        }
+
+        private CadEntity? ReadInsert(Record r, LayerId layer, BlockId owner)
+        {
+            if (r.Integer(70, 1) != 1 || r.Integer(71, 1) != 1)
+            {
+                Count(_report, "INSERT array (MINSERT)");
+                return null;
+            }
+            var blockName = Decode(r.Get(2)).Trim();
+            if (!_blocks.TryGetValue(blockName, out var definition))
+            {
+                Count(_report, blockName.StartsWith('*') ? "INSERT of a special anonymous block" : "INSERT of a missing block");
+                return null;
+            }
+            return _document.AddBlockReference(
+                definition,
+                Point(r),
+                layer,
+                rotationRadians: r.Number(50) * Math.PI / 180,
+                scaleX: r.Number(41, 1),
+                scaleY: r.Number(42, 1),
+                ownerBlockId: owner);
+        }
+
+        private void ApplyProperties(Record r, CadEntity entity, LayerId layer, BlockId owner)
+        {
+            if (entity.OwnerBlockId != owner)
+                _document.MoveEntityToBlock(entity.Id, owner);
+            entity.SetVisible(r.Integer(60) == 0);
+            ReportColor(r, _report);
+            if (r.Get(420).Length > 0 || r.Integer(62, 256) is not (0 or 256))
+            {
+                var color = ReadColor(r);
+                if (!_explicitColorStyles.TryGetValue(color, out var style))
+                {
+                    style = _document.CreateGraphicStyle(
+                        $"DXF-{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}",
+                        color,
+                        CadLineWeight.Default,
+                        LineTypeId.Continuous);
+                    _explicitColorStyles[color] = style;
+                }
+                (entity as ICadGraphicStyledEntity)?.SetGraphicStyleInternal(style);
+                entity.SetColorSource(CadColorSource.Explicit);
+            }
+            else if (r.Integer(62, 256) == 0)
+                entity.SetColorSource(CadColorSource.ByBlock);
+            if (r.Number(370) > 0)
+                entity.SetLineWeight(new(r.Number(370) / 100));
+            var ltype = r.Get(6, "BYLAYER").ToUpperInvariant();
+            if (ltype == "BYLAYER")
+                ltype = _layerLineTypes.GetValueOrDefault(layer, "CONTINUOUS");
+            var dash = ltype.ToUpperInvariant() switch
+            {
+                "DASHED" => CadStrokeDashStyle.Dash,
+                "DOTTED" => CadStrokeDashStyle.Dot,
+                "DASHDOT" => CadStrokeDashStyle.DashDot,
+                _ => CadStrokeDashStyle.Solid
+            };
+            if (ltype is not ("BYLAYER" or "BYBLOCK" or "CONTINUOUS" or "DASHED" or "DOTTED" or "DASHDOT"))
+                Count(_report, "Custom line type substituted");
+            entity.SetStrokeStyle(entity.StrokeStyle with { DashStyle = dash });
+        }
+    }
+}

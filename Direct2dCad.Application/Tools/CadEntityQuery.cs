@@ -24,7 +24,7 @@ internal static partial class CadEntityQuery
         CadDocument document,
         BlockId activeOwnerBlockId,
         IReadOnlySet<EntityId> selectedEntityIds,
-        CadEntityQueryOptions options, CancellationToken cancellationToken=default)
+        CadEntityQueryOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(document);
         ValidateOptions(options);
@@ -62,7 +62,7 @@ internal static partial class CadEntityQuery
         CadDocument document,
         BlockId activeOwnerBlockId,
         IReadOnlySet<EntityId> selectedEntityIds,
-        CadEntityQueryOptions options, CancellationToken cancellationToken=default)
+        CadEntityQueryOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(document);
         ValidateOptions(options);

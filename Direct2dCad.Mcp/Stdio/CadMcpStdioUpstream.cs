@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -19,7 +18,7 @@ internal sealed class CadMcpStdioUpstream(
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
 
     private readonly SemaphoreSlim _connection = new(1, 1);
-    private McpClient? _client;
+    private ClientLease? _lease;
     private bool _disposed;
 
     public Uri Endpoint { get; } = new($"http://127.0.0.1:{options.Port}/mcp");
@@ -28,10 +27,10 @@ internal sealed class CadMcpStdioUpstream(
     {
         for (var attempt = 0; ; attempt++)
         {
-            McpClient client;
+            ClientLease lease;
             try
             {
-                client = await GetClientAsync(cancellationToken).ConfigureAwait(false);
+                lease = await AcquireLeaseAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (CadMcpUnavailableException exception)
             {
@@ -47,7 +46,7 @@ internal sealed class CadMcpStdioUpstream(
 
             try
             {
-                return await client.CallToolAsync(request, cancellationToken).ConfigureAwait(false);
+                return await lease.Client.CallToolAsync(request, cancellationToken).ConfigureAwait(false);
             }
             catch (McpProtocolException)
             {
@@ -59,7 +58,7 @@ internal sealed class CadMcpStdioUpstream(
             }
             catch (Exception exception)
             {
-                await DiscardAsync(client).ConfigureAwait(false);
+                await DiscardAsync(lease).ConfigureAwait(false);
                 // Retry only failures that prove the call never ran: no connection could be opened (the
                 // app was closed), or the session was unknown (the app restarted; the SDK normally
                 // re-initializes by itself). Reconnecting may start the app again.
@@ -73,31 +72,39 @@ internal sealed class CadMcpStdioUpstream(
                     $"({Describe(exception)}). The tool may or may not have completed: inspect the drawing " +
                     "(for example with get_document_summary or list_entities) before retrying.");
             }
+            finally
+            {
+                await lease.ReleaseAsync().ConfigureAwait(false);
+            }
         }
     }
 
-    private async Task<McpClient> GetClientAsync(CancellationToken cancellationToken)
+    private async Task<ClientLease> AcquireLeaseAsync(CancellationToken cancellationToken)
     {
-        if (Volatile.Read(ref _client) is { } current)
-            return current;
-        await _connection.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        while (true)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_client is { } existing)
-                return existing;
-            var client = await ConnectOrLaunchAsync(cancellationToken).ConfigureAwait(false);
-            Volatile.Write(ref _client, client);
-            log($"Connected to Direct2dCad at {Endpoint}.");
-            return client;
-        }
-        finally
-        {
-            _connection.Release();
+            if (Volatile.Read(ref _lease) is { } current && current.TryAcquire())
+                return current;
+            await _connection.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                if (_lease is { } existing && existing.TryAcquire())
+                    return existing;
+                var lease = await ConnectOrLaunchAsync(cancellationToken).ConfigureAwait(false);
+                // ConnectOrLaunchAsync returns a lease with refcount = 1 for the caller.
+                Volatile.Write(ref _lease, lease);
+                log($"Connected to Direct2dCad at {Endpoint}.");
+                return lease;
+            }
+            finally
+            {
+                _connection.Release();
+            }
         }
     }
 
-    private async Task<McpClient> ConnectOrLaunchAsync(CancellationToken cancellationToken)
+    private async Task<ClientLease> ConnectOrLaunchAsync(CancellationToken cancellationToken)
     {
         try
         {
@@ -143,7 +150,7 @@ internal sealed class CadMcpStdioUpstream(
         }
     }
 
-    private async Task<McpClient> ConnectAsync(CancellationToken cancellationToken)
+    private async Task<ClientLease> ConnectAsync(CancellationToken cancellationToken)
     {
         // Loopback only: a system proxy must never see the token, and the app has no client timeout to obey.
         var http = new HttpClient(new SocketsHttpHandler
@@ -168,17 +175,20 @@ internal sealed class CadMcpStdioUpstream(
         }, http, loggerFactory: null, ownsHttpClient: true);
         try
         {
-            return await McpClient.CreateAsync(transport, new McpClientOptions
+            var client = await McpClient.CreateAsync(transport, new McpClientOptions
             {
                 ClientInfo = new() { Name = "Direct2dCad stdio bridge", Version = CadMcpToolCatalog.ServerVersion }
             }, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return new ClientLease(client, transport);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            await DisposeQuietlyAsync(transport).ConfigureAwait(false);
             throw;
         }
         catch (Exception exception)
         {
+            await DisposeQuietlyAsync(transport).ConfigureAwait(false);
             throw Classify(exception);
         }
     }
@@ -201,17 +211,17 @@ internal sealed class CadMcpStdioUpstream(
         return Unavailable($"Could not connect to Direct2dCad at {Endpoint}: {Describe(exception)}");
     }
 
-    private async Task DiscardAsync(McpClient client)
+    private async Task DiscardAsync(ClientLease lease)
     {
-        if (Interlocked.CompareExchange(ref _client, null, client) == client)
-            await DisposeQuietlyAsync(client).ConfigureAwait(false);
+        if (Interlocked.CompareExchange(ref _lease, null, lease) == lease)
+            await lease.RetireAsync().ConfigureAwait(false);
     }
 
-    private static async Task DisposeQuietlyAsync(McpClient client)
+    private static async Task DisposeQuietlyAsync(IAsyncDisposable disposable)
     {
         try
         {
-            await client.DisposeAsync().ConfigureAwait(false);
+            await disposable.DisposeAsync().ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -251,12 +261,66 @@ internal sealed class CadMcpStdioUpstream(
         try
         {
             _disposed = true;
-            if (Interlocked.Exchange(ref _client, null) is { } client)
-                await DisposeQuietlyAsync(client).ConfigureAwait(false);
+            if (Interlocked.Exchange(ref _lease, null) is { } lease)
+                await lease.RetireAsync().ConfigureAwait(false);
         }
         finally
         {
             _connection.Release();
+        }
+    }
+
+    private sealed class ClientLease(McpClient client, HttpClientTransport transport)
+    {
+        private readonly object _gate = new();
+        // Starts with 1 reference for the caller that created it.
+        private int _activeCalls = 1;
+        private bool _retiring;
+        private bool _disposed;
+
+        public McpClient Client { get; } = client;
+
+        public bool TryAcquire()
+        {
+            lock (_gate)
+            {
+                if (_retiring || _disposed)
+                    return false;
+                _activeCalls++;
+                return true;
+            }
+        }
+
+        public ValueTask RetireAsync()
+        {
+            bool shouldDispose;
+            lock (_gate)
+            {
+                _retiring = true;
+                shouldDispose = !_disposed && _activeCalls == 0;
+                if (shouldDispose)
+                    _disposed = true;
+            }
+            return shouldDispose ? DisposeCoreAsync() : ValueTask.CompletedTask;
+        }
+
+        public ValueTask ReleaseAsync()
+        {
+            bool shouldDispose;
+            lock (_gate)
+            {
+                _activeCalls--;
+                shouldDispose = _retiring && !_disposed && _activeCalls == 0;
+                if (shouldDispose)
+                    _disposed = true;
+            }
+            return shouldDispose ? DisposeCoreAsync() : ValueTask.CompletedTask;
+        }
+
+        private async ValueTask DisposeCoreAsync()
+        {
+            await DisposeQuietlyAsync(Client).ConfigureAwait(false);
+            await DisposeQuietlyAsync(transport).ConfigureAwait(false);
         }
     }
 }

@@ -23,7 +23,12 @@ public sealed record CadSnapSettings
     {
         if (!double.IsFinite(ScreenTolerance) || ScreenTolerance is < 2 or > 30 ||
             !double.IsFinite(PolarIncrementDegrees) || PolarIncrementDegrees is <= 0 or > 180 ||
-            (Modes & ~(CadObjectSnapModes.Default | CadObjectSnapModes.Perpendicular | CadObjectSnapModes.Tangent | CadObjectSnapModes.Nearest | CadObjectSnapModes.Quadrant)) != 0 ||
+            (Modes
+                & ~(CadObjectSnapModes.Default
+                    | CadObjectSnapModes.Perpendicular
+                    | CadObjectSnapModes.Tangent
+                    | CadObjectSnapModes.Nearest
+                    | CadObjectSnapModes.Quadrant)) != 0 ||
             OrthoEnabled && PolarEnabled)
             throw new ArgumentOutOfRangeException(nameof(CadSnapSettings));
     }

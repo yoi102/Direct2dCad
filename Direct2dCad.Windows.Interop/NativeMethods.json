@@ -3,6 +3,17 @@
   "allowMarshaling": false,
   "emitSingleFile": false,
   "comInterop": {
-    "preserveSigMethods": [ "IOleObject.DoVerb" ]
+    "preserveSigMethods": [
+      "IOleObject.DoVerb",
+      "IOleObject.SetHostNames",
+      "IOleObject.Advise",
+      "IOleObject.Close",
+      "IOleObject.Unadvise",
+      "IOleObject.SetClientSite",
+      "IOleObject.GetExtent",
+      "IViewObject.SetAdvise",
+      "ID2D1PrintControl.Close",
+      "IPrintDocumentPackageTarget.Cancel"
+    ]
   }
 }

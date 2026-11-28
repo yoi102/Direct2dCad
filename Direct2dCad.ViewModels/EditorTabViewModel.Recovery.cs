@@ -17,6 +17,9 @@ public partial class EditorTabViewModel
     private string? _recoverySourceDocumentId;
     internal string? RecoverySourceDocumentId => _recoverySourceDocumentId;
     private Action? _recoveryEntriesChanged;
+    /// <summary>The clock of the idle check before a recovery copy is written; tests replace it.</summary>
+    internal TimeProvider RecoveryClock { get; set; } = TimeProvider.System;
+    internal static readonly TimeSpan RecoveryIdleDelay = TimeSpan.FromSeconds(5);
 
     internal void UseRecoveryStore(CadRecoveryStore store) => _recoveryStore ??= store;
 
@@ -32,7 +35,8 @@ public partial class EditorTabViewModel
     {
         try
         {
-            var store = _recoveryStore ?? new CadRecoveryStore();
+            using var temporaryStore = _recoveryStore is null ? new CadRecoveryStore() : null;
+            var store = _recoveryStore ?? temporaryStore!;
             await store.RemoveDocumentAsync(CadDocumentViewModel.CadEditor.Document.Id.ToString(), includeAbandoned: saved);
             if (_recoverySourceDocumentId is { } sourceId)
             {
@@ -41,9 +45,10 @@ public partial class EditorTabViewModel
             }
             _lastRecoveryVersion = -1;
             _lastRecoveryEditor = null;
-            _recoveryEntriesChanged?.Invoke();
+            if (!_disposed)
+                _recoveryEntriesChanged?.Invoke();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             _snackbarService.Enqueue($"{CadUiText.Get(LangKeys.RecoveryCleanupFailed)}: {ex.Message}");
         }
@@ -59,12 +64,12 @@ public partial class EditorTabViewModel
 
     public Task TryWriteRecoveryAsync(CadRecoveryStore store)
     {
-        _recoveryStore=store;
-        if(DateTimeOffset.UtcNow-CadDocumentViewModel.LastInteractionAtUtc<TimeSpan.FromSeconds(5)) return Task.CompletedTask;
+        _recoveryStore = store;
+        if (RecoveryClock.GetUtcNow() - CadDocumentViewModel.LastInteractionAtUtc < RecoveryIdleDelay) return Task.CompletedTask;
         if (_disposed || _discardRecoveryOnClose || _recoveryRunning || !IsModified || IsCompatibilityReadOnly ||
             !_userSettings.General.IsAutoRecoveryEnabled || Operation.IsRunning) return Task.CompletedTask;
         var editor = CadDocumentViewModel.CadEditor;
-        if(editor.DocumentChangeVersion==0 && editor.Document.Entities.Count==0) return Task.CompletedTask;
+        if (editor.DocumentChangeVersion == 0 && editor.Document.Entities.Count == 0) return Task.CompletedTask;
         if (ReferenceEquals(editor, _lastRecoveryEditor) && editor.DocumentChangeVersion == _lastRecoveryVersion &&
             editor.Document.Name == _lastRecoveryName) return Task.CompletedTask;
         _recoveryRunning = true;
@@ -76,7 +81,7 @@ public partial class EditorTabViewModel
         try
         {
             var entry = await store.SaveAsync(editor, CurrentFilePath, _recoveryLifetime.Token);
-            if(_disposed || !IsModified || _discardRecoveryOnClose)
+            if (_disposed || !IsModified || _discardRecoveryOnClose)
             {
                 await store.RemoveDocumentAsync(editor.Document.Id.ToString());
                 return;

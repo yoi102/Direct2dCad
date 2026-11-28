@@ -10,11 +10,11 @@ public enum CadHitTestKind
 }
 
 /// <summary>
-/// HitTest 结果。
-/// EntityPath 用于 BlockReference 嵌套场景。
-/// 普通实体：EntityPath = [entityId]
-/// 块引用内部实体：EntityPath = [blockReferenceId, childEntityId]
-/// 多层块引用：EntityPath = [blockReferenceId, nestedBlockReferenceId, childEntityId]
+/// Hit test result.
+/// EntityPath identifies entities nested in BlockReferences.
+/// Plain entity: EntityPath = [entityId]
+/// Entity inside a block reference: EntityPath = [blockReferenceId, childEntityId]
+/// Nested block references: EntityPath = [blockReferenceId, nestedBlockReferenceId, childEntityId]
 /// </summary>
 public readonly struct CadHitTestResult
 {

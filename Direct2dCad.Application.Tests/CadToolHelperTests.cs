@@ -1,4 +1,5 @@
 using Direct2dCad.Application.Tools;
+using Direct2dCad.Commands;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
@@ -65,7 +66,7 @@ public sealed class CadToolHelperTests
         var document = CadDocument.Create("Guard move");
         var line = document.AddLine(new CadPointD(0.6 * Limit, 0), new CadPointD(0.9 * Limit, 0));
 
-        var error = Assert.Throws<ArgumentException>(() =>
+        var error = Assert.Throws<CadTransformRangeException>(() =>
             CadTransformFiniteGuard.EnsureTranslation("move_entities", [line], new CadVectorD(0.6 * Limit, 0)));
 
         Assert.StartsWith($"move_entities would move entity {line.Id.Value} beyond the finite coordinate range", error.Message);
@@ -80,7 +81,7 @@ public sealed class CadToolHelperTests
         var beyond = document.AddLine(new CadPointD(0.8 * Limit, 0.8 * Limit), new CadPointD(0.8 * Limit, 0.75 * Limit));
 
         CadTransformFiniteGuard.EnsureRotation("rotate_entities", [within], CadPointD.Origin, Math.PI / 4);
-        Assert.Throws<ArgumentException>(() => CadTransformFiniteGuard.EnsureRotation("rotate_entities", [beyond], CadPointD.Origin, Math.PI / 4));
+        Assert.Throws<CadTransformRangeException>(() => CadTransformFiniteGuard.EnsureRotation("rotate_entities", [beyond], CadPointD.Origin, Math.PI / 4));
         CadTransformFiniteGuard.EnsureRotation("rotate_entities", [beyond], CadPointD.Origin, Math.PI);
     }
 
@@ -91,9 +92,9 @@ public sealed class CadToolHelperTests
         var line = document.AddLine(new CadPointD(1e300, 0), new CadPointD(1e300, 1e295));
         var circle = document.AddCircle(CadPointD.Origin, 1e300);
 
-        Assert.Throws<ArgumentException>(() => CadTransformFiniteGuard.EnsureScale("scale_entities", [line], CadPointD.Origin, 1e10));
+        Assert.Throws<CadTransformRangeException>(() => CadTransformFiniteGuard.EnsureScale("scale_entities", [line], CadPointD.Origin, 1e10));
         CadTransformFiniteGuard.EnsureScale("scale_entities", [line], new CadPointD(1e300, 0), 1e5);
-        Assert.Throws<ArgumentException>(() => CadTransformFiniteGuard.EnsureScale("scale_entities", [circle], CadPointD.Origin, 1e10));
+        Assert.Throws<CadTransformRangeException>(() => CadTransformFiniteGuard.EnsureScale("scale_entities", [circle], CadPointD.Origin, 1e10));
     }
 
     [Fact]
@@ -102,7 +103,7 @@ public sealed class CadToolHelperTests
         var document = CadDocument.Create("Guard mirror");
         var line = document.AddLine(new CadPointD(0.8 * Limit, 0), new CadPointD(0.8 * Limit, 1e300));
 
-        Assert.Throws<ArgumentException>(() =>
+        Assert.Throws<CadTransformRangeException>(() =>
             CadTransformFiniteGuard.EnsureMirror("mirror_entities", [line], new CadPointD(-0.8 * Limit, 0), Math.PI / 2));
         CadTransformFiniteGuard.EnsureMirror("mirror_entities", [line], CadPointD.Origin, 0);
         CadTransformFiniteGuard.EnsureMirror("mirror_entities", [line], new CadPointD(0.8 * Limit, 0), Math.PI / 2);
@@ -114,7 +115,7 @@ public sealed class CadToolHelperTests
         var document = CadDocument.Create("Guard frame");
         var rectangle = document.AddRectangle(CadRectD.FromLTRB(0.38 * Limit, 0, 0.4 * Limit, 0.05 * Limit));
 
-        Assert.Throws<ArgumentException>(() =>
+        Assert.Throws<CadTransformRangeException>(() =>
             CadTransformFiniteGuard.EnsureRotation("rotate_entities", [rectangle], new CadPointD(-0.5 * Limit, 0), Math.PI));
         CadTransformFiniteGuard.EnsureRotation("rotate_entities", [rectangle], new CadPointD(0.38 * Limit, 0), 0.1);
     }
@@ -127,12 +128,12 @@ public sealed class CadToolHelperTests
         var far = new CadPointD(0.9 * Limit, 0.9 * Limit);
 
         // Half a turn, a negative scale or a mirror about a far pivot carries the line beyond the limit.
-        Assert.Throws<ArgumentException>(() => CadTransformFiniteGuard.EnsureRotation("rotate_entities", [line], far, Math.PI));
-        Assert.Throws<ArgumentException>(() => CadTransformFiniteGuard.EnsureScale("scale_entities", [line], far, -1));
-        Assert.Throws<ArgumentException>(() => CadTransformFiniteGuard.EnsureMirror("mirror_entities", [line], new CadPointD(0, 0.9 * Limit), 0));
+        Assert.Throws<CadTransformRangeException>(() => CadTransformFiniteGuard.EnsureRotation("rotate_entities", [line], far, Math.PI));
+        Assert.Throws<CadTransformRangeException>(() => CadTransformFiniteGuard.EnsureScale("scale_entities", [line], far, -1));
+        Assert.Throws<CadTransformRangeException>(() => CadTransformFiniteGuard.EnsureMirror("mirror_entities", [line], new CadPointD(0, 0.9 * Limit), 0));
         // Even an identity transform about it is refused: the line's 1-unit size cannot survive being
         // measured from a pivot that far away, so the command would collapse it.
-        Assert.Throws<ArgumentException>(() => CadTransformFiniteGuard.EnsureRotation("rotate_entities", [line], far, 0));
+        Assert.Throws<CadTransformRangeException>(() => CadTransformFiniteGuard.EnsureRotation("rotate_entities", [line], far, 0));
         // About a pivot near the drawing, the same transforms are fine.
         CadTransformFiniteGuard.EnsureRotation("rotate_entities", [line], new CadPointD(5, 5), Math.PI);
         CadTransformFiniteGuard.EnsureScale("scale_entities", [line], new CadPointD(5, 5), -1);
@@ -144,9 +145,31 @@ public sealed class CadToolHelperTests
         var document = CadDocument.Create("Extent");
         var circle = document.AddCircle(new CadPointD(0.7 * Limit, 0), 0.2 * Limit);
 
-        Assert.Throws<ArgumentException>(() =>
+        Assert.Throws<CadTransformRangeException>(() =>
             CadTransformFiniteGuard.EnsureTranslation("move_entities", [circle], new CadVectorD(0.15 * Limit, 0)));
         CadTransformFiniteGuard.EnsureTranslation("move_entities", [circle], new CadVectorD(0.05 * Limit, 0));
+    }
+
+    [Fact]
+    public void SummarizeShortcutResult_ReturnsNullForNonObjectOrIncompletePayload()
+    {
+        Assert.Null(CadToolCommandLineService.SummarizeShortcutResult("create_document", null, """{"success":true,"result":null}"""));
+        Assert.Null(CadToolCommandLineService.SummarizeShortcutResult("create_document", null, """{"success":true,"result":[1,2]}"""));
+        Assert.Null(CadToolCommandLineService.SummarizeShortcutResult("save_document", null, """{"success":true,"result":{"document":{"name":"A"}}}"""));
+        Assert.Null(CadToolCommandLineService.SummarizeShortcutResult("create_layer", null, """{"success":true,"result":{}}"""));
+    }
+
+    [Theory]
+    [InlineData(@"C:\Drawings\plan.d2cad:stream")]
+    [InlineData(@"C:\Drawings\CON:foo")]
+    [InlineData(@"C:\Drawings\NUL:bar")]
+    [InlineData(@"C:\Drawings\plan.d2cad.")]
+    [InlineData(@"C:\Drawings\plan.d2cad ")]
+    public void PathPolicyRejectsAlternateDataStreamsColonDevicesAndTrailingDotsOrSpaces(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        Assert.Throws<ArgumentException>(() => CadToolPathPolicy.RequireLocalAbsolutePath(path, "file_path"));
     }
 
     private static Item? Find(string value) =>

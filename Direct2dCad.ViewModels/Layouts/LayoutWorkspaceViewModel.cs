@@ -165,6 +165,7 @@ public partial class LayoutWorkspaceViewModel : ObservableObject
 
     public void RefreshDocumentStructure()
     {
+        _liveSettingBatches.Clear();
         var activeLayoutId = _documentViewModel.ActiveLayoutId;
         if (activeLayoutId is { } missingId && !Document.TryGetLayout(missingId, out _))
         {
@@ -222,9 +223,20 @@ public partial class LayoutWorkspaceViewModel : ObservableObject
         ValidationError = string.Empty;
     }
 
+    private bool GuardEditableLayout()
+    {
+        if (!_documentViewModel.CadEditor.Document.IsReadOnly)
+            return true;
+        ValidationError = _documentViewModel.CadEditor.Document.CompatibilityNotice
+            ?? Direct2dCad.Lang.CadUiText.Get(Direct2dCad.Lang.LangKeys.CompatibilityReadOnly);
+        return false;
+    }
+
     [RelayCommand]
     private void AddLayout()
     {
+        if (!GuardEditableLayout())
+            return;
         var layoutId = _documentViewModel.CadEditor.CreateLayout(CreateUniqueLayoutName());
         SelectedTab = Tabs.First(item => item.LayoutId == layoutId);
         IsSettingsOpen = true;
@@ -233,7 +245,7 @@ public partial class LayoutWorkspaceViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanDeleteLayout))]
     private void DeleteLayout()
     {
-        if (SelectedTab?.LayoutId is not { } layoutId)
+        if (SelectedTab?.LayoutId is not { } layoutId || !GuardEditableLayout())
             return;
 
         _documentViewModel.CadEditor.DeleteLayout(layoutId);
@@ -248,6 +260,8 @@ public partial class LayoutWorkspaceViewModel : ObservableObject
     [RelayCommand]
     private void SwapPaperOrientation()
     {
+        if (!GuardEditableLayout())
+            return;
         _isRefreshing = true;
         try
         {
@@ -266,7 +280,7 @@ public partial class LayoutWorkspaceViewModel : ObservableObject
     [RelayCommand]
     private void AddViewport()
     {
-        if (SelectedTab?.LayoutId is null)
+        if (SelectedTab?.LayoutId is null || !GuardEditableLayout())
             return;
         IsSettingsOpen = false;
         _documentViewModel.BeginLayoutViewportCreation();
@@ -275,7 +289,7 @@ public partial class LayoutWorkspaceViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanDeleteViewport))]
     private void RemoveViewport()
     {
-        if (SelectedTab?.LayoutId is not { } layoutId || SelectedViewport is not { } viewport)
+        if (SelectedTab?.LayoutId is not { } layoutId || SelectedViewport is not { } viewport || !GuardEditableLayout())
             return;
 
         if (_documentViewModel.ActiveLayoutViewportId == viewport.Id)
@@ -285,7 +299,7 @@ public partial class LayoutWorkspaceViewModel : ObservableObject
 
     private bool TryRenameLayout(LayoutTabItemViewModel item, string name)
     {
-        if (item.LayoutId is not { } layoutId)
+        if (item.LayoutId is not { } layoutId || !GuardEditableLayout())
             return false;
 
         try
@@ -294,7 +308,7 @@ public partial class LayoutWorkspaceViewModel : ObservableObject
             ValidationError = string.Empty;
             return true;
         }
-        catch (ArgumentException ex)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
             ValidationError = ex.Message;
             return false;
@@ -321,7 +335,9 @@ public partial class LayoutWorkspaceViewModel : ObservableObject
             for (var index = 0; index < layout.Viewports.Count; index++)
             {
                 var viewport = layout.Viewports[index];
-                Viewports.Add(new LayoutViewportItemViewModel(viewport.Id, $"Viewport {index + 1}"));
+                Viewports.Add(new LayoutViewportItemViewModel(
+                    viewport.Id,
+                    Direct2dCad.Lang.CadUiText.Format(Direct2dCad.Lang.LangKeys.LayoutViewportNameFormat, index + 1)));
             }
 
             var preferredViewportId = _documentViewModel.ActiveLayoutViewportId ??
@@ -478,6 +494,16 @@ public partial class LayoutWorkspaceViewModel : ObservableObject
         try
         {
             var now = DateTime.UtcNow;
+            if (_liveSettingBatches.Count > 16)
+            {
+                foreach (var expiredKey in _liveSettingBatches
+                    .Where(entry => now - entry.Value.LastUpdated > LiveSettingBatchTimeout)
+                    .Select(entry => entry.Key)
+                    .ToArray())
+                {
+                    _liveSettingBatches.Remove(expiredKey);
+                }
+            }
             var batchId = _liveSettingBatches.TryGetValue(batchKey, out var batch) &&
                           now - batch.LastUpdated <= LiveSettingBatchTimeout
                 ? batch.Id

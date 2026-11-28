@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Runtime.Versioning;
 using System.Text.Json;
 using Direct2dCad.AI.Contracts;
@@ -260,7 +259,8 @@ internal static class CadStyleManagementTools
         var mode = RequiredString(arguments, "mode").ToLowerInvariant();
         var name = RequiredString(arguments, "name");
         if (FillFieldsNotAccepted.TryGetValue(mode, out var notAccepted) &&
-            notAccepted.Where(field => arguments.TryGetProperty(field, out var value) && value.ValueKind != JsonValueKind.Null).ToArray() is { Length: > 0 } supplied)
+            notAccepted.Where(field => arguments.TryGetProperty(field, out var value) && value.ValueKind != JsonValueKind.Null)
+                .ToArray() is { Length: > 0 } supplied)
             throw new ArgumentException($"Fill mode '{mode}' does not accept: {string.Join(", ", supplied)}.");
         EnsureStyleNameIsFree(executor.Session.CadEditor.Document, name);
         var command = mode switch
@@ -372,21 +372,41 @@ internal static class CadStyleManagementTools
 
     private static object StyleProperties(CadStyle style) => style switch
     {
-        CadGraphicStyle graphic => new { color = ColorText(graphic.StrokeColor), line_weight = graphic.LineWeight.Value, line_type_id = graphic.LineTypeId.Value },
-        CadTextStyle text => new { text.FontFamily, text.TextHeight, text.WidthFactor, oblique_angle_degrees = text.ObliqueAngle * 180 / Math.PI, text.IsBold, text.IsItalic },
+        CadGraphicStyle graphic => new
+        {
+            color = ColorText(graphic.StrokeColor),
+            line_weight = graphic.LineWeight.Value,
+            line_type_id = graphic.LineTypeId.Value
+        },
+        CadTextStyle text => new
+        {
+            text.FontFamily,
+            text.TextHeight,
+            text.WidthFactor,
+            oblique_angle_degrees = text.ObliqueAngle * 180 / Math.PI,
+            text.IsBold,
+            text.IsItalic
+        },
         CadHatchFillStyle hatch => new
         {
-            fill_kind = "hatch", pattern_id = hatch.PatternId.Value,
-            foreground_color = ColorText(hatch.ForegroundColor), hatch.HatchScale,
+            fill_kind = "hatch",
+            pattern_id = hatch.PatternId.Value,
+            foreground_color = ColorText(hatch.ForegroundColor),
+            hatch.HatchScale,
             angle_degrees = hatch.HatchAngle * 180 / Math.PI,
-            origin_x = hatch.HatchOrigin.X, origin_y = hatch.HatchOrigin.Y,
+            origin_x = hatch.HatchOrigin.X,
+            origin_y = hatch.HatchOrigin.Y,
             annotative = hatch.IsAnnotative
         },
         CadGradientFillStyle gradient => new
         {
-            fill_kind = "gradient", gradient_kind = gradient.GradientKind.ToString(), gradient.Stops,
+            fill_kind = "gradient",
+            gradient_kind = gradient.GradientKind.ToString(),
+            gradient.Stops,
             angle_degrees = gradient.GradientAngle * 180 / Math.PI,
-            scale = gradient.GradientScale, origin_x = gradient.GradientOrigin.X, origin_y = gradient.GradientOrigin.Y,
+            scale = gradient.GradientScale,
+            origin_x = gradient.GradientOrigin.X,
+            origin_y = gradient.GradientOrigin.Y,
             centered = gradient.IsCentered
         },
         _ => new { }
@@ -446,12 +466,14 @@ internal static class CadStyleManagementTools
             ["pattern"] = StringSchema("Existing hatch pattern name or ID"),
             ["scale"] = new { type = "number", exclusiveMinimum = 0.0 },
             ["angle_degrees"] = new { type = "number" },
-            ["origin_x"] = new { type = "number" }, ["origin_y"] = new { type = "number" },
+            ["origin_x"] = new { type = "number" },
+            ["origin_y"] = new { type = "number" },
             ["annotative"] = new { type = "boolean" },
             ["gradient_kind"] = new { type = "string", @enum = new[] { "linear", "radial" } },
             ["stops"] = new
             {
-                type = "array", minItems = 2,
+                type = "array",
+                minItems = 2,
                 items = ObjectSchema(new Dictionary<string, object>
                 {
                     ["offset"] = new { type = "number", minimum = 0, maximum = 1 },
@@ -538,16 +560,22 @@ internal static class CadStyleManagementTools
     }
 
     private static long OptionalLong(JsonElement element, string name, long fallback) =>
-        !element.TryGetProperty(name, out var value) ? fallback : value.TryGetInt64(out var result) && result > 0 ? result : throw new ArgumentException($"{name} must be a positive integer.");
+        !element.TryGetProperty(name, out var value)
+            ? fallback
+            : value.TryGetInt64(out var result) && result > 0 ? result : throw new ArgumentException($"{name} must be a positive integer.");
 
     private static bool OptionalBool(JsonElement element, string name, bool fallback) =>
-        !element.TryGetProperty(name, out var value) ? fallback : value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : throw new ArgumentException($"{name} must be boolean.");
+        !element.TryGetProperty(name, out var value)
+            ? fallback
+            : value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : throw new ArgumentException($"{name} must be boolean.");
 
     private static CadLineWeight ParseLineWeight(JsonElement element, double fallback) =>
         new(OptionalPositive(element, "line_weight", fallback));
 
     private static string ColorText(CadColor color) => $"#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
-    private static object ObjectSchema(IReadOnlyDictionary<string, object> properties, IReadOnlyList<string>? required = null) => new { type = "object", properties, required = required ?? [], additionalProperties = false };
+    private static object ObjectSchema(IReadOnlyDictionary<string, object> properties, IReadOnlyList<string>? required = null) =>
+        new { type = "object", properties, required = required ?? [], additionalProperties = false };
     private static object StringSchema(string description) => new { type = "string", description };
-    private static AiToolDefinition Tool(string name, string description, object schema) => new(name, description, Direct2dCad.AI.Contracts.CadJson.SerializeToElement(schema));
+    private static AiToolDefinition Tool(string name, string description, object schema) =>
+        new(name, description, Direct2dCad.AI.Contracts.CadJson.SerializeToElement(schema));
 }

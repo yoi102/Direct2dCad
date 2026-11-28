@@ -300,7 +300,8 @@ public sealed class PasteEntitiesCommand : ICadCommand
                 graphicStyleId,
                 fillStyleId,
                 spline.State.Name),
-            CadRegionClipboardSnapshot region => document.AddRegion(region.Contours.Select(c => c.Transform(p => p + delta)), layerId, graphicStyleId, fillStyleId, region.State.Name),
+            CadRegionClipboardSnapshot region => document.AddRegion(
+                region.Contours.Select(c => c.Transform(p => p + delta)), layerId, graphicStyleId, fillStyleId, region.State.Name),
             CadCompositePathClipboardSnapshot path => document.AddCompositePath(
                 path.StartPoint + delta,
                 TranslateCompositePathSegments(path.Segments, delta),
@@ -353,9 +354,12 @@ public sealed class PasteEntitiesCommand : ICadCommand
         // Track it before anything below can throw, so a rollback also removes it.
         context.TrackCreatedEntity(created);
         ApplyState(created, item.Entity.State);
-        if(created is CadEllipse ellipseEntity && item.Entity is CadEllipseClipboardSnapshot ellipseSnapshot) ellipseEntity.SetRotation(ellipseSnapshot.RotationRadians);
-        if(created is CadEllipseArc ellipseArcEntity && item.Entity is CadEllipseArcClipboardSnapshot ellipseArcSnapshot) ellipseArcEntity.SetRotation(ellipseArcSnapshot.RotationRadians);
-        if(created is CadRectangle rectangleEntity && item.Entity is CadRectangleClipboardSnapshot rectangleSnapshot) rectangleEntity.SetRotation(rectangleSnapshot.RotationRadians);
+        if (created is CadEllipse ellipseEntity && item.Entity is CadEllipseClipboardSnapshot ellipseSnapshot)
+            ellipseEntity.SetRotation(ellipseSnapshot.RotationRadians);
+        if (created is CadEllipseArc ellipseArcEntity && item.Entity is CadEllipseArcClipboardSnapshot ellipseArcSnapshot)
+            ellipseArcEntity.SetRotation(ellipseArcSnapshot.RotationRadians);
+        if (created is CadRectangle rectangleEntity && item.Entity is CadRectangleClipboardSnapshot rectangleSnapshot)
+            rectangleEntity.SetRotation(rectangleSnapshot.RotationRadians);
         if (created is not CadBlockReference && !ownerBlockId.Equals(BlockId.ModelSpace))
             document.MoveEntityToBlock(created.Id, ownerBlockId);
         context.Record(item, created);

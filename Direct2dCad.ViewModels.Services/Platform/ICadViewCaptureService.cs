@@ -1,4 +1,3 @@
-using Direct2dCad.Application.Tools;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Rendering;
 

@@ -1,4 +1,3 @@
-using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Geometry;
 
@@ -32,8 +31,8 @@ public readonly struct CadGradientStop : IEquatable<CadGradientStop>
 }
 
 /// <summary>
-/// Gradient 填充样式。
-/// 纯色填充不单独建 SolidFillStyle，使用两个相同颜色的色标表示。
+/// Gradient fill style.
+/// There is no separate SolidFillStyle: a solid fill is two gradient stops of the same color.
 /// </summary>
 public sealed class CadGradientFillStyle : CadFillStyle
 {

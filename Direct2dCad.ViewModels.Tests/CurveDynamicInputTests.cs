@@ -103,18 +103,13 @@ public sealed class CurveDynamicInputTests
         vm.Undo(); Assert.True(arc.IsErased); vm.Redo(); Assert.False(arc.IsErased);
     }
 
-    [Theory]
-    [InlineData(CadCanvasToolMode.ArcStartCenterEnd)]
-    [InlineData(CadCanvasToolMode.ArcStartCenterAngle)]
-    [InlineData(CadCanvasToolMode.ArcCenterStartEnd)]
-    [InlineData(CadCanvasToolMode.ArcCenterStartAngle)]
-    public void CenterArcsAcceptAnExactRadiusThenAnExactSweepAngle(CadCanvasToolMode mode)
+    [Fact]
+    public void CenterArcAcceptsAnExactRadiusThenAnExactSweepAngle()
     {
         using var context = new CadToolboxTestContext();
-        var vm = Prepare(context, mode);
-        var centerFirst = mode is CadCanvasToolMode.ArcCenterStartEnd or CadCanvasToolMode.ArcCenterStartAngle;
-        Click(vm, centerFirst ? default : new(25, 0));
-        Move(vm, centerFirst ? new(10, 0) : new(0, 0));
+        var vm = Prepare(context, CadCanvasToolMode.ArcCenterStartEnd);
+        Click(vm, default);
+        Move(vm, new(10, 0));
         Field(vm, "Radius").Text = "25";
         Assert.True(vm.SubmitDynamicInput());
         Field(vm, "Angle").Text = "90";
@@ -126,39 +121,15 @@ public sealed class CurveDynamicInputTests
         Assert.Equal(CadPointD.Origin, arc.Center);
     }
 
-    [Theory]
-    [InlineData(CadCanvasToolMode.ArcStartCenterLength)]
-    [InlineData(CadCanvasToolMode.ArcCenterStartLength)]
-    public void CenterArcChordLengthRejectsImpossibleLengthsAndCreatesTheExactChord(CadCanvasToolMode mode)
-    {
-        using var context = new CadToolboxTestContext();
-        var vm = Prepare(context, mode);
-        var centerFirst = mode == CadCanvasToolMode.ArcCenterStartLength;
-        Click(vm, centerFirst ? default : new(10, 0)); Click(vm, centerFirst ? new(10, 0) : default);
-        Move(vm, new(0, 10));
-        Field(vm, "Length").Text = "21";
-        Assert.False(vm.SubmitDynamicInput()); Assert.Empty(vm.CadEditor.Document.Entities);
-        Field(vm, "Length").Text = "10";
-        Assert.True(vm.SubmitDynamicInput());
-        var arc = Assert.Single(vm.CadEditor.Document.Entities.Values.OfType<CadArc>());
-        Assert.Equal(10, arc.StartPoint.DistanceTo(arc.EndPoint), 8);
-        Assert.Equal(Math.PI / 3, arc.SweepAngleRadians, 8);
-    }
-
     [Fact]
-    public void StartEndArcAngleSupportsMajorArcsAndRadiusRejectsValuesBelowHalfTheChord()
+    public void StartEndArcRadiusRejectsValuesBelowHalfTheChord()
     {
         using var context = new CadToolboxTestContext();
-        var vm = Prepare(context, CadCanvasToolMode.ArcStartEndAngle);
-        Click(vm, default); Click(vm, new(20, 0)); Move(vm, new(10, 10));
-        Field(vm, "Angle").Text = "270"; Assert.True(vm.SubmitDynamicInput());
-        var major = Assert.Single(vm.CadEditor.Document.Entities.Values.OfType<CadArc>());
-        Assert.Equal(Math.PI * 1.5, Math.Abs(major.SweepAngleRadians), 8);
-        vm.SetToolMode(CadCanvasToolMode.ArcStartEndRadius);
+        var vm = Prepare(context, CadCanvasToolMode.ArcStartEndRadius);
         Click(vm, default); Click(vm, new(20, 0)); Move(vm, new(10, 10));
         Field(vm, "Radius").Text = "5"; Assert.False(vm.SubmitDynamicInput());
         Field(vm, "Radius").Text = "25"; Assert.True(vm.SubmitDynamicInput());
-        Assert.Equal(25, vm.CadEditor.Document.Entities.Values.OfType<CadArc>().Last().Radius, 8);
+        Assert.Equal(25, Assert.Single(vm.CadEditor.Document.Entities.Values.OfType<CadArc>()).Radius, 8);
     }
 
     [Fact]
@@ -201,7 +172,7 @@ public sealed class CurveDynamicInputTests
     public void InvalidSweepPreservesTheStepAndHistory(string invalid)
     {
         using var context = new CadToolboxTestContext();
-        var vm = Prepare(context, CadCanvasToolMode.ArcCenterStartAngle);
+        var vm = Prepare(context, CadCanvasToolMode.ArcCenterStartEnd);
         Click(vm, default); Click(vm, new(10, 0)); Move(vm, new(0, 10));
         var history = vm.CadEditor.CreateDocumentHistorySnapshot();
         Field(vm, "Angle").Text = invalid;
@@ -249,7 +220,7 @@ public sealed class CurveDynamicInputTests
     public void ArcSweepAngleStartsAtTheArcStartPoint()
     {
         using var context = new CadToolboxTestContext();
-        var vm = Prepare(context, CadCanvasToolMode.ArcCenterStartAngle);
+        var vm = Prepare(context, CadCanvasToolMode.ArcCenterStartEnd);
         Click(vm, new(0, 0)); Click(vm, new(50, 0)); Move(vm, new(0, 50));
         var angle = Assert.Single(vm.DynamicInputScreenMeasurements, m => m.Key == "Angle");
         Assert.True(angle.AngleReference!.Value.DistanceTo(vm.CadEditor.Viewport.WorldToScreen(new(50, 0))) < 1e-6);

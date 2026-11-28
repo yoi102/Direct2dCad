@@ -1,13 +1,20 @@
 name: Managed regression
 on:
   push:
+    branches: [master, main]
   pull_request:
 permissions:
   contents: read
+# A newer push to the same pull request cancels its running checks; runs on master/main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   regression:
     runs-on: windows-latest
+    # A local run builds and tests in about 10 minutes; hosted runners are slower.
+    timeout-minutes: 45
     env:
       ContinuousIntegrationBuild: true
     steps:
@@ -15,9 +22,21 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+      # Scale and Perf tests run weekly in scheduled-extended.yml. A test that hangs for 5 minutes or a crashing
+      # test host fails with a mini dump in the results artifact.
       - name: Build and run managed regression
         shell: pwsh
-        run: ./scripts/testing/Run-Regression.ps1 -Configuration Release -CollectCoverage -ResultsDirectory ./TestResults/ci
+        run: >-
+          ./scripts/testing/Run-Regression.ps1 -Configuration Release -CollectCoverage
+          -ExcludeCategories Scale,Perf -BlameHangTimeout 5m -ResultsDirectory ./TestResults/ci
+      - name: Summarize results
+        if: always()
+        shell: pwsh
+        run: >-
+          ./scripts/testing/Write-TestSummary.ps1 -ResultsDirectory ./TestResults/ci -Title 'Managed regression'
+          -FloorsFile ./scripts/testing/coverage-floors.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -30,8 +49,10 @@ jobs:
     # the runner's session and need no user input. A separate job without coverage collection, so the regression
     # job's coverage floors keep measuring what they always measured; Rendering.Direct2D has no floor on purpose
     # (scripts/testing/COVERAGE.md). The UI automation tests and their clipboard test need a dedicated
-    # interactive desktop and run only in windows-desktop.yml.
+    # interactive desktop and run only in windows-desktop.yml. dotnet test builds only this project and its
+    # references, not the whole solution.
     runs-on: windows-latest
+    timeout-minutes: 30
     env:
       ContinuousIntegrationBuild: true
     steps:
@@ -39,11 +60,20 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
       - name: Windows integration tests
         shell: pwsh
         run: >-
           dotnet test Direct2dCad.Windows.IntegrationTests/Direct2dCad.Windows.IntegrationTests.csproj
-          -c Release --nologo -v minimal --logger trx --results-directory TestResults/windows-integration
+          -c Release --nologo -v minimal --logger trx
+          --results-directory TestResults/windows-integration/Direct2dCad.Windows.IntegrationTests
+          --filter "Category!=Scale&Category!=Perf"
+          --blame-crash --blame-crash-dump-type mini --blame-hang-timeout 5m --blame-hang-dump-type mini
+      - name: Summarize results
+        if: always()
+        shell: pwsh
+        run: ./scripts/testing/Write-TestSummary.ps1 -ResultsDirectory ./TestResults/windows-integration -Title 'Windows integration'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

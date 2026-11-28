@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using Direct2dCad.AI.Contracts;
 using Direct2dCad.Commands;

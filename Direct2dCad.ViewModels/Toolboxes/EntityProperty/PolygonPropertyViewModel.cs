@@ -1,7 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
+using Direct2dCad.Db.Data.Entities;
 
 namespace Direct2dCad.ViewModels.Toolboxes.EntityProperty;
 
@@ -56,7 +56,7 @@ public partial class TransientPolygonPropertyViewModel : EntityPropertyViewModel
 
     public bool FillColorControlsEnabled => CirclePropertyViewModel.SupportsFillColor(SelectedFillStyleOption);
     public bool FillControlsEnabled => true;
-    public bool ColorControlsEnabled => !UseByLayerColor;
+    public bool ColorControlsEnabled => SupportsColorSourceSelection ? IsExplicitColorSource : !UseByLayerColor;
     public bool LineWeightControlsEnabled => !UseByLayerLineWeight;
 
     public void RefreshFromDocument()
@@ -87,7 +87,8 @@ public partial class TransientPolygonPropertyViewModel : EntityPropertyViewModel
         if (_isRefreshing)
             return;
 
-        _documentViewModel.DrawingDefaults.PolygonFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(_documentViewModel.CadEditor.Document, value, FillColor);
+        _documentViewModel.DrawingDefaults.PolygonFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(
+            _documentViewModel.CadEditor.Document, value, FillColor);
     }
 
     partial void OnFillColorChanged(CadColor value)

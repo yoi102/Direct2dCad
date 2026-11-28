@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -45,14 +44,18 @@ internal static partial class NativeSmoke
             var entityCount = vm.CadEditor.Document.Entities.Values.Count(c => !c.IsErased);
             var prompt = vm.StepInputError;
             window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.None, null);
-            assert(vm.StepInputError == prompt && vm.CadEditor.Document.Entities.Values.Count(c => !c.IsErased) == entityCount, "Held Enter continued into the canvas after numeric input committed.");
+            assert(
+                vm.StepInputError == prompt && vm.CadEditor.Document.Entities.Values.Count(c => !c.IsErased) == entityCount,
+                "Held Enter continued into the canvas after numeric input committed.");
             var terminal = window.ToolView(window.Model.CommandLine)!.FindControl<TextBox>("Input")!;
             assert(terminal.Focus(), "Command input could not receive the release.");
             window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.None, null);
             await Radius(28);
             window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.None, null);
             window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.None, null);
-            assert(vm.CadEditor.Document.Entities.Values.OfType<CadCircle>().Any(c => !c.IsErased && c.Radius == 28), "Enter stayed latched after its release in another panel.");
+            assert(
+                vm.CadEditor.Document.Entities.Values.OfType<CadCircle>().Any(c => !c.IsErased && c.Radius == 28),
+                "Enter stayed latched after its release in another panel.");
         });
         await Probe("Command-line Enter ignores autorepeat and observes handled release after focus returns to the canvas", async () =>
         {
@@ -67,9 +70,13 @@ internal static partial class NativeSmoke
             assert(commands.CommandText == "circle" && vm.CadCanvasToolMode == CadCanvasToolMode.Line, "Repeated Enter ran a second terminal command.");
             editor.Canvas.Focus();
             editor.Canvas.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyUpEvent, Key = Key.Enter, Handled = true });
-            terminal.Focus(); window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.None, null); window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.None, null);
+            terminal.Focus();
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.None, null);
+            window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.None, null);
             if (commands.ExecuteCommandCommand.ExecutionTask is { } second) await second;
-            assert(commands.CommandText == "" && vm.CadCanvasToolMode == CadCanvasToolMode.CircleCenterRadius, "Terminal Enter stayed blocked after a handled release outside the terminal.");
+            assert(
+                commands.CommandText == "" && vm.CadCanvasToolMode == CadCanvasToolMode.CircleCenterRadius,
+                "Terminal Enter stayed blocked after a handled release outside the terminal.");
         });
         await Probe("Holding Escape closes only the ribbon menu and preserves an unfinished CAD operation until the next distinct press", async () =>
         {
@@ -77,8 +84,12 @@ internal static partial class NativeSmoke
             var point = vm.CadEditor.Viewport.WorldToScreen(new CadPointD(0, 0));
             vm.PointerDown(point, CadCanvasPointerButton.Left, false); vm.PointerUp(point, CadCanvasPointerButton.Left);
             var anchor = vm.DynamicInputScreenGeometry.Anchor;
-            var button = window.GetLogicalDescendants().OfType<CadRibbonDropDownButton>().Single(c => global::Avalonia.Automation.AutomationProperties.GetAutomationId(c) == "NewDocumentButton");
-            button.Focus(); window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.None, null); window.KeyRelease(Key.Down, RawInputModifiers.None, PhysicalKey.None, null);
+            var button = window.GetLogicalDescendants()
+                .OfType<CadRibbonDropDownButton>()
+                .Single(c => global::Avalonia.Automation.AutomationProperties.GetAutomationId(c) == "NewDocumentButton");
+            button.Focus();
+            window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.None, null);
+            window.KeyRelease(Key.Down, RawInputModifiers.None, PhysicalKey.None, null);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             var menu = (MenuFlyout)button.Flyout!;
             assert(menu.IsOpen && anchor is not null, "Menu isolation fixture was not ready.");
@@ -88,7 +99,9 @@ internal static partial class NativeSmoke
             var preserved = vm.DynamicInputScreenGeometry.Anchor == anchor;
             window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.None, null);
             assert(preserved, "Repeated Escape escaped the closed menu and cancelled the CAD operation.");
-            editor.Canvas.Focus(); window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.None, null); window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.None, null);
+            editor.Canvas.Focus();
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.None, null);
+            window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.None, null);
             assert(vm.CadCanvasToolMode == CadCanvasToolMode.Select, "A fresh Escape press no longer cancels CAD.");
         });
         await Probe("Invalid persisted Dock layouts are rejected before changing live owners or layout", () =>
@@ -108,7 +121,9 @@ internal static partial class NativeSmoke
                 var state = JsonSerializer.Deserialize(input, SettingsJsonContext.Default.NativeDockState)!;
                 Exception? error = null;
                 try { shell.Restore(state); } catch (Exception ex) { error = ex; }
-                assert(error is InvalidDataException && ReferenceEquals(shell.Root, original), $"Invalid Dock state escaped safe rejection: {error?.GetType().Name ?? "accepted"}; root retained={ReferenceEquals(shell.Root, original)}.");
+                assert(
+                    error is InvalidDataException && ReferenceEquals(shell.Root, original),
+                    $"Invalid Dock state escaped safe rejection: {error?.GetType().Name ?? "accepted"}; root retained={ReferenceEquals(shell.Root, original)}.");
             }
             // Also reject null nested children, undefined enums and wrong leaf kinds.
             foreach (var mutate in new Action<NativeDockState>[]
@@ -123,7 +138,9 @@ internal static partial class NativeSmoke
                 var state = JsonSerializer.Deserialize(json, SettingsJsonContext.Default.NativeDockState)!; mutate(state);
                 Exception? error = null;
                 try { shell.Restore(state); } catch (Exception ex) { error = ex; }
-                assert(error is InvalidDataException && ReferenceEquals(shell.Root, original), "Malformed nested Dock state changed the live layout or escaped safe rejection.");
+                assert(
+                    error is InvalidDataException && ReferenceEquals(shell.Root, original),
+                    "Malformed nested Dock state changed the live layout or escaped safe rejection.");
             }
             return Task.CompletedTask;
         });

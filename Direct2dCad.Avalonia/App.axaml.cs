@@ -1,6 +1,3 @@
-using Avalonia;
-using global::Avalonia.Controls.ApplicationLifetimes;
-using global::Avalonia.Markup.Xaml;
 using AvalonDock.Core;
 using AvalonDock.Mvvm;
 using CommunityToolkit.Mvvm.DependencyInjection;
@@ -12,6 +9,8 @@ using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
 using Direct2dCad.ViewModels.Services.Platform.Printing;
 using Direct2dCad.ViewModels.Toolboxes;
+using global::Avalonia.Controls.ApplicationLifetimes;
+using global::Avalonia.Markup.Xaml;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Direct2dCad.Avalonia;
@@ -19,8 +18,11 @@ namespace Direct2dCad.Avalonia;
 public partial class App : global::Avalonia.Application
 {
     private ServiceProvider? _services;
-    public static MainWindow? Window { get; private set; }
-    public static nint OwnerHandle => Window?.TryGetPlatformHandle()?.Handle ?? 0;
+    private readonly MainWindowAccessor _mainWindow = new();
+#if SMOKE_TESTS
+    /// <summary>For the offscreen GPU probe, which checks that it never created the application window.</summary>
+    internal IMainWindowAccessor MainWindowAccessor => _mainWindow;
+#endif
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
     public override void OnFrameworkInitializationCompleted()
     {
@@ -34,9 +36,13 @@ public partial class App : global::Avalonia.Application
                     global::Avalonia.Threading.Dispatcher.UIThread, global::Avalonia.Threading.DispatcherPriority.Normal),
                 Settings = settings,
                 AiSettingsPath = settings.GetPath("ai-assistant-settings.json"),
-                // The first Avalonia run adopts the WPF host's preferences.
+                // Until Avalonia saves its own files it reads the WPF host's (one way: WPF's files are never written).
                 UserSettingsFallbackPath = settings.IsOverridden ? null : SettingsPath.WpfUserSettingsPath,
+                WorkspaceSettingsFallbackPath = settings.IsOverridden ? null : SettingsPath.WpfSettingsPath("workspace-settings.json"),
+                ToolboxSettingsFallbackPath = settings.IsOverridden ? null : SettingsPath.WpfSettingsPath("toolbox-settings.json"),
+                AiSettingsFallbackPath = settings.IsOverridden ? null : SettingsPath.WpfAiSettingsPath,
             });
+            services.AddSingleton<IMainWindowAccessor>(_mainWindow);
             services.AddSingleton<IApplicationCultureService, CultureService>();
             services.AddSingleton<IApplicationThemeService, ThemeService>();
             services.AddSingleton<IFileDialogService, FileDialogs>();
@@ -51,6 +57,9 @@ public partial class App : global::Avalonia.Application
             services.AddSingleton<ISystemFontCatalog, FontCatalog>();
             services.AddSingleton<SnackbarService>();
             services.AddSingleton<ISnackbarService>(sp => sp.GetRequiredService<SnackbarService>());
+            services.AddSingleton<IAccessibilityAnnouncer, AccessibilityAnnouncer>();
+            AccessibleButtonNames.Install();
+            CadPanelKeyboard.Install();
             services.AddSingleton<IToolboxIconProvider, IconProvider>();
             var toolboxes = new ToolboxRegistrar(services);
             CadToolboxCatalog.Register(toolboxes);
@@ -58,14 +67,35 @@ public partial class App : global::Avalonia.Application
             services.AddSingleton<SideToggleManager>();
             _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
             Ioc.Default.ConfigureServices(_services);
-            Window = new MainWindow(_services.GetRequiredService<MainViewModel>(), _services.GetRequiredService<SnackbarService>(), _services.GetRequiredService<IToolboxLayoutSettingsStore>(), _services.GetRequiredService<IDialogService>());
-            desktop.MainWindow = Window;
-            Window.Opened += async (_, _) => await CadDesktopServices.StartMcpAsync(_services, desktop.Args ?? []);
+            var window = new MainWindow(
+                _services.GetRequiredService<MainViewModel>(),
+                _services.GetRequiredService<SnackbarService>(),
+                _services.GetRequiredService<IToolboxLayoutSettingsStore>(),
+                _services.GetRequiredService<IDialogService>());
+            _mainWindow.Attach(window);
+            desktop.MainWindow = window;
+            window.Opened += async (_, _) =>
+            {
+                try { await CadDesktopServices.StartMcpAsync(_services, desktop.Args ?? []); }
+                catch (Exception exception) { AppCrashLog.Write(exception, "MCP startup"); }
+            };
+            // Drawings passed as arguments ("Open with", a shortcut) open once the window has settled.
+            if (Direct2dCad.ViewModels.Start.CadStartFiles.ParseCommandLine(desktop.Args) is { Count: > 0 } files)
+                window.Opened += (_, _) => global::Avalonia.Threading.Dispatcher.UIThread.Post(
+                    async () =>
+                    {
+                        try { await _services.GetRequiredService<MainViewModel>().OpenFilesAsync(files); }
+                        catch (Exception exception) { AppCrashLog.Write(exception, "Startup open files"); }
+                    },
+                    global::Avalonia.Threading.DispatcherPriority.Background);
+#if SMOKE_TESTS
             if (desktop.Args is { } args && Array.FindIndex(args, a => a is "--smoke-test" or "--smoke-test-headless") is var index && index >= 0)
             {
                 var output = Path.GetFullPath(args.Length > index + 1 ? args[index + 1] : Path.Combine(AppContext.BaseDirectory, "native-smoke.json"));
-                Window.Opened += (_, _) => global::Avalonia.Threading.Dispatcher.UIThread.Post(async () => await NativeSmoke.RunAsync(Window, _services, output));
+                window.Opened += (_, _) => global::Avalonia.Threading.Dispatcher.UIThread.Post(
+                    async () => await NativeSmoke.RunAsync(window, _services, output));
             }
+#endif
             desktop.Exit += (_, _) => CadDesktopServices.DisposeServices(_services);
         }
         base.OnFrameworkInitializationCompleted();
@@ -76,7 +106,8 @@ public partial class App : global::Avalonia.Application
     {
         private readonly List<Func<IServiceProvider, IToolbox>> _resolvers = [];
 
-        public void Add<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TToolbox>()
+        public void Add<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(
+            System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TToolbox>()
             where TToolbox : CadToolboxViewModelBase
         {
             services.AddSingleton<TToolbox>();

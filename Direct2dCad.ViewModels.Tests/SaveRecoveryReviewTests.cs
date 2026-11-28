@@ -2,6 +2,7 @@ using Direct2dCad.Db.Cad;
 using Direct2dCad.IO;
 using Direct2dCad.ViewModels.Services.Documents;
 using Direct2dCad.ViewModels.Services.Platform;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Direct2dCad.ViewModels.Tests;
 
@@ -41,7 +42,8 @@ public sealed class SaveRecoveryReviewTests : IDisposable
         await tab.SaveFileCommand.ExecuteAsync(null);
 
         Assert.Equal(1, dialog.FileConflictRequests);
-        Assert.Equal("Disk full", Assert.Single(dialog.Errors));
+        // The dialog leads with what to do; the engine text follows as the detail line.
+        Assert.EndsWith("Disk full", Assert.Single(dialog.Errors));
         Assert.True(tab.IsModified);
         Assert.Equal("external change", File.ReadAllText(original));
         Assert.False(await tab.SaveForCloseAsync()); // The close flow gets false, not the exception.
@@ -127,7 +129,8 @@ public sealed class SaveRecoveryReviewTests : IDisposable
         Assert.False(exit.IsAuthorized);
         Assert.Single(store.List());
 
-        await Task.Delay(5100); // The real idle threshold before a recovery copy is written.
+        // The idle threshold before a recovery copy is written has passed, on the tab's clock.
+        tab.RecoveryClock = new FakeTimeProvider(tab.CadDocumentViewModel.LastInteractionAtUtc + EditorTabViewModel.RecoveryIdleDelay);
         await tab.TryWriteRecoveryAsync(store);
         Assert.Equal(2, store.List().Count);
 

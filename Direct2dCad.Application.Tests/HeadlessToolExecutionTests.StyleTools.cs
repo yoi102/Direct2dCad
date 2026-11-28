@@ -38,7 +38,7 @@ public sealed partial class HeadlessToolExecutionTests
         Assert.Equal(("Consolas", 7.0, 0.8, true, true), (style.FontFamily, style.TextHeight, style.WidthFactor, style.IsBold, style.IsItalic));
         Assert.Equal(15 * Math.PI / 180, style.ObliqueAngle, 12);
 
-        // One request is one undo step that restores every property.
+        // One tool call is one undo step that restores every property.
         await Execute(new CadWorkspaceToolExecutor(workspace), "undo", new { });
         Assert.Equal(("Arial", 5.0, 1.0, false, false, 0.0),
             (style.FontFamily, style.TextHeight, style.WidthFactor, style.IsBold, style.IsItalic, style.ObliqueAngle));

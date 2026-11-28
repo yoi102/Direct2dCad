@@ -1,4 +1,3 @@
-using System.Text;
 using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Db.Data.Text;

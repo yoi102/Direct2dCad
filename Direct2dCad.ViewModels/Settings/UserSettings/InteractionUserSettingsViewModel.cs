@@ -1,7 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using Direct2dCad.Client.Common.Settings;
 using Direct2dCad.Db.Cad;
-using Direct2dCad.Lang.Strings;
 
 namespace Direct2dCad.ViewModels.Settings.UserSettings;
 

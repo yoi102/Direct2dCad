@@ -34,7 +34,8 @@ public sealed class CommandLineReliabilityTests
         var result = await new CadToolCommandLineService(workspace).TryExecuteAsync(command);
         Assert.NotNull(result);
         Assert.False(result.Success, result.Message);
-        Assert.Contains("false", result.Message);
+        // SAVE prints one sentence; the raw tool still shows its JSON.
+        Assert.Contains(command == "SAVE" ? Direct2dCad.Lang.CadUiText.Get(Direct2dCad.Lang.LangKeys.L10nTerminalDocumentNotSaved) : "false", result.Message);
     }
 
     [Theory]
@@ -193,7 +194,8 @@ public sealed class CommandLineReliabilityTests
     {
         var builtins = new CadCommandLineService();
         Assert.Contains("CIRCLE 2P", builtins.Complete("CIRCLE "));
-        Assert.Contains("ARC SCE", builtins.Complete("A SC"));
+        Assert.Contains("ARC CSE", builtins.Complete("A CS"));
+        Assert.DoesNotContain("ARC SCE", builtins.Complete("A "));
         Assert.Empty(builtins.Complete("CIRCLE", 0));
         using var workspace = new ToolExecutionWorkspace();
         var vm = workspace.CreateDocument("Hints").GetViewModel();

@@ -10,10 +10,8 @@ using Direct2dCad.Rendering.Direct2D.Entities;
 using Direct2dCad.Rendering.Direct2D.Scene;
 using Direct2dCad.Rendering.Transient;
 using Vortice;
-using Vortice.DCommon;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
-using Vortice.Mathematics;
 
 namespace Direct2dCad.Rendering.Direct2D.Resources;
 
@@ -277,7 +275,7 @@ internal sealed class Direct2DResourceCache : IDisposable
     }
 
     public IReadOnlyDictionary<EntityId, EntityResourceBucket> EntityResources => _entityResources;
-    internal bool HasVisiblePreparationPending=>_backgroundGeometryPreparation?.HasVisiblePending==true;
+    internal bool HasVisiblePreparationPending => _backgroundGeometryPreparation?.HasVisiblePending == true;
     internal bool IsBackgroundGeometryPreparationWaiting => _backgroundGeometryPreparation?.IsWaitingForResults == true;
     internal bool IsLevelOfDetailPreparationWaiting => _lodPreparation?.IsWaitingForResults == true;
 
@@ -1149,7 +1147,7 @@ internal sealed class Direct2DResourceCache : IDisposable
             CadPolyline polyline => (
                 CreatePolylineGeometry(polyline.Points, polyline.Closed),
                 polyline.Points.Count),
-            CadSpline spline => CreateSplineGeometry(spline.GetBezierSegments(), spline.Closed),
+            CadSpline spline => _geometryFactory.CreateSpline(Factory!, spline.Nurbs, spline.Closed),
             CadRegion region => (_geometryFactory.CreateRegion(Factory!, region.Contours), region.Contours.Sum(c => c.Edges.Count)),
             CadCompositePath path => (
                 _geometryFactory.CreateCompositePath(Factory!, path),
@@ -1189,58 +1187,20 @@ internal sealed class Direct2DResourceCache : IDisposable
             new BrushProperties(1.0f, transform));
     }
 
-    private ID2D1PathGeometry CreatePolylineGeometry(IReadOnlyList<CadPointD> points, bool closed)
-    {
-        var geometry = Factory!.CreatePathGeometry();
-        using var sink = geometry.Open();
-        sink.BeginFigure(ToVector2(points[0]), closed ? FigureBegin.Filled : FigureBegin.Hollow);
-
-        for (var i = 1; i < points.Count; i++)
-            sink.AddLine(ToVector2(points[i]));
-
-        sink.EndFigure(closed ? FigureEnd.Closed : FigureEnd.Open);
-        sink.Close();
-        return geometry;
-    }
+    private ID2D1PathGeometry CreatePolylineGeometry(IReadOnlyList<CadPointD> points, bool closed) =>
+        _geometryFactory.CreatePolyline(Factory!, points, closed);
 
     private (ID2D1Geometry Geometry, int Complexity) CreateSplineGeometry(
         IReadOnlyList<CadBezierSegmentD> segments,
-        bool closed)
-    {
-        var geometry = Factory!.CreatePathGeometry();
-        if (segments.Count == 0)
-            return (geometry, 0);
-
-        using var sink = geometry.Open();
-        sink.BeginFigure(ToVector2(segments[0].Start), closed ? FigureBegin.Filled : FigureBegin.Hollow);
-
-        foreach (var segment in segments)
-        {
-            sink.AddBezier(new BezierSegment(
-                ToVector2(segment.Control1),
-                ToVector2(segment.Control2),
-                ToVector2(segment.End)));
-        }
-
-        sink.EndFigure(closed ? FigureEnd.Closed : FigureEnd.Open);
-        sink.Close();
-        return (geometry, segments.Count);
-    }
+        bool closed) =>
+        (_geometryFactory.CreateSpline(Factory!, segments, closed), segments.Count);
 
     private (ID2D1Geometry Geometry, int Complexity) CreateShapeTextGeometry(
         IReadOnlyList<CadStrokeTextSegment> segments) =>
         (_geometryFactory.CreateStrokeText(Factory!, segments), segments.Count);
 
-    private ID2D1PathGeometry CreateArcPathGeometry(CadArc arc)
-    {
-        var geometry = Factory!.CreatePathGeometry();
-        using var sink = geometry.Open();
-        sink.BeginFigure(ToVector2(arc.StartPoint), FigureBegin.Hollow);
-        sink.AddArc(CreateArcSegment(arc.EndPoint, arc.Radius, arc.SweepAngleRadians));
-        sink.EndFigure(FigureEnd.Open);
-        sink.Close();
-        return geometry;
-    }
+    private ID2D1PathGeometry CreateArcPathGeometry(CadArc arc) =>
+        _geometryFactory.CreateArc(Factory!, arc.Center, arc.Radius, arc.StartAngleRadians, arc.SweepAngleRadians);
 
     private ID2D1PathGeometry CreateEllipseArcPathGeometry(CadEllipseArc ellipseArc)
     {
@@ -1253,28 +1213,6 @@ internal sealed class Direct2DResourceCache : IDisposable
             ellipseArc.RadiusY,
             ellipseArc.StartAngleRadians,
             ellipseArc.SweepAngleRadians);
-    }
-
-    private static ArcSegment CreateArcSegment(
-        CadPointD endPoint,
-        double radius,
-        double sweepAngleRadians)
-    {
-        return new ArcSegment(
-            ToVector2(endPoint),
-            new Size((float)radius, (float)radius),
-            rotationAngle: 0,
-            ToD2DSweepDirection(sweepAngleRadians),
-            Math.Abs(sweepAngleRadians) > Math.PI ? ArcSize.Large : ArcSize.Small);
-    }
-
-    private static SweepDirection ToD2DSweepDirection(double sweepAngleRadians)
-    {
-        // The current viewport keeps Y increasing downward, so this maps to the
-        // same visual direction as CadArc.GetPointAtAngle's Y + sin(angle).
-        return sweepAngleRadians >= 0
-            ? SweepDirection.Clockwise
-            : SweepDirection.CounterClockwise;
     }
 
     private ID2D1Geometry CreateRectangleGeometry(CadRectangle rectangle)
@@ -1313,34 +1251,13 @@ internal sealed class Direct2DResourceCache : IDisposable
         CadEntity entity,
         CadLayer layer)
     {
-        var styleId = GetGraphicStyleId(entity) ?? layer.DefaultGraphicStyleId;
+        var styleId = entity.GetGraphicStyleId() ?? layer.DefaultGraphicStyleId;
         if (styleId is null)
             return null;
 
         return document.TryGetStyle(styleId.Value, out var style) && style is CadGraphicStyle graphic
             ? graphic
             : null;
-    }
-
-    private static StyleId? GetGraphicStyleId(CadEntity entity)
-    {
-        return entity switch
-        {
-            CadLine line => line.GraphicStyleId,
-            CadCircle circle => circle.GraphicStyleId,
-            CadEllipse ellipse => ellipse.GraphicStyleId,
-            CadEllipseArc ellipseArc => ellipseArc.GraphicStyleId,
-            CadRectangle rectangle => rectangle.GraphicStyleId,
-            CadArc arc => arc.GraphicStyleId,
-            CadPolyline polyline => polyline.GraphicStyleId,
-            CadSpline spline => spline.GraphicStyleId,
-            CadCompositePath path => path.GraphicStyleId,
-            CadRegion path => path.GraphicStyleId,
-            CadText text => text.GraphicStyleId,
-            CadShapeText shapeText => shapeText.GraphicStyleId,
-            CadBlockReference blockReference => blockReference.GraphicStyleId,
-            _ => null
-        };
     }
 
     private static bool UsesStrokeBrush(CadEntity entity)
@@ -1421,17 +1338,7 @@ internal sealed class Direct2DResourceCache : IDisposable
 
     private static bool TryResolveFillStyle(CadDocument document, CadEntity entity, out CadFillStyle fillStyle)
     {
-        var fillStyleId = entity switch
-        {
-            CadCircle circle => circle.FillStyleId,
-            CadEllipse ellipse => ellipse.FillStyleId,
-            CadRectangle rectangle => rectangle.FillStyleId,
-            CadPolyline { Closed: true } polyline => polyline.FillStyleId,
-            CadSpline { Closed: true } spline => spline.FillStyleId,
-            CadCompositePath { Closed: true } path => path.FillStyleId,
-            CadRegion path => path.FillStyleId,
-            _ => null
-        };
+        var fillStyleId = entity.GetEffectiveFillStyleId();
 
         if (fillStyleId is null ||
             !document.TryGetStyle(fillStyleId.Value, out var style) ||

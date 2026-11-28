@@ -9,6 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 . (Join-Path $PSScriptRoot 'ReleaseVersion.ps1')
+. (Join-Path $PSScriptRoot 'ReleaseAssets.ps1')
 if (!$ReleaseVersion) { $ReleaseVersion = Get-RepositoryReleaseVersion $repoRoot }
 if (!$OutputDirectory) { $OutputDirectory = "TestResults/github-release-$ReleaseVersion" }
 # Keep MSI upgrades monotonic; ARPVERSION displays the app release version.
@@ -33,12 +34,17 @@ if ($LASTEXITCODE -ne 0) { throw 'Locked application package restore failed.' }
 dotnet publish (Join-Path $repoRoot 'Direct2dCad.wpf/Direct2dCad.wpf.csproj') `
     -c Release --no-restore --self-contained true `
     "-p:ArtifactsPath=$buildDirectory" `
-    -p:RestoreLockedMode=true -p:ContinuousIntegrationBuild=true -p:DebugType=None -p:DebugSymbols=false `
+    -p:RestoreLockedMode=true -p:ContinuousIntegrationBuild=true -p:DebugType=portable -p:DebugSymbols=true `
     -p:UseSharedCompilation=false -nodeReuse:false -m:1 `
     "-p:Version=$ReleaseVersion" "-p:InformationalVersion=$ReleaseVersion" `
     "-p:AssemblyVersion=$ReleaseVersion" "-p:FileVersion=$ReleaseVersion" `
     --output "$publishDirectory" -v minimal
 if ($LASTEXITCODE -ne 0) { throw 'Self-contained Windows x64 application publish failed.' }
+
+# Portable PDBs (with SourceLink) leave the shipped folder before packaging and become their own release asset.
+$symbolsZip = Join-Path $releaseRoot "Direct2dCad-Wpf-$ReleaseVersion-symbols.zip"
+$symbolCount = Export-ReleaseSymbols -PublishDirectory $publishDirectory -SymbolsDirectory (Join-Path $releaseRoot 'symbols') -ZipPath $symbolsZip
+if (!(Test-Path -LiteralPath (Join-Path $releaseRoot 'symbols/Direct2dCad.pdb') -PathType Leaf)) { throw 'The application PDB is missing from the symbols.' }
 
 $appExe = Join-Path $publishDirectory 'Direct2dCad.exe'
 $appIcon = Join-Path $publishDirectory 'Direct2dCad.ico'
@@ -101,11 +107,13 @@ $manifest = [ordered]@{
     shortcuts = @('Start menu','Desktop')
     installDirectorySelection = 'WixUI_InstallDir'
     signed = $false
+    symbols = [ordered]@{name=(Split-Path -Leaf $symbolsZip);pdbs=$symbolCount;sha256=(Get-FileHash -LiteralPath $symbolsZip -Algorithm SHA256).Hash}
     files = @($releaseFiles)
 }
 $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $releaseRoot 'release-manifest.json') -Encoding utf8
 
 Write-Output "Release files: $distDirectory"
+Write-Output "Symbols: $symbolsZip"
 $releaseFiles | ConvertTo-Json -Depth 4
 # The validation derives the expected MSI version from the release version itself, so a wrong $wixVersion
 # cannot validate itself.

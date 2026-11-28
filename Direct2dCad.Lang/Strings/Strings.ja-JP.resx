@@ -126,18 +126,6 @@
   <data name="ArcThreePoint" xml:space="preserve">
     <value>3点円弧</value>
   </data>
-  <data name="ArcStartCenterEnd" xml:space="preserve">
-    <value>始点、中心、終点</value>
-  </data>
-  <data name="ArcStartCenterAngle" xml:space="preserve">
-    <value>始点、中心、角度</value>
-  </data>
-  <data name="ArcStartCenterLength" xml:space="preserve">
-    <value>始点、中心、長さ</value>
-  </data>
-  <data name="ArcStartEndAngle" xml:space="preserve">
-    <value>始点、終点、角度</value>
-  </data>
   <data name="ArcStartEndDirection" xml:space="preserve">
     <value>始点、終点、方向</value>
   </data>
@@ -146,12 +134,6 @@
   </data>
   <data name="ArcCenterStartEnd" xml:space="preserve">
     <value>中心、始点、終点</value>
-  </data>
-  <data name="ArcCenterStartAngle" xml:space="preserve">
-    <value>中心、始点、角度</value>
-  </data>
-  <data name="ArcCenterStartLength" xml:space="preserve">
-    <value>中心、始点、長さ</value>
   </data>
   <data name="ArcContinue" xml:space="preserve">
     <value>連続</value>
@@ -400,7 +382,7 @@
     <value>クリエイト</value>
   </data>
   <data name="Documents" xml:space="preserve">
-    <value>ドキュメント</value>
+    <value>図面</value>
   </data>
   <data name="Refresh" xml:space="preserve">
     <value>更新</value>
@@ -466,7 +448,7 @@
     <value>セカンダリサイドバー切替</value>
   </data>
   <data name="DocumentNameCannotBeEmpty" xml:space="preserve">
-    <value>ドキュメント名は空にできません。</value>
+    <value>図面名は空にできません。</value>
   </data>
   <data name="Id" xml:space="preserve">
     <value>ID</value>
@@ -766,7 +748,7 @@
     <value>設定</value>
   </data>
   <data name="DocumentSettings" xml:space="preserve">
-    <value>ドキュメント設定</value>
+    <value>図面設定</value>
   </data>
   <data name="Display" xml:space="preserve">
     <value>表示</value>
@@ -1015,10 +997,10 @@
     <value>レイアウトビューポートを作成して調整</value>
   </data>
   <data name="UnsavedDocumentsTitle" xml:space="preserve">
-    <value>未保存のドキュメント</value>
+    <value>未保存の図面</value>
   </data>
   <data name="UnsavedDocumentsMessage" xml:space="preserve">
-    <value>次のドキュメントには未保存の変更があります：</value>
+    <value>次の図面には未保存の変更があります：</value>
   </data>
   <data name="UnsavedDocumentNoPath" xml:space="preserve">
     <value>まだ保存されていません</value>
@@ -1033,7 +1015,7 @@
     <value>現在の空間</value>
   </data>
   <data name="EntitySearchEntireDocument" xml:space="preserve">
-    <value>ドキュメント全体</value>
+    <value>図面全体</value>
   </data>
   <data name="EntitySearchHint" xml:space="preserve">
     <value>図形名、ID、レイヤー、または種類</value>
@@ -1051,7 +1033,7 @@
     <value>すべての種類</value>
   </data>
   <data name="EntitySearchNoDocument" xml:space="preserve">
-    <value>アクティブなドキュメントがありません</value>
+    <value>アクティブな図面がありません</value>
   </data>
   <data name="EntitySearchResultCountFormat" xml:space="preserve">
     <value>{0} 個のエンティティ</value>
@@ -1195,7 +1177,7 @@
     <value>エンドポイント</value>
   </data>
   <data name="Temperature" xml:space="preserve">
-    <value>Temperature</value>
+    <value>温度</value>
   </data>
   <data name="ContextWindowTokens" xml:space="preserve">
     <value>コンテキストウィンドウ</value>
@@ -1243,7 +1225,7 @@
     <value>接続に失敗しました</value>
   </data>
   <data name="AiActiveDocumentFormat" xml:space="preserve">
-    <value>現在のドキュメント: {0}</value>
+    <value>現在の図面: {0}</value>
   </data>
   <data name="AiGenerating" xml:space="preserve">
     <value>生成中...</value>
@@ -1348,7 +1330,7 @@
     <value>アシスタントが {0} を実行しようとしています。この操作は元に戻せません:</value>
   </data>
   <data name="AiApprovalDiscardUnsavedChanges" xml:space="preserve">
-    <value>ドキュメントを閉じるときに未保存の変更を破棄します。</value>
+    <value>図面を閉じるときに未保存の変更を破棄します。</value>
   </data>
   <data name="AiApprovalOverwriteFile" xml:space="preserve">
     <value>既存のファイルを上書きします。</value>
@@ -1532,7 +1514,7 @@
   <data name="QueryingDrawing" xml:space="preserve"><value>図面を検索しています…</value></data>
   <data name="CompatibleCopyOverwrite" xml:space="preserve"><value>選択したファイルを上書きします。</value></data>
   <data name="HelpAvailableCommands" xml:space="preserve"><value>使用できるコマンド：</value></data>
-  <data name="HelpCoordinateExamples" xml:space="preserve"><value>座標：LINE → 1.25,2.75 → @10,0 または @10&lt;45。ARC SCE → 始点 → 中心 → 終点方向。OFFSET → 距離 → 対象 → 側 → DONE。明示的な座標はスナップの影響を受けません。</value></data>
+  <data name="HelpCoordinateExamples" xml:space="preserve"><value>座標：LINE → 1.25,2.75 → @10,0 または @10&lt;45。ARC CSE → 中心 → 始点 → 終点方向。OFFSET → 距離 → 対象 → 側 → DONE。明示的な座標はスナップの影響を受けません。</value></data>
   <data name="HelpHELP" xml:space="preserve"><value>コマンド一覧。HELP LINE で使い方を表示。</value></data>
   <data name="HelpCLEAR" xml:space="preserve"><value>ターミナルの表示を消去。</value></data>
   <data name="HelpSTATUS" xml:space="preserve"><value>図面、オブジェクト数、ツールの状態を表示。</value></data>
@@ -1548,7 +1530,7 @@
   <data name="HelpPASTE" xml:space="preserve"><value>貼り付けプレビューを移動し、クリックで配置。</value></data>
   <data name="HelpLINE" xml:space="preserve"><value>始点、終点を指定。小数、相対座標、極座標に対応。</value></data>
   <data name="HelpCIRCLE" xml:space="preserve"><value>半径、直径、2点、3点を選び、点を指定。</value></data>
-  <data name="HelpARC" xml:space="preserve"><value>SCE：始点 → 中心 → 終点方向。3P：始点 → 通過点 → 終点。</value></data>
+  <data name="HelpARC" xml:space="preserve"><value>CSE：中心 → 始点 → 終点方向。3P：始点 → 通過点 → 終点。</value></data>
   <data name="HelpELLIPSE" xml:space="preserve"><value>CENTER：中心 → 第1軸端 → 第2軸。ARC は開始・終了方向を追加。</value></data>
   <data name="HelpRECTANGLE" xml:space="preserve"><value>対角の2点を指定。</value></data>
   <data name="HelpPOLYLINE" xml:space="preserve"><value>頂点を指定し、DONE で完了。</value></data>
@@ -1575,8 +1557,6 @@
   <data name="PromptArcStart" xml:space="preserve"><value>円弧の始点を指定</value></data>
   <data name="PromptArcThrough" xml:space="preserve"><value>円弧の通過点を指定</value></data>
   <data name="PromptArcEnd" xml:space="preserve"><value>終点方向を指定</value></data>
-  <data name="PromptArcAngle" xml:space="preserve"><value>角度の方向点を指定</value></data>
-  <data name="PromptArcLength" xml:space="preserve"><value>弦長の参照点を指定</value></data>
   <data name="PromptArcRadius" xml:space="preserve"><value>半径の参照点を指定</value></data>
   <data name="MeasurementLength" xml:space="preserve"><value>長さ</value></data>
   <data name="MeasurementError" xml:space="preserve"><value>近似長さ・推定誤差</value></data>
@@ -1776,5 +1756,1067 @@
   </data>
   <data name="McpTokenCopied" xml:space="preserve">
     <value>トークンをコピーしました。</value>
+  </data>
+  <data name="LowerClipboardReadFailed" xml:space="preserve">
+    <value>クリップボードを読み取れませんでした: {0}</value>
+  </data>
+  <data name="KeysMenuFile" xml:space="preserve">
+    <value>ファイル(_F)</value>
+  </data>
+  <data name="KeysMenuView" xml:space="preserve">
+    <value>ビュー(_V)</value>
+  </data>
+  <data name="KeysMenuLanguage" xml:space="preserve">
+    <value>言語(_L)</value>
+  </data>
+  <data name="L10nErrorSaveTitle" xml:space="preserve">
+    <value>保存できませんでした</value>
+  </data>
+  <data name="L10nErrorOpenTitle" xml:space="preserve">
+    <value>開けませんでした</value>
+  </data>
+  <data name="L10nErrorInsertImageTitle" xml:space="preserve">
+    <value>画像を挿入できませんでした</value>
+  </data>
+  <data name="L10nErrorPasteImageTitle" xml:space="preserve">
+    <value>画像を貼り付けできませんでした</value>
+  </data>
+  <data name="L10nErrorUserSettingsTitle" xml:space="preserve">
+    <value>設定を保存できませんでした</value>
+  </data>
+  <data name="L10nErrorWorkspaceSettingsTitle" xml:space="preserve">
+    <value>図面のワークスペース設定を保存できませんでした</value>
+  </data>
+  <data name="L10nErrorSaveDrawing" xml:space="preserve">
+    <value>図面を保存できませんでした。変更は開いたままです。もう一度試すか、「名前を付けて保存」で別の場所を選んでください。</value>
+  </data>
+  <data name="L10nErrorSaveCopy" xml:space="preserve">
+    <value>コピーを保存できませんでした。開いている図面は変更されていません。もう一度試すか、別の場所を選んでください。</value>
+  </data>
+  <data name="L10nErrorOpenDrawing" xml:space="preserve">
+    <value>図面を開けませんでした。ファイルが存在し、Direct2dCad の図面であることを確認してから、もう一度試してください。</value>
+  </data>
+  <data name="L10nErrorImportDxf" xml:space="preserve">
+    <value>DXF ファイルを読み込めませんでした。ASCII 形式の DXF ファイルであることを確認してから、もう一度試してください。</value>
+  </data>
+  <data name="L10nErrorExportDxf" xml:space="preserve">
+    <value>DXF ファイルを書き出せませんでした。図面は変更されていません。もう一度試すか、別の場所を選んでください。</value>
+  </data>
+  <data name="L10nErrorPrint" xml:space="preserve">
+    <value>図面を印刷できませんでした。プリンターが使用できることを確認してから、もう一度試してください。</value>
+  </data>
+  <data name="L10nErrorInsertImage" xml:space="preserve">
+    <value>画像を挿入できませんでした。ファイルが大きすぎない PNG、JPEG、BMP、GIF、TIFF または WebP 画像であることを確認してから、もう一度試してください。</value>
+  </data>
+  <data name="L10nErrorPasteImage" xml:space="preserve">
+    <value>クリップボードの画像を貼り付けできませんでした。もう一度コピーするか、ファイルに保存してから挿入してください。</value>
+  </data>
+  <data name="L10nErrorSaveUserSettings" xml:space="preserve">
+    <value>設定を保存できませんでした。Direct2dCad を閉じるまでは有効です。設定フォルダーに書き込めるか確認してください。</value>
+  </data>
+  <data name="L10nErrorSaveWorkspaceSettings" xml:space="preserve">
+    <value>この図面のワークスペース設定（選択フィルターなど）を保存できませんでした。図面を閉じるまでは有効です。</value>
+  </data>
+  <data name="L10nErrorMcpConfigure" xml:space="preserve">
+    <value>現在の設定で MCP サーバーを起動できませんでした。設定で MCP のポートを確認し、もう一度適用してください。</value>
+  </data>
+  <data name="L10nErrorMessageNotShown" xml:space="preserve">
+    <value>メッセージを表示できませんでした。</value>
+  </data>
+  <data name="L10nErrorReadAccessDenied" xml:space="preserve">
+    <value>このファイルを読み取る権限がありません。アクセス許可を確認するか、開けるフォルダーにコピーしてください。</value>
+  </data>
+  <data name="L10nErrorWriteAccessDenied" xml:space="preserve">
+    <value>ここに書き込む権限がないか、ファイルが読み取り専用です。別の場所を選ぶか、ファイルのアクセス許可を確認してください。</value>
+  </data>
+  <data name="L10nErrorReadFile" xml:space="preserve">
+    <value>ファイルを読み取れませんでした。別のプログラムが使用中か、ドライブが利用できない可能性があります。</value>
+  </data>
+  <data name="L10nErrorWriteFile" xml:space="preserve">
+    <value>ファイルに書き込めませんでした。別のプログラムが使用中か、ドライブがいっぱいか利用できない可能性があります。</value>
+  </data>
+  <data name="L10nErrorInvalidDrawing" xml:space="preserve">
+    <value>ファイルが壊れているか、Direct2dCad の図面ではありません。復元コピーがある場合は「図面の復元」から開いてください。</value>
+  </data>
+  <data name="L10nErrorInvalidDxf" xml:space="preserve">
+    <value>ファイルが壊れているか、対応している DXF ファイルではありません。</value>
+  </data>
+  <data name="L10nErrorFileConflict" xml:space="preserve">
+    <value>開いた後に別のプログラムがファイルを変更しました。「名前を付けて保存」で両方を残すか、ファイルを開き直して変更を確認してください。</value>
+  </data>
+  <data name="L10nErrorDetailFormat" xml:space="preserve">
+    <value>詳細: {0}</value>
+  </data>
+  <data name="L10nTerminalReady" xml:space="preserve">
+    <value>Direct2dCad のコマンドラインの準備ができました。HELP でターミナルコマンド、TOOLS で CAD ツールを表示します。</value>
+  </data>
+  <data name="L10nTerminalActiveDocumentFormat" xml:space="preserve">
+    <value>現在の図面: {0}</value>
+  </data>
+  <data name="L10nTerminalNoActiveDocument" xml:space="preserve">
+    <value>アクティブな図面がありません。</value>
+  </data>
+  <data name="L10nTerminalValueAccepted" xml:space="preserve">
+    <value>値を受け付けました。</value>
+  </data>
+  <data name="L10nTerminalValueRejected" xml:space="preserve">
+    <value>このステップではその値を使用できません。</value>
+  </data>
+  <data name="L10nTerminalPointSyntaxForNumberFormat" xml:space="preserve">
+    <value>数値が必要ですが、"{0}" は点の書式 (X,Y) です。小数にはピリオドを使ってください（例: 12.5）。</value>
+  </data>
+  <data name="L10nTerminalEnterCommand" xml:space="preserve">
+    <value>コマンドを入力してください。HELP で使用できるコマンドを一覧表示します。</value>
+  </data>
+  <data name="L10nTerminalUnknownCommandFormat" xml:space="preserve">
+    <value>不明なコマンド「{0}」です。HELP で使用できるコマンドを一覧表示します。</value>
+  </data>
+  <data name="L10nTerminalUnknownHelpFormat" xml:space="preserve">
+    <value>不明なコマンド「{0}」です。</value>
+  </data>
+  <data name="L10nTerminalUsageFormat" xml:space="preserve">
+    <value>使い方: {0}</value>
+  </data>
+  <data name="L10nTerminalStatusFormat" xml:space="preserve">
+    <value>図面: {0} | エンティティ: {1} | 選択: {2} | モード: {3}</value>
+  </data>
+  <data name="L10nTerminalNothingToUndo" xml:space="preserve">
+    <value>元に戻す操作はありません。</value>
+  </data>
+  <data name="L10nTerminalUndoCompleted" xml:space="preserve">
+    <value>元に戻しました。</value>
+  </data>
+  <data name="L10nTerminalNothingToRedo" xml:space="preserve">
+    <value>やり直す操作はありません。</value>
+  </data>
+  <data name="L10nTerminalRedoCompleted" xml:space="preserve">
+    <value>やり直しました。</value>
+  </data>
+  <data name="L10nTerminalViewFitted" xml:space="preserve">
+    <value>表示内容に合わせてビューを調整しました。</value>
+  </data>
+  <data name="L10nTerminalSelectedFormat" xml:space="preserve">
+    <value>{0} 個のエンティティを選択しました。</value>
+  </data>
+  <data name="L10nTerminalDeletedFormat" xml:space="preserve">
+    <value>{0} 個のエンティティを削除しました。</value>
+  </data>
+  <data name="L10nTerminalNothingSelected" xml:space="preserve">
+    <value>何も選択されていません。</value>
+  </data>
+  <data name="L10nTerminalCopiedFormat" xml:space="preserve">
+    <value>{0} をコピーしました。</value>
+  </data>
+  <data name="L10nTerminalCopyUnavailable" xml:space="preserve">
+    <value>何も選択されていないか、選択に対応している CAD の内容がありません。</value>
+  </data>
+  <data name="L10nTerminalPastePreviewFormat" xml:space="preserve">
+    <value>{0} の貼り付けプレビュー中です。移動してクリックで配置します。</value>
+  </data>
+  <data name="L10nTerminalPasteUnavailable" xml:space="preserve">
+    <value>クリップボードに対応している CAD の内容がありません。</value>
+  </data>
+  <data name="L10nTerminalEntityOne" xml:space="preserve">
+    <value>1 個のエンティティ</value>
+  </data>
+  <data name="L10nTerminalEntitiesFormat" xml:space="preserve">
+    <value>{0} 個のエンティティ</value>
+  </data>
+  <data name="L10nTerminalBlockReferenceOne" xml:space="preserve">
+    <value>1 個のブロック参照</value>
+  </data>
+  <data name="L10nTerminalBlockReferencesFormat" xml:space="preserve">
+    <value>{0} 個のブロック参照</value>
+  </data>
+  <data name="L10nTerminalBlockDefinitionOne" xml:space="preserve">
+    <value>1 個の依存ブロック定義</value>
+  </data>
+  <data name="L10nTerminalBlockDefinitionsFormat" xml:space="preserve">
+    <value>{0} 個の依存ブロック定義</value>
+  </data>
+  <data name="L10nTerminalListSeparator" xml:space="preserve">
+    <value>、</value>
+  </data>
+  <data name="L10nTerminalStepAccepted" xml:space="preserve">
+    <value>現在のステップを確定しました。</value>
+  </data>
+  <data name="L10nTerminalStepIncomplete" xml:space="preserve">
+    <value>現在の作図はまだ完了できません。</value>
+  </data>
+  <data name="L10nTerminalInteractionCancelled" xml:space="preserve">
+    <value>現在の操作をキャンセルしました。選択モードです。</value>
+  </data>
+  <data name="L10nTerminalRenderStatisticsUnavailable" xml:space="preserve">
+    <value>描画統計はまだ利用できません。</value>
+  </data>
+  <data name="L10nTerminalModeActiveFormat" xml:space="preserve">
+    <value>{0} モードです。キャンバス上で点を指定するか X,Y を入力してください。</value>
+  </data>
+  <data name="L10nTerminalModeUnavailableFormat" xml:space="preserve">
+    <value>現在の図面または空間では {0} を使用できません。</value>
+  </data>
+  <data name="L10nTerminalInvalidPoint" xml:space="preserve">
+    <value>無効な点です。</value>
+  </data>
+  <data name="L10nTerminalPointAcceptedFormat" xml:space="preserve">
+    <value>点を受け付けました: {0}</value>
+  </data>
+  <data name="L10nTerminalPointRejected" xml:space="preserve">
+    <value>現在のツールは点の入力を受け付けません。</value>
+  </data>
+  <data name="L10nTerminalDocumentCreatedFormat" xml:space="preserve">
+    <value>図面「{0}」を作成しました。</value>
+  </data>
+  <data name="L10nTerminalDocumentOpenedFormat" xml:space="preserve">
+    <value>「{0}」を開きました。</value>
+  </data>
+  <data name="L10nTerminalDocumentSavedFormat" xml:space="preserve">
+    <value>「{0}」を {1} に保存しました</value>
+  </data>
+  <data name="L10nTerminalDocumentNotSaved" xml:space="preserve">
+    <value>図面は保存されませんでした。保存がキャンセルされたか失敗しました。</value>
+  </data>
+  <data name="L10nTerminalLayerListFormat" xml:space="preserve">
+    <value>レイヤー ({0}): {1}</value>
+  </data>
+  <data name="L10nTerminalLayerOffMark" xml:space="preserve">
+    <value>非表示</value>
+  </data>
+  <data name="L10nTerminalLayerLockedMark" xml:space="preserve">
+    <value>ロック</value>
+  </data>
+  <data name="L10nTerminalLayerFrozenMark" xml:space="preserve">
+    <value>フリーズ</value>
+  </data>
+  <data name="L10nTerminalLayerCreatedFormat" xml:space="preserve">
+    <value>レイヤー「{0}」を作成しました。</value>
+  </data>
+  <data name="L10nTerminalDrawingLayerFormat" xml:space="preserve">
+    <value>現在のレイヤー: 「{0}」</value>
+  </data>
+  <data name="L10nTerminalLayerRenamedFormat" xml:space="preserve">
+    <value>レイヤー名は「{0}」になりました。</value>
+  </data>
+  <data name="L10nTerminalLayerOnFormat" xml:space="preserve">
+    <value>レイヤー「{0}」を表示しました。</value>
+  </data>
+  <data name="L10nTerminalLayerOffFormat" xml:space="preserve">
+    <value>レイヤー「{0}」を非表示にしました。</value>
+  </data>
+  <data name="L10nTerminalLayerLockedFormat" xml:space="preserve">
+    <value>レイヤー「{0}」をロックしました。</value>
+  </data>
+  <data name="L10nTerminalLayerUnlockedFormat" xml:space="preserve">
+    <value>レイヤー「{0}」のロックを解除しました。</value>
+  </data>
+  <data name="L10nTerminalLayerFrozenFormat" xml:space="preserve">
+    <value>レイヤー「{0}」をフリーズしました。</value>
+  </data>
+  <data name="L10nTerminalLayerThawedFormat" xml:space="preserve">
+    <value>レイヤー「{0}」のフリーズを解除しました。</value>
+  </data>
+  <data name="L10nTerminalToolFailedFormat" xml:space="preserve">
+    <value>{0} に失敗しました: {1}</value>
+  </data>
+  <data name="L10nHelpBACK" xml:space="preserve">
+    <value>確定前の最後の作図点を取り消し。</value>
+  </data>
+  <data name="L10nHelpSPLINECV" xml:space="preserve">
+    <value>制御点スプラインの作図モードに入る。</value>
+  </data>
+  <data name="L10nHelpDIMLINEAR" xml:space="preserve">
+    <value>水平寸法を作成。</value>
+  </data>
+  <data name="L10nHelpDIMVERTICAL" xml:space="preserve">
+    <value>垂直寸法を作成。</value>
+  </data>
+  <data name="L10nHelpDIMALIGNED" xml:space="preserve">
+    <value>平行寸法を作成。</value>
+  </data>
+  <data name="L10nHelpDIMRADIUS" xml:space="preserve">
+    <value>円または円弧を選び、半径寸法を配置。</value>
+  </data>
+  <data name="L10nHelpDIMDIAMETER" xml:space="preserve">
+    <value>円または円弧を選び、直径寸法を配置。</value>
+  </data>
+  <data name="L10nHelpDIMANGULAR" xml:space="preserve">
+    <value>頂点と 2 本の半直線上の点を選び、角度寸法を配置。</value>
+  </data>
+  <data name="L10nHelpLEADER" xml:space="preserve">
+    <value>上書き文字付きの引出線を作成。</value>
+  </data>
+  <data name="L10nStrokeCapFlat" xml:space="preserve">
+    <value>フラット</value>
+  </data>
+  <data name="L10nStrokeCapSquare" xml:space="preserve">
+    <value>スクエア</value>
+  </data>
+  <data name="L10nStrokeCapRound" xml:space="preserve">
+    <value>ラウンド</value>
+  </data>
+  <data name="L10nStrokeCapTriangle" xml:space="preserve">
+    <value>三角形</value>
+  </data>
+  <data name="L10nDashSolid" xml:space="preserve">
+    <value>実線</value>
+  </data>
+  <data name="L10nDashDash" xml:space="preserve">
+    <value>破線</value>
+  </data>
+  <data name="L10nDashDot" xml:space="preserve">
+    <value>点線</value>
+  </data>
+  <data name="L10nDashDashDot" xml:space="preserve">
+    <value>一点鎖線</value>
+  </data>
+  <data name="L10nDashDashDotDot" xml:space="preserve">
+    <value>二点鎖線</value>
+  </data>
+  <data name="L10nLineJoinMiter" xml:space="preserve">
+    <value>マイター</value>
+  </data>
+  <data name="L10nLineJoinBevel" xml:space="preserve">
+    <value>ベベル</value>
+  </data>
+  <data name="L10nLineJoinRound" xml:space="preserve">
+    <value>ラウンド</value>
+  </data>
+  <data name="L10nLineJoinMiterOrBevel" xml:space="preserve">
+    <value>マイターまたはベベル</value>
+  </data>
+  <data name="L10nUnitWithSymbolFormat" xml:space="preserve">
+    <value>{0} ({1})</value>
+  </data>
+  <data name="L10nFileFilterDrawing" xml:space="preserve">
+    <value>Direct2dCad 図面</value>
+  </data>
+  <data name="L10nFileFilterCad" xml:space="preserve">
+    <value>CAD ファイル</value>
+  </data>
+  <data name="L10nFileFilterDxf" xml:space="preserve">
+    <value>DXF ファイル</value>
+  </data>
+  <data name="L10nFileFilterImages" xml:space="preserve">
+    <value>画像ファイル</value>
+  </data>
+  <data name="L10nFileFilterAll" xml:space="preserve">
+    <value>すべてのファイル</value>
+  </data>
+  <data name="L10nDxfPaperSpace" xml:space="preserve">
+    <value>ペーパー空間レイアウトの内容</value>
+  </data>
+  <data name="L10nDxf3D" xml:space="preserve">
+    <value>3D または押し出しオブジェクト</value>
+  </data>
+  <data name="L10nDxfInvalidFormat" xml:space="preserve">
+    <value>無効な {0}</value>
+  </data>
+  <data name="L10nDxfDegenerateFormat" xml:space="preserve">
+    <value>縮退した {0}</value>
+  </data>
+  <data name="L10nDxfZeroRadiusFormat" xml:space="preserve">
+    <value>半径がゼロまたは負の {0}</value>
+  </data>
+  <data name="L10nDxfPolylineWidth" xml:space="preserve">
+    <value>ポリラインの幅を省略</value>
+  </data>
+  <data name="L10nDxfTextAlignment" xml:space="preserve">
+    <value>未対応の TEXT の配置または形状</value>
+  </data>
+  <data name="L10nDxfTextHeight" xml:space="preserve">
+    <value>高さがゼロまたは負の TEXT</value>
+  </data>
+  <data name="L10nDxfTextFont" xml:space="preserve">
+    <value>文字フォントを置換</value>
+  </data>
+  <data name="L10nDxfTextEffects" xml:space="preserve">
+    <value>文字フォントと効果を置換</value>
+  </data>
+  <data name="L10nDxfMinsert" xml:space="preserve">
+    <value>ブロック配列 (MINSERT)</value>
+  </data>
+  <data name="L10nDxfAnonymousBlock" xml:space="preserve">
+    <value>特殊な匿名ブロックの挿入</value>
+  </data>
+  <data name="L10nDxfMissingBlock" xml:space="preserve">
+    <value>存在しないブロックの挿入</value>
+  </data>
+  <data name="L10nDxfLineTypeSubstituted" xml:space="preserve">
+    <value>カスタム線種を置換</value>
+  </data>
+  <data name="L10nDxfAciColor" xml:space="preserve">
+    <value>ACI 色を置換</value>
+  </data>
+  <data name="L10nDxfDimensionFlattened" xml:space="preserve">
+    <value>寸法を線と文字として書き出し</value>
+  </data>
+  <data name="L10nDxfRegionCurves" xml:space="preserve">
+    <value>リージョンを正確な境界曲線に変換</value>
+  </data>
+  <data name="L10nDxfRegionPolylines" xml:space="preserve">
+    <value>リージョンを境界ポリラインに変換</value>
+  </data>
+  <data name="L10nDxfFillOmitted" xml:space="preserve">
+    <value>塗りつぶしを省略</value>
+  </data>
+  <data name="L10nDxfLockOmitted" xml:space="preserve">
+    <value>エンティティのロックを省略</value>
+  </data>
+  <data name="L10nDxfCapsJoinsOmitted" xml:space="preserve">
+    <value>線端と結合の形状を省略</value>
+  </data>
+  <data name="L10nDxfDashDotDot" xml:space="preserve">
+    <value>二点鎖線を置換</value>
+  </data>
+  <data name="L10nDxfLineWeightRounded" xml:space="preserve">
+    <value>線幅を DXF の標準値に丸め</value>
+  </data>
+  <data name="L10nDxfNameReplaced" xml:space="preserve">
+    <value>レイヤー名またはブロック名を有効な DXF 名に変更</value>
+  </data>
+  <data name="L10nDxfLineTypeOmitted" xml:space="preserve">
+    <value>カスタム線種を省略</value>
+  </data>
+  <data name="L10nDxfUnitless" xml:space="preserve">
+    <value>図面に単位がありません</value>
+  </data>
+  <data name="L10nDxfShapeText" xml:space="preserve">
+    <value>CAD文字</value>
+  </data>
+  <data name="L10nDxfRasterImage" xml:space="preserve">
+    <value>ラスター画像</value>
+  </data>
+  <data name="L10nDxfOleObject" xml:space="preserve">
+    <value>OLE オブジェクト</value>
+  </data>
+  <data name="L10nDxfSplinePath" xml:space="preserve">
+    <value>スプライン区間を含むパス</value>
+  </data>
+  <data name="L10nDxfReportLineFormat" xml:space="preserve">
+    <value>{0}: {1}</value>
+  </data>
+  <data name="L10nUndoFormat" xml:space="preserve">
+    <value>{0}を元に戻す</value>
+  </data>
+  <data name="L10nRedoFormat" xml:space="preserve">
+    <value>{0}をやり直す</value>
+  </data>
+  <data name="L10nUndoNothing" xml:space="preserve">
+    <value>元に戻す操作はありません</value>
+  </data>
+  <data name="L10nRedoNothing" xml:space="preserve">
+    <value>やり直す操作はありません</value>
+  </data>
+  <data name="L10nCommandAddArc" xml:space="preserve">
+    <value>円弧の追加</value>
+  </data>
+  <data name="L10nCommandAddCircle" xml:space="preserve">
+    <value>円の追加</value>
+  </data>
+  <data name="L10nCommandAddCompositePath" xml:space="preserve">
+    <value>複合パスの追加</value>
+  </data>
+  <data name="L10nCommandAddDimension" xml:space="preserve">
+    <value>寸法の追加</value>
+  </data>
+  <data name="L10nCommandAddEllipseArc" xml:space="preserve">
+    <value>楕円弧の追加</value>
+  </data>
+  <data name="L10nCommandAddEllipse" xml:space="preserve">
+    <value>楕円の追加</value>
+  </data>
+  <data name="L10nCommandAddImage" xml:space="preserve">
+    <value>画像の追加</value>
+  </data>
+  <data name="L10nCommandAddLayoutViewport" xml:space="preserve">
+    <value>レイアウトビューポートの追加</value>
+  </data>
+  <data name="L10nCommandAddLine" xml:space="preserve">
+    <value>線分の追加</value>
+  </data>
+  <data name="L10nCommandAddOLEObject" xml:space="preserve">
+    <value>OLE オブジェクトの追加</value>
+  </data>
+  <data name="L10nCommandAddPolygon" xml:space="preserve">
+    <value>多角形の追加</value>
+  </data>
+  <data name="L10nCommandAddPolyline" xml:space="preserve">
+    <value>ポリラインの追加</value>
+  </data>
+  <data name="L10nCommandAddRectangle" xml:space="preserve">
+    <value>矩形の追加</value>
+  </data>
+  <data name="L10nCommandAddShapeText" xml:space="preserve">
+    <value>CAD 文字の追加</value>
+  </data>
+  <data name="L10nCommandAddSpline" xml:space="preserve">
+    <value>スプラインの追加</value>
+  </data>
+  <data name="L10nCommandAddText" xml:space="preserve">
+    <value>文字の追加</value>
+  </data>
+  <data name="L10nCommandChangeLayer" xml:space="preserve">
+    <value>レイヤーの変更</value>
+  </data>
+  <data name="L10nCommandCreateBlock" xml:space="preserve">
+    <value>ブロックの作成</value>
+  </data>
+  <data name="L10nCommandCreateFillStyle" xml:space="preserve">
+    <value>塗りつぶしスタイルの作成</value>
+  </data>
+  <data name="L10nCommandCreateGraphicStyle" xml:space="preserve">
+    <value>グラフィックスタイルの作成</value>
+  </data>
+  <data name="L10nCommandCreateHatchPattern" xml:space="preserve">
+    <value>ハッチパターンの作成</value>
+  </data>
+  <data name="L10nCommandCreateLayer" xml:space="preserve">
+    <value>レイヤーの作成</value>
+  </data>
+  <data name="L10nCommandCreateLayout" xml:space="preserve">
+    <value>レイアウトの作成</value>
+  </data>
+  <data name="L10nCommandCreateLineType" xml:space="preserve">
+    <value>線種の作成</value>
+  </data>
+  <data name="L10nCommandCreateTextStyle" xml:space="preserve">
+    <value>文字スタイルの作成</value>
+  </data>
+  <data name="L10nCommandDeleteBlock" xml:space="preserve">
+    <value>ブロックの削除</value>
+  </data>
+  <data name="L10nCommandDeleteEntities" xml:space="preserve">
+    <value>エンティティの削除</value>
+  </data>
+  <data name="L10nCommandDeleteHatchPattern" xml:space="preserve">
+    <value>ハッチパターンの削除</value>
+  </data>
+  <data name="L10nCommandDeleteLayer" xml:space="preserve">
+    <value>レイヤーの削除</value>
+  </data>
+  <data name="L10nCommandDeleteLayout" xml:space="preserve">
+    <value>レイアウトの削除</value>
+  </data>
+  <data name="L10nCommandDeleteLineType" xml:space="preserve">
+    <value>線種の削除</value>
+  </data>
+  <data name="L10nCommandDeleteStyle" xml:space="preserve">
+    <value>スタイルの削除</value>
+  </data>
+  <data name="L10nCommandDuplicateEntities" xml:space="preserve">
+    <value>エンティティの複製</value>
+  </data>
+  <data name="L10nCommandInsertBlock" xml:space="preserve">
+    <value>ブロックの挿入</value>
+  </data>
+  <data name="L10nCommandMirrorEntities" xml:space="preserve">
+    <value>エンティティの鏡像</value>
+  </data>
+  <data name="L10nCommandMoveEntities" xml:space="preserve">
+    <value>エンティティの移動</value>
+  </data>
+  <data name="L10nCommandPasteEntities" xml:space="preserve">
+    <value>エンティティの貼り付け</value>
+  </data>
+  <data name="L10nCommandRemoveLayoutViewport" xml:space="preserve">
+    <value>レイアウトビューポートの削除</value>
+  </data>
+  <data name="L10nCommandRenameBlock" xml:space="preserve">
+    <value>ブロック名の変更</value>
+  </data>
+  <data name="L10nCommandRenameEntity" xml:space="preserve">
+    <value>エンティティ名の変更</value>
+  </data>
+  <data name="L10nCommandRenameLayer" xml:space="preserve">
+    <value>レイヤー名の変更</value>
+  </data>
+  <data name="L10nCommandRenameLayout" xml:space="preserve">
+    <value>レイアウト名の変更</value>
+  </data>
+  <data name="L10nCommandRenameLineType" xml:space="preserve">
+    <value>線種名の変更</value>
+  </data>
+  <data name="L10nCommandRenameStyle" xml:space="preserve">
+    <value>スタイル名の変更</value>
+  </data>
+  <data name="L10nCommandRotateEntities" xml:space="preserve">
+    <value>エンティティの回転</value>
+  </data>
+  <data name="L10nCommandScaleEntities" xml:space="preserve">
+    <value>エンティティの尺度変更</value>
+  </data>
+  <data name="L10nCommandSetArcGeometry" xml:space="preserve">
+    <value>円弧の編集</value>
+  </data>
+  <data name="L10nCommandSetBackgroundColor" xml:space="preserve">
+    <value>背景色の設定</value>
+  </data>
+  <data name="L10nCommandSetBlockBasePoint" xml:space="preserve">
+    <value>ブロック基点の設定</value>
+  </data>
+  <data name="L10nCommandSetBlockDefinition" xml:space="preserve">
+    <value>ブロック定義の編集</value>
+  </data>
+  <data name="L10nCommandSetBlockTransform" xml:space="preserve">
+    <value>ブロック参照の変換</value>
+  </data>
+  <data name="L10nCommandSetCircleGeometry" xml:space="preserve">
+    <value>円の編集</value>
+  </data>
+  <data name="L10nCommandSetCompositePathGeometry" xml:space="preserve">
+    <value>複合パスの編集</value>
+  </data>
+  <data name="L10nCommandSetDimension" xml:space="preserve">
+    <value>寸法の編集</value>
+  </data>
+  <data name="L10nCommandSetDocumentSettings" xml:space="preserve">
+    <value>図面設定の変更</value>
+  </data>
+  <data name="L10nCommandSetDocumentViewSettings" xml:space="preserve">
+    <value>表示設定の変更</value>
+  </data>
+  <data name="L10nCommandSetEllipseArcGeometry" xml:space="preserve">
+    <value>楕円弧の編集</value>
+  </data>
+  <data name="L10nCommandSetEllipseGeometry" xml:space="preserve">
+    <value>楕円の編集</value>
+  </data>
+  <data name="L10nCommandSetEntityColorSource" xml:space="preserve">
+    <value>色の参照元の変更</value>
+  </data>
+  <data name="L10nCommandSetEntityColor" xml:space="preserve">
+    <value>色の変更</value>
+  </data>
+  <data name="L10nCommandSetEntityFillStyle" xml:space="preserve">
+    <value>塗りつぶしスタイルの変更</value>
+  </data>
+  <data name="L10nCommandSetEntityGraphicStyle" xml:space="preserve">
+    <value>グラフィックスタイルの変更</value>
+  </data>
+  <data name="L10nCommandSetEntityLineWeight" xml:space="preserve">
+    <value>線幅の変更</value>
+  </data>
+  <data name="L10nCommandSetEntityLocked" xml:space="preserve">
+    <value>エンティティのロック変更</value>
+  </data>
+  <data name="L10nCommandSetEntityOpacity" xml:space="preserve">
+    <value>不透明度の変更</value>
+  </data>
+  <data name="L10nCommandSetEntityOrientation" xml:space="preserve">
+    <value>向きの変更</value>
+  </data>
+  <data name="L10nCommandSetEntityStrokeStyle" xml:space="preserve">
+    <value>線のスタイルの変更</value>
+  </data>
+  <data name="L10nCommandSetEntityVisibility" xml:space="preserve">
+    <value>エンティティの表示切り替え</value>
+  </data>
+  <data name="L10nCommandSetEntityZIndex" xml:space="preserve">
+    <value>描画順の変更</value>
+  </data>
+  <data name="L10nCommandSetGraphicStyleProperties" xml:space="preserve">
+    <value>グラフィックスタイルの編集</value>
+  </data>
+  <data name="L10nCommandSetGridType" xml:space="preserve">
+    <value>グリッドの種類の変更</value>
+  </data>
+  <data name="L10nCommandSetImageBounds" xml:space="preserve">
+    <value>画像のサイズ変更</value>
+  </data>
+  <data name="L10nCommandSetImageRotation" xml:space="preserve">
+    <value>画像の回転</value>
+  </data>
+  <data name="L10nCommandSetLayerAppearance" xml:space="preserve">
+    <value>レイヤーの外観の変更</value>
+  </data>
+  <data name="L10nCommandSetLayerDrawingPriorities" xml:space="preserve">
+    <value>レイヤーの描画順の変更</value>
+  </data>
+  <data name="L10nCommandSetLayerState" xml:space="preserve">
+    <value>レイヤーの状態の変更</value>
+  </data>
+  <data name="L10nCommandSetLayoutPaperColor" xml:space="preserve">
+    <value>用紙の色の変更</value>
+  </data>
+  <data name="L10nCommandSetLayoutPaper" xml:space="preserve">
+    <value>用紙の変更</value>
+  </data>
+  <data name="L10nCommandSetLayoutViewport" xml:space="preserve">
+    <value>レイアウトビューポートの編集</value>
+  </data>
+  <data name="L10nCommandSetLineGeometry" xml:space="preserve">
+    <value>線分の編集</value>
+  </data>
+  <data name="L10nCommandSetOLEObjectBounds" xml:space="preserve">
+    <value>OLE オブジェクトのサイズ変更</value>
+  </data>
+  <data name="L10nCommandSetOriginPosition" xml:space="preserve">
+    <value>原点の移動</value>
+  </data>
+  <data name="L10nCommandSetOriginSettings" xml:space="preserve">
+    <value>原点設定の変更</value>
+  </data>
+  <data name="L10nCommandSetPolylineGeometry" xml:space="preserve">
+    <value>ポリラインの編集</value>
+  </data>
+  <data name="L10nCommandSetRectangleCornerRadius" xml:space="preserve">
+    <value>角の半径の変更</value>
+  </data>
+  <data name="L10nCommandSetRectangleGeometry" xml:space="preserve">
+    <value>矩形の編集</value>
+  </data>
+  <data name="L10nCommandSetShapeTextContent" xml:space="preserve">
+    <value>CAD 文字の編集</value>
+  </data>
+  <data name="L10nCommandSetShapeTextFont" xml:space="preserve">
+    <value>CAD 文字のフォントの変更</value>
+  </data>
+  <data name="L10nCommandSetShapeTextGeometry" xml:space="preserve">
+    <value>CAD 文字の移動またはサイズ変更</value>
+  </data>
+  <data name="L10nCommandSetSnapMarkerType" xml:space="preserve">
+    <value>スナップマーカーの変更</value>
+  </data>
+  <data name="L10nCommandSetSnapSettings" xml:space="preserve">
+    <value>スナップ設定の変更</value>
+  </data>
+  <data name="L10nCommandSetSplineGeometry" xml:space="preserve">
+    <value>スプラインの編集</value>
+  </data>
+  <data name="L10nCommandSetTextContent" xml:space="preserve">
+    <value>文字の編集</value>
+  </data>
+  <data name="L10nCommandSetTextGeometry" xml:space="preserve">
+    <value>文字の移動またはサイズ変更</value>
+  </data>
+  <data name="L10nCommandSetTextInvertedMargin" xml:space="preserve">
+    <value>反転文字の余白の変更</value>
+  </data>
+  <data name="L10nCommandSetTextInverted" xml:space="preserve">
+    <value>文字の反転</value>
+  </data>
+  <data name="L10nCommandSetTextStyleProperties" xml:space="preserve">
+    <value>文字スタイルの編集</value>
+  </data>
+  <data name="L10nCommandSetTextStyle" xml:space="preserve">
+    <value>文字スタイルの変更</value>
+  </data>
+  <data name="L10nCommandUpdateOLEObject" xml:space="preserve">
+    <value>OLE オブジェクトの更新</value>
+  </data>
+  <data name="L10nCommandRectangularArray" xml:space="preserve">
+    <value>矩形配列</value>
+  </data>
+  <data name="L10nCommandPolarArray" xml:space="preserve">
+    <value>円形配列</value>
+  </data>
+  <data name="L10nCommandUnion" xml:space="preserve">
+    <value>和</value>
+  </data>
+  <data name="L10nCommandIntersection" xml:space="preserve">
+    <value>積</value>
+  </data>
+  <data name="L10nCommandDifference" xml:space="preserve">
+    <value>差</value>
+  </data>
+  <data name="L10nCommandOffset" xml:space="preserve">
+    <value>オフセット</value>
+  </data>
+  <data name="L10nCommandTrim" xml:space="preserve">
+    <value>トリム</value>
+  </data>
+  <data name="L10nCommandExtend" xml:space="preserve">
+    <value>延長</value>
+  </data>
+  <data name="L10nCommandFillet" xml:space="preserve">
+    <value>フィレット</value>
+  </data>
+  <data name="L10nCommandChamfer" xml:space="preserve">
+    <value>面取り</value>
+  </data>
+  <data name="L10nCommandJoin" xml:space="preserve">
+    <value>結合</value>
+  </data>
+  <data name="L10nCommandBreak" xml:space="preserve">
+    <value>部分削除</value>
+  </data>
+  <data name="L10nCommandCommandBatch" xml:space="preserve">
+    <value>複数の変更</value>
+  </data>
+  <data name="L10nNoticeDocumentCreated" xml:space="preserve">
+    <value>新しい図面を作成しました。</value>
+  </data>
+  <data name="L10nNoticeImageInserted" xml:space="preserve">
+    <value>画像を挿入しました。</value>
+  </data>
+  <data name="L10nNoticeImagePasted" xml:space="preserve">
+    <value>画像を貼り付けました。</value>
+  </data>
+  <data name="L10nNoticeClipboardHasNoImage" xml:space="preserve">
+    <value>クリップボードに画像がありません。</value>
+  </data>
+  <data name="L10nNoticeImageNeedsDocument" xml:space="preserve">
+    <value>画像を挿入する前に図面を開くか作成してください。</value>
+  </data>
+  <data name="A11yDrawingCanvas" xml:space="preserve">
+    <value>描画キャンバス</value>
+  </data>
+  <data name="A11yCanvasToolStepFormat" xml:space="preserve">
+    <value>現在のツール: {0}。{1}</value>
+  </data>
+  <data name="A11yOpenProjectPage" xml:space="preserve">
+    <value>GitHub でプロジェクト ページを開く</value>
+  </data>
+  <data name="A11yScrollToLatestOutput" xml:space="preserve">
+    <value>最新の出力までスクロール</value>
+  </data>
+  <data name="A11yRemoveAttachment" xml:space="preserve">
+    <value>添付ファイルを削除</value>
+  </data>
+  <data name="A11yMinimize" xml:space="preserve">
+    <value>最小化</value>
+  </data>
+  <data name="A11yMaximize" xml:space="preserve">
+    <value>最大化</value>
+  </data>
+  <data name="A11yPanelOptions" xml:space="preserve">
+    <value>パネル オプション</value>
+  </data>
+  <data name="A11yHidePanel" xml:space="preserve">
+    <value>パネルを非表示</value>
+  </data>
+  <data name="A11yDockPanel" xml:space="preserve">
+    <value>パネルをドッキング</value>
+  </data>
+  <data name="A11yAiReplyFormat" xml:space="preserve">
+    <value>AI の応答: {0}</value>
+  </data>
+  <data name="StartTagline" xml:space="preserve">
+    <value>2D CAD 図面の作成、表示、編集。</value>
+  </data>
+  <data name="StartSection" xml:space="preserve">
+    <value>開始</value>
+  </data>
+  <data name="StartNewDrawing" xml:space="preserve">
+    <value>新しい図面</value>
+  </data>
+  <data name="StartOpenDrawing" xml:space="preserve">
+    <value>開く…</value>
+  </data>
+  <data name="StartOpenSample" xml:space="preserve">
+    <value>サンプル図面を開く</value>
+  </data>
+  <data name="StartRecentFiles" xml:space="preserve">
+    <value>最近使ったファイル</value>
+  </data>
+  <data name="StartClearRecent" xml:space="preserve">
+    <value>クリア</value>
+  </data>
+  <data name="StartClearRecentHint" xml:space="preserve">
+    <value>最近使ったファイルの一覧をクリア</value>
+  </data>
+  <data name="StartNoRecentFiles" xml:space="preserve">
+    <value>開いたり保存したりした図面がここに表示されます。</value>
+  </data>
+  <data name="StartDropHint" xml:space="preserve">
+    <value>.d2cad または .dxf ファイルをウィンドウにドロップすると開きます。</value>
+  </data>
+  <data name="StartSampleDrawingName" xml:space="preserve">
+    <value>サンプル図面</value>
+  </data>
+  <data name="StartRecentFileMissingFormat" xml:space="preserve">
+    <value>{0} が見つからないため、最近使ったファイルから削除しました。</value>
+  </data>
+  <data name="StartAiConfigure" xml:space="preserve">
+    <value>設定…</value>
+  </data>
+  <data name="StartAiChecking" xml:space="preserve">
+    <value>確認中…</value>
+  </data>
+  <data name="StartAiSetupLmStudio" xml:space="preserve">
+    <value>モデルが選択されていません。LM Studio のローカル サーバーを起動し、AI 設定でモデルを選択してください。</value>
+  </data>
+  <data name="StartAiCodexUnavailable" xml:space="preserve">
+    <value>Codex を利用できません</value>
+  </data>
+  <data name="StartAiSetupCodexFormat" xml:space="preserve">
+    <value>Codex を起動できませんでした: {0} AI 設定でパスとサインインを確認してください。</value>
+  </data>
+  <data name="StartAiLmStudioUnreachableFormat" xml:space="preserve">
+    <value>LM Studio に接続できません。{0} で LM Studio のローカル サーバーを起動してから、もう一度お試しください。</value>
+  </data>
+  <data name="StartAiCodexNotFoundFormat" xml:space="preserve">
+    <value>Codex CLI "{0}" が見つかりません。インストールするか、AI 設定でパスを指定してください。</value>
+  </data>
+  <data name="StartAiServerErrorFormat" xml:space="preserve">
+    <value>AI サーバーがエラーを返しました ({0})。</value>
+  </data>
+  <data name="StartAiDetails" xml:space="preserve">
+    <value>詳細</value>
+  </data>
+  <data name="LayoutViewport" xml:space="preserve">
+    <value>レイアウト ビューポート</value>
+  </data>
+  <data name="StartAngle" xml:space="preserve">
+    <value>開始角</value>
+  </data>
+  <data name="CurrentViewport" xml:space="preserve">
+    <value>現在のビューポート</value>
+  </data>
+  <data name="SelectedViewport" xml:space="preserve">
+    <value>選択中のビューポート</value>
+  </data>
+  <data name="ShowLayoutSettings" xml:space="preserve">
+    <value>レイアウト設定を表示</value>
+  </data>
+  <data name="ToggleLayoutSettings" xml:space="preserve">
+    <value>レイアウト設定を切り替え</value>
+  </data>
+  <data name="L10nModeEllipseCenter" xml:space="preserve">
+    <value>楕円（中心）</value>
+  </data>
+  <data name="L10nModeEllipseAxisEnd" xml:space="preserve">
+    <value>楕円（軸、端点）</value>
+  </data>
+  <data name="L10nModeArcContinue" xml:space="preserve">
+    <value>円弧（連続）</value>
+  </data>
+  <data name="L10nModeArcThreePoint" xml:space="preserve">
+    <value>円弧（3点）</value>
+  </data>
+  <data name="L10nModeDimLinearX" xml:space="preserve">
+    <value>水平寸法</value>
+  </data>
+  <data name="L10nModeDimLinearY" xml:space="preserve">
+    <value>垂直寸法</value>
+  </data>
+  <data name="OleObject" xml:space="preserve">
+    <value>OLE オブジェクト</value>
+  </data>
+  <data name="CompositePath" xml:space="preserve">
+    <value>複合パス</value>
+  </data>
+  <data name="UnsavedDrawing" xml:space="preserve">
+    <value>未保存の図面</value>
+  </data>
+  <data name="NotSavedYet" xml:space="preserve">
+    <value>まだ保存されていません。</value>
+  </data>
+  <data name="Hidden" xml:space="preserve">
+    <value>非表示</value>
+  </data>
+  <data name="Empty" xml:space="preserve">
+    <value>空</value>
+  </data>
+  <data name="IncreaseValue" xml:space="preserve">
+    <value>値を増やす</value>
+  </data>
+  <data name="DecreaseValue" xml:space="preserve">
+    <value>値を減らす</value>
+  </data>
+  <data name="ResetDockLayout" xml:space="preserve">
+    <value>レイアウトをリセット</value>
+  </data>
+  <data name="LayerTooltipFormat" xml:space="preserve">
+    <value>ID: {0}、エンティティ数: {1}</value>
+  </data>
+  <data name="EntitySearchTooltipFormat" xml:space="preserve">
+    <value>ID: {0}、レイヤー: {1}、Z: {2}、境界: {3}</value>
+  </data>
+  <data name="LayoutViewportNameFormat" xml:space="preserve">
+    <value>ビューポート {0}</value>
+  </data>
+  <data name="NameCannotBeEmpty" xml:space="preserve">
+    <value>名前を空にすることはできません。</value>
+  </data>
+  <data name="InvalidNumericValue" xml:space="preserve">
+    <value>数値が無効です。</value>
+  </data>
+  <data name="Shortcuts" xml:space="preserve">
+    <value>ショートカット</value>
+  </data>
+  <data name="ShortcutsHelp" xml:space="preserve">
+    <value>ショートカットボタンをクリックして新しいキーを押してください。Esc でキャンセルします。</value>
+  </data>
+  <data name="ShortcutsSearchPlaceholder" xml:space="preserve">
+    <value>コマンドまたはキーを検索…</value>
+  </data>
+  <data name="ShortcutCategoryAll" xml:space="preserve">
+    <value>すべてのカテゴリ</value>
+  </data>
+  <data name="ShortcutCategoryFileAndWindow" xml:space="preserve">
+    <value>ファイルとウィンドウ</value>
+  </data>
+  <data name="ShortcutCategoryToolboxes" xml:space="preserve">
+    <value>ツールパネル</value>
+  </data>
+  <data name="ShortcutCategoryCanvasEditing" xml:space="preserve">
+    <value>キャンバス編集</value>
+  </data>
+  <data name="ShortcutCategoryDraftingAndView" xml:space="preserve">
+    <value>作図補助と表示</value>
+  </data>
+  <data name="ShortcutCategoryDrawingTools" xml:space="preserve">
+    <value>作図ツール</value>
+  </data>
+  <data name="ShortcutCategoryEditingTools" xml:space="preserve">
+    <value>編集ツール</value>
+  </data>
+  <data name="ShortcutCategoryAnnotationAndBlocks" xml:space="preserve">
+    <value>注釈とブロック</value>
+  </data>
+  <data name="ShortcutScopeApplication" xml:space="preserve">
+    <value>ウィンドウ</value>
+  </data>
+  <data name="ShortcutScopeCanvas" xml:space="preserve">
+    <value>キャンバス</value>
+  </data>
+  <data name="ShortcutUnassigned" xml:space="preserve">
+    <value>未割り当て</value>
+  </data>
+  <data name="ShortcutPressKeys" xml:space="preserve">
+    <value>キーを入力…</value>
+  </data>
+  <data name="ShortcutClear" xml:space="preserve">
+    <value>クリア</value>
+  </data>
+  <data name="ShortcutResetItem" xml:space="preserve">
+    <value>既定</value>
+  </data>
+  <data name="ShortcutReplaceConflict" xml:space="preserve">
+    <value>置き換える</value>
+  </data>
+  <data name="ShortcutConflictFormat" xml:space="preserve">
+    <value>「{0}」はすでに「{1}」に割り当てられています。</value>
+  </data>
+  <data name="ShortcutReservedKey" xml:space="preserve">
+    <value>このキーはシステムまたはフォーカス移動用に予約されています。</value>
+  </data>
+  <data name="ShortcutApplicationRequiresModifier" xml:space="preserve">
+    <value>ウィンドウショートカットには Ctrl/Alt またはファンクションキー（F1〜F12）が必要です。</value>
+  </data>
+  <data name="ShortcutReservedTextEditing" xml:space="preserve">
+    <value>標準のテキスト編集ショートカットはウィンドウ範囲に割り当てられません。</value>
+  </data>
+  <data name="ShortcutNextPane" xml:space="preserve">
+    <value>次のペイン</value>
+  </data>
+  <data name="ShortcutPreviousPane" xml:space="preserve">
+    <value>前のペイン</value>
+  </data>
+  <data name="ShortcutPreviousPoint" xml:space="preserve">
+    <value>直前の作図点を取り消す</value>
+  </data>
+  <data name="ShortcutReselect" xml:space="preserve">
+    <value>編集対象を再選択</value>
+  </data>
+  <data name="ShortcutNextSnapCandidate" xml:space="preserve">
+    <value>次のスナップ候補</value>
+  </data>
+  <data name="ShortcutToggleGrid" xml:space="preserve">
+    <value>グリッド表示切替</value>
+  </data>
+  <data name="ShortcutCloseDocument" xml:space="preserve">
+    <value>現在の図面を閉じる</value>
   </data>
 </root>

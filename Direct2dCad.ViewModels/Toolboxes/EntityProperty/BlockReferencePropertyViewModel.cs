@@ -31,6 +31,17 @@ public partial class BlockReferencePropertyViewModel : EntityPropertyViewModel,
     public string EntitiesLabel => Localize("Entities", "Entities");
     public string ScaleXLabel => Localize("ScaleX", "Scale X");
     public string ScaleYLabel => Localize("ScaleY", "Scale Y");
+
+    protected override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(DefinitionLabel));
+        OnPropertyChanged(nameof(ReferencesLabel));
+        OnPropertyChanged(nameof(EntitiesLabel));
+        OnPropertyChanged(nameof(ScaleXLabel));
+        OnPropertyChanged(nameof(ScaleYLabel));
+    }
     public IReadOnlyList<BlockDefinitionOption> DefinitionOptions { get; private set; } = [];
 
     [ObservableProperty]
@@ -129,8 +140,9 @@ public partial class BlockReferencePropertyViewModel : EntityPropertyViewModel,
         {
             _documentViewModel.CadEditor.SetBlockReferenceDefinition(EntityId, value.BlockId);
         }
-        catch
+        catch (Exception ex)
         {
+            _documentViewModel.ReportPropertyError(ex.Message);
             RefreshFromEntity();
         }
     }

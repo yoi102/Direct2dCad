@@ -9,7 +9,6 @@ using Direct2dCad.Rendering.Direct2D.Resources;
 using Direct2dCad.Rendering.Direct2D.Scene;
 using Direct2dCad.Rendering.Transient;
 using Vortice;
-using Vortice.DCommon;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
 using Vortice.Mathematics;
@@ -102,7 +101,8 @@ internal sealed class Direct2DTransientRenderer(
             ? CadSplineGeometry.FromFitPoints(spline.FitPoints.Select(p => p - (origin - CadPointD.Origin)), spline.Closed)
             : spline.Transform(p => p - (origin - CadPointD.Origin));
 
-        using var geometry = geometryFactory.CreateSpline(factory, spline.Curve.CreateDisplayBeziers(), spline.Closed);
+        var (geometry, _) = geometryFactory.CreateSpline(factory, spline.Curve, spline.Closed);
+        using var ownedGeometry = geometry;
         var brush = styleResources.GetBrush(context, style.StrokeColor);
         var strokeStyle = styleResources.GetStrokeStyle(factory, style, viewport);
         if (spline.Closed && HasFill(style))

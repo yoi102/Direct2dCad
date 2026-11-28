@@ -23,6 +23,12 @@
     <InformationalVersion>$(Version)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Direct2dCad</Product>
+
+    <!-- Symbols: the SDK's built-in SourceLink records the GitHub commit in each portable PDB, and with
+         ContinuousIntegrationBuild the paths are deterministic. Generated sources (resx, XAML, source generators)
+         are not in git, so they are embedded in the PDB. Release builds keep the PDBs out of the shipped folder
+         (scripts/delivery/Build-GitHubRelease.ps1) and publish them as a separate symbols ZIP. -->
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
   </PropertyGroup>
 
   <!-- CI keeps the build warning-free. NuGet advisories and NativeAOT (ILC) publish warnings stay
@@ -33,13 +39,37 @@
     <IlcTreatWarningsAsErrors>false</IlcTreatWarningsAsErrors>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(IsDirect2dCadTestProject)' == 'true'">
-    <IsPackable>false</IsPackable>
+  <!-- Code style: the IDE rules raised to warning in .editorconfig are checked by every build. -->
+  <PropertyGroup Condition="'$(IsDirect2dCadProject)' == 'true'">
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
   </PropertyGroup>
 
+  <!-- IDE0005 (unused usings) is reported in a build only when XML documentation is generated. The file stays in obj:
+       it is not copied next to the assemblies or published. Missing comments (CS1591) and partly documented parameter
+       lists (CS1573) are not required; malformed comments still warn. -->
+  <PropertyGroup Condition="'$(IsDirect2dCadProject)' == 'true' and '$(IsDirect2dCadTestProject)' != 'true'">
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <CopyDocumentationFileToOutputDirectory>false</CopyDocumentationFileToOutputDirectory>
+    <PublishDocumentationFile>false</PublishDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(IsDirect2dCadTestProject)' == 'true'">
+    <IsPackable>false</IsPackable>
+    <!-- xUnit.net v3 test projects are executables. -->
+    <OutputType>Exe</OutputType>
+    <!-- xUnit1051 (pass TestContext.Current.CancellationToken to every call that takes a token) is new with v3. No test
+         sets a Timeout, so that token only fires when a whole run is aborted; it is off rather than adding it to
+         ~470 existing calls. -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+  </PropertyGroup>
+
+  <!-- xunit.v3.mtp-off: tests run through VSTest (xunit.runner.visualstudio), which keeps dotnet test filters, TRX,
+       blame and XPlat Code Coverage working on the .NET 10+ SDK; the default xunit.v3 package enables Microsoft
+       Testing Platform v2, which no longer supports the VSTest mode of dotnet test. -->
   <ItemGroup Condition="'$(IsDirect2dCadTestProject)' == 'true'">
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
-    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.v3.mtp-off" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="coverlet.collector" />
   </ItemGroup>

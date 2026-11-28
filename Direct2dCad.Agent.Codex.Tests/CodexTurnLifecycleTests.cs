@@ -235,6 +235,105 @@ public sealed class CodexTurnLifecycleTests
         Assert.DoesNotContain("aGVsbG8=", Assert.Single(events).Content);
     }
 
+    [Fact]
+    public async Task CancelBeforeTheTurnStartReplyInterruptsThatTurnAndKeepsTheConnection()
+    {
+        // The cancel lands while turn/start is unanswered. The turn's id came too late, so the client used to
+        // close the whole app-server connection; it now waits briefly for the reply and interrupts the turn.
+        using var server = new Server();
+        using var cancel = new CancellationTokenSource();
+        var secondStarted = Signal();
+        server.StartTurn = (id, n) =>
+        {
+            if (n == 1) { cancel.Cancel(); _ = Task.Delay(100).ContinueWith(_ => server.Reply(id, new { turn = new { id = "turn-1" } })); }
+            else { server.Reply(id, new { turn = new { id = $"turn-{n}" } }); secondStarted.TrySetResult(); }
+        };
+        using var client = new CodexAppServerClient(new Factory(server));
+        var first = client.RunAsync(Request(), cancellationToken: cancel.Token);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(Timeout));
+        await server.Interrupted.Task.WaitAsync(Timeout);
+        Assert.Equal("turn-1", server.InterruptParams.GetProperty("turnId").GetString());
+
+        var second = client.RunAsync(Request());
+        await secondStarted.Task.WaitAsync(Timeout);
+        server.Complete("turn-2");
+        await second.WaitAsync(Timeout);
+        Assert.Equal(1, server.Initializations);
+    }
+
+    [Fact]
+    public async Task TimeoutDuringCancelGraceRemainsACancellationInsteadOfTimeoutException()
+    {
+        using var server = new Server();
+        using var cancel = new CancellationTokenSource();
+        var started = Signal();
+        server.StartTurn = (_, _) => started.TrySetResult();
+        using var client = new CodexAppServerClient(new Factory(server))
+        {
+            RequestTimeout = TimeSpan.FromMilliseconds(250),
+            TurnStartCancelGrace = TimeSpan.FromSeconds(5)
+        };
+        var run = client.RunAsync(Request(), cancellationToken: cancel.Token);
+        await started.Task.WaitAsync(Timeout);
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run.WaitAsync(Timeout));
+    }
+
+    [Fact]
+    public async Task UnansweredTurnStartWithoutUserCancelThrowsTimeoutException()
+    {
+        using var server = new Server();
+        var started = Signal();
+        server.StartTurn = (_, _) => started.TrySetResult();
+        using var client = new CodexAppServerClient(new Factory(server))
+        {
+            RequestTimeout = TimeSpan.FromMilliseconds(200)
+        };
+        var run = client.RunAsync(Request());
+        await started.Task.WaitAsync(Timeout);
+        await Assert.ThrowsAsync<TimeoutException>(() => run.WaitAsync(Timeout));
+    }
+
+    [Fact]
+    public async Task CancelledBeforeTurnStartAndServerRpcErrorKeepHealthyConnectionAlive()
+    {
+        using var server = new Server();
+        var turnStarts = 0;
+        server.StartTurn = (id, n) =>
+        {
+            turnStarts++;
+            if (n == 1) server.ReplyError(id, -32602, "invalid model");
+            else server.Reply(id, new { turn = new { id = $"turn-{n}" } });
+        };
+        using var client = new CodexAppServerClient(new Factory(server));
+
+        // 1. Cancel after connection + thread are ready, before turn/start is sent (during ContextReduced event).
+        using var cancel = new CancellationTokenSource();
+        var hugePrompt = new string('x', 600_000);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.RunAsync(
+            new CodexAgentRunRequest(hugePrompt, "", Options, new CountingTool()),
+            reportEvent: e =>
+            {
+                if (e.Kind == AgentRunEventKind.ContextReduced) cancel.Cancel();
+                return ValueTask.CompletedTask;
+            },
+            cancellationToken: cancel.Token).WaitAsync(Timeout));
+        Assert.Equal(0, turnStarts);
+        Assert.Equal(1, server.Initializations);
+
+        // 2. A normal JSON-RPC error response to turn/start throws InvalidOperationException without killing the connection.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.RunAsync(Request()).WaitAsync(Timeout));
+        Assert.Equal(1, turnStarts);
+        Assert.Equal(1, server.Initializations);
+
+        // 3. The next turn still reuses the exact same healthy connection without re-initializing.
+        var ok = client.RunAsync(Request());
+        while (Volatile.Read(ref turnStarts) < 2) await Task.Delay(10);
+        server.Complete("turn-2");
+        await ok.WaitAsync(Timeout);
+        Assert.Equal(1, server.Initializations);
+    }
+
     private sealed class DelayedTool : CountingTool
     {
         public TaskCompletionSource Started = Signal(), Release = Signal();
@@ -314,6 +413,7 @@ public sealed class CodexTurnLifecycleTests
         }
         public string GetErrorSummary() => "";
         public void Reply(long id, object result) => Send(new { id, result });
+        public void ReplyError(long id, int code, string message) => Send(new { id, error = new { code, message } });
         public void Send(object value) => SendRaw(JsonSerializer.Serialize(value));
         public void SendRaw(string value) => _incoming.Writer.TryWrite(value);
         public void Tool(long id, string turnId, string threadId = "thread-1") => Send(new { id, method = "item/tool/call", @params = new { threadId, turnId, @namespace = "direct2dcad", tool = "mutate", callId = $"call-{id}", arguments = new { } } });

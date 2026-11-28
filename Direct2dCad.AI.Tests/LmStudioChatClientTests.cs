@@ -58,11 +58,11 @@ public sealed class LmStudioChatClientTests
         using var httpClient = new HttpClient(handler);
         var client = new LmStudioChatClient(httpClient);
 
-        var exception = await Assert.ThrowsAsync<HttpRequestException>(
+        var exception = await Assert.ThrowsAsync<AiServiceException>(
             () => client.GetModelsAsync("http://localhost:1234/v1"));
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, exception.StatusCode);
-        Assert.Contains("model server unavailable", exception.Message, StringComparison.Ordinal);
+        Assert.Equal("model server unavailable", exception.ServerResponse);
     }
 
     [Fact]
@@ -334,7 +334,7 @@ public sealed class LmStudioChatClientTests
         using var httpClient = new HttpClient(handler);
         var client = new LmStudioChatClient(httpClient);
 
-        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => client.CompleteAsync(
+        var exception = await Assert.ThrowsAsync<AiServiceException>(() => client.CompleteAsync(
             new AiChatRequest(
                 "http://localhost:1234/v1",
                 "local-model",
@@ -342,7 +342,7 @@ public sealed class LmStudioChatClientTests
                 [])));
 
         Assert.Contains("400", exception.Message, StringComparison.Ordinal);
-        Assert.Contains("model does not support tools", exception.Message, StringComparison.Ordinal);
+        Assert.Equal("model does not support tools", exception.ServerResponse);
     }
 
     [Fact]
@@ -476,7 +476,7 @@ public sealed class LmStudioChatClientTests
         using var handler = new StubHttpMessageHandler(_ => EventStreamResponse(events));
         var client = new LmStudioChatClient(new HttpClient(handler));
 
-        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => client.CompleteAsync(
+        var exception = await Assert.ThrowsAsync<AiServiceException>(() => client.CompleteAsync(
             new AiChatRequest(
                 "http://localhost:1234/v1",
                 "local-model",
@@ -484,7 +484,7 @@ public sealed class LmStudioChatClientTests
                 [],
                 OnContentDelta: _ => ValueTask.CompletedTask)));
 
-        Assert.Contains("model unloaded", exception.Message, StringComparison.Ordinal);
+        Assert.Equal("model unloaded", exception.ServerResponse);
     }
 
     [Fact]
@@ -586,6 +586,28 @@ public sealed class LmStudioChatClientTests
 
         Assert.Null(completion.IncompleteReason);
         Assert.Equal("Done.", completion.Content);
+    }
+
+    [Fact]
+    public async Task CompleteAsync_HandlesNullStreamToolCallIndexAndNonStringModel()
+    {
+        const string events =
+            """
+            data: {"model":123,"choices":[{"delta":{"tool_calls":[{"index":null,"id":"call-1","function":{"name":"add_line","arguments":"{\"x1\":0}"}}]}}]}
+
+            data: [DONE]
+
+            """;
+        using var handler = new StubHttpMessageHandler(_ => EventStreamResponse(events));
+        var client = new LmStudioChatClient(new HttpClient(handler));
+
+        var completion = await client.CompleteAsync(new AiChatRequest(
+            "http://localhost:1234/v1", "local-model", [AiChatMessage.User("draw")], [],
+            OnContentDelta: _ => ValueTask.CompletedTask));
+
+        var call = Assert.Single(completion.ToolCalls);
+        Assert.Equal("add_line", call.Name);
+        Assert.Null(completion.Model);
     }
 
     private static HttpResponseMessage EventStreamResponse(string events) => new(HttpStatusCode.OK)

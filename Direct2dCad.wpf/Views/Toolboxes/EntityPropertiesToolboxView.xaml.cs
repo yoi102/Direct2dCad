@@ -6,7 +6,7 @@ using System.Windows.Media.Media3D;
 
 namespace Direct2dCad.wpf.Views.Toolboxes;
 /// <summary>
-/// EntityPropertiesToolboxView.xaml 的交互逻辑
+/// Interaction logic for EntityPropertiesToolboxView.xaml
 /// </summary>
 public partial class EntityPropertiesToolboxView : UserControl
 {

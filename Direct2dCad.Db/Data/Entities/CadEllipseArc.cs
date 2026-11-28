@@ -2,7 +2,7 @@ using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Db.Data.Entities;
 
-public sealed class CadEllipseArc : Curve
+public sealed class CadEllipseArc : Curve, ICadGraphicStyledEntity
 {
     private const double TwoPi = Math.PI * 2.0;
     private const double Epsilon = 1e-12;
@@ -16,10 +16,10 @@ public sealed class CadEllipseArc : Curve
     public double RotationRadians { get; private set; }
     public CadMatrixD GeometryTransform => CadMatrixD.CreateRotation(RotationRadians, Center);
     public CadPointD ToLocal(CadPointD point) => CadMatrixD.CreateRotation(-RotationRadians, Center).TransformPoint(point);
-    public void SetRotation(double angle)
+    internal void SetRotation(double angle)
     {
-        if(!double.IsFinite(angle)) throw new ArgumentOutOfRangeException(nameof(angle));
-        RotationRadians=angle; RebuildDerivedGeometry();
+        if (!double.IsFinite(angle)) throw new ArgumentOutOfRangeException(nameof(angle));
+        RotationRadians = angle; RebuildDerivedGeometry();
     }
     public double StartAngleRadians { get; private set; }
     public double SweepAngleRadians { get; private set; }
@@ -69,13 +69,13 @@ public sealed class CadEllipseArc : Curve
             Center.Y + Math.Sin(angleRadians) * RadiusY));
     }
 
-    public void SetCenter(CadPointD center)
+    internal void SetCenter(CadPointD center)
     {
         Center = center;
         RebuildDerivedGeometry();
     }
 
-    public void SetGeometry(
+    internal void SetGeometry(
         CadPointD center,
         double radiusX,
         double radiusY,
@@ -95,7 +95,8 @@ public sealed class CadEllipseArc : Curve
         RebuildDerivedGeometry();
     }
 
-    public void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    internal void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    void ICadGraphicStyledEntity.SetGraphicStyleInternal(StyleId? styleId) => SetGraphicStyleInternal(styleId);
 
     private CadRectD CalculateBounds()
     {
@@ -103,9 +104,9 @@ public sealed class CadEllipseArc : Curve
             .ExpandToInclude(StartPoint)
             .ExpandToInclude(EndPoint);
 
-        var c=Math.Cos(RotationRadians);var s=Math.Sin(RotationRadians);
-        var x=Math.Atan2(-RadiusY*s,RadiusX*c);var y=Math.Atan2(RadiusY*c,RadiusX*s);
-        foreach (var angle in new[] { x,x+Math.PI,y,y+Math.PI })
+        var c = Math.Cos(RotationRadians); var s = Math.Sin(RotationRadians);
+        var x = Math.Atan2(-RadiusY * s, RadiusX * c); var y = Math.Atan2(RadiusY * c, RadiusX * s);
+        foreach (var angle in new[] { x, x + Math.PI, y, y + Math.PI })
         {
             if (ContainsAngle(angle))
                 bounds = bounds.ExpandToInclude(GetPointAtAngle(angle));

@@ -43,7 +43,7 @@
                         Padding="0"
                         Command="{Binding AddLayerCommand}"
                         Style="{StaticResource MaterialDesignFlatButton}"
-                        ToolTip="{I18N {x:Static r:LangKeys.AddLayer}}">
+                        ToolTip="{I18N {x:Static r:LangKeys.AddLayer}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.AddLayer}}">
                     <md:PackIcon Kind="Plus"
                                  Width="16"
                                  Height="16" />
@@ -53,7 +53,7 @@
                         Padding="0"
                         Command="{Binding DeleteSelectedLayerCommand}"
                         Style="{StaticResource MaterialDesignFlatButton}"
-                        ToolTip="{I18N {x:Static r:LangKeys.DeleteLayer}}">
+                        ToolTip="{I18N {x:Static r:LangKeys.DeleteLayer}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.DeleteLayer}}">
                     <md:PackIcon Kind="Delete"
                                  Width="16"
                                  Height="16" />
@@ -63,7 +63,7 @@
                         Padding="0"
                         Command="{Binding RefreshCommand}"
                         Style="{StaticResource MaterialDesignFlatButton}"
-                        ToolTip="{I18N {x:Static r:LangKeys.Refresh}}">
+                        ToolTip="{I18N {x:Static r:LangKeys.Refresh}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Refresh}}">
                     <md:PackIcon Kind="Refresh"
                                  Width="16"
                                  Height="16" />
@@ -167,6 +167,7 @@
                                                   Foreground="{DynamicResource MahApps.Brushes.Text}"
                                                   IsChecked="{Binding IsVisible, Mode=TwoWay}"
                                                   ToolTip="{I18N {x:Static r:LangKeys.Visible}}"
+                                                  AutomationProperties.Name="{I18N {x:Static r:LangKeys.Visible}}"
                                                   VerticalAlignment="Center" />
                                     <ToggleButton AutomationProperties.AutomationId="LayerLockToggle"
                                                   Style="{StaticResource MaterialDesignActionSecondaryToggleButton}"
@@ -176,6 +177,7 @@
                                                   md:ToggleButtonAssist.OnContent="{md:PackIcon Kind=Lock}"
                                                   IsChecked="{Binding IsLocked, Mode=TwoWay}"
                                                   ToolTip="{I18N {x:Static r:LangKeys.Locked}}"
+                                                  AutomationProperties.Name="{I18N {x:Static r:LangKeys.Locked}}"
                                                   Margin="4,0,0,0"
                                                   VerticalAlignment="Center" />
                                     <ToggleButton AutomationProperties.AutomationId="LayerFreezeToggle"
@@ -186,6 +188,7 @@
                                                   md:ToggleButtonAssist.OnContent="{md:PackIcon Kind=Snowflake}"
                                                   IsChecked="{Binding IsFrozen, Mode=TwoWay}"
                                                   ToolTip="{I18N {x:Static r:LangKeys.Frozen}}"
+                                                  AutomationProperties.Name="{I18N {x:Static r:LangKeys.Frozen}}"
                                                   Margin="4,0,0,0"
                                                   VerticalAlignment="Center" />
                                 </StackPanel>

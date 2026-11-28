@@ -525,79 +525,6 @@
         </Viewbox>
     </DataTemplate>
 
-    <DataTemplate x:Key="CadArcStartCenterEndIconTemplate">
-        <Viewbox Stretch="Uniform">
-            <Canvas Width="512" Height="512">
-                <Path Style="{StaticResource CadIconStrokePath}"
-                      StrokeThickness="38"
-                      Data="M 110,390 A 230,230 0 0 1 410,90" />
-                <Path Style="{StaticResource CadIconStrokePath}"
-                      StrokeThickness="24"
-                      Data="M 256,256 L 110,390 M 256,256 L 410,90" />
-                <Ellipse Style="{StaticResource CadIconPoint}"
-                         Width="46" Height="46" Canvas.Left="87" Canvas.Top="367" />
-                <Ellipse Style="{StaticResource CadIconPoint}"
-                         Width="36" Height="36" Canvas.Left="238" Canvas.Top="238" />
-                <Ellipse Style="{StaticResource CadIconPoint}"
-                         Width="46" Height="46" Canvas.Left="387" Canvas.Top="67" />
-            </Canvas>
-        </Viewbox>
-    </DataTemplate>
-
-    <DataTemplate x:Key="CadArcStartCenterAngleIconTemplate">
-        <Viewbox Stretch="Uniform">
-            <Canvas Width="512" Height="512">
-                <Path Style="{StaticResource CadIconStrokePath}"
-                      StrokeThickness="38"
-                      Data="M 112,390 A 220,220 0 0 1 390,110" />
-                <Path Style="{StaticResource CadIconStrokePath}"
-                      StrokeThickness="22"
-                      Data="M 256,256 L 112,390 M 256,256 L 390,110" />
-                <Path Style="{StaticResource CadIconStrokePath}"
-                      StrokeThickness="26"
-                      Data="M 210,304 A 72,72 0 0 1 304,210" />
-                <Ellipse Style="{StaticResource CadIconPoint}"
-                         Width="46" Height="46" Canvas.Left="89" Canvas.Top="367" />
-                <Ellipse Style="{StaticResource CadIconPoint}"
-                         Width="36" Height="36" Canvas.Left="238" Canvas.Top="238" />
-            </Canvas>
-        </Viewbox>
-    </DataTemplate>
-
-    <DataTemplate x:Key="CadArcStartCenterLengthIconTemplate">
-        <Viewbox Stretch="Uniform">
-            <Canvas Width="512" Height="512">
-                <Path Style="{StaticResource CadIconStrokePath}"
-                      StrokeThickness="38"
-                      Data="M 112,390 A 220,220 0 0 1 390,110" />
-                <Path Style="{StaticResource CadIconStrokePath}"
-                      StrokeThickness="22"
-                      Data="M 256,256 L 112,390 M 112,390 L 390,110" />
-                <Ellipse Style="{StaticResource CadIconPoint}"
-                         Width="46" Height="46" Canvas.Left="89" Canvas.Top="367" />
-                <Ellipse Style="{StaticResource CadIconPoint}"
-                         Width="36" Height="36" Canvas.Left="238" Canvas.Top="238" />
-            </Canvas>
-        </Viewbox>
-    </DataTemplate>
-
-    <DataTemplate x:Key="CadArcStartEndAngleIconTemplate">
-        <Viewbox Stretch="Uniform">
-            <Canvas Width="512" Height="512">
-                <Path Style="{StaticResource CadIconStrokePath}"
-                      StrokeThickness="38"
-                      Data="M 110,390 A 230,230 0 0 1 410,90" />
-                <Path Style="{StaticResource CadIconStrokePath}"
-                      StrokeThickness="22"
-                      Data="M 110,390 L 410,90 M 180,330 A 80,80 0 0 1 250,250" />
-                <Ellipse Style="{StaticResource CadIconPoint}"
-                         Width="46" Height="46" Canvas.Left="87" Canvas.Top="367" />
-                <Ellipse Style="{StaticResource CadIconPoint}"
-                         Width="46" Height="46" Canvas.Left="387" Canvas.Top="67" />
-            </Canvas>
-        </Viewbox>
-    </DataTemplate>
-
     <DataTemplate x:Key="CadArcStartEndDirectionIconTemplate">
         <Viewbox Stretch="Uniform">
             <Canvas Width="512" Height="512">
@@ -651,40 +578,6 @@
                          Width="38" Height="38" Canvas.Left="91" Canvas.Top="371" />
                 <Ellipse Style="{StaticResource CadIconPoint}"
                          Width="38" Height="38" Canvas.Left="391" Canvas.Top="71" />
-            </Canvas>
-        </Viewbox>
-    </DataTemplate>
-
-    <DataTemplate x:Key="CadArcCenterStartAngleIconTemplate">
-        <Viewbox Stretch="Uniform">
-            <Canvas Width="512" Height="512">
-                <Path Style="{StaticResource CadIconStrokePath}"
-                      StrokeThickness="38"
-                      Data="M 112,390 A 220,220 0 0 1 390,110" />
-                <Path Style="{StaticResource CadIconStrokePath}"
-                      StrokeThickness="22"
-                      Data="M 256,256 L 112,390 M 256,256 L 390,110 M 210,304 A 72,72 0 0 1 304,210" />
-                <Ellipse Style="{StaticResource CadIconPoint}"
-                         Width="56" Height="56" Canvas.Left="228" Canvas.Top="228" />
-                <Ellipse Style="{StaticResource CadIconPoint}"
-                         Width="40" Height="40" Canvas.Left="92" Canvas.Top="370" />
-            </Canvas>
-        </Viewbox>
-    </DataTemplate>
-
-    <DataTemplate x:Key="CadArcCenterStartLengthIconTemplate">
-        <Viewbox Stretch="Uniform">
-            <Canvas Width="512" Height="512">
-                <Path Style="{StaticResource CadIconStrokePath}"
-                      StrokeThickness="38"
-                      Data="M 112,390 A 220,220 0 0 1 390,110" />
-                <Path Style="{StaticResource CadIconStrokePath}"
-                      StrokeThickness="22"
-                      Data="M 256,256 L 112,390 M 112,390 L 390,110" />
-                <Ellipse Style="{StaticResource CadIconPoint}"
-                         Width="56" Height="56" Canvas.Left="228" Canvas.Top="228" />
-                <Ellipse Style="{StaticResource CadIconPoint}"
-                         Width="40" Height="40" Canvas.Left="92" Canvas.Top="370" />
             </Canvas>
         </Viewbox>
     </DataTemplate>

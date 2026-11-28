@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -29,7 +28,7 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
             return [];
 
         return data.EnumerateArray()
-            .Select(item => item.TryGetProperty("id", out var id) ? id.GetString() : null)
+            .Select(item => item.ValueKind == JsonValueKind.Object ? ReadString(item, "id") : null)
             .Where(id => !string.IsNullOrWhiteSpace(id))
             .Cast<string>()
             .Distinct(StringComparer.Ordinal)
@@ -74,7 +73,10 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
                 "text/event-stream",
                 StringComparison.OrdinalIgnoreCase))
         {
-            return await ReadEventStreamAsync(stream, request.OnContentDelta!, response.StatusCode, cancellationToken)
+            var idleTimeout = httpClient.Timeout > TimeSpan.Zero && httpClient.Timeout < Timeout.InfiniteTimeSpan
+                ? httpClient.Timeout
+                : TimeSpan.FromMinutes(2);
+            return await ReadEventStreamAsync(stream, request.OnContentDelta!, response.StatusCode, idleTimeout, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -94,9 +96,7 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
             ? contentElement.GetString()
             : null;
         var toolCalls = ParseToolCalls(message);
-        var model = root.TryGetProperty("model", out var modelElement)
-            ? modelElement.GetString()
-            : null;
+        var model = ReadString(root, "model");
         return new AiChatCompletion(content, toolCalls, model)
         {
             IncompleteReason = ReadString(choices[0], "finish_reason") == "length"
@@ -109,13 +109,31 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
         Stream stream,
         Func<string, ValueTask> onContentDelta,
         System.Net.HttpStatusCode statusCode,
+        TimeSpan idleTimeout,
         CancellationToken cancellationToken)
     {
         using var reader = new StreamReader(stream, Encoding.UTF8);
         var accumulator = new StreamAccumulator();
         var data = new StringBuilder();
-        while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+        using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        while (true)
         {
+            string? line;
+            idleCts.CancelAfter(idleTimeout);
+            try
+            {
+                line = await reader.ReadLineAsync(idleCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && idleCts.IsCancellationRequested)
+            {
+                throw new TimeoutException($"LM Studio stream became idle for more than {idleTimeout.TotalSeconds:0.#} seconds.");
+            }
+            finally
+            {
+                idleCts.CancelAfter(Timeout.InfiniteTimeSpan);
+            }
+            if (line is null)
+                break;
             if (line.Length == 0)
             {
                 // A blank line ends one server-sent event.
@@ -152,22 +170,21 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
                 return false;
-            if (root.TryGetProperty("error", out var error))
+            if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
             {
                 var detail = error.ValueKind == JsonValueKind.Object && ReadString(error, "message") is { } message
                     ? message
                     : error.ToString();
                 if (IsContextWindowExceeded(eventData))
                 {
+                    var summary = AiServiceException.Truncate(detail);
                     throw new AiContextWindowExceededException(
-                        $"LM Studio context window is too small. {detail}".Trim(),
+                        summary is null ? "LM Studio context window is too small." : $"LM Studio context window is too small. {summary}",
                         statusCode,
                         ReadTokenCount(eventData, "n_prompt_tokens"),
                         ReadTokenCount(eventData, "n_ctx"));
                 }
-                if (detail.Length > 800)
-                    detail = detail[..800];
-                throw new HttpRequestException($"LM Studio stopped the response with an error. {detail}".Trim());
+                throw new AiServiceException("LM Studio stopped the response with an error.", null, null, detail);
             }
 
             accumulator.Model ??= ReadString(root, "model");
@@ -214,7 +231,9 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
         public void AddToolCallDelta(JsonElement call, int position)
         {
             // OpenAI streams each call's id and name once, then its arguments in fragments under one index.
-            var index = call.TryGetProperty("index", out var indexElement) && indexElement.TryGetInt32(out var value)
+            var index = call.TryGetProperty("index", out var indexElement) &&
+                        indexElement.ValueKind == JsonValueKind.Number &&
+                        indexElement.TryGetInt32(out var value)
                 ? value
                 : position;
             if (!_toolCalls.TryGetValue(index, out var target))
@@ -364,21 +383,44 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
         if (response.IsSuccessStatusCode)
             return;
 
-        var detail = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        var detail = await ReadBoundedErrorBodyAsync(response.Content, cancellationToken).ConfigureAwait(false);
         if (IsContextWindowExceeded(detail))
         {
+            var summary = AiServiceException.Truncate(detail);
             throw new AiContextWindowExceededException(
-                $"LM Studio context window is too small. {detail}".Trim(),
+                summary is null ? "LM Studio context window is too small." : $"LM Studio context window is too small. {summary}",
                 response.StatusCode,
                 ReadTokenCount(detail, "n_prompt_tokens"),
                 ReadTokenCount(detail, "n_ctx"));
         }
-        if (detail.Length > 800)
-            detail = detail[..800];
-        throw new HttpRequestException(
-            $"LM Studio returned {(int)response.StatusCode} ({response.ReasonPhrase}). {detail}".Trim(),
-            null,
-            response.StatusCode);
+        // The server's text goes to the details, so the message stays a single line.
+        var status = string.IsNullOrWhiteSpace(response.ReasonPhrase)
+            ? $"{(int)response.StatusCode}"
+            : $"{(int)response.StatusCode} ({response.ReasonPhrase.Trim()})";
+        throw new AiServiceException(
+            $"LM Studio returned {status}.",
+            response.StatusCode,
+            response.ReasonPhrase,
+            detail);
+    }
+
+    private const int MaximumErrorBodyChars = 64 * 1024;
+
+    private static async Task<string> ReadBoundedErrorBodyAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        var buffer = new char[4096];
+        var builder = new StringBuilder();
+        while (builder.Length < MaximumErrorBodyChars)
+        {
+            var remaining = Math.Min(buffer.Length, MaximumErrorBodyChars - builder.Length);
+            var read = await reader.ReadAsync(buffer.AsMemory(0, remaining), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+                break;
+            builder.Append(buffer, 0, read);
+        }
+        return builder.ToString();
     }
 
     private static bool IsContextWindowExceeded(string detail) =>

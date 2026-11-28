@@ -98,7 +98,7 @@ Codex app-server 适配层，复用 Codex CLI 的本机认证和模型配置。
 
 CAD 工具目录、查询及执行器位于 `Direct2dCad.Application.Tools` 应用层，并由 AI Agent 和终端共同使用；实体编辑仍通过 `ICadCommand` 进入 undo / redo 和渲染更新链路。
 
-AI Toolbox 的连接配置位于齿轮按钮打开的 MaterialDesign 对话框中。LM Studio 默认连接 `http://localhost:1234/v1`，需先启动 Local Server 并加载支持 tool calling 的模型；Codex 通过本机 `codex app-server` 工作，沿用 Codex CLI 的登录状态，可使用配置默认模型或在对话框中选择模型。AI 可通过稳定的 `document_id` 查询、创建、打开、激活、重命名、保存和关闭工作区图纸，也可在创建实体时设置颜色、线宽、填充与描边样式；同一次用户请求中，每个目标文档分别使用独立的 undo / redo batch。
+AI Toolbox 的连接配置位于齿轮按钮打开的 MaterialDesign 对话框中。LM Studio 默认连接 `http://localhost:1234/v1`，需先启动 Local Server 并加载支持 tool calling 的模型；Codex 通过本机 `codex app-server` 工作，沿用 Codex CLI 的登录状态，可使用配置默认模型或在对话框中选择模型。AI 可通过稳定的 `document_id` 查询、创建、打开、激活、重命名、保存和关闭工作区图纸，也可在创建实体时设置颜色、线宽、填充与描边样式；每次工具调用在涉及的目标文档上创建独立的原子 undo / redo 步骤。
 
 ### Direct2dCad.Application
 
@@ -108,7 +108,7 @@ CAD 应用用例与宿主无关的工具层，不引用 ViewModels、WPF、Avalo
 - `ICadToolWorkspace` 返回包含 `ICadWorkspaceDocument` / `ICadToolDocumentSession` 的描述，不暴露标签或 ViewModel。
 - `CadToolDocumentSession` 支持无界面模型空间编辑；桌面宿主的 ViewModel 实现相同会话契约。布局、块编辑与交互显示由宿主会话报告和处理。
 - `IImageImportService`、图片数据、工具活动消息使用应用契约；具体系统导入和窗口操作由 WPF 实现。
-- 修改继续经过 Editor/Commands；每文档独立 undo batch、操作取消、快照版本及关闭检查继续保留。
+- 修改继续经过 Editor/Commands；每次工具调用在目标文档上创建独立原子 undo batch，操作取消、快照版本及关闭检查继续保留。
 - `ViewModels/Tools` 只保留 Dock 工作区和当前编辑器适配器。`EditorTabViewModel.ToolSession` 把长操作转接到文档的可取消操作控制器。
 
 ### Direct2dCad.Db
@@ -386,7 +386,7 @@ WPF 应用层。
 | [Direct2dCad.ViewModels](../Direct2dCad.ViewModels/Direct2dCad.ViewModels.csproj) | `Direct2dCad.Agent`, `Direct2dCad.Agent.Codex`, `Direct2dCad.AI.Contracts`, `Direct2dCad.CommandLine`, `Direct2dCad.Commands`, `Direct2dCad.ChangeTracking`, `Direct2dCad.Client.Common`, `Direct2dCad.Editor`, `Direct2dCad.IO`, `Direct2dCad.Lang`, `Direct2dCad.Rendering`, `Direct2dCad.Rendering.Handles`, `Direct2dCad.Rendering.Transient`, `Direct2dCad.ViewModels.Abstractions`, `Direct2dCad.ViewModels.Services`, `Direct2dCad.Application` |
 | [Direct2dCad.Desktop](../Direct2dCad.Desktop/Direct2dCad.Desktop.csproj) | `Direct2dCad.ViewModels`, `Direct2dCad.Mcp`, `Direct2dCad.AI.LmStudio`, `Direct2dCad.Agent.Codex`, `Direct2dCad.Rendering.Direct2D` |
 | [Direct2dCad.wpf.Controls](../Direct2dCad.wpf.Controls/Direct2dCad.wpf.Controls.csproj) | 无 |
-| [Direct2dCad.wpf](../Direct2dCad.wpf/Direct2dCad.wpf.csproj) | `Direct2dCad.Desktop`, `Direct2dCad.Mcp`, `Direct2dCad.Agent.Codex`, `Direct2dCad.AI.Contracts`, `Direct2dCad.AI.LmStudio`, `Direct2dCad.CommandLine`, `Direct2dCad.wpf.Controls`, `Direct2dCad.Editor`, `Direct2dCad.Ole.Windows`, `Direct2dCad.Rendering.Direct2D`, `Direct2dCad.ViewModels`, `Direct2dCad.ViewModels.Services` |
+| [Direct2dCad.wpf](../Direct2dCad.wpf/Direct2dCad.wpf.csproj) | `Direct2dCad.Desktop`, `Direct2dCad.Mcp`, `Direct2dCad.Agent.Codex`, `Direct2dCad.AI.Contracts`, `Direct2dCad.AI.LmStudio`, `Direct2dCad.CommandLine`, `Direct2dCad.wpf.Controls`, `Direct2dCad.Editor`, `Direct2dCad.Windows.Interop`, `Direct2dCad.Rendering.Direct2D`, `Direct2dCad.ViewModels`, `Direct2dCad.ViewModels.Services` |
 | [Direct2dCad.Commands](../Direct2dCad.Commands/Direct2dCad.Commands.csproj) | `Direct2dCad.ChangeTracking`, `Direct2dCad.Db` |
 | [Direct2dCad.CommandLine](../Direct2dCad.CommandLine/Direct2dCad.CommandLine.csproj) | `Direct2dCad.Db`, `Direct2dCad.Lang` |
 | [Direct2dCad.ChangeTracking](../Direct2dCad.ChangeTracking/Direct2dCad.ChangeTracking.csproj) | `Direct2dCad.Db` |
@@ -396,7 +396,7 @@ WPF 应用层。
 | [Direct2dCad.HitTesting](../Direct2dCad.HitTesting/Direct2dCad.HitTesting.csproj) | `Direct2dCad.Db` |
 | [Direct2dCad.Indexing](../Direct2dCad.Indexing/Direct2dCad.Indexing.csproj) | `Direct2dCad.Db` |
 | [Direct2dCad.IO](../Direct2dCad.IO/Direct2dCad.IO.csproj) | `Direct2dCad.Db` |
-| [Direct2dCad.Ole.Windows](../Direct2dCad.Ole.Windows/Direct2dCad.Ole.Windows.csproj) | 无 |
+| [Direct2dCad.Windows.Interop](../Direct2dCad.Windows.Interop/Direct2dCad.Windows.Interop.csproj) | 无 |
 | [Direct2dCad.Rendering](../Direct2dCad.Rendering/Direct2dCad.Rendering.csproj) | `Direct2dCad.ChangeTracking`, `Direct2dCad.Rendering.Handles`, `Direct2dCad.Rendering.Transient`, `Direct2dCad.Db` |
 | [Direct2dCad.Rendering.Handles](../Direct2dCad.Rendering.Handles/Direct2dCad.Rendering.Handles.csproj) | `Direct2dCad.Db` |
 | [Direct2dCad.Rendering.Transient](../Direct2dCad.Rendering.Transient/Direct2dCad.Rendering.Transient.csproj) | `Direct2dCad.Db` |
@@ -414,4 +414,4 @@ WPF 应用层。
 | `Direct2dCad.Rendering.Direct2D` | `Vortice.Direct2D1` 3.8.3, `Vortice.Direct3D11` 3.8.3, `Vortice.Direct3D9` 3.8.3 |
 | `Direct2dCad.Editor` | `Microsoft.Extensions.DependencyInjection.Abstractions` 11.0.0-preview.6.26359.118 |
 | `Direct2dCad.IO` | `MessagePack` 3.1.8, `Riok.Mapperly` 5.0.0-next.10 |
-| `Direct2dCad.Ole.Windows` | `Vanara.PInvoke.Gdi32` 5.0.5, `Vanara.PInvoke.Kernel32` 5.0.5, `Vanara.PInvoke.Ole` 5.0.5 |
+| `Direct2dCad.Windows.Interop` | `Microsoft.Windows.CsWin32` 0.3.371 |

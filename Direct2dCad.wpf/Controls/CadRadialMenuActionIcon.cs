@@ -81,15 +81,9 @@ internal static class CadRadialMenuActionIconCatalog
         CadRadialMenuAction.EllipseAxisEnd => "CadEllipseAxisEndIconTemplate",
         CadRadialMenuAction.EllipseArc => "CadEllipseArcIconTemplate",
         CadRadialMenuAction.ArcThreePoint => "CadArcThreePointIconTemplate",
-        CadRadialMenuAction.ArcStartCenterEnd => "CadArcStartCenterEndIconTemplate",
-        CadRadialMenuAction.ArcStartCenterAngle => "CadArcStartCenterAngleIconTemplate",
-        CadRadialMenuAction.ArcStartCenterLength => "CadArcStartCenterLengthIconTemplate",
-        CadRadialMenuAction.ArcStartEndAngle => "CadArcStartEndAngleIconTemplate",
         CadRadialMenuAction.ArcStartEndDirection => "CadArcStartEndDirectionIconTemplate",
         CadRadialMenuAction.ArcStartEndRadius => "CadArcStartEndRadiusIconTemplate",
         CadRadialMenuAction.ArcCenterStartEnd => "CadArcCenterStartEndIconTemplate",
-        CadRadialMenuAction.ArcCenterStartAngle => "CadArcCenterStartAngleIconTemplate",
-        CadRadialMenuAction.ArcCenterStartLength => "CadArcCenterStartLengthIconTemplate",
         CadRadialMenuAction.ArcContinue => "CadArcContinueIconTemplate",
         CadRadialMenuAction.Spline => "CadSplineIconTemplate",
         CadRadialMenuAction.SplineCv => "CadSplineCvIconTemplate",
@@ -123,11 +117,8 @@ internal static class CadRadialMenuActionIconCatalog
             CadRadialMenuAction.CircleTwoPoint or CadRadialMenuAction.CircleThreePoint or
             CadRadialMenuAction.EllipseCenter or CadRadialMenuAction.EllipseAxisEnd or
             CadRadialMenuAction.EllipseArc => PackIconKind.Circle,
-        CadRadialMenuAction.ArcThreePoint or CadRadialMenuAction.ArcStartCenterEnd or
-            CadRadialMenuAction.ArcStartCenterAngle or CadRadialMenuAction.ArcStartCenterLength or
-            CadRadialMenuAction.ArcStartEndAngle or CadRadialMenuAction.ArcStartEndDirection or
+        CadRadialMenuAction.ArcThreePoint or CadRadialMenuAction.ArcStartEndDirection or
             CadRadialMenuAction.ArcStartEndRadius or CadRadialMenuAction.ArcCenterStartEnd or
-            CadRadialMenuAction.ArcCenterStartAngle or CadRadialMenuAction.ArcCenterStartLength or
             CadRadialMenuAction.ArcContinue => PackIconKind.Drawing,
         CadRadialMenuAction.Rectangle => PackIconKind.RectangleOutline,
         CadRadialMenuAction.Polygon or CadRadialMenuAction.CreateBlock => PackIconKind.ShapePlus,

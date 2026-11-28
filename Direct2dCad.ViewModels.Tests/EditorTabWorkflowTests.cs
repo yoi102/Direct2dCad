@@ -84,7 +84,7 @@ public sealed class EditorTabWorkflowTests
         await tab.SaveAsFileCommand.ExecuteAsync(null);
         Assert.True(tab.IsModified);
         Assert.Empty(tab.CurrentFilePath);
-        Assert.Equal("disk full", Assert.Single(dialogs.Errors));
+        Assert.EndsWith("disk full", Assert.Single(dialogs.Errors));
         Assert.Equal(0, dialogs.OpenProgressCount);
     }
 
@@ -203,7 +203,7 @@ public sealed class EditorTabWorkflowTests
 
         await tab.PrintCommand.ExecuteAsync(null);
 
-        Assert.Equal("No printer", Assert.Single(dialogs.Errors));
+        Assert.EndsWith("No printer", Assert.Single(dialogs.Errors));
         Assert.Equal(0, dialogs.OpenProgressCount);
     }
 
@@ -311,17 +311,19 @@ public sealed class EditorTabWorkflowTests
     }
 
     [Fact]
-    public void DisposingTheTabSavesUserSettingsOnceAndDisposesTheDocument()
+    public void DisposingTheTabDoesNotOverwritePersistedUserSettingsAndDisposesTheDocument()
     {
         using var context = new CadToolboxTestContext();
         var settings = new RecordingSettingsStore();
         var tab = CreateTab(context, settings);
+        settings.Initial.General.IsDarkTheme = true;
 
         tab.Dispose();
         tab.Dispose();
 
         Assert.True(tab.CadDocumentViewModel.IsDisposed);
-        Assert.Single(settings.Saved);
+        Assert.Empty(settings.Saved);
+        Assert.True(settings.Initial.General.IsDarkTheme);
         Assert.False(tab.PrintCommand.CanExecute(null));
     }
 

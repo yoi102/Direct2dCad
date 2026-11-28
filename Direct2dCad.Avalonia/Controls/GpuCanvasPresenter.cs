@@ -1,8 +1,8 @@
 using Avalonia;
+using Direct2dCad.Rendering.Direct2D.Hosting;
 using global::Avalonia.Platform;
 using global::Avalonia.Rendering.Composition;
 using global::Avalonia.Threading;
-using Direct2dCad.Rendering.Direct2D.Hosting;
 
 namespace Direct2dCad.Avalonia.Controls;
 
@@ -17,8 +17,16 @@ internal sealed class GpuCanvasPresenter : IAsyncDisposable
         public Task LastUpdate { get; set; } = Task.CompletedTask;
         public async Task RetireAsync()
         {
-            try { await LastUpdate; } catch { /* Still release the imported object. */ }
-            try { await Image.DisposeAsync(); } finally { Frame.Dispose(); }
+            try
+            {
+                await LastUpdate;
+            }
+            catch { /* Still release the imported object. */ }
+            try
+            {
+                await Image.DisposeAsync();
+            }
+            finally { Frame.Dispose(); }
         }
     }
     private readonly Direct2DImageRenderHost _host;
@@ -35,18 +43,35 @@ internal sealed class GpuCanvasPresenter : IAsyncDisposable
         interop.GetSynchronizationCapabilities(HandleType).HasFlag(CompositionGpuImportedImageSynchronizationCapabilities.KeyedMutex);
     public GpuCanvasPresenter(Direct2DImageRenderHost host, Compositor compositor, ICompositionGpuInterop interop, Action requestLatest)
     {
-        _host = host; _interop = interop; _requestLatest = requestLatest;
-        _surface = compositor.CreateDrawingSurface(); Visual = compositor.CreateSurfaceVisual(); Visual.Surface = _surface;
+        _host = host;
+        _interop = interop;
+        _requestLatest = requestLatest;
+        _surface = compositor.CreateDrawingSurface();
+        Visual = compositor.CreateSurfaceVisual();
+        Visual.Surface = _surface;
     }
     public void Present(Size logicalSize)
     {
-        if (_disposed) return;
-        if (_interop.IsLost) throw new InvalidOperationException("Avalonia's GPU context was lost.");
+        if (_disposed)
+            return;
+        if (_interop.IsLost)
+            throw new InvalidOperationException("Avalonia's GPU context was lost.");
         Visual.Size = new(logicalSize.Width, logicalSize.Height);
         // Frames hold physical pixels; the visual keeps the logical size and the compositor maps one to the other.
         if (_slots.Any(slot => slot.Frame.Width != _host.TargetPixelWidth || slot.Frame.Height != _host.TargetPixelHeight))
-        { foreach (var slot in _slots) _retired.Add(slot.RetireAsync()); _slots.Clear(); }
-        _retired.RemoveAll(task => task.IsCompletedSuccessfully);
+        {
+            foreach (var slot in _slots)
+                _retired.Add(slot.RetireAsync());
+            _slots.Clear();
+        }
+        _retired.RemoveAll(static task =>
+        {
+            if (!task.IsCompleted)
+                return false;
+            if (task.IsFaulted)
+                _ = task.Exception;
+            return true;
+        });
         var available = _slots.FirstOrDefault(slot => slot.LastUpdate.IsCompleted);
         if (available is null && _slots.Count < 3)
         {
@@ -55,9 +80,14 @@ internal sealed class GpuCanvasPresenter : IAsyncDisposable
             {
                 var image = _interop.ImportImage(new PlatformHandle(frame.SharedHandle, HandleType), new PlatformGraphicsExternalImageProperties
                 { Width = frame.Width, Height = frame.Height, TopLeftOrigin = true, Format = PlatformGraphicsExternalImageFormat.B8G8R8A8UNorm });
-                available = new(frame, image); _slots.Add(available);
+                available = new(frame, image);
+                _slots.Add(available);
             }
-            catch { frame.Dispose(); throw; }
+            catch
+            {
+                frame.Dispose();
+                throw;
+            }
         }
         if (available is null)
         {
@@ -65,27 +95,49 @@ internal sealed class GpuCanvasPresenter : IAsyncDisposable
             {
                 _retryQueued = true;
                 _ = Task.WhenAny(_slots.Select(slot => slot.LastUpdate)).ContinueWith(_ => Dispatcher.UIThread.Post(() =>
-                { _retryQueued = false; if (!_disposed) _requestLatest(); }), TaskScheduler.Default);
+                {
+                    _retryQueued = false;
+                    if (!_disposed)
+                        _requestLatest();
+                }), TaskScheduler.Default);
             }
             return;
         }
         available.LastUpdate.GetAwaiter().GetResult(); // Observe completed failures; never block the UI thread.
-        if (available.Image.IsLost) throw new InvalidOperationException("The imported CAD texture was lost.");
+        if (available.Image.IsLost)
+            throw new InvalidOperationException("The imported CAD texture was lost.");
         if (!_host.TryPublishSharedGpuFrame(available.Frame))
         {
             // Only a recreated device (or a new size) makes the texture useless; a mutex that is merely
             // busy keeps its slot and the frame is retried.
             if (!_host.IsSharedGpuFrameCurrent(available.Frame))
-            { _slots.Remove(available); _retired.Add(available.RetireAsync()); }
-            Dispatcher.UIThread.Post(() => { if (!_disposed) _requestLatest(); }); return;
+            {
+                _slots.Remove(available);
+                _retired.Add(available.RetireAsync());
+            }
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_disposed)
+                    _requestLatest();
+            });
+            return;
         }
-        available.LastUpdate = _surface.UpdateWithKeyedMutexAsync(available.Image, 1, 0); PresentedFrames++;
+        available.LastUpdate = _surface.UpdateWithKeyedMutexAsync(available.Image, 1, 0);
+        PresentedFrames++;
     }
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return; _disposed = true;
+        if (_disposed)
+            return;
+        _disposed = true;
         Visual.Surface = null;
-        foreach (var slot in _slots) _retired.Add(slot.RetireAsync()); _slots.Clear();
-        try { await Task.WhenAll(_retired); } finally { _surface.Dispose(); }
+        foreach (var slot in _slots)
+            _retired.Add(slot.RetireAsync());
+        _slots.Clear();
+        try
+        {
+            await Task.WhenAll(_retired);
+        }
+        finally { _surface.Dispose(); }
     }
 }

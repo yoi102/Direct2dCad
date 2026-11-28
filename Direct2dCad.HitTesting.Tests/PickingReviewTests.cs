@@ -142,6 +142,7 @@ public sealed class PickingReviewTests
     }
 
     [Fact]
+    [Trait("Category", "Scale")] // 300 cases against 200k-sample brute force: about 15 s.
     public void EllipseDistanceMatchesBruteForceForEccentricEllipsesAndArcs()
     {
         var random = new Random(20261123);
@@ -227,6 +228,7 @@ public sealed class PickingReviewTests
     }
 
     [Fact]
+    [Trait("Category", "Perf")]
     public void SplinePickWorkStaysBoundedWhenZoomedFarIn()
     {
         var document = CadDocument.Create("Spline");

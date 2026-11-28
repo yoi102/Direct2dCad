@@ -11,8 +11,11 @@ internal static class CadEntityTransform
         {
             case CadDimension dimension:
                 var d = dimension.Definition;
-                dimension.SetDefinition(d with { Placement = d.Placement + delta,
-                    Anchors = d.Anchors.Select(a => a.Reference is null ? a with { Point = a.Point + delta } : a).ToArray() });
+                dimension.SetDefinition(d with
+                {
+                    Placement = d.Placement + delta,
+                    Anchors = d.Anchors.Select(a => a.Reference is null ? a with { Point = a.Point + delta } : a).ToArray()
+                });
                 break;
             case CadLine line:
                 line.SetGeometry(line.Start + delta, line.End + delta);
@@ -90,8 +93,8 @@ internal static class CadEntityTransform
                 RotateEllipse(ellipse, pivot, angleRadians);
                 break;
             case CadEllipseArc ellipseArc:
-                ellipseArc.SetCenter(RotatePoint(ellipseArc.Center,pivot,angleRadians));
-                ellipseArc.SetRotation(ellipseArc.RotationRadians+angleRadians);
+                ellipseArc.SetCenter(RotatePoint(ellipseArc.Center, pivot, angleRadians));
+                ellipseArc.SetRotation(ellipseArc.RotationRadians + angleRadians);
                 break;
             case CadRectangle rectangle:
                 RotateRectangle(rectangle, pivot, angleRadians);
@@ -162,7 +165,12 @@ internal static class CadEntityTransform
                 ellipse.SetGeometry(ScalePoint(ellipse.Center, pivot, factor), ellipse.RadiusX * factor, ellipse.RadiusY * factor);
                 break;
             case CadEllipseArc ellipseArc:
-                ellipseArc.SetGeometry(ScalePoint(ellipseArc.Center,pivot,factor),ellipseArc.RadiusX*factor,ellipseArc.RadiusY*factor,ellipseArc.StartAngleRadians,ellipseArc.SweepAngleRadians);
+                ellipseArc.SetGeometry(
+                    ScalePoint(ellipseArc.Center, pivot, factor),
+                    ellipseArc.RadiusX * factor,
+                    ellipseArc.RadiusY * factor,
+                    ellipseArc.StartAngleRadians,
+                    ellipseArc.SweepAngleRadians);
                 break;
             case CadRectangle rectangle:
                 var radiusX = rectangle.CornerRadiusX * factor;
@@ -232,24 +240,29 @@ internal static class CadEntityTransform
                 circle.SetCenter(Transform(circle.Center));
                 break;
             case CadEllipse ellipse:
-                var discreteEllipse = ellipse.RotationRadians==0 && TryGetEighthTurns(axisAngleRadians,out _);
+                var discreteEllipse = ellipse.RotationRadians == 0 && TryGetEighthTurns(axisAngleRadians, out _);
                 var swapRadii = discreteEllipse && TryGetEighthTurns(axisAngleRadians, out var ellipseTurns) && Math.Abs(ellipseTurns) % 2 == 1;
                 ellipse.SetGeometry(
                     Transform(ellipse.Center),
                     swapRadii ? ellipse.RadiusY : ellipse.RadiusX,
                     swapRadii ? ellipse.RadiusX : ellipse.RadiusY);
-                if(!discreteEllipse) ellipse.SetRotation(2*axisAngleRadians-ellipse.RotationRadians);
+                if (!discreteEllipse) ellipse.SetRotation(2 * axisAngleRadians - ellipse.RotationRadians);
                 break;
             case CadEllipseArc ellipseArc:
-                ellipseArc.SetGeometry(Transform(ellipseArc.Center),ellipseArc.RadiusX,ellipseArc.RadiusY,-ellipseArc.StartAngleRadians,-ellipseArc.SweepAngleRadians);
-                ellipseArc.SetRotation(2*axisAngleRadians-ellipseArc.RotationRadians);
+                ellipseArc.SetGeometry(
+                    Transform(ellipseArc.Center), ellipseArc.RadiusX, ellipseArc.RadiusY, -ellipseArc.StartAngleRadians, -ellipseArc.SweepAngleRadians);
+                ellipseArc.SetRotation(2 * axisAngleRadians - ellipseArc.RotationRadians);
                 break;
             case CadRectangle rectangle:
                 var rectangleRadiusX = rectangle.CornerRadiusX;
                 var rectangleRadiusY = rectangle.CornerRadiusY;
-                var discreteRectangle=rectangle.RotationRadians==0 && TryGetEighthTurns(axisAngleRadians,out _);
-                if(discreteRectangle) rectangle.SetBounds(TransformRect(rectangle.FrameBounds, Transform));
-                else { rectangle.SetBounds(rectangle.FrameBounds.Translate(Transform(rectangle.FrameBounds.Center)-rectangle.FrameBounds.Center)); rectangle.SetRotation(2*axisAngleRadians-rectangle.RotationRadians); }
+                var discreteRectangle = rectangle.RotationRadians == 0 && TryGetEighthTurns(axisAngleRadians, out _);
+                if (discreteRectangle) rectangle.SetBounds(TransformRect(rectangle.FrameBounds, Transform));
+                else
+                {
+                    rectangle.SetBounds(rectangle.FrameBounds.Translate(Transform(rectangle.FrameBounds.Center) - rectangle.FrameBounds.Center));
+                    rectangle.SetRotation(2 * axisAngleRadians - rectangle.RotationRadians);
+                }
                 _ = TryGetEighthTurns(axisAngleRadians, out var rectangleTurns);
                 var swapRectangleRadii = discreteRectangle && Math.Abs(rectangleTurns) % 2 == 1;
                 rectangle.SetCornerRadius(
@@ -354,22 +367,26 @@ internal static class CadEntityTransform
 
     private static void RotateEllipse(CadEllipse ellipse, CadPointD pivot, double angleRadians)
     {
-        var discrete=TryGetQuarterTurns(angleRadians, out var turns);
+        var discrete = TryGetQuarterTurns(angleRadians, out var turns);
         var swapRadii = discrete && Math.Abs(turns) % 2 == 1;
         ellipse.SetGeometry(
             RotatePoint(ellipse.Center, pivot, angleRadians),
             swapRadii ? ellipse.RadiusY : ellipse.RadiusX,
             swapRadii ? ellipse.RadiusX : ellipse.RadiusY);
-        if(!discrete) ellipse.SetRotation(ellipse.RotationRadians+angleRadians);
+        if (!discrete) ellipse.SetRotation(ellipse.RotationRadians + angleRadians);
     }
 
     private static void RotateRectangle(CadRectangle rectangle, CadPointD pivot, double angleRadians)
     {
         var radiusX = rectangle.CornerRadiusX;
         var radiusY = rectangle.CornerRadiusY;
-        var discrete=TryGetQuarterTurns(angleRadians, out var turns);
-        if(discrete) rectangle.SetBounds(TransformRect(rectangle.FrameBounds, point => RotatePoint(point, pivot, angleRadians)));
-        else { rectangle.SetBounds(rectangle.FrameBounds.Translate(RotatePoint(rectangle.FrameBounds.Center,pivot,angleRadians)-rectangle.FrameBounds.Center)); rectangle.SetRotation(rectangle.RotationRadians+angleRadians); }
+        var discrete = TryGetQuarterTurns(angleRadians, out var turns);
+        if (discrete) rectangle.SetBounds(TransformRect(rectangle.FrameBounds, point => RotatePoint(point, pivot, angleRadians)));
+        else
+        {
+            rectangle.SetBounds(rectangle.FrameBounds.Translate(RotatePoint(rectangle.FrameBounds.Center, pivot, angleRadians) - rectangle.FrameBounds.Center));
+            rectangle.SetRotation(rectangle.RotationRadians + angleRadians);
+        }
         var swapRadii = discrete && Math.Abs(turns) % 2 == 1;
         rectangle.SetCornerRadius(swapRadii ? radiusY : radiusX, swapRadii ? radiusX : radiusY);
     }

@@ -1,6 +1,6 @@
-using System.Globalization;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -15,7 +15,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using ModelContextProtocol;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Protocol;
 
@@ -36,6 +35,7 @@ public sealed class CadMcpServer : IAsyncDisposable
     private readonly WebApplication _application;
     private readonly ConcurrentDictionary<string, TaskCompletionSource> _toolResponses = new();
     private readonly byte[]? _accessTokenHash;
+    private Task _activeUiExecution = Task.CompletedTask;
 
     private CadMcpServer(
         int port,
@@ -75,11 +75,23 @@ public sealed class CadMcpServer : IAsyncDisposable
         }
         // Loopback is shared by every Windows session on the machine. The client of each connection is checked
         // once, when it is accepted, and every request on it is refused unless it runs as this Windows user.
-        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, port, listen => listen.Use(next => connection =>
+        // Bind IPv6 loopback alongside IPv4 for fixed ports when available so localhost cannot be hijacked on ::1.
+        var listensOnIpv6 = false;
+        builder.WebHost.ConfigureKestrel(options =>
         {
-            connection.Features.Set(new PeerFeature(CheckPeer(connection.RemoteEndPoint, connection.LocalEndPoint)));
-            return next(connection);
-        })));
+            void ConfigureLoopback(Microsoft.AspNetCore.Server.Kestrel.Core.ListenOptions listen) =>
+                listen.Use(next => connection =>
+                {
+                    connection.Features.Set(new PeerFeature(CheckPeer(connection.RemoteEndPoint, connection.LocalEndPoint)));
+                    return next(connection);
+                });
+            options.Listen(IPAddress.Loopback, port, ConfigureLoopback);
+            if (port > 0 && System.Net.Sockets.Socket.OSSupportsIPv6)
+            {
+                options.Listen(IPAddress.IPv6Loopback, port, ConfigureLoopback);
+                listensOnIpv6 = true;
+            }
+        });
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddMcpServer(options =>
         {
@@ -103,17 +115,20 @@ public sealed class CadMcpServer : IAsyncDisposable
             var peer = context.Features.Get<PeerFeature>()?.Check ?? CheckPeer(
                 context.Connection.RemoteIpAddress is { } remoteAddress ? new IPEndPoint(remoteAddress, context.Connection.RemotePort) : null,
                 context.Connection.LocalIpAddress is { } localAddress ? new IPEndPoint(localAddress, context.Connection.LocalPort) : null);
-            if (!peer.Allowed)
+            if (!peer.Allowed || (peer.RequiresAccessToken && _accessTokenHash is null))
             {
+                if (peer.Allowed && peer.RequiresAccessToken)
+                    log($"Direct2dCad MCP refused an unverified loopback client (process " +
+                        $"{peer.ProcessId?.ToString(CultureInfo.InvariantCulture) ?? "unknown"}): configure an MCP access token to allow elevated clients.");
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;
             }
             var host = context.Request.Host.Host;
             var origin = context.Request.Headers.Origin.ToString();
-            var validHost = host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host == "127.0.0.1";
-            var validOrigin = string.IsNullOrEmpty(origin) ||
-                (Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.Scheme == "http" &&
-                 uri.IsLoopback && uri.Port == context.Connection.LocalPort);
+            var validHost = host == "127.0.0.1" ||
+                (listensOnIpv6 && (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host is "::1" or "[::1]"));
+            // /mcp serves no HTML pages, so any browser Origin header is rejected to block cross-origin loopback requests.
+            var validOrigin = string.IsNullOrEmpty(origin);
             if (!validHost || !validOrigin)
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -125,10 +140,11 @@ public sealed class CadMcpServer : IAsyncDisposable
                 context.Response.Headers.WWWAuthenticate = "Bearer realm=\"Direct2dCad MCP\"";
                 return;
             }
-            if (HttpMethods.IsPost(context.Request.Method))
+            if (HttpMethods.IsPost(context.Request.Method) &&
+                context.Request.Path.StartsWithSegments("/mcp", StringComparison.OrdinalIgnoreCase))
             {
                 // Validate the raw body before the SDK converts arguments to a dictionary and loses duplicate keys.
-                context.Request.EnableBuffering();
+                context.Request.EnableBuffering(bufferThreshold: 64 * 1024, bufferLimit: 32 * 1024 * 1024);
                 try
                 {
                     using var requestDocument = await JsonDocument.ParseAsync(context.Request.Body,
@@ -222,7 +238,10 @@ public sealed class CadMcpServer : IAsyncDisposable
                JsonEncodedText.Encode(message).ToString() + "\"}}";
     }
 
-    public Uri Endpoint => new(new Uri(_application.Urls.Single()), "/mcp");
+    public Uri Endpoint => new(new Uri(_application.Urls.First(url => new Uri(url).Host == "127.0.0.1")), "/mcp");
+
+    /// <summary>The port the listener is bound to: the one requested, or the one the OS assigned for port 0.</summary>
+    public int Port => Endpoint.Port;
 
     /// <summary>The bearer token clients must present, or null when the loopback checks alone apply.</summary>
     public string? AccessToken { get; }
@@ -334,24 +353,67 @@ public sealed class CadMcpServer : IAsyncDisposable
     private async Task<CallToolResult> CallToolAsync(CallToolRequestParams request, CancellationToken token)
     {
         CadMcpToolCatalog.ThrowIfUnknown(request.Name);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
-        await _commands.WaitAsync(linked.Token).ConfigureAwait(false);
         try
         {
+            return await CallToolCoreAsync(request, token).ConfigureAwait(false);
+        }
+        catch (ShutdownCancellationException exception) when (!token.IsCancellationRequested)
+        {
+            // Stopping the server cancels calls that are queued or still running on the UI thread. A cancelled
+            // request gets no reply, so the client would wait for one until its own timeout; answer instead,
+            // and never claim an already-dispatched tool did not commit.
+            var text = exception.WasDispatched
+                ? $"The Direct2dCad MCP server is stopping while {request.Name} was running; it may or may not have completed. Inspect the drawing before retrying."
+                : $"The Direct2dCad MCP server is stopping; {request.Name} was not started.";
+            return new CallToolResult
+            {
+                IsError = true,
+                Content = [new TextContentBlock { Text = text }]
+            };
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            return new CallToolResult
+            {
+                IsError = true,
+                Content = [new TextContentBlock { Text = $"The Direct2dCad MCP server is stopping; {request.Name} was not started." }]
+            };
+        }
+    }
+
+    internal Action<string>? OnToolCallQueued { get; set; }
+
+    private async Task<CallToolResult> CallToolCoreAsync(CallToolRequestParams request, CancellationToken token)
+    {
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
+        var semaphoreAcquired = false;
+        var dispatchState = 0;
+        var releaseOnUiCompletion = false;
+        TaskCompletionSource? uiExecution = null;
+        try
+        {
+            OnToolCallQueued?.Invoke(request.Name);
+            await _commands.WaitAsync(linked.Token).ConfigureAwait(false);
+            semaphoreAcquired = true;
             var arguments = new JsonObject();
             foreach (var argument in request.Arguments?.AsEnumerable() ?? [])
                 arguments[argument.Key] = JsonNode.Parse(argument.Value.GetRawText());
             var call = new AiToolCall(Guid.NewGuid().ToString("N"), request.Name, arguments.ToJsonString());
             var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             var cancellationToken = linked.Token;
-            var dispatchState = 0;
             using var pendingCancellation = cancellationToken.Register(() =>
             {
                 if (Interlocked.CompareExchange(ref dispatchState, 2, 0) == 0)
                     completion.TrySetCanceled(cancellationToken);
             });
             using var shutdownCancellation = _shutdown.Token.Register(() =>
-                completion.TrySetCanceled(_shutdown.Token));
+            {
+                var wasDispatched = Interlocked.CompareExchange(ref dispatchState, 2, 0) == 1;
+                completion.TrySetException(new ShutdownCancellationException(wasDispatched));
+            });
+            uiExecution = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref _activeUiExecution, uiExecution.Task);
+            var activeUi = uiExecution;
             _uiContext.Post(async _ =>
             {
                 if (Interlocked.CompareExchange(ref dispatchState, 1, 0) != 0)
@@ -359,19 +421,29 @@ public sealed class CadMcpServer : IAsyncDisposable
                 try
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    // A new executor resolves the current active document and starts a fresh undo batch.
+                    // A new executor resolves the current active document for this tool call.
                     var executor = new CadWorkspaceToolExecutor(_workspace, _imageImportService, _activityPublisher);
                     completion.TrySetResult(await executor.ExecuteAsync(call, cancellationToken));
                 }
                 catch (OperationCanceledException)
                 {
-                    completion.TrySetCanceled(cancellationToken);
+                    if (_shutdown.IsCancellationRequested && !token.IsCancellationRequested)
+                        completion.TrySetException(new ShutdownCancellationException(wasDispatched: true));
+                    else
+                        completion.TrySetCanceled(cancellationToken);
                 }
                 catch (Exception exception)
                 {
                     completion.TrySetException(exception);
                 }
+                finally
+                {
+                    linked.Dispose();
+                    _commands.Release();
+                    activeUi.TrySetResult();
+                }
             }, null);
+            releaseOnUiCompletion = true;
 
             var result = AiToolResultContent.Parse(await completion.Task.ConfigureAwait(false));
             using var document = JsonDocument.Parse(result.Text);
@@ -396,8 +468,19 @@ public sealed class CadMcpServer : IAsyncDisposable
         }
         finally
         {
-            _commands.Release();
+            if (!releaseOnUiCompletion || Interlocked.CompareExchange(ref dispatchState, 2, 0) != 1 && Volatile.Read(ref dispatchState) != 1)
+            {
+                linked.Dispose();
+                if (semaphoreAcquired)
+                    _commands.Release();
+                uiExecution?.TrySetResult();
+            }
         }
+    }
+
+    private sealed class ShutdownCancellationException(bool wasDispatched) : OperationCanceledException
+    {
+        public bool WasDispatched { get; } = wasDispatched;
     }
 
     public async ValueTask DisposeAsync()
@@ -407,6 +490,9 @@ public sealed class CadMcpServer : IAsyncDisposable
         try
         {
             await _application.StopAsync(timeout.Token).ConfigureAwait(false);
+            var activeUi = Volatile.Read(ref _activeUiExecution);
+            if (!activeUi.IsCompleted)
+                await activeUi.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {

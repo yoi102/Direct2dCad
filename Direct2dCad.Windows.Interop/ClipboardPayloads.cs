@@ -34,7 +34,15 @@ public static class ClipboardPayloads
         for (var y = 0; y < height; y++)
         {
             var row = source.Slice((signedHeight < 0 ? height - 1 - y : y) * stride, width * bytesPerPixel);
-            for (var x = 0; x < width; x++) { var s = x * bytesPerPixel; var d = (y * width + x) * 4; pixels[d] = row[s]; pixels[d + 1] = row[s + 1]; pixels[d + 2] = row[s + 2]; pixels[d + 3] = 255; }
+            for (var x = 0; x < width; x++)
+            {
+                var s = x * bytesPerPixel;
+                var d = (y * width + x) * 4;
+                pixels[d] = row[s];
+                pixels[d + 1] = row[s + 1];
+                pixels[d + 2] = row[s + 2];
+                pixels[d + 3] = 255;
+            }
         }
         return new(width, height, pixels);
     }

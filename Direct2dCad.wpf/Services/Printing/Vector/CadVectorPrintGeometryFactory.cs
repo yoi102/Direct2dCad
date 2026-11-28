@@ -20,13 +20,13 @@ internal static class CadVectorPrintGeometryFactory
             arc.StartAngleRadians,
             arc.SweepAngleRadians),
         CadEllipse ellipse => Transform(
-            new EllipseGeometry(ToPoint(ellipse.Center), ellipse.RadiusX, ellipse.RadiusY),ellipse.GeometryTransform),
+            new EllipseGeometry(ToPoint(ellipse.Center), ellipse.RadiusX, ellipse.RadiusY), ellipse.GeometryTransform),
         CadEllipseArc ellipseArc => Transform(CreateArc(
             ellipseArc.Center,
             ellipseArc.RadiusX,
             ellipseArc.RadiusY,
             ellipseArc.StartAngleRadians,
-            ellipseArc.SweepAngleRadians),ellipseArc.GeometryTransform),
+            ellipseArc.SweepAngleRadians), ellipseArc.GeometryTransform),
         CadRectangle rectangle => CreateRectangle(rectangle),
         CadPolyline polyline => CreatePolyline(polyline.Points, polyline.Closed),
         CadSpline spline => CreateSpline(spline.GetBezierSegments(), spline.Closed),
@@ -60,7 +60,7 @@ internal static class CadVectorPrintGeometryFactory
                 bounds,
                 Math.Min(rectangle.CornerRadiusX, rectangle.FrameBounds.Width * 0.5),
                 Math.Min(rectangle.CornerRadiusY, rectangle.FrameBounds.Height * 0.5))
-            : new RectangleGeometry(bounds),rectangle.GeometryTransform);
+            : new RectangleGeometry(bounds), rectangle.GeometryTransform);
     }
 
     private static Geometry CreatePolyline(IReadOnlyList<CadPointD> points, bool closed)

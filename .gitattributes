@@ -1,7 +1,16 @@
 ###############################################################################
-# Set default behavior to automatically normalize line endings.
+# Line endings: the repository stores LF and every working tree gets CRLF,
+# whatever core.autocrlf is set to (the app, its tools and CI are Windows-only).
+# Shell scripts keep LF and cmd/bat files CRLF, as in .editorconfig.
 ###############################################################################
-* text=auto
+* text=auto eol=crlf
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Images are binary: never converted, never diffed as text.
+*.png binary
+*.ico binary
 
 ###############################################################################
 # Set default behavior for command prompt diff.

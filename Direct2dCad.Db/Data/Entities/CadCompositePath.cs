@@ -40,7 +40,7 @@ public sealed record CadCompositeSplineSegment : CadCompositePathSegment
 /// One continuous path whose segments may mix lines, circular arcs, and interpolating splines.
 /// Segment start points are inferred from the path start and the preceding segment endpoint.
 /// </summary>
-public sealed class CadCompositePath : Curve
+public sealed class CadCompositePath : Curve, ICadGraphicStyledEntity, ICadFillStyledEntity
 {
     private const int DefaultArcStepsPerCircle = 64;
     private const int DefaultSplineStepsPerBezier = 12;
@@ -70,7 +70,7 @@ public sealed class CadCompositePath : Curve
         ReplaceGeometry(startPoint, segments, closed);
     }
 
-    public void ReplaceGeometry(
+    internal void ReplaceGeometry(
         CadPointD startPoint,
         IEnumerable<CadCompositePathSegment> segments,
         bool closed)
@@ -161,8 +161,10 @@ public sealed class CadCompositePath : Curve
         _ => throw new NotSupportedException($"Unsupported composite path segment: {segment.GetType().Name}")
     };
 
-    public void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
-    public void SetFillStyleInternal(StyleId? styleId) => FillStyleId = styleId;
+    internal void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    void ICadGraphicStyledEntity.SetGraphicStyleInternal(StyleId? styleId) => SetGraphicStyleInternal(styleId);
+    internal void SetFillStyleInternal(StyleId? styleId) => FillStyleId = styleId;
+    void ICadFillStyledEntity.SetFillStyleInternal(StyleId? styleId) => SetFillStyleInternal(styleId);
 
     internal static double GuardSweep(double sweep)
     {

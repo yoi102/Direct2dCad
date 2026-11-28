@@ -49,7 +49,7 @@
                     Padding="10,3"
                     Command="{Binding ClearMessagesCommand}"
                     Style="{StaticResource MaterialDesignFlatButton}"
-                    ToolTip="{I18N {x:Static r:LangKeys.ClearMessages}}" >
+                    ToolTip="{I18N {x:Static r:LangKeys.ClearMessages}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.ClearMessages}}" >
                 <md:PackIcon Kind="Broom"/>
             </Button>
         </Grid>
@@ -91,12 +91,12 @@
                         <DataTrigger Binding="{Binding Level}" Value="Warning">
                             <Setter TargetName="LevelText"
                                     Property="Foreground"
-                                    Value="#FFFFC857" />
+                                    Value="{DynamicResource Cad.Brush.WarningText}" />
                         </DataTrigger>
                         <DataTrigger Binding="{Binding Level}" Value="Error">
                             <Setter TargetName="LevelText"
                                     Property="Foreground"
-                                    Value="#FFFF6B6B" />
+                                    Value="{DynamicResource Cad.Brush.ErrorText}" />
                         </DataTrigger>
                     </DataTemplate.Triggers>
                 </DataTemplate>

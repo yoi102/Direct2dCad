@@ -148,8 +148,11 @@ public sealed class CadDocumentChangeDispatcher
             if ((change.Kind & lifetime) == 0)
                 return change;
             var alive = _document.TryGetEntity(change.EntityId, out var entity) && entity is { IsErased: false };
-            return change with { Kind = (change.Kind & ~lifetime) |
-                (alive ? CadEntityChangeKind.Created : CadEntityChangeKind.Deleted) };
+            return change with
+            {
+                Kind = (change.Kind & ~lifetime) |
+                (alive ? CadEntityChangeKind.Created : CadEntityChangeKind.Deleted)
+            };
         }))
         {
             IsDerivedGeometry = pending.IsDerivedGeometry,

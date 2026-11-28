@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="00000000-0000-0000-0000-000000000001" name="fixture" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-23T10:00:00.0000000+09:00" start="2026-11-23T10:00:00.0000000+09:00" finish="2026-11-23T10:00:12.5000000+09:00" />
+  <Results>
+    <UnitTestResult testId="00000000-0000-0000-0000-000000000011" testName="Direct2dCad.Fixture.Tests.Sample.Passes" outcome="Passed" />
+    <UnitTestResult testId="00000000-0000-0000-0000-000000000012" testName="Direct2dCad.Fixture.Tests.Sample.Fails(value: &quot;a|b&quot;)" outcome="Failed">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: List&lt;int&gt; differs&#xD;
+Expected: 1 | Actual: 2</Message>
+          <StackTrace>   at Direct2dCad.Fixture.Tests.Sample.Fails()</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult testId="00000000-0000-0000-0000-000000000013" testName="Direct2dCad.Fixture.Tests.Sample.Skipped" outcome="NotExecuted" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Direct2dCad.Fixture.Tests.Sample.Passes" storage="c:\fixture\bin\release\net11.0\direct2dcad.fixture.tests.dll" id="00000000-0000-0000-0000-000000000011" />
+  </TestDefinitions>
+  <ResultSummary outcome="Failed">
+    <Counters total="3" executed="2" passed="1" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" notExecuted="1" />
+    <RunInfos>
+      <RunInfo computerName="fixture" outcome="Error" timestamp="2026-11-23T10:00:12.0000000+09:00">
+        <Text>[xUnit.net 00:00:12.00]     Direct2dCad.Fixture.Tests.Sample.Fails [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

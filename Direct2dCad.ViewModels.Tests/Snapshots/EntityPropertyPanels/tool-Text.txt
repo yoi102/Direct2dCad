@@ -1,0 +1,41 @@
+handled: True
+panel: TransientTextPropertyViewModel
+DocumentViewModel = <document>
+FontFamilyOptions = ["Arial", "Meiryo"]
+TextContent = "Text"
+RotationDegrees = 0
+SelectedFontFamily = "Meiryo"
+StrokeColor = CadColor { A = 255, R = 0, G = 255, B = 0, IsTransparent = False }
+UseByLayerColor = True
+LineWeight = 0.25
+UseByLayerLineWeight = True
+ZIndex = 0
+IsVisible = True
+IsInverted = False
+InvertedMarginFactor = 0.12
+ColorControlsEnabled = False
+LineWeightControlsEnabled = False
+SupportsGeometryOrientation = False
+HasCurveMeasurement = False
+CurveMeasurementDisplay = ""
+CurveMeasurementDetail = ""
+GeometryRotationDegrees = 0
+IsEditable = True
+MinimumPositiveLength = 0.001
+SupportsStartEndCaps = False
+SupportsLineJoin = False
+LayerOptions = [EntityLayerOption { LayerId = 1, Name = DefaultLayer, Color = CadColor { A = 255, R = 0, G = 255, B = 0, IsTransparent = False }, LayerIdText = 1 }]
+ColorSourceOptions = []
+SupportsColorSourceSelection = False
+IsExplicitColorSource = False
+StrokeCapOptions = [StrokeCapOption { Value = Flat, Name = Flat }, StrokeCapOption { Value = Square, Name = Square }, StrokeCapOption { Value = Round, Name = Round }, StrokeCapOption { Value = Triangle, Name = Triangle }]
+StrokeDashStyleOptions = [StrokeDashStyleOption { Value = Solid, Name = Solid }, StrokeDashStyleOption { Value = Dash, Name = Dash }, StrokeDashStyleOption { Value = Dot, Name = Dot }, StrokeDashStyleOption { Value = DashDot, Name = Dash dot }, StrokeDashStyleOption { Value = DashDotDot, Name = Dash dot dot }]
+StrokeLineJoinOptions = [StrokeLineJoinOption { Value = Miter, Name = Miter }, StrokeLineJoinOption { Value = Bevel, Name = Bevel }, StrokeLineJoinOption { Value = Round, Name = Round }, StrokeLineJoinOption { Value = MiterOrBevel, Name = Miter or bevel }]
+EntityName = "Text1"
+SelectedLayerOption = EntityLayerOption { LayerId = 1, Name = DefaultLayer, Color = CadColor { A = 255, R = 0, G = 255, B = 0, IsTransparent = False }, LayerIdText = 1 }
+SelectedColorSourceOption = null
+SelectedStartCapOption = StrokeCapOption { Value = Flat, Name = Flat }
+SelectedEndCapOption = StrokeCapOption { Value = Flat, Name = Flat }
+SelectedDashCapOption = StrokeCapOption { Value = Flat, Name = Flat }
+SelectedDashStyleOption = StrokeDashStyleOption { Value = Solid, Name = Solid }
+SelectedLineJoinOption = StrokeLineJoinOption { Value = Miter, Name = Miter }

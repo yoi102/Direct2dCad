@@ -29,6 +29,9 @@ foreach ($requiredFile in @('Direct2dCad.exe','Direct2dCad.dll','Direct2dCad.ico
         throw "The self-contained app is missing $requiredFile."
     }
 }
+# Symbols ship as their own asset (Build-GitHubRelease.ps1), never inside the app folder, MSI or ZIP.
+$shippedPdbs = @(Get-ChildItem -LiteralPath $publishDirectory -Filter *.pdb -File -Recurse)
+if ($shippedPdbs.Count -gt 0) { throw "The shipped app folder contains PDBs: $(($shippedPdbs | Select-Object -First 3 | ForEach-Object Name) -join ', ')" }
 $assemblyVersion = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $publishDirectory 'Direct2dCad.dll')).Version
 $appVersion = if ($assemblyVersion.Revision -eq 0) { $assemblyVersion.ToString(3) } else { $assemblyVersion.ToString() }
 if ($appVersion -ne $ExpectedReleaseVersion) { throw "Expected app version $ExpectedReleaseVersion, found $appVersion." }

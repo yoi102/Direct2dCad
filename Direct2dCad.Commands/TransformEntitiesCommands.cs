@@ -62,6 +62,7 @@ public sealed class RotateEntitiesCommand : ICadCommand
         CadCommandEntityAccess.EnsureEditable(document, _entityIds);
         foreach (var id in _entityIds)
             CadEntityTransform.ValidateRotation(document.GetEntity(id), _angleRadians);
+        CadTransformFiniteGuard.EnsureRotation(Name, _entityIds.Select(document.GetEntity), _pivot, _angleRadians);
     }
 
     private static EntityId[] RequireIds(IEnumerable<EntityId> entityIds)
@@ -114,6 +115,7 @@ public sealed class ScaleEntitiesCommand : ICadCommand
         CadCommandEntityAccess.EnsureEditable(document, _entityIds);
         foreach (var id in _entityIds)
             CadEntityTransform.ValidateUniformScale(document.GetEntity(id), factor);
+        CadTransformFiniteGuard.EnsureScale(Name, _entityIds.Select(document.GetEntity), _pivot, factor);
     }
 
     private CadDocumentChangeSet ChangeSet(CadDocument document)
@@ -175,6 +177,7 @@ public sealed class MirrorEntitiesCommand : ICadCommand
         CadCommandEntityAccess.EnsureEditable(document, _entityIds);
         foreach (var id in _entityIds)
             CadEntityTransform.ValidateMirror(document.GetEntity(id), _axisAngleRadians);
+        CadTransformFiniteGuard.EnsureMirror(Name, _entityIds.Select(document.GetEntity), _axisPoint, _axisAngleRadians);
     }
 
     private void Apply(CadDocument document)

@@ -2,7 +2,7 @@ using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Db.Data.Entities;
 
-public sealed class CadSpline : Curve
+public sealed class CadSpline : Curve, ICadGraphicStyledEntity, ICadFillStyledEntity
 {
     private const int DefaultFlattenStepsPerSegment = 20;
     private CadSplineGeometry _geometry = null!;
@@ -53,13 +53,13 @@ public sealed class CadSpline : Curve
     internal CadSpline(EntityId id, LayerId layerId, BlockId ownerBlockId, CadSplineGeometry geometry, string name = "")
         : base(id, layerId, ownerBlockId, name) => SetGeometry(geometry);
 
-    public void SetGeometry(CadSplineGeometry geometry)
+    internal void SetGeometry(CadSplineGeometry geometry)
     {
         _geometry = geometry ?? throw new ArgumentNullException(nameof(geometry));
         RebuildDerivedGeometry();
     }
 
-    public void ReplaceFitPoints(IEnumerable<CadPointD> fitPoints)
+    internal void ReplaceFitPoints(IEnumerable<CadPointD> fitPoints)
     {
         ArgumentNullException.ThrowIfNull(fitPoints);
 
@@ -70,7 +70,7 @@ public sealed class CadSpline : Curve
         SetGeometry(CadSplineGeometry.FromFitPoints(list, Closed && list.Length >= 3));
     }
 
-    public void SetClosed(bool closed)
+    internal void SetClosed(bool closed)
     {
         if (closed && EditPoints.Count < 3)
             throw new InvalidOperationException("Closed spline requires at least three fit points.");
@@ -97,9 +97,11 @@ public sealed class CadSpline : Curve
         }
     }
 
-    public void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    internal void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    void ICadGraphicStyledEntity.SetGraphicStyleInternal(StyleId? styleId) => SetGraphicStyleInternal(styleId);
 
-    public void SetFillStyleInternal(StyleId? styleId) => FillStyleId = styleId;
+    internal void SetFillStyleInternal(StyleId? styleId) => FillStyleId = styleId;
+    void ICadFillStyledEntity.SetFillStyleInternal(StyleId? styleId) => SetFillStyleInternal(styleId);
 
     public static IReadOnlyList<CadBezierSegmentD> CreateBezierSegments(
         IReadOnlyList<CadPointD> fitPoints,

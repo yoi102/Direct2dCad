@@ -31,7 +31,7 @@ internal sealed class CadDrawingSessionState
         CadCanvasToolMode.Spline or CadCanvasToolMode.SplineCv => PendingSplinePoints.Count,
         CadCanvasToolMode.EllipseCenter or CadCanvasToolMode.EllipseAxisEnd or CadCanvasToolMode.EllipseArc => PendingEllipsePoints.Count,
         CadCanvasToolMode.CircleThreePoint => (PendingWorldPoint is null ? 0 : 1) + (PendingCircleSecondPoint is null ? 0 : 1),
-        >= CadCanvasToolMode.ArcThreePoint and <= CadCanvasToolMode.ArcCenterStartLength =>
+        >= CadCanvasToolMode.ArcThreePoint and <= CadCanvasToolMode.ArcCenterStartEnd =>
             (PendingWorldPoint is null ? 0 : 1) + (PendingArcStartPoint is null ? 0 : 1),
         CadCanvasToolMode.Line or CadCanvasToolMode.Rectangle or CadCanvasToolMode.CircleCenterRadius or
             CadCanvasToolMode.CircleCenterDiameter or CadCanvasToolMode.CircleTwoPoint => PendingWorldPoint is null ? 0 : 1,
@@ -69,7 +69,7 @@ internal sealed class CadDrawingSessionState
             points.RemoveAt(points.Count - 1);
         else if (mode == CadCanvasToolMode.CircleThreePoint && PendingCircleSecondPoint is not null)
             PendingCircleSecondPoint = null;
-        else if (mode is >= CadCanvasToolMode.ArcThreePoint and <= CadCanvasToolMode.ArcCenterStartLength && PendingArcStartPoint is not null)
+        else if (mode is >= CadCanvasToolMode.ArcThreePoint and <= CadCanvasToolMode.ArcCenterStartEnd && PendingArcStartPoint is not null)
             PendingArcStartPoint = null;
         else
             PendingWorldPoint = null;

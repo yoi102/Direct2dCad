@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -41,23 +40,23 @@ public sealed class CanvasCachePreparationLifecycleTests
             canvas.DocumentViewModel = oldModel;
             var oldHost = Assert.IsType<Direct2DImageRenderHost>(oldModel.RenderSession);
             oldHost.RebuildAll(oldModel.CadEditor.Document);
-            Invoke(canvas, "FlushScheduledRender");
+            canvas.FlushScheduledRenderForTesting();
             Assert.True(PumpDispatcher(TimeSpan.FromMilliseconds(80)) >= 2);
             AssertCanvasSize(canvas);
-            Invoke(canvas, "FlushScheduledRender");
-            var oldRenderer = Field<Direct2DSceneRender>(oldHost, "_renderer");
+            canvas.FlushScheduledRenderForTesting();
+            var oldRenderer = oldHost.Renderer;
             var oldPreparedCount = oldRenderer.PreparedEntityResourceCount;
             QueueOwnerCallbackAndArmRetry(canvas, oldHost);
 
             canvas.DocumentViewModel = newModel;
             var newHost = Assert.IsType<Direct2DImageRenderHost>(newModel.RenderSession);
             newHost.RebuildAll(newModel.CadEditor.Document);
-            Invoke(canvas, "FlushScheduledRender");
+            canvas.FlushScheduledRenderForTesting();
             Assert.True(PumpDispatcher(TimeSpan.FromMilliseconds(80)) >= 2);
             AssertCanvasSize(canvas);
-            Invoke(canvas, "FlushScheduledRender");
+            canvas.FlushScheduledRenderForTesting();
             var imageSource = Assert.IsType<D3D11ImageSource>(canvas.Source);
-            var expectedSurface = Field<nint>(imageSource, "_surface9Ptr");
+            var expectedSurface = imageSource.Surface9Pointer;
             Assert.NotEqual(nint.Zero, expectedSurface);
             Assert.True(newHost.HasPresentedScene);
             var expectedPixels = newHost.CapturePresentedPixels();
@@ -72,8 +71,8 @@ public sealed class CanvasCachePreparationLifecycleTests
             Assert.Same(newModel, canvas.DocumentViewModel);
             AssertCurrentSurfaceUnchanged(canvas, newHost, expectedSurface);
             Assert.Equal(expectedPixels, newHost.CapturePresentedPixels());
-            Assert.False(Field<DispatcherTimer>(canvas, "_renderCacheRetryTimer").IsEnabled);
-            Assert.Null(Field<object?>(canvas, "_renderCacheRetrySession"));
+            Assert.False(canvas.RenderCacheRetryTimer.IsEnabled);
+            Assert.Null(canvas.RenderCacheRetrySession);
             if (!disposeOldModel)
                 Assert.Equal(oldPreparedCount, oldRenderer.PreparedEntityResourceCount);
         });
@@ -94,9 +93,9 @@ public sealed class CanvasCachePreparationLifecycleTests
             model.Dispose();
             Assert.True(PumpDispatcher(TimeSpan.FromMilliseconds(80)) >= 2);
 
-            Assert.False(Field<DispatcherTimer>(canvas, "_renderCacheRetryTimer").IsEnabled);
-            Assert.Null(Field<object?>(canvas, "_renderCacheRetrySession"));
-            Assert.False(Field<bool>(canvas, "_renderCacheBuildScheduled"));
+            Assert.False(canvas.RenderCacheRetryTimer.IsEnabled);
+            Assert.Null(canvas.RenderCacheRetrySession);
+            Assert.False(canvas.IsRenderCacheBuildScheduled);
         });
     }
 
@@ -111,12 +110,12 @@ public sealed class CanvasCachePreparationLifecycleTests
             canvas.DocumentViewModel = model;
             var host = Assert.IsType<Direct2DImageRenderHost>(model.RenderSession);
             host.RebuildAll(model.CadEditor.Document);
-            Invoke(canvas, "FlushScheduledRender");
+            canvas.FlushScheduledRenderForTesting();
             Assert.True(PumpDispatcher(TimeSpan.FromMilliseconds(80)) >= 2);
             AssertCanvasSize(canvas);
-            Invoke(canvas, "FlushScheduledRender");
+            canvas.FlushScheduledRenderForTesting();
             QueueOwnerCallbackAndArmRetry(canvas, host);
-            var timer = Field<DispatcherTimer>(canvas, "_renderCacheRetryTimer");
+            var timer = canvas.RenderCacheRetryTimer;
 
             canvas.Dispose();
             model.Dispose();
@@ -124,8 +123,8 @@ public sealed class CanvasCachePreparationLifecycleTests
 
             Assert.True(dispatcherPasses >= 2);
             Assert.False(timer.IsEnabled);
-            Assert.Null(Field<object?>(canvas, "_renderCacheRetrySession"));
-            Assert.False(Field<bool>(canvas, "_renderCacheBuildScheduled"));
+            Assert.Null(canvas.RenderCacheRetrySession);
+            Assert.False(canvas.IsRenderCacheBuildScheduled);
             Assert.Throws<ObjectDisposedException>(() => host.PrepareRenderCacheStep());
         });
     }
@@ -141,10 +140,10 @@ public sealed class CanvasCachePreparationLifecycleTests
             firstCanvas.DocumentViewModel = model;
             var host = Assert.IsType<Direct2DImageRenderHost>(model.RenderSession);
             host.RebuildAll(model.CadEditor.Document);
-            Invoke(firstCanvas, "FlushScheduledRender");
+            firstCanvas.FlushScheduledRenderForTesting();
             Assert.True(PumpDispatcher(TimeSpan.FromMilliseconds(80)) >= 2);
             AssertCanvasSize(firstCanvas);
-            Invoke(firstCanvas, "FlushScheduledRender");
+            firstCanvas.FlushScheduledRenderForTesting();
             var expectedPixels = host.CapturePresentedPixels();
             QueueOwnerCallbackAndArmRetry(firstCanvas, host);
             firstCanvas.Dispose();
@@ -152,20 +151,20 @@ public sealed class CanvasCachePreparationLifecycleTests
             using var secondCanvas = CreateCanvas();
             secondCanvas.DocumentViewModel = model;
             host.RebuildAll(model.CadEditor.Document);
-            Invoke(secondCanvas, "FlushScheduledRender");
+            secondCanvas.FlushScheduledRenderForTesting();
             Assert.True(PumpDispatcher(TimeSpan.FromMilliseconds(80)) >= 2);
             AssertCanvasSize(secondCanvas);
-            Invoke(secondCanvas, "FlushScheduledRender");
+            secondCanvas.FlushScheduledRenderForTesting();
             var currentSource = Assert.IsType<D3D11ImageSource>(secondCanvas.Source);
-            var expectedSurface = Field<nint>(currentSource, "_surface9Ptr");
+            var expectedSurface = currentSource.Surface9Pointer;
             Assert.NotEqual(nint.Zero, expectedSurface);
             Assert.Equal(expectedPixels, host.CapturePresentedPixels());
 
             Assert.True(PumpDispatcher(TimeSpan.FromMilliseconds(80)) >= 2);
             AssertCurrentSurfaceUnchanged(secondCanvas, host, expectedSurface);
             Assert.Equal(expectedPixels, host.CapturePresentedPixels());
-            Assert.False(Field<DispatcherTimer>(firstCanvas, "_renderCacheRetryTimer").IsEnabled);
-            Assert.Null(Field<object?>(firstCanvas, "_renderCacheRetrySession"));
+            Assert.False(firstCanvas.RenderCacheRetryTimer.IsEnabled);
+            Assert.Null(firstCanvas.RenderCacheRetrySession);
         });
     }
 
@@ -251,9 +250,9 @@ public sealed class CanvasCachePreparationLifecycleTests
 
     private static void AssertCurrentSurfaceUnchanged(CadCanvas canvas, Direct2DImageRenderHost host, nint expected)
     {
-        var actual = Field<nint>(Assert.IsType<D3D11ImageSource>(canvas.Source), "_surface9Ptr");
-        var target = Field<ImageSourceDirect2DResource>(host, "_target");
-        var activeSurface = Field<Vortice.Direct3D9.IDirect3DSurface9>(target, "_sharedSurface9").NativePointer;
+        var actual = Assert.IsType<D3D11ImageSource>(canvas.Source).Surface9Pointer;
+        var target = host.Target;
+        var activeSurface = target.SharedSurface9Pointer;
         Assert.Equal(activeSurface, actual);
         Assert.True(expected == actual,
             $"Expected surface {expected}, actual {actual}; target {host.TargetWidth} x {host.TargetHeight}, " +
@@ -264,11 +263,10 @@ public sealed class CanvasCachePreparationLifecycleTests
     {
         // Exercise both cancellation races deterministically; only scheduling is
         // injected. The queued callback and timer run on WPF's real dispatcher.
-        Invoke(canvas, "OnRenderCacheBuildRequested", session, EventArgs.Empty);
-        Assert.True(Field<bool>(canvas, "_renderCacheBuildScheduled"));
-        typeof(CadCanvas).GetField("_renderCacheRetrySession", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(canvas, session);
-        var timer = Field<DispatcherTimer>(canvas, "_renderCacheRetryTimer");
+        canvas.RequestRenderCacheBuildForTesting(session);
+        Assert.True(canvas.IsRenderCacheBuildScheduled);
+        canvas.RenderCacheRetrySession = session;
+        var timer = canvas.RenderCacheRetryTimer;
         timer.Interval = TimeSpan.FromMilliseconds(1);
         timer.Start();
         Assert.True(timer.IsEnabled);
@@ -296,21 +294,6 @@ public sealed class CanvasCachePreparationLifecycleTests
         try { Dispatcher.PushFrame(frame); }
         finally { progress.Stop(); end.Stop(); }
         return passes;
-    }
-
-    private static T Field<T>(object owner, string name) =>
-        (T)owner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner)!;
-
-    private static void Invoke(object owner, string method, params object?[] args)
-    {
-        try
-        {
-            owner.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(owner, args);
-        }
-        catch (TargetInvocationException exception) when (exception.InnerException is not null)
-        {
-            ExceptionDispatchInfo.Capture(exception.InnerException).Throw();
-        }
     }
 
     private static void RunSta(Action action)

@@ -126,18 +126,6 @@
   <data name="ArcThreePoint" xml:space="preserve">
     <value>三点圆弧</value>
   </data>
-  <data name="ArcStartCenterEnd" xml:space="preserve">
-    <value>起点，圆心，端点</value>
-  </data>
-  <data name="ArcStartCenterAngle" xml:space="preserve">
-    <value>起点，圆心，角度</value>
-  </data>
-  <data name="ArcStartCenterLength" xml:space="preserve">
-    <value>起点，圆心，长度</value>
-  </data>
-  <data name="ArcStartEndAngle" xml:space="preserve">
-    <value>起点，端点，角度</value>
-  </data>
   <data name="ArcStartEndDirection" xml:space="preserve">
     <value>起点，端点，方向</value>
   </data>
@@ -146,12 +134,6 @@
   </data>
   <data name="ArcCenterStartEnd" xml:space="preserve">
     <value>圆心，起点，端点</value>
-  </data>
-  <data name="ArcCenterStartAngle" xml:space="preserve">
-    <value>圆心，起点，角度</value>
-  </data>
-  <data name="ArcCenterStartLength" xml:space="preserve">
-    <value>圆心，起点，长度</value>
   </data>
   <data name="ArcContinue" xml:space="preserve">
     <value>连续</value>
@@ -400,7 +382,7 @@
     <value>新建</value>
   </data>
   <data name="Documents" xml:space="preserve">
-    <value>文档</value>
+    <value>图纸</value>
   </data>
   <data name="Refresh" xml:space="preserve">
     <value>刷新</value>
@@ -466,7 +448,7 @@
     <value>切换副侧栏</value>
   </data>
   <data name="DocumentNameCannotBeEmpty" xml:space="preserve">
-    <value>文档名称不能为空。</value>
+    <value>图纸名称不能为空。</value>
   </data>
   <data name="Id" xml:space="preserve">
     <value>Id</value>
@@ -766,7 +748,7 @@
     <value>设置</value>
   </data>
   <data name="DocumentSettings" xml:space="preserve">
-    <value>文档设置</value>
+    <value>图纸设置</value>
   </data>
   <data name="Display" xml:space="preserve">
     <value>显示</value>
@@ -958,16 +940,16 @@
     <value>布局名称不能为空。</value>
   </data>
   <data name="Paper" xml:space="preserve">
-    <value>图纸</value>
+    <value>纸张</value>
   </data>
   <data name="PaperWidth" xml:space="preserve">
-    <value>图纸宽度</value>
+    <value>纸张宽度</value>
   </data>
   <data name="PaperHeight" xml:space="preserve">
-    <value>图纸高度</value>
+    <value>纸张高度</value>
   </data>
   <data name="PaperColor" xml:space="preserve">
-    <value>图纸颜色</value>
+    <value>纸张颜色</value>
   </data>
   <data name="MarginLeft" xml:space="preserve">
     <value>左边距</value>
@@ -1015,10 +997,10 @@
     <value>创建并调整布局视口</value>
   </data>
   <data name="UnsavedDocumentsTitle" xml:space="preserve">
-    <value>未保存的文档</value>
+    <value>未保存的图纸</value>
   </data>
   <data name="UnsavedDocumentsMessage" xml:space="preserve">
-    <value>以下文档包含未保存的更改：</value>
+    <value>以下图纸包含未保存的更改：</value>
   </data>
   <data name="UnsavedDocumentNoPath" xml:space="preserve">
     <value>尚未保存</value>
@@ -1033,7 +1015,7 @@
     <value>当前空间</value>
   </data>
   <data name="EntitySearchEntireDocument" xml:space="preserve">
-    <value>整个文档</value>
+    <value>整个图纸</value>
   </data>
   <data name="EntitySearchHint" xml:space="preserve">
     <value>实体名称、ID、图层或类型</value>
@@ -1051,7 +1033,7 @@
     <value>全部类型</value>
   </data>
   <data name="EntitySearchNoDocument" xml:space="preserve">
-    <value>没有活动文档</value>
+    <value>没有活动图纸</value>
   </data>
   <data name="EntitySearchResultCountFormat" xml:space="preserve">
     <value>共 {0} 个实体</value>
@@ -1243,7 +1225,7 @@
     <value>连接失败</value>
   </data>
   <data name="AiActiveDocumentFormat" xml:space="preserve">
-    <value>当前文档：{0}</value>
+    <value>当前图纸：{0}</value>
   </data>
   <data name="AiGenerating" xml:space="preserve">
     <value>正在生成...</value>
@@ -1348,7 +1330,7 @@
     <value>助手想要运行 {0}，此操作无法撤销：</value>
   </data>
   <data name="AiApprovalDiscardUnsavedChanges" xml:space="preserve">
-    <value>关闭文档时放弃未保存的更改。</value>
+    <value>关闭图纸时放弃未保存的更改。</value>
   </data>
   <data name="AiApprovalOverwriteFile" xml:space="preserve">
     <value>覆盖现有文件。</value>
@@ -1532,7 +1514,7 @@
   <data name="QueryingDrawing" xml:space="preserve"><value>正在查询图纸…</value></data>
   <data name="CompatibleCopyOverwrite" xml:space="preserve"><value>将覆盖所选文件。</value></data>
   <data name="HelpAvailableCommands" xml:space="preserve"><value>可用命令：</value></data>
-  <data name="HelpCoordinateExamples" xml:space="preserve"><value>坐标：LINE → 1.25,2.75 → @10,0 或 @10&lt;45。ARC SCE → 起点 → 圆心 → 终点方向。OFFSET → 距离 → 对象 → 一侧 → DONE。显式坐标不受捕捉影响。</value></data>
+  <data name="HelpCoordinateExamples" xml:space="preserve"><value>坐标：LINE → 1.25,2.75 → @10,0 或 @10&lt;45。ARC CSE → 圆心 → 起点 → 终点方向。OFFSET → 距离 → 对象 → 一侧 → DONE。显式坐标不受捕捉影响。</value></data>
   <data name="HelpHELP" xml:space="preserve"><value>列出命令；HELP LINE 查看用法。</value></data>
   <data name="HelpCLEAR" xml:space="preserve"><value>清空命令记录显示。</value></data>
   <data name="HelpSTATUS" xml:space="preserve"><value>查看当前图纸、对象数量和工具。</value></data>
@@ -1548,7 +1530,7 @@
   <data name="HelpPASTE" xml:space="preserve"><value>移动粘贴预览，左键放置。</value></data>
   <data name="HelpLINE" xml:space="preserve"><value>指定起点、终点；可输入小数、相对及极坐标。</value></data>
   <data name="HelpCIRCLE" xml:space="preserve"><value>选择半径、直径、两点或三点方式，按提示取点。</value></data>
-  <data name="HelpARC" xml:space="preserve"><value>SCE：起点 → 圆心 → 终点方向；3P：起点 → 经过点 → 终点。</value></data>
+  <data name="HelpARC" xml:space="preserve"><value>CSE：圆心 → 起点 → 终点方向；3P：起点 → 经过点 → 终点。</value></data>
   <data name="HelpELLIPSE" xml:space="preserve"><value>CENTER：圆心 → 第一轴端 → 第二轴；ARC 再指定起止方向。</value></data>
   <data name="HelpRECTANGLE" xml:space="preserve"><value>指定两个对角点。</value></data>
   <data name="HelpPOLYLINE" xml:space="preserve"><value>连续指定顶点，DONE 完成。</value></data>
@@ -1575,8 +1557,6 @@
   <data name="PromptArcStart" xml:space="preserve"><value>指定圆弧起点</value></data>
   <data name="PromptArcThrough" xml:space="preserve"><value>指定圆弧经过点</value></data>
   <data name="PromptArcEnd" xml:space="preserve"><value>指定终点方向</value></data>
-  <data name="PromptArcAngle" xml:space="preserve"><value>指定角度方向点</value></data>
-  <data name="PromptArcLength" xml:space="preserve"><value>指定弦长参考点</value></data>
   <data name="PromptArcRadius" xml:space="preserve"><value>指定半径参考点</value></data>
   <data name="MeasurementLength" xml:space="preserve"><value>长度</value></data>
   <data name="MeasurementError" xml:space="preserve"><value>近似长度；误差估计</value></data>
@@ -1708,7 +1688,7 @@
   <data name="TerminalCommandCancellingFormat" xml:space="preserve"><value>正在取消终端命令：{0}</value></data>
   <data name="TerminalCommandCanceledFormat" xml:space="preserve"><value>终端命令已取消：{0}</value></data>
   <data name="TerminalCommandBusy" xml:space="preserve"><value>终端命令仍在执行。按 Esc 取消，并等待它停止后再执行下一条命令。</value></data>
-  <data name="TerminalDocumentUnavailable" xml:space="preserve"><value>原文档已关闭或替换，命令已取消。</value></data>
+  <data name="TerminalDocumentUnavailable" xml:space="preserve"><value>原图纸已关闭或替换，命令已取消。</value></data>
   <data name="PastePlacementPrompt" xml:space="preserve"><value>在画布中单击以放置复制的对象；Esc 取消。</value></data>
   <data name="CloseOtherDocuments" xml:space="preserve"><value>关闭其他图纸</value></data>
   <data name="CloseAllDocuments" xml:space="preserve"><value>关闭所有图纸</value></data>
@@ -1776,5 +1756,1067 @@
   </data>
   <data name="McpTokenCopied" xml:space="preserve">
     <value>令牌已复制。</value>
+  </data>
+  <data name="LowerClipboardReadFailed" xml:space="preserve">
+    <value>无法读取剪贴板：{0}</value>
+  </data>
+  <data name="KeysMenuFile" xml:space="preserve">
+    <value>文件(_F)</value>
+  </data>
+  <data name="KeysMenuView" xml:space="preserve">
+    <value>视图(_V)</value>
+  </data>
+  <data name="KeysMenuLanguage" xml:space="preserve">
+    <value>语言(_L)</value>
+  </data>
+  <data name="L10nErrorSaveTitle" xml:space="preserve">
+    <value>保存失败</value>
+  </data>
+  <data name="L10nErrorOpenTitle" xml:space="preserve">
+    <value>打开失败</value>
+  </data>
+  <data name="L10nErrorInsertImageTitle" xml:space="preserve">
+    <value>插入图片失败</value>
+  </data>
+  <data name="L10nErrorPasteImageTitle" xml:space="preserve">
+    <value>粘贴图片失败</value>
+  </data>
+  <data name="L10nErrorUserSettingsTitle" xml:space="preserve">
+    <value>设置未保存</value>
+  </data>
+  <data name="L10nErrorWorkspaceSettingsTitle" xml:space="preserve">
+    <value>图纸工作区设置未保存</value>
+  </data>
+  <data name="L10nErrorSaveDrawing" xml:space="preserve">
+    <value>无法保存图纸。更改仍保留在打开的图纸中：请重试，或使用“另存为”选择其他位置。</value>
+  </data>
+  <data name="L10nErrorSaveCopy" xml:space="preserve">
+    <value>无法保存副本。打开的图纸未改变：请重试，或选择其他位置。</value>
+  </data>
+  <data name="L10nErrorOpenDrawing" xml:space="preserve">
+    <value>无法打开图纸。请确认文件存在且是 Direct2dCad 图纸，然后重试。</value>
+  </data>
+  <data name="L10nErrorImportDxf" xml:space="preserve">
+    <value>无法导入 DXF 文件。请确认它是 ASCII 格式的 DXF 文件，然后重试。</value>
+  </data>
+  <data name="L10nErrorExportDxf" xml:space="preserve">
+    <value>无法写入 DXF 文件。图纸未改变：请重试，或选择其他位置。</value>
+  </data>
+  <data name="L10nErrorPrint" xml:space="preserve">
+    <value>无法打印图纸。请确认打印机可用，然后重试。</value>
+  </data>
+  <data name="L10nErrorInsertImage" xml:space="preserve">
+    <value>无法插入图片。请确认文件是大小合适的 PNG、JPEG、BMP、GIF、TIFF 或 WebP 图片，然后重试。</value>
+  </data>
+  <data name="L10nErrorPasteImage" xml:space="preserve">
+    <value>无法粘贴剪贴板中的图片。请重新复制，或将其保存为文件后再插入。</value>
+  </data>
+  <data name="L10nErrorSaveUserSettings" xml:space="preserve">
+    <value>无法保存设置。在关闭 Direct2dCad 之前设置仍然有效；请检查设置文件夹是否可写。</value>
+  </data>
+  <data name="L10nErrorSaveWorkspaceSettings" xml:space="preserve">
+    <value>无法保存此图纸的工作区设置（如选择过滤器）。在关闭图纸之前设置仍然有效。</value>
+  </data>
+  <data name="L10nErrorMcpConfigure" xml:space="preserve">
+    <value>无法使用当前设置启动 MCP 服务器。请在设置中检查 MCP 端口，然后重新应用设置。</value>
+  </data>
+  <data name="L10nErrorMessageNotShown" xml:space="preserve">
+    <value>无法显示消息。</value>
+  </data>
+  <data name="L10nErrorReadAccessDenied" xml:space="preserve">
+    <value>您没有读取此文件的权限。请检查文件权限，或将其复制到您可以访问的文件夹。</value>
+  </data>
+  <data name="L10nErrorWriteAccessDenied" xml:space="preserve">
+    <value>您没有在此处写入的权限，或文件为只读。请选择其他位置，或检查文件权限。</value>
+  </data>
+  <data name="L10nErrorReadFile" xml:space="preserve">
+    <value>无法读取文件。文件可能正被其他程序使用，或驱动器不可用。</value>
+  </data>
+  <data name="L10nErrorWriteFile" xml:space="preserve">
+    <value>无法写入文件。文件可能正被其他程序使用，或驱动器已满或不可用。</value>
+  </data>
+  <data name="L10nErrorInvalidDrawing" xml:space="preserve">
+    <value>文件已损坏或不是 Direct2dCad 图纸。如有恢复副本，请从“图纸恢复”中打开。</value>
+  </data>
+  <data name="L10nErrorInvalidDxf" xml:space="preserve">
+    <value>文件已损坏或不是受支持的 DXF 文件。</value>
+  </data>
+  <data name="L10nErrorFileConflict" xml:space="preserve">
+    <value>打开后文件已被其他程序修改。请使用“另存为”保留两个版本，或重新打开文件查看其他更改。</value>
+  </data>
+  <data name="L10nErrorDetailFormat" xml:space="preserve">
+    <value>详细信息：{0}</value>
+  </data>
+  <data name="L10nTerminalReady" xml:space="preserve">
+    <value>Direct2dCad 命令行已就绪。输入 HELP 查看终端命令，输入 TOOLS 查看 CAD 工具。</value>
+  </data>
+  <data name="L10nTerminalActiveDocumentFormat" xml:space="preserve">
+    <value>当前图纸：{0}</value>
+  </data>
+  <data name="L10nTerminalNoActiveDocument" xml:space="preserve">
+    <value>没有活动图纸。</value>
+  </data>
+  <data name="L10nTerminalValueAccepted" xml:space="preserve">
+    <value>已接受数值。</value>
+  </data>
+  <data name="L10nTerminalValueRejected" xml:space="preserve">
+    <value>此步骤不接受该数值。</value>
+  </data>
+  <data name="L10nTerminalPointSyntaxForNumberFormat" xml:space="preserve">
+    <value>此处需要数值，但“{0}”是点坐标格式 (X,Y)。小数请使用句点，例如 12.5。</value>
+  </data>
+  <data name="L10nTerminalEnterCommand" xml:space="preserve">
+    <value>请输入命令。输入 HELP 列出可用命令。</value>
+  </data>
+  <data name="L10nTerminalUnknownCommandFormat" xml:space="preserve">
+    <value>未知命令“{0}”。输入 HELP 列出可用命令。</value>
+  </data>
+  <data name="L10nTerminalUnknownHelpFormat" xml:space="preserve">
+    <value>未知命令“{0}”。</value>
+  </data>
+  <data name="L10nTerminalUsageFormat" xml:space="preserve">
+    <value>用法：{0}</value>
+  </data>
+  <data name="L10nTerminalStatusFormat" xml:space="preserve">
+    <value>图纸：{0} | 实体：{1} | 已选择：{2} | 模式：{3}</value>
+  </data>
+  <data name="L10nTerminalNothingToUndo" xml:space="preserve">
+    <value>没有可撤销的操作。</value>
+  </data>
+  <data name="L10nTerminalUndoCompleted" xml:space="preserve">
+    <value>已撤销。</value>
+  </data>
+  <data name="L10nTerminalNothingToRedo" xml:space="preserve">
+    <value>没有可重做的操作。</value>
+  </data>
+  <data name="L10nTerminalRedoCompleted" xml:space="preserve">
+    <value>已重做。</value>
+  </data>
+  <data name="L10nTerminalViewFitted" xml:space="preserve">
+    <value>视图已缩放到可见内容。</value>
+  </data>
+  <data name="L10nTerminalSelectedFormat" xml:space="preserve">
+    <value>已选择 {0} 个实体。</value>
+  </data>
+  <data name="L10nTerminalDeletedFormat" xml:space="preserve">
+    <value>已删除 {0} 个实体。</value>
+  </data>
+  <data name="L10nTerminalNothingSelected" xml:space="preserve">
+    <value>未选择任何内容。</value>
+  </data>
+  <data name="L10nTerminalCopiedFormat" xml:space="preserve">
+    <value>已复制 {0}。</value>
+  </data>
+  <data name="L10nTerminalCopyUnavailable" xml:space="preserve">
+    <value>未选择任何内容，或所选内容不包含受支持的 CAD 内容。</value>
+  </data>
+  <data name="L10nTerminalPastePreviewFormat" xml:space="preserve">
+    <value>正在预览粘贴 {0}。移动后单击放置。</value>
+  </data>
+  <data name="L10nTerminalPasteUnavailable" xml:space="preserve">
+    <value>剪贴板中没有受支持的 CAD 内容。</value>
+  </data>
+  <data name="L10nTerminalEntityOne" xml:space="preserve">
+    <value>1 个实体</value>
+  </data>
+  <data name="L10nTerminalEntitiesFormat" xml:space="preserve">
+    <value>{0} 个实体</value>
+  </data>
+  <data name="L10nTerminalBlockReferenceOne" xml:space="preserve">
+    <value>1 个块参照</value>
+  </data>
+  <data name="L10nTerminalBlockReferencesFormat" xml:space="preserve">
+    <value>{0} 个块参照</value>
+  </data>
+  <data name="L10nTerminalBlockDefinitionOne" xml:space="preserve">
+    <value>1 个依赖的块定义</value>
+  </data>
+  <data name="L10nTerminalBlockDefinitionsFormat" xml:space="preserve">
+    <value>{0} 个依赖的块定义</value>
+  </data>
+  <data name="L10nTerminalListSeparator" xml:space="preserve">
+    <value>，</value>
+  </data>
+  <data name="L10nTerminalStepAccepted" xml:space="preserve">
+    <value>已接受当前步骤。</value>
+  </data>
+  <data name="L10nTerminalStepIncomplete" xml:space="preserve">
+    <value>当前绘制尚不能完成。</value>
+  </data>
+  <data name="L10nTerminalInteractionCancelled" xml:space="preserve">
+    <value>已取消当前操作，已切换到选择模式。</value>
+  </data>
+  <data name="L10nTerminalRenderStatisticsUnavailable" xml:space="preserve">
+    <value>渲染统计尚不可用。</value>
+  </data>
+  <data name="L10nTerminalModeActiveFormat" xml:space="preserve">
+    <value>已进入{0}模式。请在画布上指定点或输入 X,Y。</value>
+  </data>
+  <data name="L10nTerminalModeUnavailableFormat" xml:space="preserve">
+    <value>无法在当前图纸或空间中启用{0}。</value>
+  </data>
+  <data name="L10nTerminalInvalidPoint" xml:space="preserve">
+    <value>无效的点。</value>
+  </data>
+  <data name="L10nTerminalPointAcceptedFormat" xml:space="preserve">
+    <value>已接受点：{0}</value>
+  </data>
+  <data name="L10nTerminalPointRejected" xml:space="preserve">
+    <value>当前工具不接受点输入。</value>
+  </data>
+  <data name="L10nTerminalDocumentCreatedFormat" xml:space="preserve">
+    <value>已新建图纸“{0}”。</value>
+  </data>
+  <data name="L10nTerminalDocumentOpenedFormat" xml:space="preserve">
+    <value>已打开“{0}”。</value>
+  </data>
+  <data name="L10nTerminalDocumentSavedFormat" xml:space="preserve">
+    <value>已将“{0}”保存到 {1}</value>
+  </data>
+  <data name="L10nTerminalDocumentNotSaved" xml:space="preserve">
+    <value>图纸未保存：保存已取消或失败。</value>
+  </data>
+  <data name="L10nTerminalLayerListFormat" xml:space="preserve">
+    <value>图层（{0}）：{1}</value>
+  </data>
+  <data name="L10nTerminalLayerOffMark" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="L10nTerminalLayerLockedMark" xml:space="preserve">
+    <value>锁定</value>
+  </data>
+  <data name="L10nTerminalLayerFrozenMark" xml:space="preserve">
+    <value>冻结</value>
+  </data>
+  <data name="L10nTerminalLayerCreatedFormat" xml:space="preserve">
+    <value>已新建图层“{0}”。</value>
+  </data>
+  <data name="L10nTerminalDrawingLayerFormat" xml:space="preserve">
+    <value>当前图层：“{0}”。</value>
+  </data>
+  <data name="L10nTerminalLayerRenamedFormat" xml:space="preserve">
+    <value>图层已命名为“{0}”。</value>
+  </data>
+  <data name="L10nTerminalLayerOnFormat" xml:space="preserve">
+    <value>图层“{0}”已打开。</value>
+  </data>
+  <data name="L10nTerminalLayerOffFormat" xml:space="preserve">
+    <value>图层“{0}”已关闭。</value>
+  </data>
+  <data name="L10nTerminalLayerLockedFormat" xml:space="preserve">
+    <value>图层“{0}”已锁定。</value>
+  </data>
+  <data name="L10nTerminalLayerUnlockedFormat" xml:space="preserve">
+    <value>图层“{0}”已解锁。</value>
+  </data>
+  <data name="L10nTerminalLayerFrozenFormat" xml:space="preserve">
+    <value>图层“{0}”已冻结。</value>
+  </data>
+  <data name="L10nTerminalLayerThawedFormat" xml:space="preserve">
+    <value>图层“{0}”已解冻。</value>
+  </data>
+  <data name="L10nTerminalToolFailedFormat" xml:space="preserve">
+    <value>{0} 失败：{1}</value>
+  </data>
+  <data name="L10nHelpBACK" xml:space="preserve">
+    <value>撤销上一个尚未提交的绘图点。</value>
+  </data>
+  <data name="L10nHelpSPLINECV" xml:space="preserve">
+    <value>进入控制点样条曲线绘制模式。</value>
+  </data>
+  <data name="L10nHelpDIMLINEAR" xml:space="preserve">
+    <value>创建水平标注。</value>
+  </data>
+  <data name="L10nHelpDIMVERTICAL" xml:space="preserve">
+    <value>创建垂直标注。</value>
+  </data>
+  <data name="L10nHelpDIMALIGNED" xml:space="preserve">
+    <value>创建对齐标注。</value>
+  </data>
+  <data name="L10nHelpDIMRADIUS" xml:space="preserve">
+    <value>选择圆或圆弧并放置半径标注。</value>
+  </data>
+  <data name="L10nHelpDIMDIAMETER" xml:space="preserve">
+    <value>选择圆或圆弧并放置直径标注。</value>
+  </data>
+  <data name="L10nHelpDIMANGULAR" xml:space="preserve">
+    <value>选择顶点和两条射线上的点，然后放置角度标注。</value>
+  </data>
+  <data name="L10nHelpLEADER" xml:space="preserve">
+    <value>创建带替代文字的引线。</value>
+  </data>
+  <data name="L10nStrokeCapFlat" xml:space="preserve">
+    <value>平头</value>
+  </data>
+  <data name="L10nStrokeCapSquare" xml:space="preserve">
+    <value>方头</value>
+  </data>
+  <data name="L10nStrokeCapRound" xml:space="preserve">
+    <value>圆头</value>
+  </data>
+  <data name="L10nStrokeCapTriangle" xml:space="preserve">
+    <value>三角</value>
+  </data>
+  <data name="L10nDashSolid" xml:space="preserve">
+    <value>实线</value>
+  </data>
+  <data name="L10nDashDash" xml:space="preserve">
+    <value>虚线</value>
+  </data>
+  <data name="L10nDashDot" xml:space="preserve">
+    <value>点线</value>
+  </data>
+  <data name="L10nDashDashDot" xml:space="preserve">
+    <value>点划线</value>
+  </data>
+  <data name="L10nDashDashDotDot" xml:space="preserve">
+    <value>双点划线</value>
+  </data>
+  <data name="L10nLineJoinMiter" xml:space="preserve">
+    <value>斜接</value>
+  </data>
+  <data name="L10nLineJoinBevel" xml:space="preserve">
+    <value>斜角</value>
+  </data>
+  <data name="L10nLineJoinRound" xml:space="preserve">
+    <value>圆角</value>
+  </data>
+  <data name="L10nLineJoinMiterOrBevel" xml:space="preserve">
+    <value>斜接或斜角</value>
+  </data>
+  <data name="L10nUnitWithSymbolFormat" xml:space="preserve">
+    <value>{0} ({1})</value>
+  </data>
+  <data name="L10nFileFilterDrawing" xml:space="preserve">
+    <value>Direct2dCad 图纸</value>
+  </data>
+  <data name="L10nFileFilterCad" xml:space="preserve">
+    <value>CAD 文件</value>
+  </data>
+  <data name="L10nFileFilterDxf" xml:space="preserve">
+    <value>DXF 文件</value>
+  </data>
+  <data name="L10nFileFilterImages" xml:space="preserve">
+    <value>图片文件</value>
+  </data>
+  <data name="L10nFileFilterAll" xml:space="preserve">
+    <value>所有文件</value>
+  </data>
+  <data name="L10nDxfPaperSpace" xml:space="preserve">
+    <value>图纸空间布局内容</value>
+  </data>
+  <data name="L10nDxf3D" xml:space="preserve">
+    <value>三维或拉伸对象</value>
+  </data>
+  <data name="L10nDxfInvalidFormat" xml:space="preserve">
+    <value>无效的 {0}</value>
+  </data>
+  <data name="L10nDxfDegenerateFormat" xml:space="preserve">
+    <value>退化的 {0}</value>
+  </data>
+  <data name="L10nDxfZeroRadiusFormat" xml:space="preserve">
+    <value>半径为零或负数的 {0}</value>
+  </data>
+  <data name="L10nDxfPolylineWidth" xml:space="preserve">
+    <value>已省略多段线宽度</value>
+  </data>
+  <data name="L10nDxfTextAlignment" xml:space="preserve">
+    <value>不支持的 TEXT 对齐或形状</value>
+  </data>
+  <data name="L10nDxfTextHeight" xml:space="preserve">
+    <value>高度为零或负数的 TEXT</value>
+  </data>
+  <data name="L10nDxfTextFont" xml:space="preserve">
+    <value>已替换文字字体</value>
+  </data>
+  <data name="L10nDxfTextEffects" xml:space="preserve">
+    <value>已替换文字字体和效果</value>
+  </data>
+  <data name="L10nDxfMinsert" xml:space="preserve">
+    <value>块阵列 (MINSERT)</value>
+  </data>
+  <data name="L10nDxfAnonymousBlock" xml:space="preserve">
+    <value>特殊匿名块的插入</value>
+  </data>
+  <data name="L10nDxfMissingBlock" xml:space="preserve">
+    <value>缺失块的插入</value>
+  </data>
+  <data name="L10nDxfLineTypeSubstituted" xml:space="preserve">
+    <value>已替换自定义线型</value>
+  </data>
+  <data name="L10nDxfAciColor" xml:space="preserve">
+    <value>已替换 ACI 颜色</value>
+  </data>
+  <data name="L10nDxfDimensionFlattened" xml:space="preserve">
+    <value>标注写为普通直线和文字</value>
+  </data>
+  <data name="L10nDxfRegionCurves" xml:space="preserve">
+    <value>面域转换为精确边界曲线</value>
+  </data>
+  <data name="L10nDxfRegionPolylines" xml:space="preserve">
+    <value>面域转换为边界多段线</value>
+  </data>
+  <data name="L10nDxfFillOmitted" xml:space="preserve">
+    <value>已省略填充</value>
+  </data>
+  <data name="L10nDxfLockOmitted" xml:space="preserve">
+    <value>已省略实体锁定</value>
+  </data>
+  <data name="L10nDxfCapsJoinsOmitted" xml:space="preserve">
+    <value>已省略线端和连接样式</value>
+  </data>
+  <data name="L10nDxfDashDotDot" xml:space="preserve">
+    <value>已替换双点划线样式</value>
+  </data>
+  <data name="L10nDxfLineWeightRounded" xml:space="preserve">
+    <value>线宽已舍入为标准 DXF 值</value>
+  </data>
+  <data name="L10nDxfNameReplaced" xml:space="preserve">
+    <value>图层或块名称已改为有效的 DXF 名称</value>
+  </data>
+  <data name="L10nDxfLineTypeOmitted" xml:space="preserve">
+    <value>已省略自定义线型</value>
+  </data>
+  <data name="L10nDxfUnitless" xml:space="preserve">
+    <value>图纸没有单位</value>
+  </data>
+  <data name="L10nDxfShapeText" xml:space="preserve">
+    <value>CAD文字</value>
+  </data>
+  <data name="L10nDxfRasterImage" xml:space="preserve">
+    <value>光栅图像</value>
+  </data>
+  <data name="L10nDxfOleObject" xml:space="preserve">
+    <value>OLE 对象</value>
+  </data>
+  <data name="L10nDxfSplinePath" xml:space="preserve">
+    <value>含样条段的路径</value>
+  </data>
+  <data name="L10nDxfReportLineFormat" xml:space="preserve">
+    <value>{0}：{1}</value>
+  </data>
+  <data name="L10nUndoFormat" xml:space="preserve">
+    <value>撤销{0}</value>
+  </data>
+  <data name="L10nRedoFormat" xml:space="preserve">
+    <value>重做{0}</value>
+  </data>
+  <data name="L10nUndoNothing" xml:space="preserve">
+    <value>没有可撤销的操作</value>
+  </data>
+  <data name="L10nRedoNothing" xml:space="preserve">
+    <value>没有可重做的操作</value>
+  </data>
+  <data name="L10nCommandAddArc" xml:space="preserve">
+    <value>添加圆弧</value>
+  </data>
+  <data name="L10nCommandAddCircle" xml:space="preserve">
+    <value>添加圆</value>
+  </data>
+  <data name="L10nCommandAddCompositePath" xml:space="preserve">
+    <value>添加复合路径</value>
+  </data>
+  <data name="L10nCommandAddDimension" xml:space="preserve">
+    <value>添加标注</value>
+  </data>
+  <data name="L10nCommandAddEllipseArc" xml:space="preserve">
+    <value>添加椭圆弧</value>
+  </data>
+  <data name="L10nCommandAddEllipse" xml:space="preserve">
+    <value>添加椭圆</value>
+  </data>
+  <data name="L10nCommandAddImage" xml:space="preserve">
+    <value>添加图片</value>
+  </data>
+  <data name="L10nCommandAddLayoutViewport" xml:space="preserve">
+    <value>添加布局视口</value>
+  </data>
+  <data name="L10nCommandAddLine" xml:space="preserve">
+    <value>添加直线</value>
+  </data>
+  <data name="L10nCommandAddOLEObject" xml:space="preserve">
+    <value>添加 OLE 对象</value>
+  </data>
+  <data name="L10nCommandAddPolygon" xml:space="preserve">
+    <value>添加多边形</value>
+  </data>
+  <data name="L10nCommandAddPolyline" xml:space="preserve">
+    <value>添加多段线</value>
+  </data>
+  <data name="L10nCommandAddRectangle" xml:space="preserve">
+    <value>添加矩形</value>
+  </data>
+  <data name="L10nCommandAddShapeText" xml:space="preserve">
+    <value>添加 CAD 文字</value>
+  </data>
+  <data name="L10nCommandAddSpline" xml:space="preserve">
+    <value>添加样条曲线</value>
+  </data>
+  <data name="L10nCommandAddText" xml:space="preserve">
+    <value>添加文字</value>
+  </data>
+  <data name="L10nCommandChangeLayer" xml:space="preserve">
+    <value>更改图层</value>
+  </data>
+  <data name="L10nCommandCreateBlock" xml:space="preserve">
+    <value>创建块</value>
+  </data>
+  <data name="L10nCommandCreateFillStyle" xml:space="preserve">
+    <value>创建填充样式</value>
+  </data>
+  <data name="L10nCommandCreateGraphicStyle" xml:space="preserve">
+    <value>创建图形样式</value>
+  </data>
+  <data name="L10nCommandCreateHatchPattern" xml:space="preserve">
+    <value>创建填充图案</value>
+  </data>
+  <data name="L10nCommandCreateLayer" xml:space="preserve">
+    <value>创建图层</value>
+  </data>
+  <data name="L10nCommandCreateLayout" xml:space="preserve">
+    <value>创建布局</value>
+  </data>
+  <data name="L10nCommandCreateLineType" xml:space="preserve">
+    <value>创建线型</value>
+  </data>
+  <data name="L10nCommandCreateTextStyle" xml:space="preserve">
+    <value>创建文字样式</value>
+  </data>
+  <data name="L10nCommandDeleteBlock" xml:space="preserve">
+    <value>删除块</value>
+  </data>
+  <data name="L10nCommandDeleteEntities" xml:space="preserve">
+    <value>删除实体</value>
+  </data>
+  <data name="L10nCommandDeleteHatchPattern" xml:space="preserve">
+    <value>删除填充图案</value>
+  </data>
+  <data name="L10nCommandDeleteLayer" xml:space="preserve">
+    <value>删除图层</value>
+  </data>
+  <data name="L10nCommandDeleteLayout" xml:space="preserve">
+    <value>删除布局</value>
+  </data>
+  <data name="L10nCommandDeleteLineType" xml:space="preserve">
+    <value>删除线型</value>
+  </data>
+  <data name="L10nCommandDeleteStyle" xml:space="preserve">
+    <value>删除样式</value>
+  </data>
+  <data name="L10nCommandDuplicateEntities" xml:space="preserve">
+    <value>复制实体</value>
+  </data>
+  <data name="L10nCommandInsertBlock" xml:space="preserve">
+    <value>插入块</value>
+  </data>
+  <data name="L10nCommandMirrorEntities" xml:space="preserve">
+    <value>镜像实体</value>
+  </data>
+  <data name="L10nCommandMoveEntities" xml:space="preserve">
+    <value>移动实体</value>
+  </data>
+  <data name="L10nCommandPasteEntities" xml:space="preserve">
+    <value>粘贴实体</value>
+  </data>
+  <data name="L10nCommandRemoveLayoutViewport" xml:space="preserve">
+    <value>删除布局视口</value>
+  </data>
+  <data name="L10nCommandRenameBlock" xml:space="preserve">
+    <value>重命名块</value>
+  </data>
+  <data name="L10nCommandRenameEntity" xml:space="preserve">
+    <value>重命名实体</value>
+  </data>
+  <data name="L10nCommandRenameLayer" xml:space="preserve">
+    <value>重命名图层</value>
+  </data>
+  <data name="L10nCommandRenameLayout" xml:space="preserve">
+    <value>重命名布局</value>
+  </data>
+  <data name="L10nCommandRenameLineType" xml:space="preserve">
+    <value>重命名线型</value>
+  </data>
+  <data name="L10nCommandRenameStyle" xml:space="preserve">
+    <value>重命名样式</value>
+  </data>
+  <data name="L10nCommandRotateEntities" xml:space="preserve">
+    <value>旋转实体</value>
+  </data>
+  <data name="L10nCommandScaleEntities" xml:space="preserve">
+    <value>缩放实体</value>
+  </data>
+  <data name="L10nCommandSetArcGeometry" xml:space="preserve">
+    <value>编辑圆弧</value>
+  </data>
+  <data name="L10nCommandSetBackgroundColor" xml:space="preserve">
+    <value>设置背景颜色</value>
+  </data>
+  <data name="L10nCommandSetBlockBasePoint" xml:space="preserve">
+    <value>设置块基点</value>
+  </data>
+  <data name="L10nCommandSetBlockDefinition" xml:space="preserve">
+    <value>编辑块定义</value>
+  </data>
+  <data name="L10nCommandSetBlockTransform" xml:space="preserve">
+    <value>变换块参照</value>
+  </data>
+  <data name="L10nCommandSetCircleGeometry" xml:space="preserve">
+    <value>编辑圆</value>
+  </data>
+  <data name="L10nCommandSetCompositePathGeometry" xml:space="preserve">
+    <value>编辑复合路径</value>
+  </data>
+  <data name="L10nCommandSetDimension" xml:space="preserve">
+    <value>编辑标注</value>
+  </data>
+  <data name="L10nCommandSetDocumentSettings" xml:space="preserve">
+    <value>更改图纸设置</value>
+  </data>
+  <data name="L10nCommandSetDocumentViewSettings" xml:space="preserve">
+    <value>更改视图设置</value>
+  </data>
+  <data name="L10nCommandSetEllipseArcGeometry" xml:space="preserve">
+    <value>编辑椭圆弧</value>
+  </data>
+  <data name="L10nCommandSetEllipseGeometry" xml:space="preserve">
+    <value>编辑椭圆</value>
+  </data>
+  <data name="L10nCommandSetEntityColorSource" xml:space="preserve">
+    <value>更改颜色来源</value>
+  </data>
+  <data name="L10nCommandSetEntityColor" xml:space="preserve">
+    <value>更改颜色</value>
+  </data>
+  <data name="L10nCommandSetEntityFillStyle" xml:space="preserve">
+    <value>更改填充样式</value>
+  </data>
+  <data name="L10nCommandSetEntityGraphicStyle" xml:space="preserve">
+    <value>更改图形样式</value>
+  </data>
+  <data name="L10nCommandSetEntityLineWeight" xml:space="preserve">
+    <value>更改线宽</value>
+  </data>
+  <data name="L10nCommandSetEntityLocked" xml:space="preserve">
+    <value>锁定或解锁实体</value>
+  </data>
+  <data name="L10nCommandSetEntityOpacity" xml:space="preserve">
+    <value>更改不透明度</value>
+  </data>
+  <data name="L10nCommandSetEntityOrientation" xml:space="preserve">
+    <value>更改方向</value>
+  </data>
+  <data name="L10nCommandSetEntityStrokeStyle" xml:space="preserve">
+    <value>更改线条样式</value>
+  </data>
+  <data name="L10nCommandSetEntityVisibility" xml:space="preserve">
+    <value>显示或隐藏实体</value>
+  </data>
+  <data name="L10nCommandSetEntityZIndex" xml:space="preserve">
+    <value>更改绘制顺序</value>
+  </data>
+  <data name="L10nCommandSetGraphicStyleProperties" xml:space="preserve">
+    <value>编辑图形样式</value>
+  </data>
+  <data name="L10nCommandSetGridType" xml:space="preserve">
+    <value>更改网格类型</value>
+  </data>
+  <data name="L10nCommandSetImageBounds" xml:space="preserve">
+    <value>调整图片大小</value>
+  </data>
+  <data name="L10nCommandSetImageRotation" xml:space="preserve">
+    <value>旋转图片</value>
+  </data>
+  <data name="L10nCommandSetLayerAppearance" xml:space="preserve">
+    <value>更改图层外观</value>
+  </data>
+  <data name="L10nCommandSetLayerDrawingPriorities" xml:space="preserve">
+    <value>更改图层绘制顺序</value>
+  </data>
+  <data name="L10nCommandSetLayerState" xml:space="preserve">
+    <value>更改图层状态</value>
+  </data>
+  <data name="L10nCommandSetLayoutPaperColor" xml:space="preserve">
+    <value>更改纸张颜色</value>
+  </data>
+  <data name="L10nCommandSetLayoutPaper" xml:space="preserve">
+    <value>更改纸张</value>
+  </data>
+  <data name="L10nCommandSetLayoutViewport" xml:space="preserve">
+    <value>编辑布局视口</value>
+  </data>
+  <data name="L10nCommandSetLineGeometry" xml:space="preserve">
+    <value>编辑直线</value>
+  </data>
+  <data name="L10nCommandSetOLEObjectBounds" xml:space="preserve">
+    <value>调整 OLE 对象大小</value>
+  </data>
+  <data name="L10nCommandSetOriginPosition" xml:space="preserve">
+    <value>移动原点</value>
+  </data>
+  <data name="L10nCommandSetOriginSettings" xml:space="preserve">
+    <value>更改原点设置</value>
+  </data>
+  <data name="L10nCommandSetPolylineGeometry" xml:space="preserve">
+    <value>编辑多段线</value>
+  </data>
+  <data name="L10nCommandSetRectangleCornerRadius" xml:space="preserve">
+    <value>更改圆角半径</value>
+  </data>
+  <data name="L10nCommandSetRectangleGeometry" xml:space="preserve">
+    <value>编辑矩形</value>
+  </data>
+  <data name="L10nCommandSetShapeTextContent" xml:space="preserve">
+    <value>编辑 CAD 文字</value>
+  </data>
+  <data name="L10nCommandSetShapeTextFont" xml:space="preserve">
+    <value>更改 CAD 文字字体</value>
+  </data>
+  <data name="L10nCommandSetShapeTextGeometry" xml:space="preserve">
+    <value>移动或缩放 CAD 文字</value>
+  </data>
+  <data name="L10nCommandSetSnapMarkerType" xml:space="preserve">
+    <value>更改捕捉标记</value>
+  </data>
+  <data name="L10nCommandSetSnapSettings" xml:space="preserve">
+    <value>更改捕捉设置</value>
+  </data>
+  <data name="L10nCommandSetSplineGeometry" xml:space="preserve">
+    <value>编辑样条曲线</value>
+  </data>
+  <data name="L10nCommandSetTextContent" xml:space="preserve">
+    <value>编辑文字</value>
+  </data>
+  <data name="L10nCommandSetTextGeometry" xml:space="preserve">
+    <value>移动或缩放文字</value>
+  </data>
+  <data name="L10nCommandSetTextInvertedMargin" xml:space="preserve">
+    <value>更改反白文字边距</value>
+  </data>
+  <data name="L10nCommandSetTextInverted" xml:space="preserve">
+    <value>反白文字</value>
+  </data>
+  <data name="L10nCommandSetTextStyleProperties" xml:space="preserve">
+    <value>编辑文字样式</value>
+  </data>
+  <data name="L10nCommandSetTextStyle" xml:space="preserve">
+    <value>更改文字样式</value>
+  </data>
+  <data name="L10nCommandUpdateOLEObject" xml:space="preserve">
+    <value>更新 OLE 对象</value>
+  </data>
+  <data name="L10nCommandRectangularArray" xml:space="preserve">
+    <value>矩形阵列</value>
+  </data>
+  <data name="L10nCommandPolarArray" xml:space="preserve">
+    <value>环形阵列</value>
+  </data>
+  <data name="L10nCommandUnion" xml:space="preserve">
+    <value>并集</value>
+  </data>
+  <data name="L10nCommandIntersection" xml:space="preserve">
+    <value>交集</value>
+  </data>
+  <data name="L10nCommandDifference" xml:space="preserve">
+    <value>差集</value>
+  </data>
+  <data name="L10nCommandOffset" xml:space="preserve">
+    <value>偏移</value>
+  </data>
+  <data name="L10nCommandTrim" xml:space="preserve">
+    <value>修剪</value>
+  </data>
+  <data name="L10nCommandExtend" xml:space="preserve">
+    <value>延伸</value>
+  </data>
+  <data name="L10nCommandFillet" xml:space="preserve">
+    <value>圆角</value>
+  </data>
+  <data name="L10nCommandChamfer" xml:space="preserve">
+    <value>倒角</value>
+  </data>
+  <data name="L10nCommandJoin" xml:space="preserve">
+    <value>合并</value>
+  </data>
+  <data name="L10nCommandBreak" xml:space="preserve">
+    <value>打断</value>
+  </data>
+  <data name="L10nCommandCommandBatch" xml:space="preserve">
+    <value>多项更改</value>
+  </data>
+  <data name="L10nNoticeDocumentCreated" xml:space="preserve">
+    <value>已新建图纸。</value>
+  </data>
+  <data name="L10nNoticeImageInserted" xml:space="preserve">
+    <value>已插入图片。</value>
+  </data>
+  <data name="L10nNoticeImagePasted" xml:space="preserve">
+    <value>已粘贴图片。</value>
+  </data>
+  <data name="L10nNoticeClipboardHasNoImage" xml:space="preserve">
+    <value>剪贴板中没有图片。</value>
+  </data>
+  <data name="L10nNoticeImageNeedsDocument" xml:space="preserve">
+    <value>请先打开或新建图纸，再插入图片。</value>
+  </data>
+  <data name="A11yDrawingCanvas" xml:space="preserve">
+    <value>绘图画布</value>
+  </data>
+  <data name="A11yCanvasToolStepFormat" xml:space="preserve">
+    <value>当前工具：{0}。{1}</value>
+  </data>
+  <data name="A11yOpenProjectPage" xml:space="preserve">
+    <value>在 GitHub 上打开项目页面</value>
+  </data>
+  <data name="A11yScrollToLatestOutput" xml:space="preserve">
+    <value>滚动到最新输出</value>
+  </data>
+  <data name="A11yRemoveAttachment" xml:space="preserve">
+    <value>移除附件</value>
+  </data>
+  <data name="A11yMinimize" xml:space="preserve">
+    <value>最小化</value>
+  </data>
+  <data name="A11yMaximize" xml:space="preserve">
+    <value>最大化</value>
+  </data>
+  <data name="A11yPanelOptions" xml:space="preserve">
+    <value>面板选项</value>
+  </data>
+  <data name="A11yHidePanel" xml:space="preserve">
+    <value>隐藏面板</value>
+  </data>
+  <data name="A11yDockPanel" xml:space="preserve">
+    <value>停靠面板</value>
+  </data>
+  <data name="A11yAiReplyFormat" xml:space="preserve">
+    <value>AI 回复：{0}</value>
+  </data>
+  <data name="StartTagline" xml:space="preserve">
+    <value>创建、打开和编辑二维 CAD 图纸。</value>
+  </data>
+  <data name="StartSection" xml:space="preserve">
+    <value>开始</value>
+  </data>
+  <data name="StartNewDrawing" xml:space="preserve">
+    <value>新建图纸</value>
+  </data>
+  <data name="StartOpenDrawing" xml:space="preserve">
+    <value>打开…</value>
+  </data>
+  <data name="StartOpenSample" xml:space="preserve">
+    <value>打开示例图纸</value>
+  </data>
+  <data name="StartRecentFiles" xml:space="preserve">
+    <value>最近的文件</value>
+  </data>
+  <data name="StartClearRecent" xml:space="preserve">
+    <value>清除</value>
+  </data>
+  <data name="StartClearRecentHint" xml:space="preserve">
+    <value>清除最近的文件列表</value>
+  </data>
+  <data name="StartNoRecentFiles" xml:space="preserve">
+    <value>打开或保存的图纸会显示在这里。</value>
+  </data>
+  <data name="StartDropHint" xml:space="preserve">
+    <value>将 .d2cad 或 .dxf 文件拖放到窗口即可打开。</value>
+  </data>
+  <data name="StartSampleDrawingName" xml:space="preserve">
+    <value>示例图纸</value>
+  </data>
+  <data name="StartRecentFileMissingFormat" xml:space="preserve">
+    <value>未找到 {0}，已从最近的文件中移除。</value>
+  </data>
+  <data name="StartAiConfigure" xml:space="preserve">
+    <value>配置…</value>
+  </data>
+  <data name="StartAiChecking" xml:space="preserve">
+    <value>正在检查…</value>
+  </data>
+  <data name="StartAiSetupLmStudio" xml:space="preserve">
+    <value>尚未选择模型。请启动 LM Studio 的本地服务器，并在 AI 设置中选择一个模型。</value>
+  </data>
+  <data name="StartAiCodexUnavailable" xml:space="preserve">
+    <value>Codex 不可用</value>
+  </data>
+  <data name="StartAiSetupCodexFormat" xml:space="preserve">
+    <value>无法启动 Codex：{0} 请在 AI 设置中检查其路径和登录状态。</value>
+  </data>
+  <data name="StartAiLmStudioUnreachableFormat" xml:space="preserve">
+    <value>无法连接 LM Studio。请启动 LM Studio 位于 {0} 的本地服务器，然后重试。</value>
+  </data>
+  <data name="StartAiCodexNotFoundFormat" xml:space="preserve">
+    <value>未找到 Codex CLI“{0}”。请安装它，或在 AI 设置中设置其路径。</value>
+  </data>
+  <data name="StartAiServerErrorFormat" xml:space="preserve">
+    <value>AI 服务器返回了错误（{0}）。</value>
+  </data>
+  <data name="StartAiDetails" xml:space="preserve">
+    <value>详细信息</value>
+  </data>
+  <data name="LayoutViewport" xml:space="preserve">
+    <value>布局视口</value>
+  </data>
+  <data name="StartAngle" xml:space="preserve">
+    <value>起始角</value>
+  </data>
+  <data name="CurrentViewport" xml:space="preserve">
+    <value>当前视口</value>
+  </data>
+  <data name="SelectedViewport" xml:space="preserve">
+    <value>选中视口</value>
+  </data>
+  <data name="ShowLayoutSettings" xml:space="preserve">
+    <value>显示布局设置</value>
+  </data>
+  <data name="ToggleLayoutSettings" xml:space="preserve">
+    <value>切换布局设置</value>
+  </data>
+  <data name="L10nModeEllipseCenter" xml:space="preserve">
+    <value>椭圆（圆心）</value>
+  </data>
+  <data name="L10nModeEllipseAxisEnd" xml:space="preserve">
+    <value>椭圆（轴、端点）</value>
+  </data>
+  <data name="L10nModeArcContinue" xml:space="preserve">
+    <value>圆弧（连续）</value>
+  </data>
+  <data name="L10nModeArcThreePoint" xml:space="preserve">
+    <value>圆弧（三点）</value>
+  </data>
+  <data name="L10nModeDimLinearX" xml:space="preserve">
+    <value>水平标注</value>
+  </data>
+  <data name="L10nModeDimLinearY" xml:space="preserve">
+    <value>垂直标注</value>
+  </data>
+  <data name="OleObject" xml:space="preserve">
+    <value>OLE 对象</value>
+  </data>
+  <data name="CompositePath" xml:space="preserve">
+    <value>复合路径</value>
+  </data>
+  <data name="UnsavedDrawing" xml:space="preserve">
+    <value>未保存的图纸</value>
+  </data>
+  <data name="NotSavedYet" xml:space="preserve">
+    <value>尚未保存。</value>
+  </data>
+  <data name="Hidden" xml:space="preserve">
+    <value>已隐藏</value>
+  </data>
+  <data name="Empty" xml:space="preserve">
+    <value>空</value>
+  </data>
+  <data name="IncreaseValue" xml:space="preserve">
+    <value>增大数值</value>
+  </data>
+  <data name="DecreaseValue" xml:space="preserve">
+    <value>减小数值</value>
+  </data>
+  <data name="ResetDockLayout" xml:space="preserve">
+    <value>重置布局</value>
+  </data>
+  <data name="LayerTooltipFormat" xml:space="preserve">
+    <value>ID：{0}，实体数：{1}</value>
+  </data>
+  <data name="EntitySearchTooltipFormat" xml:space="preserve">
+    <value>ID：{0}，图层：{1}，Z：{2}，边界：{3}</value>
+  </data>
+  <data name="LayoutViewportNameFormat" xml:space="preserve">
+    <value>视口 {0}</value>
+  </data>
+  <data name="NameCannotBeEmpty" xml:space="preserve">
+    <value>名称不能为空。</value>
+  </data>
+  <data name="InvalidNumericValue" xml:space="preserve">
+    <value>数值无效。</value>
+  </data>
+  <data name="Shortcuts" xml:space="preserve">
+    <value>快捷键</value>
+  </data>
+  <data name="ShortcutsHelp" xml:space="preserve">
+    <value>点击快捷键按钮后按下新的组合键；按 Esc 取消录制。</value>
+  </data>
+  <data name="ShortcutsSearchPlaceholder" xml:space="preserve">
+    <value>搜索命令或快捷键…</value>
+  </data>
+  <data name="ShortcutCategoryAll" xml:space="preserve">
+    <value>全部分类</value>
+  </data>
+  <data name="ShortcutCategoryFileAndWindow" xml:space="preserve">
+    <value>文件与窗口</value>
+  </data>
+  <data name="ShortcutCategoryToolboxes" xml:space="preserve">
+    <value>工具面板</value>
+  </data>
+  <data name="ShortcutCategoryCanvasEditing" xml:space="preserve">
+    <value>画布编辑</value>
+  </data>
+  <data name="ShortcutCategoryDraftingAndView" xml:space="preserve">
+    <value>绘图辅助与视图</value>
+  </data>
+  <data name="ShortcutCategoryDrawingTools" xml:space="preserve">
+    <value>绘图工具</value>
+  </data>
+  <data name="ShortcutCategoryEditingTools" xml:space="preserve">
+    <value>编辑工具</value>
+  </data>
+  <data name="ShortcutCategoryAnnotationAndBlocks" xml:space="preserve">
+    <value>标注与块</value>
+  </data>
+  <data name="ShortcutScopeApplication" xml:space="preserve">
+    <value>窗口</value>
+  </data>
+  <data name="ShortcutScopeCanvas" xml:space="preserve">
+    <value>画布</value>
+  </data>
+  <data name="ShortcutUnassigned" xml:space="preserve">
+    <value>未设置</value>
+  </data>
+  <data name="ShortcutPressKeys" xml:space="preserve">
+    <value>请按键…</value>
+  </data>
+  <data name="ShortcutClear" xml:space="preserve">
+    <value>清除</value>
+  </data>
+  <data name="ShortcutResetItem" xml:space="preserve">
+    <value>默认</value>
+  </data>
+  <data name="ShortcutReplaceConflict" xml:space="preserve">
+    <value>覆盖原绑定</value>
+  </data>
+  <data name="ShortcutConflictFormat" xml:space="preserve">
+    <value>“{0}”已分配给“{1}”。</value>
+  </data>
+  <data name="ShortcutReservedKey" xml:space="preserve">
+    <value>该按键为系统或焦点导航保留，不可重新绑定。</value>
+  </data>
+  <data name="ShortcutApplicationRequiresModifier" xml:space="preserve">
+    <value>窗口级快捷键必须包含 Ctrl/Alt 修饰键，或使用功能键（F1–F12）。</value>
+  </data>
+  <data name="ShortcutReservedTextEditing" xml:space="preserve">
+    <value>标准文本编辑快捷键不能绑定到窗口作用域。</value>
+  </data>
+  <data name="ShortcutNextPane" xml:space="preserve">
+    <value>下一面板</value>
+  </data>
+  <data name="ShortcutPreviousPane" xml:space="preserve">
+    <value>上一面板</value>
+  </data>
+  <data name="ShortcutPreviousPoint" xml:space="preserve">
+    <value>撤回上一绘图点</value>
+  </data>
+  <data name="ShortcutReselect" xml:space="preserve">
+    <value>重新选择编辑对象</value>
+  </data>
+  <data name="ShortcutNextSnapCandidate" xml:space="preserve">
+    <value>切换下一捕捉候选</value>
+  </data>
+  <data name="ShortcutToggleGrid" xml:space="preserve">
+    <value>切换栅格显示</value>
+  </data>
+  <data name="ShortcutCloseDocument" xml:space="preserve">
+    <value>关闭当前图纸</value>
   </data>
 </root>

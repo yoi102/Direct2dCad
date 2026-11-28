@@ -63,14 +63,16 @@
 
 102 项现有测试通过与 5 项缺陷复现同时成立，说明这些失败条件尚未被覆盖。测试使用当前 Release 输出及 `--no-build --no-restore`；复现程序通过项目引用重新编译所需生产项目。没有重跑完整解决方案、全部 Windows/UI 自动化、真实模型任务、物理打印或外部 CAD 往返验收。
 
-[复现输出](code-review/2026-10-07/probe-output.txt) · [源码与验证记录](code-review/2026-10-07/verification.json) · [复现程序](code-review/2026-10-07/Program.cs.txt) · [项目配置](code-review/2026-10-07/Probe.csproj.txt)
+[源码与验证记录](code-review/2026-10-07/verification.json)
+
+复现程序 `Program.cs.txt`、项目配置 `Probe.csproj.txt` 与原始输出 `probe-output.txt` 已移出工作树，保留在 git 历史中（如标签 `0.2.1`），可用 `git show 0.2.1:docs/code-review/2026-10-07/Program.cs.txt` 取出。
 
 在仓库根目录复验：
 
 ```powershell
 New-Item -ItemType Directory -Force TestResults/code-review-2026-10-07 | Out-Null
-Copy-Item docs/code-review/2026-10-07/Program.cs.txt TestResults/code-review-2026-10-07/Program.cs
-Copy-Item docs/code-review/2026-10-07/Probe.csproj.txt TestResults/code-review-2026-10-07/Probe.csproj
+git show 0.2.1:docs/code-review/2026-10-07/Program.cs.txt | Set-Content -Encoding utf8 TestResults/code-review-2026-10-07/Program.cs
+git show 0.2.1:docs/code-review/2026-10-07/Probe.csproj.txt | Set-Content -Encoding utf8 TestResults/code-review-2026-10-07/Probe.csproj
 dotnet run --project TestResults/code-review-2026-10-07/Probe.csproj -c Release
 ```
 

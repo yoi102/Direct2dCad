@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using Direct2dCad.AI.Contracts;
 using Direct2dCad.CommandLine;
 using Direct2dCad.Db.Cad.Settings;
@@ -22,7 +21,9 @@ public sealed partial class CadToolCommandLineService
         new(["NEW"], "NEW [\"name\"] — Create and activate a document."),
         new(["OPEN"], "OPEN \"absolute-path.d2cad\" — Open and activate a document."),
         new(["SAVE"], "SAVE [\"absolute-path.d2cad\"] — Save the active document; new documents require a path."),
-        new(["LAYER", "LA"], "LAYER [LIST|NEW name|SET name|ON name|OFF name|LOCK name|UNLOCK name|FREEZE name|THAW name|RENAME name new_name] — Quote names containing spaces."),
+        new(
+            ["LAYER", "LA"],
+            "LAYER [LIST|NEW name|SET name|ON name|OFF name|LOCK name|UNLOCK name|FREEZE name|THAW name|RENAME name new_name] — Quote names containing spaces."),
         new(["DIST", "DI"], "DIST x1,y1 x2,y2 — Measure distance and angle in the current display unit."),
         new(["AREA"], "AREA [entity_id ...] — Measure selected or supplied closed entities in the current display unit squared.")
     ];
@@ -33,8 +34,12 @@ public sealed partial class CadToolCommandLineService
     private async Task<CadToolCommandLineExecution?> TryShortcutAsync(string command, string remainder, CancellationToken token)
     {
         if (command.Equals("CADHELP", StringComparison.OrdinalIgnoreCase))
-            return remainder.Length > 0 ? Failure("Usage: CADHELP") : new(true, string.Join(Environment.NewLine, Shortcuts.Select(s => s.Help)) + Environment.NewLine +
-                "SCRIPT \"absolute-path.scr\" — Execute terminal commands sequentially; stop on the first error. Earlier edits are retained." + Environment.NewLine +
+            return remainder.Length > 0
+                ? Failure("Usage: CADHELP")
+                : new(true, string.Join(Environment.NewLine, Shortcuts.Select(s => s.Help)) + Environment.NewLine +
+                "SCRIPT \"absolute-path.scr\" — Execute terminal commands sequentially; stop on the first error. Earlier edits are retained."
+                + Environment.NewLine
+                +
                 "All CAD/AI tools are available as TOOL <name> {JSON}. JSON geometry uses millimetres. Type TOOLS or TOOLHELP <name>.");
         if (FindShortcut(command) is not { } shortcut) return null;
         try
@@ -62,7 +67,8 @@ public sealed partial class CadToolCommandLineService
             object payload;
             switch (name)
             {
-                case "MOVE": case "DUPLICATE":
+                case "MOVE":
+                case "DUPLICATE":
                     var offset = Point(arguments[0]);
                     tool = name == "MOVE" ? "transform_entities" : "duplicate_entities";
                     payload = name == "MOVE" ?
@@ -71,29 +77,54 @@ public sealed partial class CadToolCommandLineService
                     break;
                 case "ROTATE":
                     var rotatePivot = Point(arguments[1]);
-                    payload = new { document_id = document.DocumentId, operation = "rotate", angle_degrees = Number(arguments[0]), pivot_x = rotatePivot.X, pivot_y = rotatePivot.Y };
+                    payload = new
+                    {
+                        document_id = document.DocumentId,
+                        operation = "rotate",
+                        angle_degrees = Number(arguments[0]),
+                        pivot_x = rotatePivot.X,
+                        pivot_y = rotatePivot.Y
+                    };
                     break;
                 case "SCALE":
                     var scalePivot = Point(arguments[1]);
-                    payload = new { document_id = document.DocumentId, operation = "scale", factor = Number(arguments[0]), pivot_x = scalePivot.X, pivot_y = scalePivot.Y };
+                    payload = new
+                    {
+                        document_id = document.DocumentId,
+                        operation = "scale",
+                        factor = Number(arguments[0]),
+                        pivot_x = scalePivot.X,
+                        pivot_y = scalePivot.Y
+                    };
                     break;
                 case "MIRROR":
                     var axis = Point(arguments[0]);
-                    payload = new { document_id = document.DocumentId, operation = "mirror", axis_angle_degrees = Number(arguments[1]), axis_x = axis.X, axis_y = axis.Y };
+                    payload = new
+                    {
+                        document_id = document.DocumentId,
+                        operation = "mirror",
+                        axis_angle_degrees = Number(arguments[1]),
+                        axis_x = axis.X,
+                        axis_y = axis.Y
+                    };
                     break;
                 default:
                     tool = "boolean_regions";
                     long? subject = name == "SUBTRACT" ? long.TryParse(arguments[0], out var id) && id > 0 ? id :
                         throw new ArgumentException("SUBTRACT requires a positive selected subject_entity_id.") : null;
-                    var booleanArguments = new Dictionary<string, object> { ["document_id"] = document.DocumentId,
+                    var booleanArguments = new Dictionary<string, object>
+                    {
+                        ["document_id"] = document.DocumentId,
                         ["operation"] = name == "UNION" ? "union" : name == "INTERSECT" ? "intersection" : "difference",
-                        ["entity_ids"] = document.Session.CadEditor.Selection.EntityIds.Select(id => id.Value).ToArray() };
+                        ["entity_ids"] = document.Session.CadEditor.Selection.EntityIds.Select(id => id.Value).ToArray()
+                    };
                     if (subject is { } subjectId) booleanArguments["subject_entity_id"] = subjectId;
                     payload = booleanArguments;
                     break;
             }
             var executor = new CadWorkspaceToolExecutor(workspace, imageImportService);
-            var result = await executor.ExecuteAsync(new AiToolCall(Guid.NewGuid().ToString("N"), tool, Direct2dCad.AI.Contracts.CadJson.Serialize(payload)), token);
+            var result = await executor.ExecuteAsync(
+                new AiToolCall(Guid.NewGuid().ToString("N"), tool, Direct2dCad.AI.Contracts.CadJson.Serialize(payload)), token);
             return FormatExecutionResult(tool, result);
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or FormatException)

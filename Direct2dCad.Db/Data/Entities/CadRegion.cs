@@ -83,7 +83,7 @@ public sealed class CadRegionContour
 }
 
 /// <summary>Even-odd planar material, including holes and disconnected islands.</summary>
-public sealed class CadRegion : Curve
+public sealed class CadRegion : Curve, ICadGraphicStyledEntity, ICadFillStyledEntity
 {
     private double _area;
     private double _length;
@@ -96,8 +96,9 @@ public sealed class CadRegion : Curve
     public StyleId? GraphicStyleId { get; private set; }
     public StyleId? FillStyleId { get; private set; }
 
-    internal CadRegion(EntityId id, LayerId layer, BlockId owner, IEnumerable<CadRegionContour> contours, string name = "") : base(id, layer, owner, name) => ReplaceGeometry(contours);
-    public void ReplaceGeometry(IEnumerable<CadRegionContour> contours)
+    internal CadRegion(EntityId id, LayerId layer, BlockId owner, IEnumerable<CadRegionContour> contours, string name = "")
+        : base(id, layer, owner, name) => ReplaceGeometry(contours);
+    internal void ReplaceGeometry(IEnumerable<CadRegionContour> contours)
     {
         ArgumentNullException.ThrowIfNull(contours);
         var array = contours.ToArray();
@@ -110,6 +111,8 @@ public sealed class CadRegion : Curve
         _area = area; _length = length; _bounds = bounds;
     }
     public bool Contains(CadPointD point) => CadRegionGeometry.Contains(Contours, point);
-    public void SetGraphicStyleInternal(StyleId? id) => GraphicStyleId = id;
-    public void SetFillStyleInternal(StyleId? id) => FillStyleId = id;
+    internal void SetGraphicStyleInternal(StyleId? id) => GraphicStyleId = id;
+    void ICadGraphicStyledEntity.SetGraphicStyleInternal(StyleId? id) => SetGraphicStyleInternal(id);
+    internal void SetFillStyleInternal(StyleId? id) => FillStyleId = id;
+    void ICadFillStyledEntity.SetFillStyleInternal(StyleId? id) => SetFillStyleInternal(id);
 }

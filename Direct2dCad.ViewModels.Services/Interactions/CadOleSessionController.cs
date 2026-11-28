@@ -1,10 +1,10 @@
 using System.Runtime.ExceptionServices;
-using Direct2dCad.Rendering;
 using Direct2dCad.ChangeTracking;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Editor;
+using Direct2dCad.Rendering;
 using Direct2dCad.ViewModels.Services.Events;
 using Direct2dCad.ViewModels.Services.Platform;
 using MessagePipe;
@@ -24,11 +24,13 @@ public sealed class CadOleSessionController : IDisposable
     private bool _isClearingSessions;
     private readonly SynchronizationContext? _owner = SynchronizationContext.Current;
     private readonly int _ownerThreadId = Environment.CurrentManagedThreadId;
-    internal static TimeSpan OwnerDrawTimeout { get; set; } = TimeSpan.FromSeconds(10);
+    internal static readonly TimeSpan DefaultOwnerDrawTimeout = TimeSpan.FromSeconds(10);
+    private readonly TimeSpan _ownerDrawTimeout;
 
     public CadOleSessionController(CadEditor editor, IOleHostService host,
-        ISubscriber<CadOleObjectUpdatedMessage> updates, Action<EntityId> invalidateView)
+        ISubscriber<CadOleObjectUpdatedMessage> updates, Action<EntityId> invalidateView, TimeSpan? ownerDrawTimeout = null)
     {
+        _ownerDrawTimeout = ownerDrawTimeout ?? DefaultOwnerDrawTimeout;
         _editor = editor ?? throw new ArgumentNullException(nameof(editor));
         _oleHostService = host ?? throw new ArgumentNullException(nameof(host));
         _invalidateView = invalidateView ?? throw new ArgumentNullException(nameof(invalidateView));
@@ -127,7 +129,8 @@ public sealed class CadOleSessionController : IDisposable
         var state = pending;
         CadOleRenderData? result = null;
         ExceptionDispatchInfo? failure = null;
-        using var completed = new ManualResetEventSlim();
+        // Not disposed when the draw is abandoned: a draw already running still sets it when it ends.
+        var completed = new ManualResetEventSlim();
         _owner.Post(_ =>
         {
             if (Interlocked.CompareExchange(ref state, running, pending) != pending)
@@ -136,11 +139,14 @@ public sealed class CadOleSessionController : IDisposable
             catch (Exception exception) { failure = ExceptionDispatchInfo.Capture(exception); }
             finally { completed.Set(); }
         }, null);
-        if (!completed.Wait(OwnerDrawTimeout) &&
-            Interlocked.CompareExchange(ref state, abandoned, pending) == pending)
+        // Still queued: marking it abandoned makes the owner skip it. Already running (an OLE server can
+        // hang mid-draw): it cannot be stopped, so wait once more, bounded, then skip the tile and drop
+        // its late result instead of blocking the print thread for good.
+        if (!completed.Wait(_ownerDrawTimeout) &&
+            (Interlocked.CompareExchange(ref state, abandoned, pending) == pending || !completed.Wait(_ownerDrawTimeout)))
             return null;
 
-        completed.Wait();
+        completed.Dispose();
         failure?.Throw();
         return result;
     }

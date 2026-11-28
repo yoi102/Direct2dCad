@@ -25,7 +25,10 @@ public sealed class SetSplineGeometryCommand : ICadCommand
     }
 
     public SetSplineGeometryCommand(EntityId entityId, CadSplineGeometry geometry)
-    { _entityId = entityId; _geometry = geometry ?? throw new ArgumentNullException(nameof(geometry)); }
+    {
+        _entityId = entityId;
+        _geometry = geometry ?? throw new ArgumentNullException(nameof(geometry));
+    }
 
     public CadDocumentChangeSet Execute(CadDocument document)
     {

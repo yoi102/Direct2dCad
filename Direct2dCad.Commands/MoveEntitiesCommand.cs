@@ -26,6 +26,7 @@ public sealed class MoveEntitiesCommand : ICadCommand
     {
         ArgumentNullException.ThrowIfNull(document);
         CadCommandEntityAccess.EnsureEditable(document, _entityIds);
+        CadTransformFiniteGuard.EnsureTranslation(Name, _entityIds.Select(document.GetEntity), _delta);
         // Redo runs on the exact state undo restored, so capturing again gives the same snapshot.
         var before = CadEntityGeometrySnapshot.Capture(document, _entityIds);
         try

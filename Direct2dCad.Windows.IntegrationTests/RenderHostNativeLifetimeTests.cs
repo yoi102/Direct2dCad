@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
@@ -58,9 +57,7 @@ public sealed class RenderHostNativeLifetimeTests
         Assert.True(statistics.BlockDefinitionCacheBytes > 0, "block definition recorder did not run");
         Assert.True(statistics.TransientGroupCacheBytes > 0, "transient group recorder did not run");
 
-        var target = (ImageSourceDirect2DResource)typeof(Direct2DImageRenderHost)
-            .GetField("_target", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(host)!;
+        var target = host.Target;
         // Hold one reference of our own on the raw device; the host's wrappers are disposed with it.
         var device = target.D3DDevice!.NativePointer;
         Marshal.AddRef(device);

@@ -2,7 +2,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.ViewModels.Toolboxes.EntityProperty;
@@ -63,7 +62,7 @@ public partial class LinePropertyViewModel : EntityPropertyViewModel,
     [ObservableProperty]
     public partial bool IsVisible { get; set; }
 
-    public bool ColorControlsEnabled => !UseByLayerColor;
+    public bool ColorControlsEnabled => SupportsColorSourceSelection ? IsExplicitColorSource : !UseByLayerColor;
 
     public bool LineWeightControlsEnabled => !UseByLayerLineWeight;
 
@@ -207,8 +206,9 @@ public partial class LinePropertyViewModel : EntityPropertyViewModel,
         _isUpdatingGeometryProperties = true;
         try
         {
-            EndX = end.X;
-            EndY = end.Y;
+            var displayEnd = ToDisplayPoint(end);
+            EndX = displayEnd.X;
+            EndY = displayEnd.Y;
         }
         finally
         {
@@ -350,7 +350,7 @@ public partial class TransientLinePropertyViewModel : EntityPropertyViewModel,
     [ObservableProperty]
     public partial bool IsVisible { get; set; }
 
-    public bool ColorControlsEnabled => !UseByLayerColor;
+    public bool ColorControlsEnabled => SupportsColorSourceSelection ? IsExplicitColorSource : !UseByLayerColor;
     public bool LineWeightControlsEnabled => !UseByLayerLineWeight;
 
     public void RefreshFromDocument()

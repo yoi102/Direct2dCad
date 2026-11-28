@@ -1,33 +1,30 @@
-using System;
-using System.Collections.Generic;
-using System.Text;
 using System.Windows.Markup;
 
 namespace Direct2dCad.wpf.Extensions;
 
 internal class EnumBindingSourceExtension : MarkupExtension
 {
-    private Type? enumType;
+    private Type? _enumType;
 
     public Type? EnumType
     {
         get
         {
-            return enumType;
+            return _enumType;
         }
         set
         {
-            if (value != enumType)
+            if (value != _enumType)
             {
                 if (null != value)
                 {
-                    Type enumType = Nullable.GetUnderlyingType(value) ?? value;
+                    var enumType = Nullable.GetUnderlyingType(value) ?? value;
 
                     if (!enumType.IsEnum)
                         throw new ArgumentException("Type must be for an Enum.");
                 }
 
-                enumType = value;
+                _enumType = value;
             }
         }
     }
@@ -42,16 +39,16 @@ internal class EnumBindingSourceExtension : MarkupExtension
 
     public override object ProvideValue(IServiceProvider serviceProvider)
     {
-        if (null == enumType)
+        if (null == _enumType)
             throw new InvalidOperationException("The EnumType must be specified.");
 
-        Type actualEnumType = Nullable.GetUnderlyingType(enumType) ?? enumType;
-        Array enumValues = Enum.GetValues(actualEnumType);
+        var actualEnumType = Nullable.GetUnderlyingType(_enumType) ?? _enumType;
+        var enumValues = Enum.GetValues(actualEnumType);
 
-        if (actualEnumType == enumType)
+        if (actualEnumType == _enumType)
             return enumValues;
 
-        Array tempArray = Array.CreateInstance(actualEnumType, enumValues.Length + 1);
+        var tempArray = Array.CreateInstance(actualEnumType, enumValues.Length + 1);
         enumValues.CopyTo(tempArray, 1);
         return tempArray;
     }

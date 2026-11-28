@@ -1,14 +1,5 @@
-using System.Globalization;
 using System.Text.Json;
-using Direct2dCad.AI.Contracts;
-using Direct2dCad.Commands;
-using Direct2dCad.Db;
-using Direct2dCad.Db.Cad;
-using Direct2dCad.Db.Cad.Settings;
-using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Text;
 using Direct2dCad.Db.Geometry;
-using Direct2dCad.Editor.Commands;
 
 namespace Direct2dCad.Application.Tools;
 

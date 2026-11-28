@@ -45,16 +45,21 @@ public sealed class SettingsPersistenceReviewTests : IDisposable
     }
 
     [Fact]
-    public async Task BriefLockIsRetriedAndLoadsTheRealFile()
+    public void BriefLockIsRetriedAndLoadsTheRealFile()
     {
         SaveUserSettingsWithToken("secret-token");
-        var store = new JsonUserSettingsStore(PathOf("user.json"));
         var held = Lock(PathOf("user.json"));
-        var release = Task.Run(async () => { await Task.Delay(60); held.Dispose(); });
-        var loaded = store.Load();
-        await release;
-        Assert.Equal("secret-token", loaded.Mcp.AccessToken);
-        store.Save(loaded);
+        var retries = new List<int>();
+        // The lock is released when the first attempt has failed, not after a fixed delay that a busy machine
+        // could outlast all retries with.
+        var read = CadSettingsFile.TryRead(PathOf("user.json"), CadSettingsJsonContext.Default.CadUserSettings, attempt =>
+        {
+            retries.Add(attempt);
+            held.Dispose();
+        });
+        Assert.Equal([0], retries);
+        Assert.Equal(CadSettingsReadStatus.Loaded, read.Status);
+        Assert.Equal("secret-token", read.Value!.Mcp.AccessToken);
     }
 
     [Fact]

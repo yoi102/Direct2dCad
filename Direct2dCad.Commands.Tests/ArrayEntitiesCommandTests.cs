@@ -173,6 +173,19 @@ public sealed class ArrayEntitiesCommandTests
         Assert.Equal(3, document.Entities.Count);
     }
 
+    [Fact]
+    public void RectangularArrayChecksAllExtremeCornerPlacementsForOverflow()
+    {
+        var document = CadDocument.Create("Array corner overflow");
+        // Starts past CoordinateLimit; the final (1, 1) cell pulls both axes back inside the limit,
+        // while the (0, 1) and (1, 0) cells remain outside the limit and must still be rejected.
+        var line = document.AddLine(new CadPointD(5e307, 5e307), new CadPointD(5e307, 5e307));
+
+        Assert.Throws<CadTransformRangeException>(() =>
+            new ArrayEntitiesCommand([line.Id], rows: 2, columns: 2, spacingX: -2e307, spacingY: -2e307).Execute(document));
+        Assert.Single(document.Entities);
+    }
+
     private static void AssertPoints(IEnumerable<CadPointD> actual, params CadPointD[] expected)
     {
         var points = actual.ToArray();

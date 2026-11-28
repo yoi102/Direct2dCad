@@ -3,8 +3,10 @@ OleUninitialize
 OleGetClipboard
 OleQueryCreateFromData
 OleCreateFromData
+OleCreateFromFile
 OleLoad
 OleRun
+OleSetContainedObject
 OleSave
 OleDraw
 OleCreateStaticFromData
@@ -29,10 +31,12 @@ GetFileAttributes
 PTOpenProvider
 PTCloseProvider
 PTConvertDevModeToPrintTicket
+ADVF
 IOleClientSite
 IAdviseSink
 IDataObject
 IOleObject
+IViewObject
 IPersistStorage
 IPrintDocumentPackageTarget
 IXpsDocumentPackageTarget

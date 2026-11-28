@@ -33,7 +33,7 @@ public partial class BlocksToolboxViewModel : CadToolboxViewModelBase, IDisposab
         IPublisher<CadBlockDefinitionSelectionChangedMessage> selectionChangedPublisher)
         : base(toolboxLayoutSettingsStore, "toolbox.blocks", DockZone.BottomLeft, isOpenByDefault: true)
     {
-        Title = Localize("Blocks", "Blocks");
+        TitleKey = Direct2dCad.Lang.LangKeys.Blocks;
         Icon = toolboxIconProvider.Blocks;
         CanClose = false;
         _dialogService = dialogService;
@@ -52,6 +52,17 @@ public partial class BlocksToolboxViewModel : CadToolboxViewModelBase, IDisposab
     public string DeleteLabel => Localize("DeleteBlock", "Delete block");
     public string ReferencesLabel => Localize("References", "References");
     public string EntitiesLabel => Localize("Entities", "Entities");
+
+    protected override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        OnPropertyChanged(nameof(InsertLabel));
+        OnPropertyChanged(nameof(EditLabel));
+        OnPropertyChanged(nameof(ExitEditLabel));
+        OnPropertyChanged(nameof(DeleteLabel));
+        OnPropertyChanged(nameof(ReferencesLabel));
+        OnPropertyChanged(nameof(EntitiesLabel));
+    }
 
     [ObservableProperty]
     public partial BlockItemViewModel? SelectedBlock { get; set; }

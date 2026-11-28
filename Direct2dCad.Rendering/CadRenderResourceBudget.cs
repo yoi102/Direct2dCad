@@ -44,7 +44,7 @@ public sealed class CadRenderResourceBudget
         {
             lock (_gate)
                 return new(ProcessLimitBytes, _documents.Sum(d => d.EstimatedBytes),
-                    _documents.Count, _documents.Sum(d => d.Renderers.Count));
+                    _documents.Count, _documents.Sum(d => d._renderers.Count));
         }
     }
 
@@ -57,9 +57,9 @@ public sealed class CadRenderResourceBudget
     public sealed class DocumentLease : IDisposable
     {
         private readonly CadRenderResourceBudget _owner;
-        internal readonly HashSet<RendererLease> Renderers = [];
+        internal readonly HashSet<RendererLease> _renderers = [];
         private bool _disposed;
-        internal long EstimatedBytes => Renderers.Sum(r => r.EstimatedBytes);
+        internal long EstimatedBytes => _renderers.Sum(r => r._estimatedBytes);
         public event EventHandler? BudgetChanged;
         internal void NotifyBudgetChanged()
         {
@@ -72,12 +72,15 @@ public sealed class CadRenderResourceBudget
         internal DocumentLease(CadRenderResourceBudget owner) => _owner = owner;
         public long LimitBytes
         {
-            get { lock (_owner._gate) return _disposed ? 0 : Math.Min(_owner.DocumentLimitBytes,
-                _owner.ProcessLimitBytes / Math.Max(1, _owner._documents.Count)); }
+            get
+            {
+                lock (_owner._gate) return _disposed ? 0 : Math.Min(_owner.DocumentLimitBytes,
+                _owner.ProcessLimitBytes / Math.Max(1, _owner._documents.Count));
+            }
         }
         public CadRenderResourceStatistics Statistics
         {
-            get { lock (_owner._gate) return new(LimitBytes, EstimatedBytes, _disposed ? 0 : 1, Renderers.Count); }
+            get { lock (_owner._gate) return new(LimitBytes, EstimatedBytes, _disposed ? 0 : 1, _renderers.Count); }
         }
         public RendererLease RegisterRenderer()
         {
@@ -86,7 +89,7 @@ public sealed class CadRenderResourceBudget
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 result = new RendererLease(this);
-                Renderers.Add(result);
+                _renderers.Add(result);
             }
             NotifyBudgetChanged();
             return result;
@@ -99,7 +102,7 @@ public sealed class CadRenderResourceBudget
                 if (_disposed) return;
                 _disposed = true;
                 _owner._documents.Remove(this);
-                Renderers.Clear();
+                _renderers.Clear();
                 BudgetChanged = null;
                 remaining = [.. _owner._documents];
             }
@@ -110,19 +113,22 @@ public sealed class CadRenderResourceBudget
         {
             private readonly DocumentLease _document;
             private bool _disposed;
-            internal long EstimatedBytes;
+            internal long _estimatedBytes;
             internal RendererLease(DocumentLease document) => _document = document;
             public long LimitBytes
             {
-                get { lock (_document._owner._gate) return _disposed ? 0 :
-                    _document.LimitBytes / Math.Max(1, _document.Renderers.Count); }
+                get
+                {
+                    lock (_document._owner._gate) return _disposed ? 0 :
+                    _document.LimitBytes / Math.Max(1, _document._renderers.Count);
+                }
             }
             public void Report(long estimatedRetainedBytes)
             {
                 ArgumentOutOfRangeException.ThrowIfNegative(estimatedRetainedBytes);
                 lock (_document._owner._gate)
                 {
-                    if (!_disposed) EstimatedBytes = estimatedRetainedBytes;
+                    if (!_disposed) _estimatedBytes = estimatedRetainedBytes;
                 }
             }
             public void Dispose()
@@ -131,8 +137,8 @@ public sealed class CadRenderResourceBudget
                 {
                     if (_disposed) return;
                     _disposed = true;
-                    EstimatedBytes = 0;
-                    _document.Renderers.Remove(this);
+                    _estimatedBytes = 0;
+                    _document._renderers.Remove(this);
                 }
                 _document.NotifyBudgetChanged();
             }

@@ -168,11 +168,11 @@ internal sealed class Direct2DBackgroundPreparationService : IDisposable
                     .Where(static entity => entity.DefinitionBlockId is not null)
                     .Select(static entity => entity.DefinitionBlockId!.Value)
                     .ToArray())
-                {
-                    SourceSnapshot = owner,
-                    OrderedSourceIndices = order,
-                    MembershipIdentity = sameMembers ? previous!.MembershipIdentity : new object()
-                };
+            {
+                SourceSnapshot = owner,
+                OrderedSourceIndices = order,
+                MembershipIdentity = sameMembers ? previous!.MembershipIdentity : new object()
+            };
         }
 
         // Geometry changes do not alter the transitive block membership graph.

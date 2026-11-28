@@ -294,7 +294,8 @@ internal readonly struct CadDrawingStyleResolver(
             strokeColor,
             lineWeight,
             layer.LineWeight,
-            fillStyleId) with { StrokeStyle = strokeStyle };
+            fillStyleId) with
+        { StrokeStyle = strokeStyle };
     }
 
     private CadColor ResolveStrokeColor(CadColor strokeColor, bool useLayerColor)

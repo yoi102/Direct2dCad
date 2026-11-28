@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using Xunit.Abstractions;
 
 namespace Direct2dCad.Editor.Tests.UndoInvariants;
 

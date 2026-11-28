@@ -1,23 +1,23 @@
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Text;
 using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.HitTesting;
 
 /// <summary>
-/// CAD 几何 HitTest 服务。
-/// 不放到 CadEntity 上，因为不是所有 Entity 都有边缘/填充，
-/// 而且 CadBlockReference 的 HitTest 需要访问 CadDocument。
+/// Hit testing for CAD geometry.
+/// It is not on CadEntity because not every entity has an edge or a fill,
+/// and hit testing a CadBlockReference needs the CadDocument.
 /// </summary>
 public static class CadEntityHitTester
 {
     private const double Epsilon = 1e-12;
+    private const int MaximumExpandedBlockInstances = 1_000_000;
 
     /// <summary>
-    /// 点击边缘。
-    /// tolerance 使用世界坐标单位。
+    /// Hits the edge.
+    /// tolerance is in world units.
     /// </summary>
     public static bool HitTestEdge(
         CadDocument document,
@@ -48,6 +48,7 @@ public static class CadEntityHitTester
         ArgumentNullException.ThrowIfNull(options);
         GuardTolerance(tolerance);
 
+        var remainingBlockExpansions = MaximumExpandedBlockInstances;
         return HitTestEdgeCore(
             document,
             entity,
@@ -57,12 +58,13 @@ public static class CadEntityHitTester
             CadMatrixD.Identity,
             null,
             null,
+            ref remainingBlockExpansions,
             out result);
     }
 
     /// <summary>
-    /// 点击填充区域。
-    /// 只有拥有 FillStyleId 的闭合实体才会命中填充。
+    /// Hits the filled area.
+    /// Only closed entities with a FillStyleId can hit their fill.
     /// </summary>
     public static bool HitTestFill(
         CadDocument document,
@@ -73,11 +75,13 @@ public static class CadEntityHitTester
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(entity);
 
+        var remainingBlockExpansions = MaximumExpandedBlockInstances;
         return HitTestFillCore(
             document,
             entity,
             point,
             null,
+            ref remainingBlockExpansions,
             out result);
     }
 
@@ -90,6 +94,7 @@ public static class CadEntityHitTester
         CadMatrixD transform,
         HashSet<BlockId>? visitedBlocks,
         List<CadEdgePrimitive>? primitives,
+        ref int remainingBlockExpansions,
         out CadHitTestResult result)
     {
         result = default;
@@ -108,6 +113,7 @@ public static class CadEntityHitTester
                 transform,
                 visitedBlocks ?? [],
                 primitives ?? [],
+                ref remainingBlockExpansions,
                 out result);
         }
 
@@ -148,6 +154,7 @@ public static class CadEntityHitTester
         CadEntity entity,
         CadPointD point,
         HashSet<BlockId>? visitedBlocks,
+        ref int remainingBlockExpansions,
         out CadHitTestResult result)
     {
         result = default;
@@ -194,6 +201,7 @@ public static class CadEntityHitTester
                     blockReference,
                     point,
                     visitedBlocks ?? [],
+                    ref remainingBlockExpansions,
                     out result);
 
             default:
@@ -396,17 +404,20 @@ public static class CadEntityHitTester
         CadMatrixD transform,
         HashSet<BlockId> visitedBlocks,
         List<CadEdgePrimitive> primitives,
+        ref int remainingBlockExpansions,
         out CadHitTestResult result)
     {
         result = default;
 
-        if (!document.TryGetBlock(blockReference.DefinitionBlockId, out var definition) ||
+        if (remainingBlockExpansions <= 0 ||
+            !document.TryGetBlock(blockReference.DefinitionBlockId, out var definition) ||
             definition is null ||
             !visitedBlocks.Add(blockReference.DefinitionBlockId))
         {
             return false;
         }
 
+        remainingBlockExpansions--;
         try
         {
             var childTransform = CadBlockTransform.Create(definition, blockReference) * transform;
@@ -424,6 +435,7 @@ public static class CadEntityHitTester
                         childTransform,
                         visitedBlocks,
                         primitives,
+                        ref remainingBlockExpansions,
                         out var childResult))
                 {
                     result = childResult.Prepend(blockReference.Id);
@@ -444,13 +456,16 @@ public static class CadEntityHitTester
         CadBlockReference blockReference,
         CadPointD worldPoint,
         HashSet<BlockId> visitedBlocks,
+        ref int remainingBlockExpansions,
         out CadHitTestResult result)
     {
         result = default;
 
-        if (!visitedBlocks.Add(blockReference.DefinitionBlockId))
+        if (remainingBlockExpansions <= 0 ||
+            !visitedBlocks.Add(blockReference.DefinitionBlockId))
             return false;
 
+        remainingBlockExpansions--;
         try
         {
             var localPoint = TransformWorldToBlockLocal(
@@ -468,6 +483,7 @@ public static class CadEntityHitTester
                         child,
                         localPoint,
                         visitedBlocks,
+                        ref remainingBlockExpansions,
                         out var childResult))
                 {
                     result = new CadHitTestResult(
@@ -564,7 +580,7 @@ public static class CadEntityHitTester
 
             var intersects =
                 ((pi.Y > point.Y) != (pj.Y > point.Y)) &&
-                (point.X < (pj.X - pi.X) * (point.Y - pi.Y) / (pj.Y - pi.Y + Epsilon) + pi.X);
+                (point.X < (pj.X - pi.X) * (point.Y - pi.Y) / (pj.Y - pi.Y) + pi.X);
 
             if (intersects)
                 inside = !inside;
@@ -605,7 +621,7 @@ public static class CadEntityHitTester
     {
         return ((first.Y > point.Y) != (second.Y > point.Y)) &&
                point.X < (second.X - first.X) * (point.Y - first.Y) /
-               (second.Y - first.Y + Epsilon) + first.X;
+               (second.Y - first.Y) + first.X;
     }
 
     private static void GuardTolerance(double tolerance)

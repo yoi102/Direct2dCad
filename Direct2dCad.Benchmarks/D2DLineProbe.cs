@@ -21,7 +21,10 @@ internal static class D2DLineProbe
         Directory.CreateDirectory(outputDirectory);
         using var factory = D2D1.D2D1CreateFactory<ID2D1Factory1>(FactoryType.SingleThreaded);
         D3D11.D3D11CreateDevice(IntPtr.Zero, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
-            [Vortice.Direct3D.FeatureLevel.Level_11_1, Vortice.Direct3D.FeatureLevel.Level_11_0], out ID3D11Device? device, out _, out ID3D11DeviceContext? d3dContext)
+            [Vortice.Direct3D.FeatureLevel.Level_11_1, Vortice.Direct3D.FeatureLevel.Level_11_0],
+            out var device,
+            out _,
+            out var d3dContext)
             .CheckError();
         using var d3d = device!;
         using var immediate = d3dContext!;
@@ -31,14 +34,19 @@ internal static class D2DLineProbe
         using var target = context.CreateBitmap(new SizeI(1600, 900), IntPtr.Zero, 0, new BitmapProperties1
         {
             PixelFormat = new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied),
-            DpiX = 96, DpiY = 96, BitmapOptions = BitmapOptions.Target
+            DpiX = 96,
+            DpiY = 96,
+            BitmapOptions = BitmapOptions.Target
         });
         context.Target = target;
         context.AntialiasMode = AntialiasMode.PerPrimitive;
         using var brush = context.CreateSolidColorBrush(new Color4(0.1f, 0.8f, 0.3f, 1f));
         using var fixedStroke = factory.CreateStrokeStyle(new StrokeStyleProperties1
         {
-            StartCap = CapStyle.Flat, EndCap = CapStyle.Flat, LineJoin = LineJoin.Miter, MiterLimit = 10,
+            StartCap = CapStyle.Flat,
+            EndCap = CapStyle.Flat,
+            LineJoin = LineJoin.Miter,
+            MiterLimit = 10,
             TransformType = StrokeTransformType.Fixed
         }, []);
 

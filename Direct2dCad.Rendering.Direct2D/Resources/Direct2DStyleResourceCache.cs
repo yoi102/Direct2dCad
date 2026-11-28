@@ -3,7 +3,6 @@ using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Cad.Settings;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Rendering.Transient;
-using Vortice;
 using Vortice.Direct2D1;
 using Vortice.Mathematics;
 
@@ -15,6 +14,7 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
     private const float LevelOfDetailMiterLimit = 2.0f;
     private readonly Dictionary<CadColor, ResourceEntry<ID2D1SolidColorBrush>> _brushes = [];
     private readonly Dictionary<StrokeStyleKey, ResourceEntry<ID2D1StrokeStyle>> _strokeStyles = [];
+    private readonly Dictionary<(CadLineTypeDefinition LineType, int ScaleStep), StrokeStyleKey> _frameLineTypeKeys = [];
     private readonly HashSet<CadColor> _usedBrushes = [];
     private readonly HashSet<StrokeStyleKey> _usedStrokeStyles = [];
     private readonly HashSet<CadColor> _unleasedBrushes = [];
@@ -57,6 +57,7 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
 
         _usedBrushes.Clear();
         _usedStrokeStyles.Clear();
+        _frameLineTypeKeys.Clear();
     }
 
     public void CompleteFrame()
@@ -148,21 +149,29 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
 
         if (!(strokeWidth > 0) || !double.IsFinite(strokeWidth))
             strokeWidth = 1;
-        var scale = Math.Pow(2, Math.Round(Math.Log2(1 / strokeWidth) * 64) / 64);
-        var pattern = lineType.DashPattern;
-        var dashes = new float[pattern.Count];
-        for (var index = 0; index < dashes.Length; index++)
-            dashes[index] = (float)Math.Max(Math.Abs(pattern[index]) * scale, 0.001);
-        for (var index = 0; index < dashes.Length; index += 2)
+        var scaleStep = (int)Math.Round(Math.Log2(1 / strokeWidth) * 64);
+        var cacheKey = (lineType, scaleStep);
+        if (!_frameLineTypeKeys.TryGetValue(cacheKey, out var styleKey))
         {
-            if (dashes[index] >= 1)
-                continue;
-            var added = 1 - dashes[index];
-            dashes[index] = 1;
-            if (index + 1 < dashes.Length)
-                dashes[index + 1] = Math.Max(dashes[index + 1] - added, 0.001f);
+            var scale = Math.Pow(2, scaleStep / 64.0);
+            var pattern = lineType.DashPattern;
+            var dashes = new float[pattern.Count];
+            for (var index = 0; index < dashes.Length; index++)
+                dashes[index] = (float)Math.Max(Math.Abs(pattern[index]) * scale, 0.001);
+            for (var index = 0; index < dashes.Length; index += 2)
+            {
+                if (dashes[index] >= 1)
+                    continue;
+                var added = 1 - dashes[index];
+                dashes[index] = 1;
+                if (index + 1 < dashes.Length)
+                    dashes[index + 1] = Math.Max(dashes[index + 1] - added, 0.001f);
+            }
+            styleKey = StrokeStyleKey.CreateCustom(dashes);
+            if (_frameDepth > 0)
+                _frameLineTypeKeys[cacheKey] = styleKey;
         }
-        return GetStrokeStyleForFrame(factory, StrokeStyleKey.CreateCustom(dashes));
+        return GetStrokeStyleForFrame(factory, styleKey);
     }
 
     public ID2D1StrokeStyle? GetOriginStrokeStyle(
@@ -242,10 +251,6 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
         return GetStrokeStyleForFrame(factory, key);
     }
 
-    /// <summary>
-    /// A stroke style that ignores the world transform (width in device-independent pixels) and otherwise
-    /// draws a single line exactly like <paramref name="source"/>. Null for dashed styles or when unavailable.
-    /// </summary>
     /// <summary>
     /// Device-space strokes are only right when the current transform is the final one, i.e. drawing
     /// straight to a surface. A command list is replayed under a transform unknown while recording, and a
@@ -550,6 +555,7 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
         ClearFactoryResources();
         _usedBrushes.Clear();
         _usedStrokeStyles.Clear();
+        _frameLineTypeKeys.Clear();
         _unleasedBrushes.Clear();
         _unleasedStrokeStyles.Clear();
         _deviceContext = null;
@@ -671,7 +677,7 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
             LineJoin == other.LineJoin &&
             DashStyle == other.DashStyle &&
             MiterLimit.Equals(other.MiterLimit) &&
-            (Dashes ?? []).SequenceEqual(other.Dashes ?? []);
+            Dashes.AsSpan().SequenceEqual(other.Dashes);
 
         public override bool Equals(object? obj) => obj is StrokeStyleKey other && Equals(other);
 

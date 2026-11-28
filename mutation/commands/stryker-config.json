@@ -1,7 +1,8 @@
 {
   "stryker-config": {
     "project": "Direct2dCad.Commands.csproj",
-    "test-projects": [ "../../Direct2dCad.Commands.Tests/Direct2dCad.Commands.Tests.csproj" ],
+    "test-projects": [ "Direct2dCad.Commands.MutationTests.csproj" ],
+    "test-runner": "mtp",
     "configuration": "Debug",
     "mutate": [ "**/*.cs" ],
     "coverage-analysis": "perTest",

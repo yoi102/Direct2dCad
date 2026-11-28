@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using AvalonDock.Core;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Direct2dCad.Agent;
@@ -6,10 +7,8 @@ using Direct2dCad.Agent.Codex;
 using Direct2dCad.AI.Contracts;
 using Direct2dCad.Lang.Strings;
 using Direct2dCad.ViewModels.Agents;
-using Direct2dCad.ViewModels.Tools;
 using Direct2dCad.ViewModels.Services.Platform;
-using AvalonDock.Core;
-using Direct2dCad.ViewModels.Services.Events;
+using Direct2dCad.ViewModels.Services.Platform.Notifications;
 using MessagePipe;
 
 namespace Direct2dCad.ViewModels.Toolboxes;
@@ -26,6 +25,7 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
     private readonly IAiFileImportService _fileImportService;
     private readonly IFileDialogService _fileDialogService;
     private readonly IAsyncPublisher<CadToolActivityMessage>? _toolActivityPublisher;
+    private readonly IAccessibilityAnnouncer _accessibilityAnnouncer;
     private readonly AgentConversation _conversation = new();
     // Tool calls run one at a time on both paths; the gate keeps a second prompt from replacing the
     // first should that ever change.
@@ -47,9 +47,11 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
         IImageImportService imageImportService,
         IAiFileImportService fileImportService,
         IFileDialogService fileDialogService,
-        IAsyncPublisher<CadToolActivityMessage>? toolActivityPublisher = null)
+        IAsyncPublisher<CadToolActivityMessage>? toolActivityPublisher = null,
+        IAccessibilityAnnouncer? accessibilityAnnouncer = null)
         : base(toolboxLayoutSettingsStore, "toolbox.ai-assistant", DockZone.RightBottom, isOpenByDefault: false)
     {
+        _accessibilityAnnouncer = accessibilityAnnouncer ?? NullAccessibilityAnnouncer.Instance;
         _chatClient = chatClient;
         _agentRunner = agentRunner;
         _codexAgentClient = codexAgentClient;
@@ -60,12 +62,13 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
         _fileImportService = fileImportService;
         _fileDialogService = fileDialogService;
         _toolActivityPublisher = toolActivityPublisher;
-        Title = Resource("AiAssistant", "AI Assistant");
+        TitleKey = Direct2dCad.Lang.LangKeys.AiAssistant;
         Icon = toolboxIconProvider.Assistant;
         Shortcut = "Ctrl+Shift+A";
         CanClose = false;
 
         ApplySettings(settingsStore.Load());
+        PropertyChanged += OnSetupPropertyChanged;
         UpdateConfiguredStatus();
         Messages.Add(new AiChatItemViewModel(
             AiChatItemKind.System,
@@ -139,6 +142,8 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
 
     public bool HasDocument => _documentViewModel is not null;
 
+    private AiChatItemViewModel? _lastActiveDocumentNotice;
+
     public void Attach(CadDocumentViewModel? documentViewModel)
     {
         if (ReferenceEquals(_documentViewModel, documentViewModel))
@@ -148,34 +153,56 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
         OnPropertyChanged(nameof(HasDocument));
         if (documentViewModel is not null)
         {
-            Messages.Add(new AiChatItemViewModel(
+            var notice = new AiChatItemViewModel(
                 AiChatItemKind.System,
-                string.Format(Resource("AiActiveDocumentFormat", "Active document: {0}"), documentViewModel.CadEditor.Document.Name)));
+                string.Format(Resource("AiActiveDocumentFormat", "Active document: {0}"), documentViewModel.CadEditor.Document.Name));
+            if (Messages.Count > 0 && ReferenceEquals(Messages[^1], _lastActiveDocumentNotice))
+                Messages[^1] = notice;
+            else
+                Messages.Add(notice);
+            _lastActiveDocumentNotice = notice;
         }
     }
 
     [RelayCommand(CanExecute = nameof(CanOpenSettings))]
     private async Task OpenSettingsAsync()
     {
-        var result = await _dialogService.ShowAiAssistantSettingsDialogAsync(
-            new AiAssistantSettingsDialogRequest(
-                CreateSettings(),
-                LmStudioModels.ToArray(),
-                CodexModels.ToArray(),
-                LoadModelsAsync),
-            ViewServiceIdentifiers.RootDialogHost);
-        if (result is null)
+        if (IsBusy)
             return;
+        IsBusy = true;
+        var applied = false;
+        string? resetError = null;
+        try
+        {
+            var result = await _dialogService.ShowAiAssistantSettingsDialogAsync(
+                new AiAssistantSettingsDialogRequest(
+                    CreateSettings(),
+                    LmStudioModels.ToArray(),
+                    CodexModels.ToArray(),
+                    LoadModelsAsync),
+                ViewServiceIdentifiers.RootDialogHost);
+            if (result is null)
+                return;
 
-        ApplySettings(result.Settings);
-        ReplaceModels(LmStudioModels, result.LmStudioModels);
-        ReplaceModels(CodexModels, result.CodexModels);
-        SaveSettings();
-        var resetError = await ResetCodexConversationAsync();
-        _conversation.Clear();
-        UpdateConfiguredStatus();
-        if (resetError is not null)
-            AddError(resetError);
+            ApplySettings(result.Settings);
+            ReplaceModels(LmStudioModels, result.LmStudioModels);
+            ReplaceModels(CodexModels, result.CodexModels);
+            SaveSettings();
+            resetError = await ResetCodexConversationAsync();
+            _conversation.Clear();
+            applied = true;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+
+        if (applied)
+        {
+            UpdateConfiguredStatus();
+            if (resetError is not null)
+                AddError(resetError);
+        }
     }
 
     // The local conversation is cleared whatever happens here; a failed Codex reset only means the
@@ -301,7 +328,7 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
         catch (Exception exception)
         {
             ConnectionStatus = Resource("AiRequestFailed", "Request failed");
-            AddError(exception.Message);
+            AddFailure(exception);
         }
         finally
         {
@@ -360,21 +387,11 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
     {
         if (responseWasEmpty)
             AddError(Resource("AiEmptyResponse", "The model returned an empty response."));
+        if (Provider == AiAssistantProvider.Codex)
+            MarkCodexVerified();
         ConnectionStatus = string.Format(
             Resource("AiReadyModelFormat", "Ready: {0}"),
             model);
-    }
-
-    private void UpdateConfiguredStatus()
-    {
-        var model = Provider == AiAssistantProvider.Codex
-            ? SelectedCodexModel ?? "Codex"
-            : SelectedModel;
-        ConnectionStatus = string.IsNullOrWhiteSpace(model)
-            ? Resource("AiDisconnected", "Not connected")
-            : string.Format(
-                Resource("AiReadyModelFormat", "Ready: {0}"),
-                model);
     }
 
     private bool CanSend() =>
@@ -383,7 +400,11 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
         (Provider == AiAssistantProvider.Codex || !string.IsNullOrWhiteSpace(SelectedModel));
 
     [RelayCommand(CanExecute = nameof(CanStop))]
-    private void Stop() => _requestCancellation?.Cancel();
+    private void Stop()
+    {
+        try { _requestCancellation?.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
 
     private bool CanStop() => IsBusy;
 
@@ -452,16 +473,26 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
     [RelayCommand(CanExecute = nameof(CanClearConversation))]
     private async Task ClearConversationAsync()
     {
-        var resetError = await ResetCodexConversationAsync();
-        _conversation.Clear();
-        Messages.Clear();
-        Attachments.Clear();
-        SendCommand.NotifyCanExecuteChanged();
-        Messages.Add(new AiChatItemViewModel(
-            AiChatItemKind.System,
-            Resource("AiConversationCleared", "Conversation cleared.")));
-        if (resetError is not null)
-            AddError(resetError);
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        try
+        {
+            var resetError = await ResetCodexConversationAsync();
+            _conversation.Clear();
+            Messages.Clear();
+            Attachments.Clear();
+            SendCommand.NotifyCanExecuteChanged();
+            Messages.Add(new AiChatItemViewModel(
+                AiChatItemKind.System,
+                Resource("AiConversationCleared", "Conversation cleared.")));
+            if (resetError is not null)
+                AddError(resetError);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     private void ApplySettings(AiAssistantSettings settings)
@@ -553,6 +584,8 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
                 else
                     Messages.Add(new AiChatItemViewModel(AiChatItemKind.Assistant, agentEvent.Content));
                 EndStreaming();
+                // Streamed deltas are not announced; the finished reply is spoken once.
+                _accessibilityAnnouncer.Announce(string.Format(Resource("A11yAiReplyFormat", "AI reply: {0}"), agentEvent.Content));
                 break;
             case AgentRunEventKind.ToolResult when agentEvent.ToolName is not null:
                 EndStreaming();
@@ -605,13 +638,16 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
         // A cancelled or failed run keeps whatever text had already arrived.
         EndStreaming();
         IsBusy = false;
-        _requestCancellation?.Dispose();
-        _requestCancellation = null;
+        Interlocked.Exchange(ref _requestCancellation, null)?.Dispose();
     }
 
     private bool CanClearConversation() => !IsBusy;
 
-    private void AddError(string message) => Messages.Add(new AiChatItemViewModel(AiChatItemKind.Error, message));
+    private void AddError(string message, string? details = null)
+    {
+        Messages.Add(new AiChatItemViewModel(AiChatItemKind.Error, message, details: details));
+        _accessibilityAnnouncer.Announce(message, AccessibilityAnnouncementPriority.Assertive);
+    }
 
     private void AddAttachment(AiFileImportData file)
     {
@@ -665,10 +701,31 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
     private static string Resource(string key, string fallback) =>
         Strings.ResourceManager.GetString(key, Strings.Culture) ?? fallback;
 
+    private bool _disposed;
+
+    protected override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        if (!IsBusy)
+            RefreshLocalizedStatus();
+    }
+
     public void Dispose()
     {
-        _requestCancellation?.Cancel();
-        _requestCancellation?.Dispose();
+        if (_disposed)
+            return;
+        _disposed = true;
+        PropertyChanged -= OnSetupPropertyChanged;
+        if (!_lifetime.IsCancellationRequested)
+            _lifetime.Cancel();
+        _lifetime.Dispose();
+        var requestCancellation = Interlocked.Exchange(ref _requestCancellation, null);
+        if (requestCancellation is not null)
+        {
+            try { requestCancellation.Cancel(); }
+            catch (ObjectDisposedException) { }
+            requestCancellation.Dispose();
+        }
     }
 }
 
@@ -686,14 +743,22 @@ public sealed partial class AiChatItemViewModel : ObservableObject
     public AiChatItemViewModel(
         AiChatItemKind kind,
         string content,
-        IReadOnlyList<AiImageAttachmentViewModel>? attachments = null)
+        IReadOnlyList<AiImageAttachmentViewModel>? attachments = null,
+        string? details = null)
     {
         Kind = kind;
         Content = content;
         Attachments = attachments?.ToArray() ?? [];
+        Details = string.IsNullOrWhiteSpace(details) ? null : details;
+        Direct2dCad.Lang.CadUiText.Track(this, static item => item.OnPropertyChanged(nameof(Role)));
     }
 
     public AiChatItemKind Kind { get; }
+
+    /// <summary>What a server said about a failure, shown collapsed under the message; null when there is none.</summary>
+    public string? Details { get; }
+
+    public bool HasDetails => Details is not null;
 
     // Assistant replies grow while the model streams, so the bubble text must notify.
     [ObservableProperty]
@@ -712,7 +777,7 @@ public sealed partial class AiChatItemViewModel : ObservableObject
     };
 
     private static string Resource(string key, string fallback) =>
-        Strings.ResourceManager.GetString(key, Strings.Culture) ?? fallback;
+        Direct2dCad.Lang.CadUiText.GetOrDefault(key, fallback);
 }
 
 /// <summary>A tool call that cannot be undone, shown in the panel until the user decides.</summary>

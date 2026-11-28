@@ -1,8 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Cad.Settings;
-using Direct2dCad.Db.Geometry;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Lang;
 
@@ -27,16 +25,27 @@ public partial class CommonEntityPropertyViewModel : IFillPropertySectionViewMod
             SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, r.FillStyleId);
             FillColor = CirclePropertyViewModel.ResolveFillColor(_documentViewModel.CadEditor.Document, r.FillStyleId);
         }
-        foreach (var name in new[] { nameof(IsRegion), nameof(RegionSummary), nameof(FillStyleOptions), nameof(FillControlsEnabled), nameof(FillColorControlsEnabled) }) OnPropertyChanged(name);
+        foreach (var name in new[]
+        {
+            nameof(IsRegion),
+            nameof(RegionSummary),
+            nameof(FillStyleOptions),
+            nameof(FillControlsEnabled),
+            nameof(FillColorControlsEnabled)
+        }) OnPropertyChanged(name);
     }
     partial void OnSelectedFillStyleOptionChanged(FillStyleOption? value)
-    { OnPropertyChanged(nameof(FillColorControlsEnabled)); CommitRegionFill(); }
+    {
+        OnPropertyChanged(nameof(FillColorControlsEnabled));
+        CommitRegionFill();
+    }
     partial void OnFillColorChanged(CadColor value)
-    { if (FillColorControlsEnabled) CommitRegionFill(); }
+    {
+        if (FillColorControlsEnabled) CommitRegionFill();
+    }
     private void CommitRegionFill()
     {
         if (_isRefreshing || !FillControlsEnabled || !TryGetEntity(out var entity) || entity is not CadRegion r) return;
-        var id = CirclePropertyViewModel.ResolveFillStyleId(_documentViewModel.CadEditor.Document, SelectedFillStyleOption, FillColor);
-        if (r.FillStyleId != id) _documentViewModel.CadEditor.SetEntityFillStyle(EntityId, id);
+        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel.CadEditor, EntityId, r.FillStyleId, SelectedFillStyleOption, FillColor);
     }
 }

@@ -1,8 +1,6 @@
-using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Direct2dCad.Client.Common.Settings;
 using Direct2dCad.Rendering;
-using Direct2dCad.Application.Platform;
 using Direct2dCad.ViewModels.Services.Platform;
 
 namespace Direct2dCad.ViewModels.Settings.UserSettings;
@@ -30,14 +28,16 @@ public partial class UserSettingsViewModel : ObservableObject, IUserSettingsDial
             workingCopy.Rendering,
             actualGraphicsDeviceMode);
         Interaction = new InteractionUserSettingsViewModel(workingCopy.Interaction);
+        Shortcuts = new ShortcutsUserSettingsViewModel(workingCopy.Shortcuts);
         Mcp = new McpUserSettingsViewModel(workingCopy.Mcp, mcpService, clipboard);
-        Sections = [General, Rendering, Interaction, Mcp];
+        Sections = [General, Rendering, Interaction, Shortcuts, Mcp];
         SelectedSection = Sections[0];
     }
 
     public GeneralUserSettingsViewModel General { get; }
     public RenderingUserSettingsViewModel Rendering { get; }
     public InteractionUserSettingsViewModel Interaction { get; }
+    public ShortcutsUserSettingsViewModel Shortcuts { get; }
     public McpUserSettingsViewModel Mcp { get; }
     public IReadOnlyList<UserSettingsSectionViewModel> Sections { get; }
 

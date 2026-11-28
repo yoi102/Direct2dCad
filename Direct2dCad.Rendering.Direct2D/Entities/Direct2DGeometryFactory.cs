@@ -2,7 +2,6 @@ using System.Numerics;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Text;
 using Direct2dCad.Db.Geometry;
-using Vortice;
 using Vortice.Direct2D1;
 using Vortice.Mathematics;
 
@@ -87,13 +86,21 @@ internal sealed class Direct2DGeometryFactory
         bool closed)
     {
         var geometry = factory.CreatePathGeometry();
-        using var sink = geometry.Open();
-        sink.BeginFigure(ToVector2(points[0]), closed ? FigureBegin.Filled : FigureBegin.Hollow);
-        for (var index = 1; index < points.Count; index++)
-            sink.AddLine(ToVector2(points[index]));
-        sink.EndFigure(closed ? FigureEnd.Closed : FigureEnd.Open);
-        sink.Close();
-        return geometry;
+        try
+        {
+            using var sink = geometry.Open();
+            sink.BeginFigure(ToVector2(points[0]), closed ? FigureBegin.Filled : FigureBegin.Hollow);
+            for (var index = 1; index < points.Count; index++)
+                sink.AddLine(ToVector2(points[index]));
+            sink.EndFigure(closed ? FigureEnd.Closed : FigureEnd.Open);
+            sink.Close();
+            return geometry;
+        }
+        catch
+        {
+            geometry.Dispose();
+            throw;
+        }
     }
 
     public ID2D1PathGeometry CreateSpline(
@@ -101,25 +108,50 @@ internal sealed class Direct2DGeometryFactory
         IReadOnlyList<CadPointD> fitPoints,
         bool closed) => CreateSpline(factory, CadSpline.CreateBezierSegments(fitPoints, closed), closed);
 
+    public (ID2D1PathGeometry Geometry, int Complexity) CreateSpline(
+        ID2D1Factory factory,
+        CadNurbsCurve curve,
+        bool closed)
+    {
+        try
+        {
+            var segments = curve.CreateDisplayBeziers();
+            return (CreateSpline(factory, segments, closed), segments.Count);
+        }
+        catch (InvalidOperationException)
+        {
+            var points = curve.Tessellate().Points;
+            return (CreatePolyline(factory, points, closed), points.Count);
+        }
+    }
+
     public ID2D1PathGeometry CreateSpline(ID2D1Factory factory, IReadOnlyList<CadBezierSegmentD> segments, bool closed)
     {
         var geometry = factory.CreatePathGeometry();
         if (segments.Count == 0)
             return geometry;
 
-        using var sink = geometry.Open();
-        sink.BeginFigure(ToVector2(segments[0].Start), closed ? FigureBegin.Filled : FigureBegin.Hollow);
-        foreach (var segment in segments)
+        try
         {
-            sink.AddBezier(new BezierSegment(
-                ToVector2(segment.Control1),
-                ToVector2(segment.Control2),
-                ToVector2(segment.End)));
-        }
+            using var sink = geometry.Open();
+            sink.BeginFigure(ToVector2(segments[0].Start), closed ? FigureBegin.Filled : FigureBegin.Hollow);
+            foreach (var segment in segments)
+            {
+                sink.AddBezier(new BezierSegment(
+                    ToVector2(segment.Control1),
+                    ToVector2(segment.Control2),
+                    ToVector2(segment.End)));
+            }
 
-        sink.EndFigure(closed ? FigureEnd.Closed : FigureEnd.Open);
-        sink.Close();
-        return geometry;
+            sink.EndFigure(closed ? FigureEnd.Closed : FigureEnd.Open);
+            sink.Close();
+            return geometry;
+        }
+        catch
+        {
+            geometry.Dispose();
+            throw;
+        }
     }
 
     public ID2D1PathGeometry CreateCompositePath(
@@ -130,54 +162,62 @@ internal sealed class Direct2DGeometryFactory
         ID2D1Factory factory, CadPointD startPoint, IReadOnlyList<CadCompositePathSegment> segments, bool closed)
     {
         var geometry = factory.CreatePathGeometry();
-        using var sink = geometry.Open();
-        var current = startPoint;
-        sink.BeginFigure(ToVector2(current), closed ? FigureBegin.Filled : FigureBegin.Hollow);
-
-        foreach (var segment in segments)
+        try
         {
-            switch (segment)
-            {
-                case CadCompositeLineSegment line:
-                    sink.AddLine(ToVector2(line.End));
-                    current = line.End;
-                    break;
-                case CadCompositeArcSegment arc:
-                    var radius = current.DistanceTo(arc.Center);
-                    var end = CadCompositePath.GetEndPoint(current, arc);
-                    if (Math.Abs(Math.Abs(arc.SweepAngleRadians) - TwoPi) <= FullCircleTolerance)
-                    {
-                        var halfSweep = arc.SweepAngleRadians >= 0 ? Math.PI : -Math.PI;
-                        var middle = RotateAround(current, arc.Center, halfSweep);
-                        sink.AddArc(CreateArcSegment(middle, radius, halfSweep));
-                        sink.AddArc(CreateArcSegment(end, radius, halfSweep));
-                    }
-                    else
-                    {
-                        sink.AddArc(CreateArcSegment(end, radius, arc.SweepAngleRadians));
-                    }
-                    current = end;
-                    break;
-                case CadCompositeSplineSegment spline:
-                    var points = new CadPointD[spline.FitPoints.Count + 1];
-                    points[0] = current;
-                    for (var index = 0; index < spline.FitPoints.Count; index++)
-                        points[index + 1] = spline.FitPoints[index];
-                    foreach (var bezier in CadSpline.CreateBezierSegments(points))
-                    {
-                        sink.AddBezier(new BezierSegment(
-                            ToVector2(bezier.Control1),
-                            ToVector2(bezier.Control2),
-                            ToVector2(bezier.End)));
-                    }
-                    current = spline.FitPoints[^1];
-                    break;
-            }
-        }
+            using var sink = geometry.Open();
+            var current = startPoint;
+            sink.BeginFigure(ToVector2(current), closed ? FigureBegin.Filled : FigureBegin.Hollow);
 
-        sink.EndFigure(closed ? FigureEnd.Closed : FigureEnd.Open);
-        sink.Close();
-        return geometry;
+            foreach (var segment in segments)
+            {
+                switch (segment)
+                {
+                    case CadCompositeLineSegment line:
+                        sink.AddLine(ToVector2(line.End));
+                        current = line.End;
+                        break;
+                    case CadCompositeArcSegment arc:
+                        var radius = current.DistanceTo(arc.Center);
+                        var end = CadCompositePath.GetEndPoint(current, arc);
+                        if (Math.Abs(Math.Abs(arc.SweepAngleRadians) - TwoPi) <= FullCircleTolerance)
+                        {
+                            var halfSweep = arc.SweepAngleRadians >= 0 ? Math.PI : -Math.PI;
+                            var middle = RotateAround(current, arc.Center, halfSweep);
+                            sink.AddArc(CreateArcSegment(middle, radius, halfSweep));
+                            sink.AddArc(CreateArcSegment(end, radius, halfSweep));
+                        }
+                        else
+                        {
+                            sink.AddArc(CreateArcSegment(end, radius, arc.SweepAngleRadians));
+                        }
+                        current = end;
+                        break;
+                    case CadCompositeSplineSegment spline:
+                        var points = new CadPointD[spline.FitPoints.Count + 1];
+                        points[0] = current;
+                        for (var index = 0; index < spline.FitPoints.Count; index++)
+                            points[index + 1] = spline.FitPoints[index];
+                        foreach (var bezier in CadSpline.CreateBezierSegments(points))
+                        {
+                            sink.AddBezier(new BezierSegment(
+                                ToVector2(bezier.Control1),
+                                ToVector2(bezier.Control2),
+                                ToVector2(bezier.End)));
+                        }
+                        current = spline.FitPoints[^1];
+                        break;
+                }
+            }
+
+            sink.EndFigure(closed ? FigureEnd.Closed : FigureEnd.Open);
+            sink.Close();
+            return geometry;
+        }
+        catch
+        {
+            geometry.Dispose();
+            throw;
+        }
     }
 
     public ID2D1PathGeometry CreateArc(
@@ -188,26 +228,34 @@ internal sealed class Direct2DGeometryFactory
         double sweepAngleRadians)
     {
         var geometry = factory.CreatePathGeometry();
-        using var sink = geometry.Open();
-        var startPoint = GetArcPoint(center, radius, startAngleRadians);
-        sink.BeginFigure(ToVector2(startPoint), FigureBegin.Hollow);
-        if (IsFullCircleSweep(sweepAngleRadians))
+        try
         {
-            var halfSweep = sweepAngleRadians >= 0 ? Math.PI : -Math.PI;
-            sink.AddArc(CreateArcSegment(GetArcPoint(center, radius, startAngleRadians + halfSweep), radius, halfSweep));
-            sink.AddArc(CreateArcSegment(startPoint, radius, halfSweep));
-        }
-        else
-        {
-            sink.AddArc(CreateArcSegment(
-                GetArcPoint(center, radius, startAngleRadians + sweepAngleRadians),
-                radius,
-                sweepAngleRadians));
-        }
+            using var sink = geometry.Open();
+            var startPoint = GetArcPoint(center, radius, startAngleRadians);
+            sink.BeginFigure(ToVector2(startPoint), FigureBegin.Hollow);
+            if (IsFullCircleSweep(sweepAngleRadians))
+            {
+                var halfSweep = sweepAngleRadians >= 0 ? Math.PI : -Math.PI;
+                sink.AddArc(CreateArcSegment(GetArcPoint(center, radius, startAngleRadians + halfSweep), radius, halfSweep));
+                sink.AddArc(CreateArcSegment(startPoint, radius, halfSweep));
+            }
+            else
+            {
+                sink.AddArc(CreateArcSegment(
+                    GetArcPoint(center, radius, startAngleRadians + sweepAngleRadians),
+                    radius,
+                    sweepAngleRadians));
+            }
 
-        sink.EndFigure(FigureEnd.Open);
-        sink.Close();
-        return geometry;
+            sink.EndFigure(FigureEnd.Open);
+            sink.Close();
+            return geometry;
+        }
+        catch
+        {
+            geometry.Dispose();
+            throw;
+        }
     }
 
     public ID2D1PathGeometry CreateEllipseArc(
@@ -219,17 +267,25 @@ internal sealed class Direct2DGeometryFactory
         double sweepAngleRadians)
     {
         var geometry = factory.CreatePathGeometry();
-        using var sink = geometry.Open();
-        var startPoint = GetEllipsePoint(center, radiusX, radiusY, startAngleRadians);
-        sink.BeginFigure(ToVector2(startPoint), FigureBegin.Hollow);
-        var count = Math.Max(1, (int)Math.Ceiling(Math.Abs(sweepAngleRadians) / Math.PI));
-        for (var index = 1; index <= count; index++)
-            sink.AddArc(CreateEllipseArcSegment(
-                GetEllipsePoint(center, radiusX, radiusY, startAngleRadians + sweepAngleRadians * index / count),
-                radiusX, radiusY, sweepAngleRadians / count));
-        sink.EndFigure(FigureEnd.Open);
-        sink.Close();
-        return geometry;
+        try
+        {
+            using var sink = geometry.Open();
+            var startPoint = GetEllipsePoint(center, radiusX, radiusY, startAngleRadians);
+            sink.BeginFigure(ToVector2(startPoint), FigureBegin.Hollow);
+            var count = Math.Max(1, (int)Math.Ceiling(Math.Abs(sweepAngleRadians) / Math.PI));
+            for (var index = 1; index <= count; index++)
+                sink.AddArc(CreateEllipseArcSegment(
+                    GetEllipsePoint(center, radiusX, radiusY, startAngleRadians + sweepAngleRadians * index / count),
+                    radiusX, radiusY, sweepAngleRadians / count));
+            sink.EndFigure(FigureEnd.Open);
+            sink.Close();
+            return geometry;
+        }
+        catch
+        {
+            geometry.Dispose();
+            throw;
+        }
     }
 
     private static ArcSegment CreateArcSegment(CadPointD endPoint, double radius, double sweep)

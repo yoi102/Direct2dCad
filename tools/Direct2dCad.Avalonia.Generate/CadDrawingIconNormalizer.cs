@@ -32,15 +32,28 @@ internal static class CadDrawingIconNormalizer
             "ContentSaveAdd" => "M4,3H17L21,7V12 M4,3V21H12 M8,3V9H16V3 M8,21V14H12 M18,14V22 M14,18H22",
             "ShapePlus" => "M3,3H9V9H3Z M21,6A3,3 0 1 1 15,6A3,3 0 1 1 21,6 M6,14L10,21H2Z M18,14V22 M14,18H22",
             "ImagePlus" => "M14,21H3V3H21V14 M3,17L8,12L13,17L16,14 M9,7A1.5,1.5 0 1 1 6,7A1.5,1.5 0 1 1 9,7 M18,15V23 M14,19H22",
-            "Settings" or "Cog" => "M10,2H14L14.5,5L17,6L20,4.8L22,8.2L19.5,10V14L22,15.8L20,19.2L17,18L14.5,19L14,22H10L9.5,19L7,18L4,19.2L2,15.8L4.5,14V10L2,8.2L4,4.8L7,6L9.5,5Z M15.5,12A3.5,3.5 0 1 1 8.5,12A3.5,3.5 0 1 1 15.5,12",
+            "Settings"
+                or "Cog" => "M10,2H14L14.5,5L17,6L20,4.8L22,8.2L19.5,10V14L22,15.8L20,19.2L17,18L14.5,19L14,22H10L9.5,19L7,18L4,19.2L2,15.8L4.5,14V10L2,8.2L4,4.8L7,6L9.5,5Z M15.5,12A3.5,3.5 0 1 1 8.5,12A3.5,3.5 0 1 1 15.5,12",
             _ => null
         };
-        return data is null ? null : GeometryIcon(new XElement("DataTemplate", new XElement("Path", new XAttribute("Data", data), new XAttribute("Stroke", Brush), new XAttribute("StrokeThickness", Stroke), new XAttribute("Fill", "Transparent"))));
+        return data is null
+            ? null
+            : GeometryIcon(
+                new XElement(
+                    "DataTemplate",
+                    new XElement(
+                        "Path",
+                        new XAttribute("Data", data),
+                        new XAttribute("Stroke", Brush),
+                        new XAttribute("StrokeThickness", Stroke),
+                        new XAttribute("Fill", "Transparent"))));
     }
 
     internal static string? GeometryIcon(XElement source)
     {
-        var elements = source.Descendants().Where(e => e.Name.LocalName is "Path" or "Ellipse" or "Rectangle" or "Line" or "Polyline" or "Polygon" or "TextBlock").ToArray();
+        var elements = source.Descendants()
+            .Where(e => e.Name.LocalName is "Path" or "Ellipse" or "Rectangle" or "Line" or "Polyline" or "Polygon" or "TextBlock")
+            .ToArray();
         // Paper/template icons contain real text and retain their original layout.
         if (elements.Length == 0 || elements.Any(e => e.Name.LocalName == "TextBlock")) return null;
         var shapes = elements.Select(Read).ToArray();
@@ -63,7 +76,11 @@ internal static class CadDrawingIconNormalizer
             // arcs/Bezier curves and compact path data. The app needs no WPF code.
             foreach (var figure in PathGeometry.CreateFromGeometry(shape.Geometry).Figures)
             {
-                void Point(string command, Point point) { point = matrix.Transform(point); data.Append(command).Append(N(point.X)).Append(',').Append(N(point.Y)); }
+                void Point(string command, Point point)
+                {
+                    point = matrix.Transform(point);
+                    data.Append(command).Append(N(point.X)).Append(',').Append(N(point.Y));
+                }
                 Point("M", figure.StartPoint);
                 foreach (var segment in figure.Segments)
                 {
@@ -71,13 +88,28 @@ internal static class CadDrawingIconNormalizer
                     else if (segment is LineSegment straight) Point("L", straight.Point);
                     else if (segment is BezierSegment curve) { Point("C", curve.Point1); Point(" ", curve.Point2); Point(" ", curve.Point3); }
                     else if (segment is PolyBezierSegment curves)
-                        for (var i = 0; i < curves.Points.Count; i += 3) { Point("C", curves.Points[i]); Point(" ", curves.Points[i + 1]); Point(" ", curves.Points[i + 2]); }
+                        for (var i = 0; i < curves.Points.Count; i += 3)
+                        {
+                            Point("C", curves.Points[i]);
+                            Point(" ", curves.Points[i + 1]);
+                            Point(" ", curves.Points[i + 2]);
+                        }
                     else if (segment is QuadraticBezierSegment quadratic) { Point("Q", quadratic.Point1); Point(" ", quadratic.Point2); }
                     else if (segment is PolyQuadraticBezierSegment quadratics)
                         for (var i = 0; i < quadratics.Points.Count; i += 2) { Point("Q", quadratics.Points[i]); Point(" ", quadratics.Points[i + 1]); }
                     else if (segment is ArcSegment arc)
                     {
-                        data.Append('A').Append(N(arc.Size.Width * scale)).Append(',').Append(N(arc.Size.Height * scale)).Append(' ').Append(N(arc.RotationAngle)).Append(' ').Append(arc.IsLargeArc ? '1' : '0').Append(',').Append(arc.SweepDirection == SweepDirection.Clockwise ? '1' : '0').Append(' ');
+                        data.Append('A')
+                            .Append(N(arc.Size.Width * scale))
+                            .Append(',')
+                            .Append(N(arc.Size.Height * scale))
+                            .Append(' ')
+                            .Append(N(arc.RotationAngle))
+                            .Append(' ')
+                            .Append(arc.IsLargeArc ? '1' : '0')
+                            .Append(',')
+                            .Append(arc.SweepDirection == SweepDirection.Clockwise ? '1' : '0')
+                            .Append(' ');
                         Point("", arc.Point);
                     }
                     else throw new InvalidOperationException("Unsupported CAD icon segment.");
@@ -87,7 +119,8 @@ internal static class CadDrawingIconNormalizer
             markup.Append("<Path Data=\"").Append(data).Append('"');
             if (shape.Stroked)
             {
-                markup.Append($" Stroke=\"{Brush}\" StrokeThickness=\"{N(Stroke * Math.Clamp(shape.Weight / primaryWeight, .55, 1))}\" StrokeJoin=\"Round\" StrokeLineCap=\"Round\" Fill=\"Transparent\"");
+                markup.Append(
+                    $" Stroke=\"{Brush}\" StrokeThickness=\"{N(Stroke * Math.Clamp(shape.Weight / primaryWeight, .55, 1))}\" StrokeJoin=\"Round\" StrokeLineCap=\"Round\" Fill=\"Transparent\"");
                 if (shape.Dash is { } dash) markup.Append($" StrokeDashArray=\"{SecurityElement.Escape(dash.Replace(' ', ','))}\"");
             }
             else markup.Append($" Fill=\"{Brush}\"");
@@ -99,8 +132,9 @@ internal static class CadDrawingIconNormalizer
 
     private static Shape Read(XElement element)
     {
-        double A(string name, double fallback = 0) => double.TryParse((string?)element.Attribute(name), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : fallback;
-        Geometry geometry = element.Name.LocalName switch
+        double A(string name, double fallback = 0) =>
+            double.TryParse((string?)element.Attribute(name), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : fallback;
+        var geometry = element.Name.LocalName switch
         {
             "Path" => Geometry.Parse((string?)element.Attribute("Data") ?? ""),
             "Ellipse" => new EllipseGeometry(new Rect(0, 0, A("Width"), A("Height"))),
@@ -109,7 +143,14 @@ internal static class CadDrawingIconNormalizer
             "Polyline" or "Polygon" => Geometry.Parse("M" + (string?)element.Attribute("Points") + (element.Name.LocalName == "Polygon" ? "Z" : "")),
             _ => throw new InvalidOperationException("Unsupported CAD icon shape.")
         };
-        return new Shape(geometry, A("Canvas.Left"), A("Canvas.Top"), element.Attribute("Stroke") is not null || ((string?)element.Attribute("Style"))?.Contains("StrokePath") == true, A("StrokeThickness", 2), (string?)element.Attribute("StrokeDashArray"), (string?)element.Attribute("Opacity"));
+        return new Shape(
+            geometry,
+            A("Canvas.Left"),
+            A("Canvas.Top"),
+            element.Attribute("Stroke") is not null || ((string?)element.Attribute("Style"))?.Contains("StrokePath") == true,
+            A("StrokeThickness", 2),
+            (string?)element.Attribute("StrokeDashArray"),
+            (string?)element.Attribute("Opacity"));
     }
 
     private static string N(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);

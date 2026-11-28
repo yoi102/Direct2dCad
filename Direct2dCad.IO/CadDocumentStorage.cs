@@ -45,7 +45,7 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
             cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task WriteSectionsAsync(
+    private async Task WriteSectionsAsync(
         Queue<ISectionPayload> payloads,
         string filePath,
         CadDocumentLoadLimits limits,
@@ -309,7 +309,7 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
         limits.CheckEntities(CountEntities(entitySections));
         foreach (var section in entitySections) CadDocumentFiniteValidation.Validate(section, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        CadDocumentReferenceValidation.ValidateExternalContent(blockReferences,images,limits,cancellationToken);
+        CadDocumentReferenceValidation.ValidateExternalContent(blockReferences, images, limits, cancellationToken);
         var document = CadDocumentMapper.FromSections(
             documentInfo,
             settings,
@@ -329,11 +329,11 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
             shapeTexts,
             images,
             oleObjects,
-            blockReferences, cancellationToken);
+            blockReferences, cancellationToken, validateAndRefresh: false);
         CadRegionStorage.Restore(document, regions, cancellationToken);
+        CadDimensionStorage.Restore(document, dimensions, cancellationToken);
         CadDocumentReferenceValidation.ValidateKnownReferences(document, cancellationToken);
         document.RefreshBlockReferenceBounds(cancellationToken);
-        CadDimensionStorage.Restore(document, dimensions, cancellationToken);
         CadDocumentMapper.ApplyBlockEntityOrders(document, blocks);
         if (notices.Count > 0)
             document.SetCompatibilityReadOnly(string.Join(" ", notices) + " Open read-only or save a compatible copy.");
@@ -357,27 +357,28 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
             .Where(p => SkippableSections.Contains(p.Entry.Kind) && CadSectionMigrationRegistry.IsNewerThanSupported(p.Entry.Kind, p.Entry.Version))
             .Select(p => p.Entry.Kind).OrderBy(kind => kind).ToArray();
         if (skipped.Length == 0) return payloads;
-        notices.Add($"This drawing was saved by a newer version of Direct2dCad. Its {string.Join(", ", skipped)} objects cannot be read by this version and are not shown.");
+        notices.Add(
+            $"This drawing was saved by a newer version of Direct2dCad. Its {string.Join(", ", skipped)} objects cannot be read by this version and are not shown.");
         return payloads.Where(p => !skipped.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value);
     }
 
     private static long CountEntities(IEnumerable<object> sections) => sections.Sum(static section => section switch
     {
-        CadLinesSection s => (long)s.Lines.Count,
-        CadCirclesSection s => s.Circles.Count,
-        CadEllipsesSection s => s.Ellipses.Count + (long)(s.EllipseArcs?.Count ?? 0),
-        CadArcsSection s => s.Arcs.Count,
-        CadRectanglesSection s => s.Rectangles.Count,
-        CadPolylinesSection s => s.Polylines.Count,
-        CadSplinesSection s => s.Splines.Count,
-        CadCompositePathsSection s => s.CompositePaths.Count,
-        CadTextsSection s => s.Texts.Count,
-        CadShapeTextsSection s => s.ShapeTexts.Count,
-        CadImagesSection s => s.Images.Count,
-        CadOleObjectsSection s => s.OleObjects.Count,
-        CadBlockReferencesSection s => s.BlockReferences.Count,
-        CadRegionsSection s => s.Regions.Count,
-        CadDimensionsSection s => s.Dimensions.Count,
+        CadLinesSection s => (long)(s.Lines?.Count ?? throw new InvalidDataException("Missing lines collection.")),
+        CadCirclesSection s => s.Circles?.Count ?? throw new InvalidDataException("Missing circles collection."),
+        CadEllipsesSection s => (s.Ellipses?.Count ?? throw new InvalidDataException("Missing ellipses collection.")) + (long)(s.EllipseArcs?.Count ?? 0),
+        CadArcsSection s => s.Arcs?.Count ?? throw new InvalidDataException("Missing arcs collection."),
+        CadRectanglesSection s => s.Rectangles?.Count ?? throw new InvalidDataException("Missing rectangles collection."),
+        CadPolylinesSection s => s.Polylines?.Count ?? throw new InvalidDataException("Missing polylines collection."),
+        CadSplinesSection s => s.Splines?.Count ?? throw new InvalidDataException("Missing splines collection."),
+        CadCompositePathsSection s => s.CompositePaths?.Count ?? throw new InvalidDataException("Missing composite paths collection."),
+        CadTextsSection s => s.Texts?.Count ?? throw new InvalidDataException("Missing texts collection."),
+        CadShapeTextsSection s => s.ShapeTexts?.Count ?? throw new InvalidDataException("Missing shape texts collection."),
+        CadImagesSection s => s.Images?.Count ?? throw new InvalidDataException("Missing images collection."),
+        CadOleObjectsSection s => s.OleObjects?.Count ?? throw new InvalidDataException("Missing OLE objects collection."),
+        CadBlockReferencesSection s => s.BlockReferences?.Count ?? throw new InvalidDataException("Missing block references collection."),
+        CadRegionsSection s => s.Regions?.Count ?? throw new InvalidDataException("Missing regions collection."),
+        CadDimensionsSection s => s.Dimensions?.Count ?? throw new InvalidDataException("Missing dimensions collection."),
         _ => 0L
     });
 
@@ -579,20 +580,20 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
 
     internal enum SaveStep { FlushedToDisk, Committing }
 
-    /// <summary>Test seam: observes the save steps of the current async flow only.</summary>
-    internal static readonly AsyncLocal<Action<SaveStep>?> SaveStepObserver = new();
+    /// <summary>Test seam: observes the save steps of this storage instance; none by default.</summary>
+    internal Action<SaveStep>? SaveStepObserver { get; init; }
 
     // FlushAsync only empties managed buffers. The data must reach the disk before it replaces the old file,
     // or a power loss after the rename can leave an empty or torn drawing in its place.
-    private static void FlushToDisk(FileStream stream)
+    private void FlushToDisk(FileStream stream)
     {
         stream.Flush(flushToDisk: true);
-        SaveStepObserver.Value?.Invoke(SaveStep.FlushedToDisk);
+        SaveStepObserver?.Invoke(SaveStep.FlushedToDisk);
     }
 
-    private static void CommitTemporaryFile(string temporaryPath, string destinationPath)
+    private void CommitTemporaryFile(string temporaryPath, string destinationPath)
     {
-        SaveStepObserver.Value?.Invoke(SaveStep.Committing);
+        SaveStepObserver?.Invoke(SaveStep.Committing);
         File.Move(temporaryPath, destinationPath, overwrite: true);
     }
 

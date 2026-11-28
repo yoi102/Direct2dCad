@@ -10,11 +10,13 @@ public interface ICadCommandLineService
     string? GetInputHint(string commandText) => null;
 }
 
+/// <param name="IsHidden">A developer command: it runs, but HELP and completion do not list it.</param>
 public sealed record CadCommandLineDescriptor(
     string Name,
     string Aliases,
     string Syntax,
-    string Description);
+    string Description,
+    bool IsHidden = false);
 
 public sealed record CadCommandLineResult(
     bool Success,

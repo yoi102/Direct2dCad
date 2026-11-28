@@ -99,7 +99,7 @@
                     Padding="0"
                     Command="{Binding RefreshModelsCommand}"
                     Style="{StaticResource MaterialDesignFlatButton}"
-                    ToolTip="{I18N {x:Static r:LangKeys.RefreshModels}}">
+                    ToolTip="{I18N {x:Static r:LangKeys.RefreshModels}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.RefreshModels}}">
                 <md:PackIcon Width="17" Height="17" Kind="Refresh" />
             </Button>
 
@@ -188,7 +188,7 @@
                     Padding="0"
                     Command="{Binding RefreshModelsCommand}"
                     Style="{StaticResource MaterialDesignFlatButton}"
-                    ToolTip="{I18N {x:Static r:LangKeys.RefreshModels}}">
+                    ToolTip="{I18N {x:Static r:LangKeys.RefreshModels}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.RefreshModels}}">
                 <md:PackIcon Width="17" Height="17" Kind="Refresh" />
             </Button>
 

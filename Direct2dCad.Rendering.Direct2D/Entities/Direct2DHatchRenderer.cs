@@ -5,9 +5,7 @@ using Direct2dCad.Rendering.Direct2D.Resources;
 using Direct2dCad.Rendering.Direct2D.Scene;
 using Direct2dCad.Rendering.Transient;
 using Vortice;
-using Vortice.DCommon;
 using Vortice.Direct2D1;
-using Vortice.Mathematics;
 
 namespace Direct2dCad.Rendering.Direct2D.Entities;
 

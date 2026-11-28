@@ -1,9 +1,9 @@
 using System.Collections.ObjectModel;
 using AvalonDock.Core;
-using AvalonDock.Mvvm;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Direct2dCad.Lang;
+using Direct2dCad.ViewModels.Localization;
 using Direct2dCad.ViewModels.Services.Documents;
 
 namespace Direct2dCad.ViewModels;
@@ -32,8 +32,21 @@ public partial class MainViewModel
                 RecoveryEntries.Add(entry);
             HasRecoveryEntries = RecoveryEntries.Count > 0;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        { _snackbarService.Enqueue($"{CadUiText.Get(LangKeys.RecoveryCleanupFailed)}: {ex.Message}"); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            _snackbarService.Enqueue($"{CadUiText.Get(LangKeys.RecoveryCleanupFailed)}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// The hosts' startup step, once the window and its saved layout are up: lists the copies an earlier session left
+    /// and opens the Recovery panel only when there are any (nothing else needs that dock at startup).
+    /// </summary>
+    public void ShowRecoveryAtStartup()
+    {
+        RefreshRecoveryEntries();
+        DrawingRecovery.IsOpenByDefault = HasRecoveryEntries;
+        DrawingRecovery.IsOpen = HasRecoveryEntries;
     }
 
     public async Task CaptureRecoveryCopiesAsync()
@@ -48,7 +61,7 @@ public partial class MainViewModel
         foreach (var document in _dockLayoutService.Documents.OfType<EditorTabViewModel>().ToArray())
             await document.CompleteRecoveryCloseAsync();
         try { await _recoveryStore.CompleteSessionAsync(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             _snackbarService.Enqueue($"{CadUiText.Get(LangKeys.RecoveryCleanupFailed)}: {ex.Message}");
         }
@@ -68,7 +81,7 @@ public partial class MainViewModel
     {
         if (IsRecoveryActionRunning) return;
         try { await ClearRecoveryCopiesForToolsAsync(documentId, CancellationToken.None); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             _snackbarService.Enqueue($"{CadUiText.Get(LangKeys.RecoveryCleanupFailed)}: {ex.Message}");
         }
@@ -93,7 +106,11 @@ public partial class MainViewModel
         if (entry is null || IsRecoveryActionRunning || OpenOperation.IsRunning) return;
         try { await OpenRecoveryCopyForToolsAsync(entry, CancellationToken.None); }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { await _dialogService.ShowOrReplaceMessageDialogAsync(DescribeLoadFailure(ex), CadUiText.Get(LangKeys.RecoveryDrawings)); }
+        catch (Exception ex)
+        {
+            await _dialogService.ShowOrReplaceMessageDialogAsync(
+                CadErrorMessages.Describe(CadFailedOperation.OpenDrawing, ex), CadUiText.Get(LangKeys.RecoveryDrawings));
+        }
     }
 
     internal IReadOnlyList<CadRecoveryEntry> GetRecoveryCopiesForTools() => _recoveryStore.ListRecoverable();
@@ -112,7 +129,8 @@ public partial class MainViewModel
                 ActivateEditorDocument(existing);
                 return existing;
             }
-            var document = await OpenOperation.RunAsync(CadUiText.Get(LangKeys.OpeningDrawing), token => _recoveryStore.LoadAsync(entry, token), cancellationToken);
+            var document = await OpenOperation.RunAsync(
+                CadUiText.Get(LangKeys.OpeningDrawing), token => _recoveryStore.LoadAsync(entry, token), cancellationToken);
             document.AssignIndependentIdentity();
             document.Rename($"{entry.Name} · {CadUiText.Get(LangKeys.RecoveredSuffix)}");
             var tab = _dockLayoutService.OpenOrActivateDocument<EditorTabViewModel>(_ => false, () => _editorTabFactory.Create(result =>

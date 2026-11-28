@@ -1,5 +1,3 @@
-using Direct2dCad.Rendering;
-
 namespace Direct2dCad.Rendering.Direct2D.Hosting;
 
 internal sealed class Direct2DDirtyRegionPlanner

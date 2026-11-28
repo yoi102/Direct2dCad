@@ -1,4 +1,3 @@
-using Direct2dCad.ChangeTracking;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
@@ -394,7 +393,7 @@ internal sealed class Direct2DEntityOrderCache : IDisposable
             return work;
         }
 
-        double hatchWork = 0.0;
+        var hatchWork = 0.0;
         foreach (var line in pattern.Lines)
         {
             var spacing = Math.Max(line.Offset.Length * hatchScale, hatchScale * 0.01);
@@ -415,17 +414,7 @@ internal sealed class Direct2DEntityOrderCache : IDisposable
         CadEntity entity,
         out CadHatchFillStyle hatchStyle)
     {
-        var fillStyleId = entity switch
-        {
-            CadCircle circle => circle.FillStyleId,
-            CadEllipse ellipse => ellipse.FillStyleId,
-            CadRectangle rectangle => rectangle.FillStyleId,
-            CadPolyline { Closed: true } polyline => polyline.FillStyleId,
-            CadSpline { Closed: true } spline => spline.FillStyleId,
-            CadCompositePath { Closed: true } path => path.FillStyleId,
-            CadRegion path => path.FillStyleId,
-            _ => null
-        };
+        var fillStyleId = entity.GetEffectiveFillStyleId();
 
         if (fillStyleId is { } styleId &&
             document.TryGetStyle(styleId, out var style) &&

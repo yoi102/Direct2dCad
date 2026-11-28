@@ -1,16 +1,14 @@
 using System.Collections.ObjectModel;
 using AvalonDock.Core;
-using AvalonDock.Mvvm.CommunityToolkit;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Direct2dCad.CommandLine;
 using Direct2dCad.Editor.Commands;
 using Direct2dCad.Lang;
-using Direct2dCad.Lang.Strings;
-using Direct2dCad.ViewModels.Tools;
 using Direct2dCad.ViewModels.Collections;
 using Direct2dCad.ViewModels.Services.Events;
 using Direct2dCad.ViewModels.Services.Platform;
+using Direct2dCad.ViewModels.Services.Platform.Notifications;
 using MessagePipe;
 
 namespace Direct2dCad.ViewModels.Toolboxes;
@@ -24,6 +22,7 @@ public partial class CommandLineToolboxViewModel : CadToolboxViewModelBase, IDis
     private readonly IDisposable _commandActivitySubscription;
     private readonly IDisposable _interactionActivitySubscription;
     private readonly IDisposable? _toolActivitySubscription;
+    private readonly IAccessibilityAnnouncer _accessibilityAnnouncer;
     private readonly CancellationTokenSource _disposeCancellation = new();
     private readonly object _pendingEntriesGate = new();
     private readonly Queue<CadCommandLineEntryViewModel> _pendingEntries = [];
@@ -44,9 +43,11 @@ public partial class CommandLineToolboxViewModel : CadToolboxViewModelBase, IDis
         ICadToolCommandLineService toolCommandLineService,
         IAsyncSubscriber<CadCommandActivityMessage> commandActivitySubscriber,
         IAsyncSubscriber<CadInteractionActivityMessage> interactionActivitySubscriber,
-        IAsyncSubscriber<CadToolActivityMessage>? toolActivitySubscriber = null)
+        IAsyncSubscriber<CadToolActivityMessage>? toolActivitySubscriber = null,
+        IAccessibilityAnnouncer? accessibilityAnnouncer = null)
         : base(toolboxLayoutSettingsStore, "toolbox.command-line", DockZone.BottomRight, isOpenByDefault: true)
     {
+        _accessibilityAnnouncer = accessibilityAnnouncer ?? NullAccessibilityAnnouncer.Instance;
         _commandLineService = commandLineService;
         _toolCommandLineService = toolCommandLineService;
         _commandActivitySubscription = commandActivitySubscriber.Subscribe(
@@ -70,14 +71,12 @@ public partial class CommandLineToolboxViewModel : CadToolboxViewModelBase, IDis
             return ValueTask.CompletedTask;
         });
 
-        Title = Strings.Terminal;
+        TitleKey = LangKeys.Terminal;
         Icon = toolboxIconProvider.Terminal;
         Shortcut = "Ctrl+Oem3";
         CanClose = false;
 
-        AddEntry(
-            CadCommandLineEntryKind.Information,
-            "Direct2dCad command line ready. Type HELP for terminal commands or TOOLS for CAD tools.");
+        AddEntry(CadCommandLineEntryKind.Information, CadUiText.Get(LangKeys.L10nTerminalReady));
     }
 
     [ObservableProperty]
@@ -98,6 +97,11 @@ public partial class CommandLineToolboxViewModel : CadToolboxViewModelBase, IDis
     public string KeyboardHelp => string.Join(Environment.NewLine,
         new[] { CadUiText.Get(LangKeys.ShortcutTerminalScope), InputHint }.Where(text => !string.IsNullOrWhiteSpace(text)));
     public void RefreshKeyboardHelp() => OnPropertyChanged(nameof(KeyboardHelp));
+    protected override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        RefreshKeyboardHelp();
+    }
     public bool HasPendingEntries
     {
         get
@@ -117,8 +121,8 @@ public partial class CommandLineToolboxViewModel : CadToolboxViewModelBase, IDis
         AddEntry(
             CadCommandLineEntryKind.Information,
             documentViewModel is null
-                ? "No active document."
-                : $"Active document: {documentViewModel.CadEditor.Document.Name}");
+                ? CadUiText.Get(LangKeys.L10nTerminalNoActiveDocument)
+                : CadUiText.Format(LangKeys.L10nTerminalActiveDocumentFormat, documentViewModel.CadEditor.Document.Name));
     }
 
     [RelayCommand(AllowConcurrentExecutions = false)]
@@ -209,7 +213,8 @@ public partial class CommandLineToolboxViewModel : CadToolboxViewModelBase, IDis
         CadCommandLineSyntax.NormalizeCommandName(tokens[0]) is "CANCEL" or "ESC";
 
     private static string CommandName(string commandLine) =>
-        CadCommandLineSyntax.NormalizeCommandName(commandLine.TrimStart().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty);
+        CadCommandLineSyntax.NormalizeCommandName(
+            commandLine.TrimStart().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty);
 
     private void RememberSuccessfulCommand(string commandLine, bool success)
     {
@@ -462,6 +467,9 @@ public partial class CommandLineToolboxViewModel : CadToolboxViewModelBase, IDis
         if (_disposed) return;
         LatestOutputText = message;
         OnPropertyChanged(nameof(LatestOutputText));
+        // Focus stays in the command input, so the result is spoken rather than left for the user to find.
+        _accessibilityAnnouncer.Announce(message, kind == CadCommandLineEntryKind.Error
+            ? AccessibilityAnnouncementPriority.Assertive : AccessibilityAnnouncementPriority.Polite);
         foreach (var line in message.Replace("\r\n", "\n").Split('\n'))
             AddEntry(kind, line);
     }

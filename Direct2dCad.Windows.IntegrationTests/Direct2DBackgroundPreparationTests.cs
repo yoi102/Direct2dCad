@@ -276,7 +276,7 @@ public sealed class Direct2DBackgroundPreparationTests
         PreparedDocumentPlan? plan = null;
         Assert.True(SpinWait.SpinUntil(
             () => (plan = service.TryGet(document, version)) is not null,
-            TimeSpan.FromSeconds(5)));
+            TimeSpan.FromSeconds(30))); // A hang guard only: other test processes share the machine.
         return plan!;
     }
 

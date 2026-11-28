@@ -1,5 +1,4 @@
 using System.Numerics;
-using Direct2dCad.ChangeTracking;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
@@ -75,6 +74,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     private bool _stepProfileComplete;
     // The aligned tiles cover the prepared view; the step profile then keeps only its visible tiles (see Prepare).
     private bool _alignedProfileComplete;
+    internal bool IsAlignedProfileComplete => _alignedProfileComplete;
     // Aligned profiles belong to one view each; keep the current one and the one before it.
     private const int MaximumAlignedProfiles = 2;
     private readonly HashSet<BlockId> _affectedBlocks = [];
@@ -627,9 +627,9 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                 minY > int.MinValue && maxY < int.MaxValue)
             {
                 for (long y = minY - 1; y <= (long)maxY + 1; y++)
-                for (long x = minX - 1; x <= (long)maxX + 1; x++)
-                    if (x < minX || x > maxX || y < minY || y > maxY)
-                        result.Add(new TileCoordinate((int)x, (int)y));
+                    for (long x = minX - 1; x <= (long)maxX + 1; x++)
+                        if (x < minX || x > maxX || y < minY || y > maxY)
+                            result.Add(new TileCoordinate((int)x, (int)y));
             }
         }
     }
@@ -1103,14 +1103,14 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         {
             _protectedTiles.UnionWith(protectedTiles);
             foreach (var profile in _profiles.Values)
-            foreach (var pair in profile.Tiles)
-            {
-                // The current view's tiles in both its profiles stay: the zoom step's stand in until the
-                // aligned ones are complete.
-                if ((!ReferenceEquals(profile, protectedProfile) || !_protectedTiles.Contains(pair.Key)) &&
-                    !IsCurrentViewTile(profile, pair.Key))
-                    _evictionCandidates.Add((profile, pair.Key), pair.Value.LastUsed);
-            }
+                foreach (var pair in profile.Tiles)
+                {
+                    // The current view's tiles in both its profiles stay: the zoom step's stand in until the
+                    // aligned ones are complete.
+                    if ((!ReferenceEquals(profile, protectedProfile) || !_protectedTiles.Contains(pair.Key)) &&
+                        !IsCurrentViewTile(profile, pair.Key))
+                        _evictionCandidates.Add((profile, pair.Key), pair.Value.LastUsed);
+                }
 
             while (overflowBytes > 0 && _evictionCandidates.TryTake(out var candidate))
             {
@@ -1308,13 +1308,13 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         try
         {
             foreach (var profile in _profiles.Values)
-            foreach (var pair in profile.Tiles)
-            {
-                if (includeCurrentView ||
-                    pair.Value.LastUsed <= _frameStartStamp &&
-                    !IsCurrentViewTile(profile, pair.Key))
-                    _evictionCandidates.Add((profile, pair.Key), pair.Value.LastUsed);
-            }
+                foreach (var pair in profile.Tiles)
+                {
+                    if (includeCurrentView ||
+                        pair.Value.LastUsed <= _frameStartStamp &&
+                        !IsCurrentViewTile(profile, pair.Key))
+                        _evictionCandidates.Add((profile, pair.Key), pair.Value.LastUsed);
+                }
 
             while (freed < bytesToFree && _evictionCandidates.TryTake(out var candidate))
             {
@@ -1658,12 +1658,12 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             if (keyCount <= Tiles.Count + FailedTiles.Count)
             {
                 for (long y = minY; y <= maxY; y++)
-                for (long x = minX; x <= maxX; x++)
-                {
-                    var key = new TileCoordinate((int)x, (int)y);
-                    if (Tiles.ContainsKey(key) || FailedTiles.ContainsKey(key))
-                        _invalidTiles.Add(key);
-                }
+                    for (long x = minX; x <= maxX; x++)
+                    {
+                        var key = new TileCoordinate((int)x, (int)y);
+                        if (Tiles.ContainsKey(key) || FailedTiles.ContainsKey(key))
+                            _invalidTiles.Add(key);
+                    }
             }
             else
             {

@@ -23,5 +23,5 @@ public partial class DrawingRecoveryToolboxViewModel : CadToolboxViewModelBase
     [ObservableProperty]
     public partial MainViewModel? Workspace { get; internal set; }
 
-    internal void RefreshTitle() => Title = CadUiText.Get(LangKeys.DrawingRecovery);
+    internal void RefreshTitle() => TitleKey = LangKeys.DrawingRecovery;
 }

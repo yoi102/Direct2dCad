@@ -4,9 +4,7 @@ using Direct2dCad.AI.Contracts;
 using Direct2dCad.Commands;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
-using Direct2dCad.Db.Cad.Settings;
 using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Text;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor.Commands;
 
@@ -18,24 +16,51 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
 
     public static IReadOnlyList<AiToolDefinition> ToolDefinitions { get; } =
     [
-        Tool("add_dimension", "Create an undoable dimension. Use an exact source entity for associative line/radius dimensions, or explicit detached anchors. Values use millimetres; annotation_scale sets paper lettering size.", DimensionSchema()),
-        Tool("set_dimension", "Update one explicit dimension's placement, preset, lettering, arrow, precision, unit, scale or text override. Preserves anchors and association. Shape fonts use registry IDs; values use millimetres. null text_override restores measured text.", SetDimensionSchema()),
-        Tool("detach_dimension", "Detach one explicit dimension from its source geometry, preserving its last accepted anchor points. Undo restores association. No automatic rebinding.", new { type = "object", properties = new { entity_id = new { type = "integer", minimum = 1 } }, required = new[] { "entity_id" }, additionalProperties = false }),
-        Tool("edit_curves", "Offset, trim, extend, fillet, chamfer, join or break exact line/circular paths. Corners support adjacent segments of one path, endpoints of different open paths, or all_corners on one path. Coordinates and distances use millimetres. Compatible surviving curves preserve IDs; type conversions and split/join return new IDs. Unsupported curves fail without edits.", CurveEditSchema()),
-        Tool("array_entities", "Create an undoable rectangular or polar array, preserving source appearance and block dependencies. At most 10000 total entities.", ArraySchema()),
+        Tool(
+            "add_dimension",
+            "Create an undoable dimension. Use an exact source entity for associative line/radius dimensions, or explicit detached anchors. Values use millimetres; annotation_scale sets paper lettering size.",
+            DimensionSchema()),
+        Tool(
+            "set_dimension",
+            "Update one explicit dimension's placement, preset, lettering, arrow, precision, unit, scale or text override. Preserves anchors and association. Shape fonts use registry IDs; values use millimetres. null text_override restores measured text.",
+            SetDimensionSchema()),
+        Tool(
+            "detach_dimension",
+            "Detach one explicit dimension from its source geometry, preserving its last accepted anchor points. Undo restores association. No automatic rebinding.",
+            new
+            {
+                type = "object",
+                properties = new { entity_id = new { type = "integer", minimum = 1 } },
+                required = new[] { "entity_id" },
+                additionalProperties = false
+            }),
+        Tool(
+            "edit_curves",
+            "Offset, trim, extend, fillet, chamfer, join or break exact line/circular paths. Corners support adjacent segments of one path, endpoints of different open paths, or all_corners on one path. Coordinates and distances use millimetres. Compatible surviving curves preserve IDs; type conversions and split/join return new IDs. Unsupported curves fail without edits.",
+            CurveEditSchema()),
+        Tool(
+            "array_entities",
+            "Create an undoable rectangular or polar array, preserving source appearance and block dependencies. At most 10000 total entities.",
+            ArraySchema()),
         Tool("get_document_summary", "Get the active CAD document, layers, selection, and bounds summary.",
             new { type = "object", properties = new { }, additionalProperties = false }),
         Tool("get_view_settings", "Get the document unit and the drawing-view settings shown in the status bar.",
             new { type = "object", properties = new { }, additionalProperties = false }),
-        Tool("set_view_settings", "Set one or more document-view settings shown in the status bar. Geometry values remain in canonical CAD world units (millimetres).",
+        Tool(
+            "set_view_settings",
+            "Set one or more document-view settings shown in the status bar. Geometry values remain in canonical CAD world units (millimetres).",
             ViewSettingsSchema()),
         Tool("manage_grid_presets", "List or modify named grid spacing presets. Changes are undoable document view settings.",
             GridPresetManagementSchema()),
         Tool("set_viewport", "Pan, zoom, center, or fit the active drawing viewport. Viewport coordinates use canonical millimetres.",
             ViewportSchema()),
-        Tool("get_entity_statistics", "Get complete unpaged entity counts with optional type, layer, owner, or selection filters, grouped by type, layer, and owner space. Use this for counts and inventories.",
+        Tool(
+            "get_entity_statistics",
+            "Get complete unpaged entity counts with optional type, layer, owner, or selection filters, grouped by type, layer, and owner space. Use this for counts and inventories.",
             CadEntityQueryProtocol.CreateSchema(paged: false, MaximumListedEntities)),
-        Tool("list_entities", "Query a sorted page of entity details by type, layer, name, state, style, geometry, content, or spatial bounds. Results include total_matches and has_more.",
+        Tool(
+            "list_entities",
+            "Query a sorted page of entity details by type, layer, name, state, style, geometry, content, or spatial bounds. Results include total_matches and has_more.",
             CadEntityQueryProtocol.CreateSchema(paged: true, MaximumListedEntities)),
         Tool("add_line", "Add a line in CAD world coordinates.", CoordinateSchema(
             new[] { "x1", "y1", "x2", "y2" },
@@ -136,7 +161,10 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
             })),
         Tool("add_polygon", "Add a closed polygon from three or more CAD world-coordinate vertices.", PointCollectionSchema(
             "points", minimumPoints: 3, includeClosed: false)),
-        Tool("add_spline", "Add a NURBS from fit_points, or from control_points with optional degree, knots and weights. Do not supply both point definitions.", PointCollectionSchema(
+        Tool(
+            "add_spline",
+            "Add a NURBS from fit_points, or from control_points with optional degree, knots and weights. Do not supply both point definitions.",
+            PointCollectionSchema(
             "fit_points", minimumPoints: 2, includeClosed: true)),
         Tool("select_entities", "Replace the current selection with the supplied entity IDs.", EntityIdsSchema(required: true)),
         Tool("select_by_bounds", "Select entities intersecting or contained by a world-coordinate rectangle.",
@@ -155,7 +183,9 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
                 required = new[] { "layer" },
                 additionalProperties = false
             }),
-        Tool("measure_geometry", "Measure points or supplied/currently selected entities. Lengths, coordinates, areas, and angles use canonical millimetres/degrees.",
+        Tool(
+            "measure_geometry",
+            "Measure points or supplied/currently selected entities. Lengths, coordinates, areas, and angles use canonical millimetres/degrees.",
             MeasurementSchema()),
         Tool("move_entities", "Move supplied entity IDs, or the current selection when IDs are omitted.",
             new
@@ -170,7 +200,10 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
                 required = new[] { "delta_x", "delta_y" },
                 additionalProperties = false
             }),
-        Tool("delete_entities", "Delete supplied entity IDs, or the current selection when IDs are omitted. Requires explicit confirm=true and is undoable.", DeleteEntitiesSchema()),
+        Tool(
+            "delete_entities",
+            "Delete supplied entity IDs, or the current selection when IDs are omitted. Requires explicit confirm=true and is undoable.",
+            DeleteEntitiesSchema()),
         Tool("change_entity_layer", "Move supplied entities to an existing target layer.",
             new
             {
@@ -333,7 +366,7 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
         return $$"""
             You are the CAD editing assistant inside Direct2dCad. Use the supplied tools whenever the user asks to inspect or modify the drawing. Never claim an edit succeeded until its tool result confirms it. CAD coordinates use +X to the right and +Y upward. Angles exposed by tools are counter-clockwise degrees. The current editable owner space is the active model space, paper space, layout viewport model space, or block-edit space reported by get_document_summary. Mutating tools can only edit entities in that active owner space; scope=document is for inspection across spaces and does not grant permission to modify another space. Do not create a new document unless the user explicitly asks for one; always use the document_id of the requested open document.
 
-            For complete entity counts or type inventories, call get_entity_statistics without a type filter. For counts constrained by names, states, styles, geometry, content, or bounds, call list_entities and use total_matches. list_entities is paged detail data, so never treat its returned entities as the whole document. Use get_view_settings before changing grid, snap, origin, background, precision, or display-unit settings. Use manage_grid_presets for named grid preset lifecycle. Use set_viewport for fit, zoom, pan, center, or entity/bounds fitting. Use measure_geometry for distances, angles, lengths, areas, intersections, nearest points, projections, and chords; its coordinates and lengths are canonical millimetres, and sampled curve operations report approximate=true. Geometry tool coordinates remain canonical millimetres regardless of the display unit. Prefer inspecting entities before changing existing ones. Keep replies concise and summarize created or changed entity IDs. The active drawing layer is '{{ResolveLayerName(session.DrawingLayerId)}}'. The visible world bounds are {{FormatRect(viewport)}}. All mutating tool calls from this user request share one undo batch.
+            For complete entity counts or type inventories, call get_entity_statistics without a type filter. For counts constrained by names, states, styles, geometry, content, or bounds, call list_entities and use total_matches. list_entities is paged detail data, so never treat its returned entities as the whole document. Use get_view_settings before changing grid, snap, origin, background, precision, or display-unit settings. Use manage_grid_presets for named grid preset lifecycle. Use set_viewport for fit, zoom, pan, center, or entity/bounds fitting. Use measure_geometry for distances, angles, lengths, areas, intersections, nearest points, projections, and chords; its coordinates and lengths are canonical millimetres, and sampled curve operations report approximate=true. Geometry tool coordinates remain canonical millimetres regardless of the display unit. Prefer inspecting entities before changing existing ones. Keep replies concise and summarize created or changed entity IDs. The active drawing layer is '{{ResolveLayerName(session.DrawingLayerId)}}'. The visible world bounds are {{FormatRect(viewport)}}. Each mutating tool call creates an independent undo step.
 
             Selection fallback is intentionally limited: move_entities, transform_entities, delete_entities, create_block, and duplicate_entities may use the current selection when entity_ids is omitted. Property, fill, stroke, layer-change, geometry, and specific-property tools require explicit entity_ids. delete_entities additionally requires confirm=true; delete_layer requires delete_entities=true and confirm=true because it removes the layer's entities. For common appearance, color and graphic_style are mutually exclusive. By-layer color and line weight are resolved from the entity layer; query results include resolved appearance when available. For fill mode style, supply style; solid and hatch may use their documented defaults, while hatch pattern defaults to ANSI31. Read get_entity_geometry before changing unknown geometry and include entity_type when possible.
             """;
@@ -444,8 +477,10 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
         session.SelectEntities(ids);
         return Success(new
         {
-            entity_ids = ids.Select(id => id.Value).ToArray(), layer = ResolveLayerName(targetLayer),
-            changed = moving.Length > 0, changed_count = moving.Length
+            entity_ids = ids.Select(id => id.Value).ToArray(),
+            layer = ResolveLayerName(targetLayer),
+            changed = moving.Length > 0,
+            changed_count = moving.Length
         });
     }
 

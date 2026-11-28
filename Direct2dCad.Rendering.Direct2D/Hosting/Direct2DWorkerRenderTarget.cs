@@ -1,4 +1,3 @@
-using Vortice;
 using Vortice.DCommon;
 using Vortice.Direct2D1;
 using Vortice.Direct3D11;
@@ -37,7 +36,9 @@ internal sealed class Direct2DWorkerRenderTarget : IDisposable
             {
                 Width = (uint)ImageSourceDirect2DResource.ToPixels(width, pixelScale),
                 Height = (uint)ImageSourceDirect2DResource.ToPixels(height, pixelScale),
-                MipLevels = 1, ArraySize = 1, Format = Format.B8G8R8A8_UNorm,
+                MipLevels = 1,
+                ArraySize = 1,
+                Format = Format.B8G8R8A8_UNorm,
                 SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Default,
                 BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
@@ -62,14 +63,35 @@ internal sealed class Direct2DWorkerRenderTarget : IDisposable
         }
     }
 
-    public void AcquireForDraw() => _workerMutex?.AcquireSync(0, int.MaxValue);
+    public void AcquireForDraw() => AcquireMutex(_workerMutex, 0, uint.MaxValue);
     public void FinishDraw(bool ready) => _workerMutex?.ReleaseSync(ready ? 1u : 0u);
-    public void AcquireForRead() => _mainMutex?.AcquireSync(1, int.MaxValue);
+    public void AcquireForRead() => AcquireMutex(_mainMutex, 1, uint.MaxValue);
     public void ReleaseRead() => _mainMutex?.ReleaseSync(0);
     public void ReleaseUnreadFrame()
     {
-        _mainMutex?.AcquireSync(1, 0);
-        _mainMutex?.ReleaseSync(0);
+        if (_mainMutex is not null && TryAcquireMutex(_mainMutex, 1, 0))
+            _mainMutex.ReleaseSync(0);
+    }
+
+    private static unsafe void AcquireMutex(IDXGIKeyedMutex? mutex, ulong key, uint timeoutMilliseconds)
+    {
+        if (mutex is null)
+            return;
+        if (!TryAcquireMutex(mutex, key, timeoutMilliseconds))
+            throw new TimeoutException($"Timed out acquiring worker DXGI keyed mutex for key {key}.");
+    }
+
+    private static unsafe bool TryAcquireMutex(IDXGIKeyedMutex mutex, ulong key, uint timeoutMilliseconds)
+    {
+        var pointer = mutex.NativePointer;
+        var result = ((delegate* unmanaged[Stdcall]<nint, ulong, uint, int>)(*(nint**)pointer)[8])(pointer, key, timeoutMilliseconds);
+        if (result == 258) // WAIT_TIMEOUT
+            return false;
+        System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(result);
+        // S_OK (0) and WAIT_ABANDONED (0x80) both grant ownership of the mutex to the caller.
+        if (result != 0 && result != 0x80)
+            throw new InvalidOperationException($"Unexpected worker DXGI keyed mutex result 0x{result:X}.");
+        return true;
     }
 
     public void Dispose()
@@ -89,7 +111,9 @@ internal sealed class Direct2DWorkerRenderTarget : IDisposable
         return context.CreateBitmapFromDxgiSurface(surface, new BitmapProperties1
         {
             PixelFormat = new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied),
-            DpiX = dpi, DpiY = dpi, BitmapOptions = options
+            DpiX = dpi,
+            DpiY = dpi,
+            BitmapOptions = options
         });
     }
 }

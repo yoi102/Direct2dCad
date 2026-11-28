@@ -142,14 +142,13 @@ internal sealed partial class CadMcpInstanceLauncher(string executablePath, Time
 
     public ICadLaunchedInstance Launch(int port, string? accessToken)
     {
-        // The token travels in the inherited environment, never on the visible command line.
-        if (accessToken is not null)
-            Environment.SetEnvironmentVariable(CadMcpServer.AccessTokenEnvironmentVariable, accessToken);
+        // The token travels in the child process environment block, never on the visible command line
+        // and without mutating the bridge's global process environment.
         var arguments = $"--mcp-port {port}";
-        return OperatingSystem.IsWindows() ? LaunchDetached(arguments) : LaunchPortable(arguments);
+        return OperatingSystem.IsWindows() ? LaunchDetached(arguments, accessToken) : LaunchPortable(arguments, accessToken);
     }
 
-    private ICadLaunchedInstance LaunchPortable(string arguments)
+    private ICadLaunchedInstance LaunchPortable(string arguments, string? accessToken)
     {
         var start = new ProcessStartInfo(ExecutablePath, arguments)
         {
@@ -160,6 +159,8 @@ internal sealed partial class CadMcpInstanceLauncher(string executablePath, Time
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
+        if (accessToken is not null)
+            start.Environment[CadMcpServer.AccessTokenEnvironmentVariable] = accessToken;
         var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start {ExecutablePath}.");
         process.StandardInput.Close();
         process.OutputDataReceived += static (_, _) => { };
@@ -176,7 +177,7 @@ internal sealed partial class CadMcpInstanceLauncher(string executablePath, Time
     /// the bridge's stdio pipes open.
     /// </summary>
     [SupportedOSPlatform("windows")]
-    private unsafe ICadLaunchedInstance LaunchDetached(string arguments)
+    private unsafe ICadLaunchedInstance LaunchDetached(string arguments, string? accessToken)
     {
         const uint CreateNewProcessGroup = 0x00000200;
         const uint CreateUnicodeEnvironment = 0x00000400;
@@ -185,16 +186,19 @@ internal sealed partial class CadMcpInstanceLauncher(string executablePath, Time
         const int ErrorAccessDenied = 5;
 
         var commandLine = $"\"{ExecutablePath}\" {arguments}\0".ToCharArray();
+        var environmentBlock = accessToken is null ? null : BuildWindowsEnvironmentBlock(accessToken);
         var startup = new StartupInfo { Size = sizeof(StartupInfo) };
         var flags = CreateNewProcessGroup | CreateUnicodeEnvironment | CreateDefaultErrorMode;
         ProcessInformation information;
         fixed (char* line = commandLine)
+        fixed (char* environment = environmentBlock)
         {
-            var started = CreateProcess(ExecutablePath, line, 0, 0, false, flags | CreateBreakawayFromJob, 0,
+            var environmentPointer = environment is null ? (nint)0 : (nint)environment;
+            var started = CreateProcess(ExecutablePath, line, 0, 0, false, flags | CreateBreakawayFromJob, environmentPointer,
                 Path.GetDirectoryName(ExecutablePath), startup, out information);
             // A job that forbids breakaway refuses the flag; the app then shares the client's lifetime.
             if (!started && Marshal.GetLastPInvokeError() == ErrorAccessDenied)
-                started = CreateProcess(ExecutablePath, line, 0, 0, false, flags, 0,
+                started = CreateProcess(ExecutablePath, line, 0, 0, false, flags, environmentPointer,
                     Path.GetDirectoryName(ExecutablePath), startup, out information);
             if (!started)
             {
@@ -219,6 +223,27 @@ internal sealed partial class CadMcpInstanceLauncher(string executablePath, Time
             processHandle.Dispose();
             throw;
         }
+    }
+
+    private static char[] BuildWindowsEnvironmentBlock(string accessToken)
+    {
+        var entries = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+        {
+            if (entry.Key is string key && entry.Value is string value)
+                entries[key] = value;
+        }
+        entries[CadMcpServer.AccessTokenEnvironmentVariable] = accessToken;
+
+        var builder = new System.Text.StringBuilder();
+        foreach (var pair in entries)
+        {
+            builder.Append(pair.Key).Append('=').Append(pair.Value).Append('\0');
+        }
+        builder.Append('\0');
+        var result = new char[builder.Length];
+        builder.CopyTo(0, result, 0, builder.Length);
+        return result;
     }
 
     /// <summary>

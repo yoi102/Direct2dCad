@@ -1,13 +1,5 @@
-using System.Globalization;
-using System.Text.Json;
 using Direct2dCad.AI.Contracts;
-using Direct2dCad.Commands;
-using Direct2dCad.Db;
-using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Cad.Settings;
-using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Text;
-using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor.Commands;
 
 namespace Direct2dCad.Application.Tools;
@@ -46,8 +38,13 @@ public sealed partial class CadDocumentToolExecutor
         if (propertyName == "fit_points")
         {
             foreach (var pair in CadSplineTools.Properties()) properties[pair.Key] = pair.Value;
-            return new { type = "object", properties = new Dictionary<string, object>(properties) { ["closed"] = new { type = "boolean" } },
-                oneOf = new[] { new { required = new[] { "fit_points" } }, new { required = new[] { "control_points" } } }, additionalProperties = false };
+            return new
+            {
+                type = "object",
+                properties = new Dictionary<string, object>(properties) { ["closed"] = new { type = "boolean" } },
+                oneOf = new[] { new { required = new[] { "fit_points" } }, new { required = new[] { "control_points" } } },
+                additionalProperties = false
+            };
         }
         if (includeClosed)
             properties["closed"] = new { type = "boolean" };
@@ -100,11 +97,13 @@ public sealed partial class CadDocumentToolExecutor
             properties = new Dictionary<string, object>
             {
                 ["unit"] = new { type = "string", @enum = Enum.GetNames<CadUnit>() },
-                ["grid_snap_enabled"]=new {type="boolean"},["object_snap_enabled"]=new {type="boolean"},
-                ["ortho_enabled"]=new {type="boolean"},["polar_enabled"]=new {type="boolean"},
-                ["polar_increment_degrees"]=new {type="number",exclusiveMinimum=0,maximum=180},
-                ["snap_screen_tolerance"]=new {type="number",minimum=2,maximum=30},
-                ["object_snap_modes"]=new {type="array",items=new {type="string",@enum=Enum.GetNames<CadObjectSnapModes>()}},
+                ["grid_snap_enabled"] = new { type = "boolean" },
+                ["object_snap_enabled"] = new { type = "boolean" },
+                ["ortho_enabled"] = new { type = "boolean" },
+                ["polar_enabled"] = new { type = "boolean" },
+                ["polar_increment_degrees"] = new { type = "number", exclusiveMinimum = 0, maximum = 180 },
+                ["snap_screen_tolerance"] = new { type = "number", minimum = 2, maximum = 30 },
+                ["object_snap_modes"] = new { type = "array", items = new { type = "string", @enum = Enum.GetNames<CadObjectSnapModes>() } },
                 ["grid_type"] = new { type = "string", @enum = Enum.GetNames<CadGridType>() },
                 ["major_grid_preset"] = new { type = "string", description = "Existing grid preset name or GUID." },
                 ["minor_grid_preset"] = new { type = "string", description = "Existing grid preset name or GUID." },
@@ -172,7 +171,10 @@ public sealed partial class CadDocumentToolExecutor
             new
             {
                 @if = new { properties = new { operation = new { @const = "fit_bounds" } }, required = new[] { "operation" } },
-                then = new { anyOf = new object[] { new { required = new[] { "entity_id" } }, new { required = new[] { "min_x", "min_y", "max_x", "max_y" } } } }
+                then = new
+                {
+                    anyOf = new object[] { new { required = new[] { "entity_id" } }, new { required = new[] { "min_x", "min_y", "max_x", "max_y" } } }
+                }
             }
         },
         additionalProperties = false
@@ -191,12 +193,28 @@ public sealed partial class CadDocumentToolExecutor
         {
             ["operation"] = new { type = "string", @enum = new[] { "list", "create", "rename", "update", "reorder", "delete" } },
             ["preset_id"] = new { type = "string", format = "uuid" },
-            ["preset_ids"] = new { type = "array", minItems = 2, uniqueItems = true,
-                items = new { type = "string", format = "uuid" }, description = "Complete ordered preset IDs for operation=reorder." },
+            ["preset_ids"] = new
+            {
+                type = "array",
+                minItems = 2,
+                uniqueItems = true,
+                items = new { type = "string", format = "uuid" },
+                description = "Complete ordered preset IDs for operation=reorder."
+            },
             ["name"] = String("Preset name"),
-            ["spacing_x_millimeters"] = new { type = "number", minimum = CadGridSettings.MinimumSpacingMillimeters, maximum = CadGridSettings.MaximumSpacingMillimeters },
-            ["spacing_y_millimeters"] = new { type = "number", minimum = CadGridSettings.MinimumSpacingMillimeters, maximum = CadGridSettings.MaximumSpacingMillimeters,
-                description = "Required for create unless link_axes is true." },
+            ["spacing_x_millimeters"] = new
+            {
+                type = "number",
+                minimum = CadGridSettings.MinimumSpacingMillimeters,
+                maximum = CadGridSettings.MaximumSpacingMillimeters
+            },
+            ["spacing_y_millimeters"] = new
+            {
+                type = "number",
+                minimum = CadGridSettings.MinimumSpacingMillimeters,
+                maximum = CadGridSettings.MaximumSpacingMillimeters,
+                description = "Required for create unless link_axes is true."
+            },
             ["link_axes"] = new { type = "boolean" }
         },
         required = new[] { "operation" },
@@ -226,8 +244,10 @@ public sealed partial class CadDocumentToolExecutor
         type = "object",
         properties = new Dictionary<string, object>
         {
-            ["min_x"] = Number("Minimum X"), ["min_y"] = Number("Minimum Y"),
-            ["max_x"] = Number("Maximum X"), ["max_y"] = Number("Maximum Y"),
+            ["min_x"] = Number("Minimum X"),
+            ["min_y"] = Number("Minimum Y"),
+            ["max_x"] = Number("Maximum X"),
+            ["max_y"] = Number("Maximum Y"),
             ["mode"] = new { type = "string", @enum = Enum.GetNames<CadSelectionMode>() },
             ["require_contained"] = new { type = "boolean", description = "Select only entities fully contained by the bounds." }
         },
@@ -244,7 +264,13 @@ public sealed partial class CadDocumentToolExecutor
             {
                 type = "array",
                 minItems = 3,
-                items = new { type = "object", properties = new { x = Number("X"), y = Number("Y") }, required = new[] { "x", "y" }, additionalProperties = false }
+                items = new
+                {
+                    type = "object",
+                    properties = new { x = Number("X"), y = Number("Y") },
+                    required = new[] { "x", "y" },
+                    additionalProperties = false
+                }
             },
             ["mode"] = new { type = "string", @enum = Enum.GetNames<CadSelectionMode>() },
             ["require_contained"] = new { type = "boolean" }
@@ -258,7 +284,11 @@ public sealed partial class CadDocumentToolExecutor
         type = "object",
         properties = new Dictionary<string, object>
         {
-            ["type"] = new { type = "string", description = $"Entity type, case-insensitive: {string.Join(", ", CadEntityQuery.EntityTypeNames)}. Other values are rejected." },
+            ["type"] = new
+            {
+                type = "string",
+                description = $"Entity type, case-insensitive: {string.Join(", ", CadEntityQuery.EntityTypeNames)}. Other values are rejected."
+            },
             ["layer"] = String("Existing layer name or ID"),
             ["name_contains"] = String("Case-insensitive entity-name fragment"),
             ["visible"] = new { type = "boolean" },
@@ -294,7 +324,13 @@ public sealed partial class CadDocumentToolExecutor
             {
                 type = "array",
                 minItems = 2,
-                items = new { type = "object", properties = new { x = Number("X"), y = Number("Y") }, required = new[] { "x", "y" }, additionalProperties = false }
+                items = new
+                {
+                    type = "object",
+                    properties = new { x = Number("X"), y = Number("Y") },
+                    required = new[] { "x", "y" },
+                    additionalProperties = false
+                }
             },
             ["start_angle_degrees"] = Number("Circle chord start angle"),
             ["end_angle_degrees"] = Number("Circle chord end angle")

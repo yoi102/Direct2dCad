@@ -1,0 +1,336 @@
+## add_dimension
+Create an undoable dimension. Use an exact source entity for associative line/radius dimensions, or explicit detached anchors. Values use millimetres; annotation_scale sets paper lettering size.
+parameters sha256: B6DA30F2DD1D99C3775ED3B4AD352420451A1A31A252EB184827FFA668A7415C
+## set_dimension
+Update one explicit dimension's placement, preset, lettering, arrow, precision, unit, scale or text override. Preserves anchors and association. Shape fonts use registry IDs; values use millimetres. null text_override restores measured text.
+parameters sha256: 1D9916958F1145BCF54DE7AD129580CDD3AD0D8AB1A19CCB1B8AFDAF7F1E4829
+## detach_dimension
+Detach one explicit dimension from its source geometry, preserving its last accepted anchor points. Undo restores association. No automatic rebinding.
+parameters sha256: 979F6CE5E66EDB22A3CD641EBC251923DA59F39EFAF7C10C6F8322462A5635A1
+## edit_curves
+Offset, trim, extend, fillet, chamfer, join or break exact line/circular paths. Corners support adjacent segments of one path, endpoints of different open paths, or all_corners on one path. Coordinates and distances use millimetres. Compatible surviving curves preserve IDs; type conversions and split/join return new IDs. Unsupported curves fail without edits.
+parameters sha256: B67B9CD6028E419297CC616DBF11305DAA36A5A50E42F76C165D4FE5046AB2E4
+## array_entities
+Create an undoable rectangular or polar array, preserving source appearance and block dependencies. At most 10000 total entities.
+parameters sha256: 868B5BBD46359B7893B649411EBE83ECA3190B147929DD6E64E8E1A5927B2E80
+## get_document_summary
+Get the active CAD document, layers, selection, and bounds summary.
+parameters sha256: B71E8AC7B31FC16A687EEDDDD8FEDD853E4FA8F8B12EE0F952218D143A056BD6
+## get_view_settings
+Get the document unit and the drawing-view settings shown in the status bar.
+parameters sha256: B71E8AC7B31FC16A687EEDDDD8FEDD853E4FA8F8B12EE0F952218D143A056BD6
+## set_view_settings
+Set one or more document-view settings shown in the status bar. Geometry values remain in canonical CAD world units (millimetres).
+parameters sha256: 848D96779352C19FBC8F53945B1515407CF5AFE46EBE8D4D559B5394B20161AF
+## manage_grid_presets
+List or modify named grid spacing presets. Changes are undoable document view settings.
+parameters sha256: B0B6BFDF5FD1579A1959D6ECEDA4A5E0237FAF8E1B8B5E331F3088695837BA2D
+## set_viewport
+Pan, zoom, center, or fit the active drawing viewport. Viewport coordinates use canonical millimetres.
+parameters sha256: C2B14B0FE7D62A523858D9320A3F81E85F53F26999155D171086094C77BCF9CF
+## get_entity_statistics
+Get complete unpaged entity counts with optional type, layer, owner, or selection filters, grouped by type, layer, and owner space. Use this for counts and inventories.
+parameters sha256: A73713C43EE74D6EA3846B4F9A492C435B9A2A659C1367215A048A05402C6C02
+## list_entities
+Query a sorted page of entity details by type, layer, name, state, style, geometry, content, or spatial bounds. Results include total_matches and has_more.
+parameters sha256: 9B5FC77A24E7B2FE7D3445D6A6CBB952B18B2683045E89C8F39198709466CA3D
+## add_line
+Add a line in CAD world coordinates.
+parameters sha256: 241A7701B00A3C7D3632DE3A9F16F99B0EBE894E23F119F3BB301901C646498C
+## add_circle
+Add a circle in CAD world coordinates.
+parameters sha256: 549E0DB082B5994726BDE4B39602F3A83D054A63B5E43CBD9D067CA59CA9ED96
+## add_rectangle
+Add an axis-aligned rectangle in CAD world coordinates.
+parameters sha256: 33C9357844E9B55F1E3D7FAE98F5B46C6C1D8A79342BEF90B9E0389D8EE92F44
+## add_text
+Add TrueType text in CAD world coordinates. Rotation is in degrees.
+parameters sha256: 16F9027EF234D92F54DFC6B045241824C3B21AE04CA5738582FE9F6C167C874C
+## add_shape_text
+Add CAD stroke-based ShapeText. Rotation and oblique angle are in degrees.
+parameters sha256: 1EF79BAC30B9385724C615A1B04480AA8B877F6BA70609766EBC4BC4B90E7C9A
+## add_polyline
+Add a polyline from two or more CAD world-coordinate points.
+parameters sha256: 34DFF6D036DCB0C1A230B787FF92A82286FEFD3DB2598F481657BD1018706A60
+## add_arc
+Add a circular arc. Angles are counter-clockwise degrees; sweep may be negative.
+parameters sha256: 89B9FA59AD5231996AFFD557A989AABAA5E3ADC169F921AB02EF40BFCCDFD653
+## add_ellipse
+Add an axis-aligned ellipse in CAD world coordinates.
+parameters sha256: EBDDFC6F3576A451B11C549DB0DB49D5A65469F4A67496D631832D8C416FFB1E
+## add_ellipse_arc
+Add an elliptical arc. Angles are counter-clockwise degrees; sweep may be negative.
+parameters sha256: DE9D1E423CC6C2C1EFD8231DB487D63A067715EF5E9C8D09763962385174E9CF
+## add_polygon
+Add a closed polygon from three or more CAD world-coordinate vertices.
+parameters sha256: 7E26891EBF412000759E0573DA8DFF07FA5FAAF1AD3500A930A529D19D9F872D
+## add_spline
+Add a NURBS from fit_points, or from control_points with optional degree, knots and weights. Do not supply both point definitions.
+parameters sha256: CCFBDC94F6180009DB02B49272C510BECEE529D7821A057E55EB169D182B77FE
+## select_entities
+Replace the current selection with the supplied entity IDs.
+parameters sha256: B211D944BEF7CA1F5699A742D44DFC23D34F9D9AE8F43AF8D63C62F889D5AC6D
+## select_by_bounds
+Select entities intersecting or contained by a world-coordinate rectangle.
+parameters sha256: 1E71C923FF9FB03D5447C05813DDEDB41334CD4630328B9A258958E62E1F1B59
+## select_by_polygon
+Select entities intersecting or contained by a world-coordinate polygon.
+parameters sha256: CA44C7FA0ECF496D259426F3F78C6B4A44A2D44DE42FFCBB46AE2003E8DA0C14
+## select_by_filter
+Select entities in the active space by type, layer, name, visibility, or lock state.
+parameters sha256: 33A17B21136ECCCDC79FF3EB6E04617F656A2F64B63E494DC3F9824904AE922E
+## clear_selection
+Clear the current entity selection. This is undoable in editor selection history.
+parameters sha256: B71E8AC7B31FC16A687EEDDDD8FEDD853E4FA8F8B12EE0F952218D143A056BD6
+## set_drawing_layer
+Set the active drawing layer used when creation tools omit layer.
+parameters sha256: 24A97D929DB3CD55895D978689CA6F9F92C129C2B1CA718A91349A26176B459E
+## measure_geometry
+Measure points or supplied/currently selected entities. Lengths, coordinates, areas, and angles use canonical millimetres/degrees.
+parameters sha256: 6BE0EA2995E0687A6F37E383F47AEF41ED23ADF2F423F3384EAE44CF0418C81E
+## move_entities
+Move supplied entity IDs, or the current selection when IDs are omitted.
+parameters sha256: A21A528944275A63B612189054F4BE20102BA0310BA4C193D99C70926995D27F
+## delete_entities
+Delete supplied entity IDs, or the current selection when IDs are omitted. Requires explicit confirm=true and is undoable.
+parameters sha256: 938D868E1A72D97A65439672D742837DAAE6B4B901446E7E38DC6AECAD043F80
+## change_entity_layer
+Move supplied entities to an existing target layer.
+parameters sha256: 885B97225427091E3FEC0443F142418833B82F8CC155242B9258CB30FDBCE82E
+## undo
+Undo the latest CAD document command or command batch.
+parameters sha256: B71E8AC7B31FC16A687EEDDDD8FEDD853E4FA8F8B12EE0F952218D143A056BD6
+## redo
+Redo the latest CAD document command or command batch.
+parameters sha256: B71E8AC7B31FC16A687EEDDDD8FEDD853E4FA8F8B12EE0F952218D143A056BD6
+## undo_view
+Undo the latest viewport or selection editor action.
+parameters sha256: B71E8AC7B31FC16A687EEDDDD8FEDD853E4FA8F8B12EE0F952218D143A056BD6
+## redo_view
+Redo the latest viewport or selection editor action.
+parameters sha256: B71E8AC7B31FC16A687EEDDDD8FEDD853E4FA8F8B12EE0F952218D143A056BD6
+## get_agent_capabilities
+Return the CAD Agent Contract: coordinate rules, editable-space rules, undo and selection behavior, tool groups, and examples.
+parameters sha256: 5D7236F59740871B405848D41E4A1CF19489E066EF853FCB363AB008479DAC4E
+## list_documents
+List all open CAD documents and their stable document_id values.
+parameters sha256: FF1B2D8857C8E4A2CD87B566A798C5D1CD937FE8A13363E59A51231B4B328939
+## create_document
+Create and activate a new CAD document, optionally from an engineering template. Use list_document_templates to discover keys.
+parameters sha256: A89DE6E195AEE435AAE2587D19E5E00F840E9CA28AF56C00251CD3ABC34DAFCD
+## open_document
+Open and activate a .d2cad file from an absolute path.
+parameters sha256: D0F2F39C945133CA14CA84B3ED8C3A3024A312C3D62BD1976BD5DB818DE7A30D
+## open_dxf
+Import a bounded DXF into a new unsaved document. Units must be declared or explicitly supplied.
+parameters sha256: 76E69D76523E5EA55FCF0751DBB001B7CD6F9465FA3C9D1C8575D425587BB8C5
+## export_dxf
+Export a snapshot to a separate DXF. Returns losses without writing until allow_loss is true; existing files require overwrite=true.
+parameters sha256: 6B67A88E0AC2E69FC7BEDD8B8195A4E957D1CDBE7B7355372A4A153411A8DA5D
+## activate_document
+Activate an open CAD document.
+parameters sha256: 468BC1B6D6FA94F870A437C9441CDE9C1DF9A23549ED5BCF1596C47423323439
+## rename_document
+Rename an open CAD document. This changes document metadata, not drawing command history.
+parameters sha256: C75F3A3F628000356736B883B6CB01D8174A40E6D28870E24F2EE07C9B4D4230
+## save_document
+Save a document. interactive=false requires file_path for a new drawing and returns errors without dialogs. overwrite=true explicitly authorizes replacing the destination revision captured at call time; expected_sha256 optionally restricts that authorization.
+parameters sha256: F09D1BE1D4A8259426A92DA0E905BDD920AD40B29C7C2C83BEA0E8AEEB5144B8
+## close_document
+Close a document. on_unsaved defaults to ask for compatibility. save, discard and cancel are dialog-free decisions. save requires file_path for an unsaved drawing. Failed saves leave the document open.
+parameters sha256: D7A391130FB0E7D8B6711B3E3A38DDBAE18BDDDEAAC3C199F6A119398A3C0C97
+## list_document_templates
+List every engineering template key, display unit and paper layout. Create one with create_document(template=key).
+parameters sha256: FF1B2D8857C8E4A2CD87B566A798C5D1CD937FE8A13363E59A51231B4B328939
+## get_file_revision
+Read a file's existence, byte length and SHA-256 for explicit save conflict decisions.
+parameters sha256: FD7D735441EB650EEA2D14714C48BA5A604D39742316F1B0EDF4D5EF4D7C4452
+## list_recovery_copies
+List all abandoned recovery versions. recovery_id identifies a particular snapshot; live-session backups are excluded.
+parameters sha256: FF1B2D8857C8E4A2CD87B566A798C5D1CD937FE8A13363E59A51231B4B328939
+## open_recovery_copy
+Open a recovery version as an independent unsaved drawing, retaining its recovery source. Reuses an already-open recovered tab for that source.
+parameters sha256: DFE83E21BB1BB6ABE26874BE2E74C9D86324A53BA1E0A0EF002EF2F9E1CBCC98
+## clear_recovery_copies
+Delete abandoned recovery copies for one source document or all abandoned sources. Live-session backups are preserved. Requires confirm=true.
+parameters sha256: CE315DA86FFD57DCFF5FEAD7252499BA5C5F503C8B77155132651B3825F65287
+## save_compatible_copy
+Write a compatible copy at a separate path and switch this tab to it. Unsupported sections may be lost. Requires allow_loss=true; replacing an existing destination also requires overwrite=true.
+parameters sha256: F0CCF0C3FA2CEE39C3AE6A68AEE49F377E06AB1DB82EAB6E65CF436E94D47AA2
+## transfer_entities
+Copy or cut/paste entities between open documents and their active editing spaces. Imports layers, styles, images and nested blocks through the CAD clipboard. Each document has independent undo. entity_ids defaults to the source selection. Moving requires confirm=true.
+parameters sha256: 9B28EA8E603FDA4171C463B3DD8645EFA7DDDB0066819DBB61475660A546418A
+## boolean_regions
+Create one undoable Region from at least two explicit closed operands: union, intersection, or difference. Difference requires subject_entity_id; sources are replaced only after a non-empty result succeeds. Supports circles, ellipses, rectangles, closed line/circular paths and Regions including exact elliptical arcs; unsupported geometry fails without edits.
+parameters sha256: 88860A26A9B7968AE18C7471385327D70B796E58B8408890FB577B00ED52D33B
+## insert_image_from_file
+Import an image file and add it as an undoable CadImage in the active editing space. The image is stored in the document; it is not a live external link.
+parameters sha256: 3FED8EBC1E58AB2157E3C3B6D1C415374865A99971C913263F4130B514145765
+## add_ole_object
+Add an embedded OLE object from persisted OLE storage bytes as an undoable CadOleObject.
+parameters sha256: 07DAB268A6D7C7A870BA9A949DE139AD154AAB239B49E3956BDB1606F3140EA7
+## get_entity_geometry
+Read the exact typed geometry of one entity before editing it.
+parameters sha256: 263AE4D785BBB259849BCC3B37EDDEE100FC6C3E95A18076026B1198A2E098A1
+## set_entity_geometry
+Replace one entity's exact geometry with an undoable command. Supply the geometry fields for its type; an omitted rectangle corner radius, spline closed flag or shape-text factor keeps its current value.
+parameters sha256: C22364E4A3C617B83009E2B5AA2C074159B36F564799F49C851CA67EA5DB3416
+## transform_entities
+Move, rotate, uniformly scale, or mirror entities as one undoable document batch.
+parameters sha256: 83E6856EDACB4FC520AF70E4B260898C549BC26BDBA14B0B35EF3AC08E91FE21
+## duplicate_entities
+Duplicate entities in the current editing space with a world-coordinate offset.
+parameters sha256: 1EFFDF3D3BF5A2142962671BAC4B178CFDABAB7535601FDE2FD9173CCDC2D4B8
+## set_entity_specific_properties
+Set undoable type-specific properties. Supports text content/font/inversion, shape font, image or OLE opacity, and BlockReference definition. Omitted properties are preserved.
+parameters sha256: F0989FC1D1AB49C1ACB863D286986297C0ABDDD90BF49C53647B46636D4607FD
+## set_ole_object_data
+Replace persisted OLE storage bytes as one undoable entity update.
+parameters sha256: AD2026691644FF4A6627BFDC9EEA34C4449E9738D4D0E95EC1DC233B3B4CB683
+## set_text_style_properties
+Change an existing shared Text style as one undoable operation. All CadText entities using the style are remeasured.
+parameters sha256: E114B1006179C68DBEC63B6F820B0491D33A03C55752B2900443B9A6836057D9
+## set_graphic_style_properties
+Change an existing shared Graphic style as one undoable operation. All entities and layers using it are reported as affected.
+parameters sha256: 99E7D87ABD09E1AD34456E4E498A4C7E553A3A6E40ECC9C79BE52BB4F5E19310
+## list_styles
+List all document styles and reference counts.
+parameters sha256: 9C31BDB2CB1F62D1907C233EC658A2668EE7385FFAFB756AB5D97EE671FB2712
+## create_graphic_style
+Create a shared graphic style as one undoable operation.
+parameters sha256: 4E2EC7BE6478A23738B61CCFA27838270CA9DAEBD439358B75F1CEE7254ECF95
+## create_line_type
+Create a reusable custom line type. Positive dash values draw and negative values leave gaps.
+parameters sha256: 1B57BC1DAF2869A631204CC8B492D996CF1084DDC7BD7051D4B90B62DB60D7DD
+## rename_line_type
+Rename an existing line type as one undoable operation.
+parameters sha256: C6B2E7C516A0D106399CD4A313525EBA469B2738644E484A94EEC6B88B135DA9
+## delete_line_type
+Delete an unreferenced custom line type. Requires confirm=true.
+parameters sha256: ADD00D882B6C5D7B0216A6FB3A4442BB322EE7E137B923886B03958E5364F668
+## create_text_style
+Create a shared text style as one undoable operation.
+parameters sha256: C1E61B19AF52D3629AAEC25E291420A3D4E0C51F7B914937FCF7C17475339DFE
+## create_fill_style
+Create a solid, hatch, or gradient fill style as one undoable operation.
+parameters sha256: AEFB36074C752A24E9903414E576255579FF44F33C1EF8FDC12401214CB871D3
+## create_hatch_pattern
+Create a custom hatch pattern from line definitions as one undoable operation.
+parameters sha256: 05487F8C7BE9EB840572332F41EB30D8C50EC872D84D73434E21B89D5C612A0B
+## rename_style
+Rename a style while preserving all references.
+parameters sha256: 127ECA022FFA9BC3C9FCBC53627F4A9EBBEF91FC588F5CDBF470BC6004B1FF00
+## delete_style
+Delete an unreferenced style. Requires confirm=true.
+parameters sha256: C83BE3DBFF552F55D99C8A7F7F7CE190923ED22483DB49F706B50119CD2EA790
+## delete_hatch_pattern
+Delete an unreferenced hatch pattern. Requires confirm=true.
+parameters sha256: 60878D486C656676863E554AE0D8AD9DBA83D0B02BD2FDC43DE725BB9B49CBDA
+## list_system_fonts
+List installed font family names available for CadText styles.
+parameters sha256: 32062BDB9024160D3B9816F12BA2F337808EE107449F8BF08D55B0026944F51E
+## list_layers
+List layers in effective drawing order, highest priority first.
+parameters sha256: 3243A5B0D427F8C31D756DF476F96A0C228DDD9E872B6FE23D5E3A1F4A35C1A1
+## create_layer
+Create an undoable drawing layer. Layer names must be unique.
+parameters sha256: 8C6C343411817CD5E45743B579E75FCF6679AA309B007487DF633E34ECB4F8F5
+## rename_layer
+Rename an existing layer with an undoable command.
+parameters sha256: 20A6CA63D1F434BA1889A42BF559A5101922A482BE7A6825B7E83E170F127836
+## delete_layer
+Delete a layer and all entities on it with an undoable command. Requires delete_entities=true and confirm=true. A document must retain at least one layer.
+parameters sha256: 6004D06B42997C58D9E8F7713F86D99D1BE11DC0D2BB89A72C6688CA9B4E43AF
+## set_layer_properties
+Set layer appearance, visibility, lock, frozen state, or drawing priority with undoable commands. Omitted properties are preserved.
+parameters sha256: ED3B18BA3CDDD48A14A52E71615AE222B3E90ECEAD4C32564D883E26A3355931
+## reorder_layers
+Replace the complete layer drawing order. Supply every layer exactly once, highest priority first.
+parameters sha256: D2F7A332007ADD7E6FB93F1A202648AD7FE6E3ACB357091EAF300B7712404A71
+## add_entities
+Create up to 200 styled entities in one document undo batch. Prefer this for complete drawings with many parts.
+parameters sha256: A9340E002872D8BC0FCAFEAB615E4C36930FDA5F82FC791039EC3B5A540C4A3D
+## add_composite_path
+Create one continuous path mixing line, circular arc, and interpolating spline segments. A closed path supports one shared solid or hatch fill.
+parameters sha256: 83FB6CB0D40FF5727BB454B7943018214400DFC35DC648062431C396EE240432
+## list_document_catalog
+List layers and reusable graphic, fill, hatch, and text styles for a document.
+parameters sha256: 3243A5B0D427F8C31D756DF476F96A0C228DDD9E872B6FE23D5E3A1F4A35C1A1
+## set_entity_common_properties
+Set undoable common entity properties in one document batch. color and graphic_style are mutually exclusive; use one or the other.
+parameters sha256: 31334542AF0EE127B3C101A469AB5DD5A7A3362FDC5611AF5B01E3977BC380AF
+## set_entity_fill
+Set no fill, an existing fill style, solid fill, hatch fill, or gradient fill on fill-capable entities.
+parameters sha256: 9AA48FD5AD31FA44E542B1263338C122F6052D559835B40B6FBFD513D6746107
+## set_entity_stroke_style
+Set one or more stroke cap, dash, or join properties while preserving omitted values. Query stroke_style capability first; start/end caps and line_join are entity-type dependent.
+parameters sha256: 55AFBE7941B0EA059C5F774FEEE05671B279834A88877E92C07E6099A92B7FC4
+## create_block
+Create an undoable reusable Block from entities in the active drawing space and replace them with one reference. Uses the current selection when entity_ids is omitted.
+parameters sha256: F795A7FA20B6327B416056E0D7E81AAABDECCF5E0576339C28808B2669FB0DCA
+## insert_block
+Insert an undoable reference to an existing user Block.
+parameters sha256: 282876E47B32C687B1F45889D89A3126B63B377351E11EE43B67E0B1ACBDFA5C
+## list_blocks
+List user block definitions, their base points, entity counts, and reference counts.
+parameters sha256: 3243A5B0D427F8C31D756DF476F96A0C228DDD9E872B6FE23D5E3A1F4A35C1A1
+## rename_block
+Rename an existing user block definition as one undoable operation.
+parameters sha256: C89F2BD0CC474970DF9B09F1833728406F348B6530ADBADBA10A6CBEE702091E
+## delete_block
+Delete an unreferenced user block definition and its owned entities. Requires confirm=true.
+parameters sha256: 6EE1ECE66B246EC922D8CC4E7FBFAEEC43DE9F8A49EF435413EF1A1687B23D67
+## edit_block
+Enter the selected user block definition as the active editable space.
+parameters sha256: D4849580A0DF3F0C9DD643C32FF32F596584D6143F8C5E3EE607C3F046464409
+## exit_block_edit
+Leave block editing and return to model space.
+parameters sha256: 3243A5B0D427F8C31D756DF476F96A0C228DDD9E872B6FE23D5E3A1F4A35C1A1
+## list_layouts
+List layout IDs, paper settings, viewport IDs and active space. Dimensions are millimetres.
+parameters sha256: 3243A5B0D427F8C31D756DF476F96A0C228DDD9E872B6FE23D5E3A1F4A35C1A1
+## create_layout
+Create an undoable paper layout. Does not switch active space. Default paper is 420 by 297 mm.
+parameters sha256: 0A2789B8C0D7D32B2930EF2A440D1D7C150425FB02550677016BB26077692E62
+## rename_layout
+Rename an existing paper layout with undo.
+parameters sha256: DC0604092B5E6ACA8BD0FFFE4EF28FF12A225ABDE89CBA1F76420F2BB6CFD3F6
+## delete_layout
+Delete a layout and its paper entities with undo. Cannot delete the last layout. Requires confirm=true.
+parameters sha256: D5F9BDC1AAFD9F38217EB2093564FD8A06E7441D6016CDD44287FDC50E08F2EC
+## set_layout_paper
+Set paper size, margins and color with undo. Omitted values are preserved; margins must leave positive printable area.
+parameters sha256: 335803B2545D134698100BEF6ECB1C34D309CD4F69B886F9F25EBD4362681AD9
+## activate_space
+Switch editable space. model needs no IDs; paper requires layout_id; viewport requires layout_id and viewport_id. Clears transient drawing and selection.
+parameters sha256: A1C6D1F4B3806CCE70A7239A637FFCD1DDC390FBAF4E1176AD6B5F560A2DC280
+## add_layout_viewport
+Create an undoable paper viewport of the model. Scale is paper mm per model mm (0.01 is 1:100).
+parameters sha256: D93D8C8812A6C897AD8E942582B9C4DD566638A6B12DC7B1DB66C2D5CF52A423
+## set_layout_viewport
+Update a paper viewport with undo; omitted fields are preserved. A locked viewport must be explicitly unlocked before changing its view.
+parameters sha256: 7925A31C278F4304B1FA1011A50B35AD624043A904B4BD50BE0280EE213B0CD2
+## delete_layout_viewport
+Remove a paper viewport with undo; model entities are preserved.
+parameters sha256: 969F74CA27279DEE66F025D695E2AD9E76B5B642F89180DDFAF2F3841C7185A5
+## reassociate_dimension
+Rebind an existing dimension to explicit source geometry, preserving placement and style. Use source_entity_id for a line or circle/arc; use references for explicit endpoints/vertices. Never guesses topology.
+parameters sha256: 8C09E566E323B481D1236F91CE945ED2269B4DCED0590712860F5F0FCCFE7778
+## capture_view
+Render a PNG of the committed drawing in the current canvas view, including layout viewports. Returns a real image for visual inspection, plus document_version. Transient previews/cursor/grips are excluded. Requires a rendering host.
+parameters sha256: B1940148840DC93F41DAD2A65C437C7668D6E913D9A4ABD848F7690DD43CE2BE
+## print_document
+Open the host's print preview for the current model/layout. The user chooses printer/settings and submits or cancels. submitted means queued, not physically printed. Requires a desktop printing host.
+parameters sha256: 3243A5B0D427F8C31D756DF476F96A0C228DDD9E872B6FE23D5E3A1F4A35C1A1
+## set_block_base_point
+Change a user block definition's base point with undo. Coordinates are millimetres. Existing block references follow the CAD definition semantics.
+parameters sha256: F39D9E886F79FFBCDF6145F1EA9213411C62A4310FE97AB187BBB2DB83AAB29D
+## get_application_settings
+Read all application preferences, the supported radial-menu action names and mcp_service runtime status (available, state, actual endpoint and error). Preferences apply across documents. settings.mcp contains configured preferences, and mcp_service reports the current HTTP listener.
+parameters sha256: FF1B2D8857C8E4A2CD87B566A798C5D1CD937FE8A13363E59A51231B4B328939
+## set_application_settings
+Patch application preferences and persist/apply them through the host settings pipeline. Unspecified values are preserved. reset=true starts from defaults before applying settings. Preferences are outside drawing undo history. Colors use byte channels a/r/g/b. Radial gesture arrays require exactly eight supported action names. MCP preferences start, stop or rebind the loopback HTTP listener after this response completes. After a port change, reconnect at the configured port. Query get_application_settings.mcp_service for the actual listener status and startup error.
+parameters sha256: 5FCB38EDE30BDBFFAD2EB5BC9EDB6E6B8ACE5B8C33BEB5B6BC7B04FB78F59626
+## insert_image_from_clipboard
+Import the current system clipboard image into an undoable CadImage at explicit world bounds. Fails without creating geometry if no image is available.
+parameters sha256: A32BB90C82486B5D643DF60DEDF59F5C4CB9EFBB2080F4AC0FFC26C15508551F

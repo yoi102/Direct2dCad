@@ -26,6 +26,19 @@
 
 默认使用 Release。`-Configuration Debug` 切换配置，`-NoBuild` 只适用于已构建且源码未改变的同一配置。
 结果默认写入带时间戳的 `TestResults/regression-*`，可通过 `-ResultsDirectory` 指定。任何测试项目失败都会令脚本失败。
+`-ExcludeCategories Scale,Perf` 按 xUnit `Category` 特性跳过测试：`Scale` 是接近实体上限的大图纸（每个数秒、分配可达数 GB），`Perf` 是与墙钟预算比较的测试。默认不排除任何类别，本地运行全部测试。
+
+`-ExcludeCategories` / `-IncludeCategories` 按 xUnit 的 `Category` trait 选择测试，可写数组或逗号分隔（`Scale,Perf`），映射为 `--filter "Category!=Scale&Category!=Perf"` 或 `(Category=Scale|Category=Perf)`，并与剪贴板 UI 用例的排除条件组合。`-BlameHangTimeout 5m` 让单个测试超过该时间或测试宿主崩溃时失败，并在 TRX 旁写出 mini dump 与 `Sequence_*.xml`。CI 的拉取请求回归使用 `-ExcludeCategories Scale,Perf -BlameHangTimeout 5m`；`Scale` / `Perf` 由每周的 `.github/workflows/scheduled-extended.yml` 以 `-IncludeCategories Scale,Perf` 运行，该工作流还运行 NativeAOT 发布与 headless smoke、`mutation/commands` 的 Stryker、生成视图检查和架构检查。
+
+```powershell
+# 汇总 TRX、失败测试、dump 与覆盖率表（CI 写入 GITHUB_STEP_SUMMARY，本机输出到控制台）
+.\scripts\testing\Write-TestSummary.ps1 -ResultsDirectory .\TestResults\ci -FloorsFile .\scripts\testing\coverage-floors.json
+
+# 对已发布的 Avalonia EXE 运行 headless smoke；设置与恢复目录使用新的空目录，报告须为 "Failure": null
+.\scripts\testing\Invoke-AvaloniaHeadlessSmoke.ps1 -Executable <publish>\Direct2dCad.Avalonia.exe -OutputDirectory .\TestResults\smoke-new -RequireNativeAot
+```
+
+`Test-TestFilter.ps1`、`Test-TestSummary.ps1`（固定 TRX 样例在 `fixtures/trx`）与 `scripts/delivery/Test-ReleaseAssets.ps1` 是这些脚本的自检，随 `Run-Regression.ps1` 运行。
 
 如果其他程序注册了 `Ctrl+Shift+A`、`Ctrl+Shift+Z` 等全局热键，加入 `-IsolateUiAutomation` 可在单独的 Windows 输入桌面运行 UI 测试。这会在 UI 阶段临时切换桌面，结束或超时后恢复原桌面；不会关闭其他程序或修改它们的快捷键。测试仍使用真实键盘、鼠标和 UIA。也可在构建后单独运行：
 

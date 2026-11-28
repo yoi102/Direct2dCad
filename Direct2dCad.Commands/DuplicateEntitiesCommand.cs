@@ -1,6 +1,7 @@
 using Direct2dCad.Commands.Clipboard;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
+using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Commands;
@@ -45,6 +46,10 @@ public sealed class DuplicateEntitiesCommand : ICadCommand
 
         if (_pasteCommand is not null)
             return _pasteCommand.Execute(document);
+
+        CadTransformFiniteGuard.EnsureTranslation(Name, _sourceEntityIds
+            .Select(id => document.TryGetEntity(id, out var source) ? source : null)
+            .OfType<CadEntity>().Where(source => !source.IsErased), _delta);
 
         var snapshot = CadClipboardSnapshotFactory.Create(document, _sourceEntityIds);
         if (snapshot is null)

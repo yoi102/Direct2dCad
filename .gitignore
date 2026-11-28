@@ -389,21 +389,12 @@ FodyWeavers.xsd
 !/docs/code-review/
 /docs/code-review/**
 !/docs/code-review/2026-10-07/
-!/docs/code-review/2026-10-07/Program.cs.txt
-!/docs/code-review/2026-10-07/Probe.csproj.txt
-!/docs/code-review/2026-10-07/probe-output.txt
 !/docs/code-review/2026-10-07/verification.json
 !/docs/code-review/fixes-2026-10-07/
-!/docs/code-review/fixes-2026-10-07/Program.cs.txt
-!/docs/code-review/fixes-2026-10-07/Probe.csproj.txt
-!/docs/code-review/fixes-2026-10-07/probe-output.txt
 !/docs/code-review/fixes-2026-10-07/final-regression.txt
 !/docs/code-review/fixes-2026-10-07/ui-smoke.txt
 !/docs/code-review/fixes-2026-10-07/verification.json
 !/docs/code-review/drawing-2026-10-07/
-!/docs/code-review/drawing-2026-10-07/Program.cs.txt
-!/docs/code-review/drawing-2026-10-07/Probe.csproj.txt
-!/docs/code-review/drawing-2026-10-07/probe-output.txt
 !/docs/code-review/drawing-2026-10-07/verification.json
 !/docs/code-review/drawing-2026-10-07/far-from-origin-million.png
 !/docs/code-review/drawing-2026-10-07/near-origin-million.png
@@ -412,9 +403,6 @@ FodyWeavers.xsd
 !/docs/code-review/drawing-2026-10-07/spline-hatch-committed.png
 !/docs/code-review/drawing-2026-10-07/spline-hatch-preview.png
 !/docs/code-review/drawing-fixes-2026-10-07/
-!/docs/code-review/drawing-fixes-2026-10-07/Program.cs.txt
-!/docs/code-review/drawing-fixes-2026-10-07/Probe.csproj.txt
-!/docs/code-review/drawing-fixes-2026-10-07/probe-output.txt
 !/docs/code-review/drawing-fixes-2026-10-07/regression.txt
 !/docs/code-review/drawing-fixes-2026-10-07/ui-smoke.txt
 !/docs/code-review/drawing-fixes-2026-10-07/verification.json
@@ -427,13 +415,6 @@ FodyWeavers.xsd
 !/docs/code-review/drawing-fixes-2026-10-07/polyline-preview.png
 !/docs/code-review/drawing-fixes-2026-10-07/spline-hatch-committed.png
 !/docs/code-review/drawing-fixes-2026-10-07/spline-hatch-preview.png
-!/docs/code-review/fixes-2026-10-07/
-!/docs/code-review/fixes-2026-10-07/Program.cs.txt
-!/docs/code-review/fixes-2026-10-07/Probe.csproj.txt
-!/docs/code-review/fixes-2026-10-07/probe-output.txt
-!/docs/code-review/fixes-2026-10-07/final-regression.txt
-!/docs/code-review/fixes-2026-10-07/ui-smoke.txt
-!/docs/code-review/fixes-2026-10-07/verification.json
 !/docs/code-review/property-ui-2026-10-08/
 !/docs/code-review/property-ui-2026-10-08/verification.json
 !/docs/code-review/property-visual-2026-10-08/
@@ -475,8 +456,14 @@ FodyWeavers.xsd
 
 # Raw test and diagnostic captures belong in local evidence, not source control.
 *.trx
+# Except the TRX fixtures of the test-summary regression (scripts/testing/Test-TestSummary.ps1).
+!scripts/testing/fixtures/trx/**/*.trx
 *.dmp
 *.etl
 
 # Stryker.NET mutation testing output (configs live in mutation/)
 StrykerOutput/
+
+# Local Claude Code settings and the local force-push helper must never be committed.
+.claude/settings.local.json
+/_claude-push.cmd

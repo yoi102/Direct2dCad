@@ -1,16 +1,14 @@
 using System.Collections.ObjectModel;
 using AvalonDock.Core;
-using AvalonDock.Mvvm.CommunityToolkit;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Direct2dCad.Lang.Strings;
 using Direct2dCad.ViewModels.Services.Events;
 using Direct2dCad.ViewModels.Services.Platform;
 using MessagePipe;
 
 namespace Direct2dCad.ViewModels.Toolboxes;
 
-public partial class DocumentExplorerToolboxViewModel : CadToolboxViewModelBase
+public partial class DocumentExplorerToolboxViewModel : CadToolboxViewModelBase, IDisposable
 {
     private IDockLayoutService? _dockLayoutService;
     private MainViewModel? _workspace;
@@ -24,7 +22,7 @@ public partial class DocumentExplorerToolboxViewModel : CadToolboxViewModelBase
         : base(toolboxLayoutSettingsStore, "toolbox.documents", DockZone.LeftTop, isOpenByDefault: true)
     {
         _documentSummaryChangedSubscriber = documentSummaryChangedSubscriber;
-        Title = Strings.Documents;
+        TitleKey = Direct2dCad.Lang.LangKeys.Documents;
         Icon = toolboxIconProvider.Explorer;
         Shortcut = "Ctrl+Shift+E";
         CanClose = false;
@@ -93,6 +91,14 @@ public partial class DocumentExplorerToolboxViewModel : CadToolboxViewModelBase
     {
         RefreshDocuments();
     }
+
+    public void Dispose()
+    {
+        foreach (var document in Documents)
+            document.Dispose();
+        Documents.Clear();
+        SelectedDocument = null;
+    }
 }
 
 public sealed partial class DocumentExplorerItemViewModel : ObservableObject, IDisposable
@@ -109,6 +115,11 @@ public sealed partial class DocumentExplorerItemViewModel : ObservableObject, ID
         Workspace = workspace;
         _documentSummaryChangedSubscription = documentSummaryChangedSubscriber.Subscribe(OnDocumentSummaryChanged);
         RefreshFromDocument();
+        Direct2dCad.Lang.CadUiText.Track(this, static item =>
+        {
+            item.OnPropertyChanged(nameof(DisplayPath));
+            item.OnPropertyChanged(nameof(ToolTipText));
+        });
     }
 
     public EditorTabViewModel Document { get; }
@@ -124,11 +135,11 @@ public sealed partial class DocumentExplorerItemViewModel : ObservableObject, ID
     public partial bool IsModified { get; private set; }
 
     public string DisplayPath => string.IsNullOrWhiteSpace(FilePath)
-        ? "Unsaved document"
+        ? Direct2dCad.Lang.CadUiText.GetOrDefault(Direct2dCad.Lang.LangKeys.UnsavedDrawing, "Unsaved drawing")
         : FilePath;
 
     public string ToolTipText => string.IsNullOrWhiteSpace(FilePath)
-        ? "Not saved yet."
+        ? Direct2dCad.Lang.CadUiText.GetOrDefault(Direct2dCad.Lang.LangKeys.NotSavedYet, "Not saved yet.")
         : FilePath;
 
     public string IconKind => string.IsNullOrWhiteSpace(FilePath)

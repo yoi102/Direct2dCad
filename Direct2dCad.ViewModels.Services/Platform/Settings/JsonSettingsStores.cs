@@ -66,15 +66,20 @@ public static class CadSettingsFile
     private static readonly int[] RetryDelaysMilliseconds = [20, 40, 80, 160, 320];
 
     /// <summary>The file's value, or <see langword="default"/> when it is missing, unreadable or malformed.</summary>
-    /// <remarks>A malformed file is backed up first; see <see cref="TryRead{T}"/>.</remarks>
-    public static T? Read<T>(string path, JsonTypeInfo<T> typeInfo) => TryRead(path, typeInfo).Value;
+    /// <remarks>A malformed file is backed up first when <paramref name="backUpCorrupt"/> is true; see <see cref="TryRead{T}(string, JsonTypeInfo{T})"/>.</remarks>
+    public static T? Read<T>(string path, JsonTypeInfo<T> typeInfo, bool backUpCorrupt = true) =>
+        TryRead(path, typeInfo, null, backUpCorrupt).Value;
 
     /// <summary>
     /// Reads the file, retrying briefly while it is locked. A file that does not parse is copied to
     /// <c>&lt;name&gt;.corrupt-&lt;timestamp&gt;.json</c> beside it before <see cref="CadSettingsReadStatus.Corrupt"/>
     /// is returned.
     /// </summary>
-    public static CadSettingsReadResult<T> TryRead<T>(string path, JsonTypeInfo<T> typeInfo)
+    public static CadSettingsReadResult<T> TryRead<T>(string path, JsonTypeInfo<T> typeInfo) =>
+        TryRead(path, typeInfo, null, backUpCorrupt: true);
+
+    /// <param name="beforeRetry">Called with the attempt number before each wait for a locked file (tests).</param>
+    internal static CadSettingsReadResult<T> TryRead<T>(string path, JsonTypeInfo<T> typeInfo, Action<int>? beforeRetry, bool backUpCorrupt = true)
     {
         string text;
         for (var attempt = 0; ; attempt++)
@@ -98,6 +103,7 @@ public static class CadSettingsFile
                     System.Diagnostics.Trace.TraceWarning($"Settings file '{path}' could not be read: {exception.Message}");
                     return new(CadSettingsReadStatus.Unreadable, default, exception);
                 }
+                beforeRetry?.Invoke(attempt);
                 Thread.Sleep(RetryDelaysMilliseconds[attempt]);
             }
         }
@@ -106,11 +112,12 @@ public static class CadSettingsFile
         {
             var value = JsonSerializer.Deserialize(text, typeInfo);
             if (value is not null) return new(CadSettingsReadStatus.Loaded, value);
-            return BackUpCorrupt<T>(path, new JsonException("The settings file holds no value."));
+            var emptyError = new JsonException("The settings file holds no value.");
+            return backUpCorrupt ? BackUpCorrupt<T>(path, emptyError) : new(CadSettingsReadStatus.Corrupt, default, emptyError);
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or NotSupportedException)
         {
-            return BackUpCorrupt<T>(path, exception);
+            return backUpCorrupt ? BackUpCorrupt<T>(path, exception) : new(CadSettingsReadStatus.Corrupt, default, exception);
         }
     }
 
@@ -213,7 +220,7 @@ public sealed class JsonUserSettingsStore : IUserSettingsStore
             _loadFailure = read.Error ?? new IOException("The settings file could not be read.");
         var settings = read.Value;
         if (read.Status == CadSettingsReadStatus.Missing && _fallbackFilePath is not null)
-            settings = CadSettingsFile.Read(_fallbackFilePath, CadSettingsJsonContext.Default.CadUserSettings);
+            settings = CadSettingsFile.Read(_fallbackFilePath, CadSettingsJsonContext.Default.CadUserSettings, backUpCorrupt: false);
         settings ??= CadUserSettings.CreateDefault();
         settings.Normalize();
         return settings;
@@ -230,7 +237,9 @@ public sealed class JsonUserSettingsStore : IUserSettingsStore
     }
 }
 
-public sealed class JsonWorkspaceSettingsStore(string filePath) : IWorkspaceSettingsStore
+/// <param name="fallbackFilePath">Read while <paramref name="filePath"/> does not exist yet (another host's file, as for
+/// <see cref="JsonUserSettingsStore"/>); never written.</param>
+public sealed class JsonWorkspaceSettingsStore(string filePath, string? fallbackFilePath = null) : IWorkspaceSettingsStore
 {
     private readonly object _syncRoot = new();
     private CadWorkspaceSettings? _settings;
@@ -270,7 +279,8 @@ public sealed class JsonWorkspaceSettingsStore(string filePath) : IWorkspaceSett
         var read = CadSettingsFile.TryRead(filePath, CadSettingsJsonContext.Default.CadWorkspaceSettings);
         if (read.Status == CadSettingsReadStatus.Unreadable)
             return forWrite ? throw CadSettingsFile.CreateWriteRefusal(filePath, read.Error) : new CadWorkspaceSettings();
-        var settings = read.Value ?? new CadWorkspaceSettings();
+        var settings = read.Value ?? (read.Status == CadSettingsReadStatus.Missing && fallbackFilePath is not null
+            ? CadSettingsFile.Read(fallbackFilePath, CadSettingsJsonContext.Default.CadWorkspaceSettings, backUpCorrupt: false) : null) ?? new CadWorkspaceSettings();
         settings.Normalize();
         return _settings = settings;
     }
@@ -282,7 +292,8 @@ public sealed class JsonWorkspaceSettingsStore(string filePath) : IWorkspaceSett
     }
 }
 
-public sealed class JsonToolboxLayoutSettingsStore(string filePath) : IToolboxLayoutSettingsStore
+/// <param name="fallbackFilePath">Read while <paramref name="filePath"/> does not exist yet; never written.</param>
+public sealed class JsonToolboxLayoutSettingsStore(string filePath, string? fallbackFilePath = null) : IToolboxLayoutSettingsStore
 {
     private readonly object _syncRoot = new();
     private CadToolboxLayoutSettings? _settings;
@@ -328,7 +339,8 @@ public sealed class JsonToolboxLayoutSettingsStore(string filePath) : IToolboxLa
         // The layout this session builds starts from defaults then; saving it would replace the stored one.
         if (read.Status == CadSettingsReadStatus.Unreadable)
             _loadFailure = read.Error ?? new IOException("The settings file could not be read.");
-        var settings = read.Value ?? new CadToolboxLayoutSettings();
+        var settings = read.Value ?? (read.Status == CadSettingsReadStatus.Missing && fallbackFilePath is not null
+            ? CadSettingsFile.Read(fallbackFilePath, CadSettingsJsonContext.Default.CadToolboxLayoutSettings, backUpCorrupt: false) : null) ?? new CadToolboxLayoutSettings();
         settings.Normalize();
         return _settings = settings;
     }
@@ -337,12 +349,15 @@ public sealed class JsonToolboxLayoutSettingsStore(string filePath) : IToolboxLa
 public sealed class JsonAiAssistantSettingsStore : IAiAssistantSettingsStore
 {
     private readonly string _filePath;
+    private readonly string? _fallbackFilePath;
     private volatile Exception? _loadFailure;
 
-    public JsonAiAssistantSettingsStore(string filePath)
+    /// <param name="fallbackFilePath">Read while <paramref name="filePath"/> does not exist yet; never written.</param>
+    public JsonAiAssistantSettingsStore(string filePath, string? fallbackFilePath = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         _filePath = Path.GetFullPath(filePath);
+        _fallbackFilePath = fallbackFilePath;
     }
 
     public AiAssistantSettings Load()
@@ -350,7 +365,8 @@ public sealed class JsonAiAssistantSettingsStore : IAiAssistantSettingsStore
         var read = CadSettingsFile.TryRead(_filePath, CadAiSettingsJsonContext.Default.AiAssistantSettings);
         if (read.Status == CadSettingsReadStatus.Unreadable)
             _loadFailure = read.Error ?? new IOException("The settings file could not be read.");
-        var settings = read.Value ?? new AiAssistantSettings();
+        var settings = read.Value ?? (read.Status == CadSettingsReadStatus.Missing && _fallbackFilePath is not null
+            ? CadSettingsFile.Read(_fallbackFilePath, CadAiSettingsJsonContext.Default.AiAssistantSettings, backUpCorrupt: false) : null) ?? new AiAssistantSettings();
         settings.Normalize();
         return settings;
     }

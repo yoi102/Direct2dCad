@@ -2,7 +2,7 @@ using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Db.Data.Entities;
 
-public sealed class CadBlockReference : CadEntity
+public sealed class CadBlockReference : CadEntity, ICadGraphicStyledEntity
 {
     private CadRectD _resolvedBounds;
 
@@ -39,11 +39,11 @@ public sealed class CadBlockReference : CadEntity
 
     internal void SetDefinitionBlockInternal(BlockId definitionBlockId) => DefinitionBlockId = definitionBlockId;
 
-    public void SetPosition(CadPointD position) => Position = position;
+    internal void SetPosition(CadPointD position) => Position = position;
 
-    public void SetRotation(double rotationRadians) => RotationRadians = rotationRadians;
+    internal void SetRotation(double rotationRadians) => RotationRadians = rotationRadians;
 
-    public void SetScale(double scaleX, double scaleY)
+    internal void SetScale(double scaleX, double scaleY)
     {
         ScaleX = GuardNonZero(scaleX, nameof(scaleX));
         ScaleY = GuardNonZero(scaleY, nameof(scaleY));
@@ -65,5 +65,6 @@ public sealed class CadBlockReference : CadEntity
             : value;
     }
 
-    public void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    internal void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    void ICadGraphicStyledEntity.SetGraphicStyleInternal(StyleId? styleId) => SetGraphicStyleInternal(styleId);
 }

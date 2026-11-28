@@ -18,7 +18,8 @@ public sealed class ToolboxLayoutPersistenceService
 {
     private readonly IToolboxLayoutSettingsStore _toolboxSettingsStore;
     private readonly string _layoutFilePath;
-    private readonly Func<IReadOnlyList<CadScreenWorkArea>> _screens;
+    private readonly Func<IReadOnlyList<CadScreenWorkArea>>? _screens;
+    private readonly Func<IReadOnlyList<DesktopWorkAreas.MonitorWorkArea>>? _monitors;
 
     public ToolboxLayoutPersistenceService(IToolboxLayoutSettingsStore toolboxSettingsStore)
         : this(
@@ -36,7 +37,8 @@ public sealed class ToolboxLayoutPersistenceService
                                 throw new ArgumentNullException(nameof(toolboxSettingsStore));
         ArgumentException.ThrowIfNullOrWhiteSpace(layoutFilePath);
         _layoutFilePath = layoutFilePath;
-        _screens = screens ?? DesktopWorkAreas.Get;
+        _screens = screens;
+        _monitors = screens is null ? DesktopWorkAreas.GetMonitors : null;
     }
 
     public void Save(ToggleDockingManager dockingManager, IEnumerable<IDockable> anchorables)
@@ -93,7 +95,9 @@ public sealed class ToolboxLayoutPersistenceService
             serializer.LayoutSerializationCallback += (_, args) =>
                 RestoreLayoutContent(args, toolboxes, startupDocuments);
             serializer.Deserialize(stream);
-            KeepFloatingWindowsOnScreen(dockingManager, _screens());
+            var monitors = _monitors?.Invoke();
+            var screens = monitors is not null ? DesktopWorkAreas.ToUniformDipAreas(monitors) : _screens!();
+            KeepFloatingWindowsOnScreen(dockingManager, screens, monitors);
 
             EnsureStartupDocuments(dockingManager, startupDocuments.Values);
             EnsureNewToolboxes(dockingManager, startupToolboxes);
@@ -140,7 +144,9 @@ public sealed class ToolboxLayoutPersistenceService
     // The model positions are corrected for windows created later; windows that AvalonDock already
     // created while applying the layout are moved directly.
     private static void KeepFloatingWindowsOnScreen(
-        DockingManager dockingManager, IReadOnlyList<CadScreenWorkArea> screens)
+        DockingManager dockingManager,
+        IReadOnlyList<CadScreenWorkArea> screens,
+        IReadOnlyList<DesktopWorkAreas.MonitorWorkArea>? monitors)
     {
         if (screens.Count == 0)
             return;
@@ -186,8 +192,13 @@ public sealed class ToolboxLayoutPersistenceService
 
         foreach (var window in dockingManager.FloatingWindows)
         {
-            var current = new CadWindowBounds(window.Left, window.Top, window.ActualWidth, window.ActualHeight);
-            var placed = CadFloatingWindowPlacement.EnsureReachable(current, screens);
+            var width = window.ActualWidth > 0 ? window.ActualWidth : window.Width;
+            var height = window.ActualHeight > 0 ? window.ActualHeight : window.Height;
+            var current = new CadWindowBounds(window.Left, window.Top, width, height);
+            var windowScreens = monitors is { Count: > 0 }
+                ? DesktopWorkAreas.ToDipAreasForScale(monitors, VisualTreeHelper.GetDpi(window).DpiScaleX)
+                : screens;
+            var placed = CadFloatingWindowPlacement.EnsureReachable(current, windowScreens);
             if (placed == current)
                 continue;
 

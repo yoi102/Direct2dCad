@@ -202,10 +202,46 @@ public sealed class CadMcpService(
     private void SetStatus(CadMcpStatus status)
     {
         Volatile.Write(ref _status, status);
-        uiContext.Post(_ => StatusChanged?.Invoke(this, EventArgs.Empty), null);
+        try
+        {
+            uiContext.Post(_ => StatusChanged?.Invoke(this, EventArgs.Empty), null);
+        }
+        catch (Exception exception) when (exception is ObjectDisposedException or InvalidOperationException)
+        {
+            System.Diagnostics.Trace.TraceWarning($"The MCP service could not publish its status: {exception.Message}");
+        }
     }
 
-    public void Dispose() => Task.Run(async () => await DisposeAsync()).GetAwaiter().GetResult();
+    /// <summary>How long <see cref="Dispose"/> waits for the listener to stop before it gives up.</summary>
+    internal TimeSpan SynchronousDisposeTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    private int _synchronousDisposeStarted;
+
+    /// <summary>
+    /// Stops the listener when the desktop host exits. The wait is bounded so a stuck stop cannot hang
+    /// process exit; the asynchronous stop still finishes in the background if the timeout elapses.
+    /// </summary>
+    public void Dispose()
+    {
+        // Both CadDesktopServices.DisposeServices and the DI container call Dispose on exit; wait at most once.
+        if (Interlocked.Exchange(ref _synchronousDisposeStarted, 1) != 0)
+            return;
+        // Off the UI thread, so continuations that need the UI context cannot deadlock against this wait.
+        var stopping = Task.Run(() => DisposeAsync().AsTask());
+        if (Task.WaitAny([stopping], SynchronousDisposeTimeout) < 0)
+        {
+            System.Diagnostics.Trace.TraceWarning(
+                $"The MCP service did not stop within {SynchronousDisposeTimeout.TotalSeconds:0.#} s; it finishes stopping in the background.");
+            _ = stopping.ContinueWith(
+                static task => System.Diagnostics.Trace.TraceWarning(
+                    $"The MCP service failed while stopping in the background: {task.Exception?.GetBaseException().Message}"),
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            return;
+        }
+        stopping.GetAwaiter().GetResult();
+    }
 
     public ValueTask DisposeAsync()
     {
@@ -227,7 +263,7 @@ public sealed class CadMcpService(
             if (_server is { } server)
             {
                 _server = null;
-                await server.DisposeAsync().ConfigureAwait(false);
+                await DisposeQuietlyAsync(server).ConfigureAwait(false);
             }
             SetStatus(new(CadMcpState.Stopped));
         }

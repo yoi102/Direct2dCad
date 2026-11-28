@@ -197,7 +197,11 @@ internal static class CadBulkCreationTools
         Requires("ellipse", "center_x", "center_y", "radius_x", "radius_y"),
         Requires("ellipse_arc", "center_x", "center_y", "radius_x", "radius_y", "start_angle_degrees", "sweep_angle_degrees"),
         Requires("polygon", "points"),
-        new { @if = new { properties = new { type = new { @const = "spline" } } }, then = new { oneOf = new[] { new { required = new[] { "fit_points" } }, new { required = new[] { "control_points" } } } } },
+        new
+        {
+            @if = new { properties = new { type = new { @const = "spline" } } },
+            then = new { oneOf = new[] { new { required = new[] { "fit_points" } }, new { required = new[] { "control_points" } } } }
+        },
         Requires("composite_path", "start", "segments", "closed")
     ];
 
@@ -214,19 +218,27 @@ internal static class CadBulkCreationTools
 
     private static Dictionary<string, object> GeometryProperties() => new()
     {
-        ["x1"] = Number("Line start X"), ["y1"] = Number("Line start Y"),
-        ["x2"] = Number("Line end X"), ["y2"] = Number("Line end Y"),
-        ["center_x"] = Number("Center X"), ["center_y"] = Number("Center Y"),
+        ["x1"] = Number("Line start X"),
+        ["y1"] = Number("Line start Y"),
+        ["x2"] = Number("Line end X"),
+        ["y2"] = Number("Line end Y"),
+        ["center_x"] = Number("Center X"),
+        ["center_y"] = Number("Center Y"),
         ["radius"] = new { type = "number", exclusiveMinimum = 0.0 },
         ["radius_x"] = new { type = "number", exclusiveMinimum = 0.0 },
         ["radius_y"] = new { type = "number", exclusiveMinimum = 0.0 },
         ["start_angle_degrees"] = Number("Arc start angle"),
         ["sweep_angle_degrees"] = Number("Arc sweep angle"),
-        ["min_x"] = Number("Bounds minimum X"), ["min_y"] = Number("Bounds minimum Y"),
-        ["max_x"] = Number("Bounds maximum X"), ["max_y"] = Number("Bounds maximum Y"),
+        ["min_x"] = Number("Bounds minimum X"),
+        ["min_y"] = Number("Bounds minimum Y"),
+        ["max_x"] = Number("Bounds maximum X"),
+        ["max_y"] = Number("Bounds maximum Y"),
         ["corner_radius"] = new { type = "number", minimum = 0.0 },
+        ["corner_radius_x"] = new { type = "number", minimum = 0.0 },
+        ["corner_radius_y"] = new { type = "number", minimum = 0.0 },
         ["text"] = String("Text content"),
-        ["x"] = Number("Text insertion X"), ["y"] = Number("Text insertion Y"),
+        ["x"] = Number("Text insertion X"),
+        ["y"] = Number("Text insertion Y"),
         ["height"] = new { type = "number", exclusiveMinimum = 0.0 },
         ["rotation_degrees"] = Number("Counter-clockwise text rotation"),
         ["width_factor"] = new { type = "number", exclusiveMinimum = 0.0 },

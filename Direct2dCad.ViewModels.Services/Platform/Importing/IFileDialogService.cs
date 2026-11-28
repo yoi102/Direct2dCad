@@ -7,7 +7,7 @@ public interface IFileDialogService
     string? OpenD2cadFile();
     string? OpenFile();
     string? OpenImageFile();
-    string? OpenDxfFile()=>null;
-    string? ExportDxfFile(string fileName)=>null;
+    string? OpenDxfFile() => null;
+    string? ExportDxfFile(string fileName) => null;
 }
 

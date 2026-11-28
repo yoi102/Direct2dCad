@@ -1,5 +1,6 @@
 using System.Globalization;
 using Direct2dCad.Db.Cad.Settings;
+using Direct2dCad.Lang;
 
 namespace Direct2dCad.CommandLine;
 
@@ -24,27 +25,29 @@ public sealed class CadCommandLineService : ICadCommandLineService
     {
         commandLine ??= string.Empty;
         // Numbers use the invariant culture (a period for decimals), the same as dynamic input.
-        if (context is not null && double.TryParse(commandLine, NumberStyles.Float, CultureInfo.InvariantCulture, out var scalar))
-            return context.SubmitScalarInput(scalar) ? Success("Value accepted.") : Failure(context.DrawingInputError ?? "This step does not accept that value.");
+        if (context is not null && double.TryParse(commandLine, NumberStyles.Float, CultureInfo.InvariantCulture, out var scalar) && double.IsFinite(scalar))
+            return context.SubmitScalarInput(scalar)
+                ? Success(CadUiText.Get(LangKeys.L10nTerminalValueAccepted))
+                : Failure(context.DrawingInputError ?? CadUiText.Get(LangKeys.L10nTerminalValueRejected));
         if (context is not null && CadCommandLinePointParser.LooksLikePoint(commandLine))
         {
             // "12,5" is X,Y point syntax, not 12.5 with a decimal comma. When the step wants a
             // number, using it as a point would silently do something else, so say so instead.
             if (context.ExpectsScalarInput)
-                return Failure($"A number is expected, but \"{commandLine.Trim()}\" is point syntax (X,Y). Use a period for decimals, for example 12.5.");
+                return Failure(CadUiText.Format(LangKeys.L10nTerminalPointSyntaxForNumberFormat, commandLine.Trim()));
             return ExecutePoint(commandLine, context);
         }
 
         if (!CadCommandLineSyntax.TryTokenize(commandLine, out var tokens, out var syntaxError))
             return Failure(syntaxError!);
         if (tokens.Length == 0)
-            return Failure("Enter a command. Type HELP to list available commands.");
+            return Failure(CadUiText.Get(LangKeys.L10nTerminalEnterCommand));
 
         if (!_registry.TryResolve(tokens[0], out var handler) || handler is null)
-            return Failure($"Unknown command '{tokens[0]}'. Type HELP to list available commands.");
+            return Failure(CadUiText.Format(LangKeys.L10nTerminalUnknownCommandFormat, tokens[0]));
 
         if (context is null && handler.Descriptor.Name is not ("HELP" or "CLEAR"))
-            return Failure("No active document.");
+            return Failure(CadUiText.Get(LangKeys.L10nTerminalNoActiveDocument));
 
         return handler.Execute(new CadCommandLineRequest(
             context ?? NullCadCommandLineContext.Instance,
@@ -62,10 +65,10 @@ public sealed class CadCommandLineService : ICadCommandLineService
         var options = handler.Descriptor.Name switch
         {
             "CIRCLE" => new[] { "RADIUS", "DIAMETER", "2P", "3P" },
-            "ARC" => ["3P", "SCE", "SCA", "SCL", "SEA", "SED", "SER", "CSE", "CSA", "CSL", "CONTINUE"],
+            "ARC" => ["3P", "CSE", "SED", "SER", "CONTINUE"],
             "ELLIPSE" => ["CENTER", "AXIS", "ARC"],
             "ZOOM" => ["EXTENTS"],
-            "HELP" => Commands.Select(c => c.Name).ToArray(),
+            "HELP" => ListedCommands.Select(c => c.Name).ToArray(),
             _ => []
         };
         return options.Where(o => o.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
@@ -75,25 +78,42 @@ public sealed class CadCommandLineService : ICadCommandLineService
     public string? GetInputHint(string commandText)
     {
         var head = commandText.TrimStart().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-        return head is not null && _registry.TryResolve(head, out var handler) && handler is not null
-            ? handler.Descriptor.Syntax + " — " + handler.Descriptor.Description : null;
+        return head is not null && _registry.TryResolve(head, out var handler) && handler is not null && !handler.Descriptor.IsHidden
+            ? handler.Descriptor.Syntax + " — " + LocalizedDescription(handler.Descriptor) : null;
     }
 
     private void RegisterBuiltInHandlers()
     {
-        foreach (var mode in new[]{CadCommandLineDrawingMode.Offset,CadCommandLineDrawingMode.Trim,CadCommandLineDrawingMode.Extend,CadCommandLineDrawingMode.Fillet,CadCommandLineDrawingMode.Chamfer,CadCommandLineDrawingMode.Join,CadCommandLineDrawingMode.Break,CadCommandLineDrawingMode.RectArray,CadCommandLineDrawingMode.PolarArray})
-            RegisterMode(mode.ToString().ToUpperInvariant(), "", mode.ToString().ToUpperInvariant(), "Use the current selection, then follow the step prompt; DONE finishes, Esc cancels the preview.", mode);
+        foreach (var mode in new[]
+        {
+            CadCommandLineDrawingMode.Offset,
+            CadCommandLineDrawingMode.Trim,
+            CadCommandLineDrawingMode.Extend,
+            CadCommandLineDrawingMode.Fillet,
+            CadCommandLineDrawingMode.Chamfer,
+            CadCommandLineDrawingMode.Join,
+            CadCommandLineDrawingMode.Break,
+            CadCommandLineDrawingMode.RectArray,
+            CadCommandLineDrawingMode.PolarArray
+        })
+            RegisterMode(
+                mode.ToString().ToUpperInvariant(),
+                "",
+                mode.ToString().ToUpperInvariant(),
+                "Use the current selection, then follow the step prompt; DONE finishes, Esc cancels the preview.",
+                mode);
         Register("HELP", "?", "HELP [command]", "List commands or show command help.", ExecuteHelp);
         Register("CLEAR", "CLS", "CLEAR", "Clear terminal output.", _ => new(true, string.Empty, ClearOutput: true));
-        Register("STATUS", "ST", "STATUS", "Show document and interaction status.", request => Success(
-            $"Document: {request.Context.DocumentName} | Entities: {request.Context.EntityCount} | " +
-            $"Selected: {request.Context.SelectionCount} | Mode: {request.Context.ToolMode}"));
+        Register("STATUS", "ST", "STATUS", "Show document and interaction status.", request => Success(CadUiText.Format(
+            LangKeys.L10nTerminalStatusFormat, request.Context.DocumentName, request.Context.EntityCount,
+            request.Context.SelectionCount, ModeName(request.Context.ToolMode))));
         Register(
             "RENDERSTATS",
             "RS",
             "RENDERSTATS",
             "Show renderer workload, retained-cache, and GPU-memory statistics.",
-            ExecuteRenderStatistics);
+            ExecuteRenderStatistics,
+            isHidden: true);
         Register("UNDO", "U", "UNDO", "Undo the last document command.", ExecuteUndo);
         Register("BACK", "UNDOPOINT", "BACK", "Undo the last uncommitted drawing point.", request =>
             request.Context.UndoCurrentDrawingStep()
@@ -104,7 +124,7 @@ public sealed class CadCommandLineService : ICadCommandLineService
         Register("ZOOM", "Z", "ZOOM EXTENTS", "Zoom to drawing extents.", ExecuteZoom);
         RegisterMode("SELECT", "S", "SELECT", "Enter selection mode.", CadCommandLineDrawingMode.Select);
         Register("SELECTALL", "ALL", "SELECTALL", "Select all selectable entities.", request =>
-            Success($"Selected {request.Context.SelectAll()} entities."));
+            Success(CadUiText.Format(LangKeys.L10nTerminalSelectedFormat, request.Context.SelectAll())));
         Register("ERASE", "DELETE, E", "ERASE", "Delete selected entities.", ExecuteErase);
         Register(
             "COPY",
@@ -112,21 +132,21 @@ public sealed class CadCommandLineService : ICadCommandLineService
             "COPY",
             "Copy selected entities and dependent block definitions.",
             request => request.Context.CopySelection() is { } summary
-                ? Success($"Copied {FormatClipboardSummary(summary)}.")
-                : Failure("Nothing is selected or the selection contains no supported CAD content."));
+                ? Success(CadUiText.Format(LangKeys.L10nTerminalCopiedFormat, FormatClipboardSummary(summary)))
+                : Failure(CadUiText.Get(LangKeys.L10nTerminalCopyUnavailable)));
         Register(
             "PASTE",
             "V",
             "PASTE",
             "Start a movable paste preview, including copied block definitions.",
             request => request.Context.BeginPaste() is { } summary
-                ? Success($"Paste preview active for {FormatClipboardSummary(summary)}. Move it and click to place.")
-                : Failure("The clipboard does not contain supported CAD content."));
+                ? Success(CadUiText.Format(LangKeys.L10nTerminalPastePreviewFormat, FormatClipboardSummary(summary)))
+                : Failure(CadUiText.Get(LangKeys.L10nTerminalPasteUnavailable)));
         RegisterMode("LINE", "L", "LINE", "Enter line drawing mode.", CadCommandLineDrawingMode.Line);
         Register("CIRCLE", "C", "CIRCLE [RADIUS|DIAMETER|2P|3P]", "Enter a circle drawing mode.", request =>
             ActivateParsedMode(request, ParseCircleMode(request.Arguments), "CIRCLE [RADIUS|DIAMETER|2P|3P]"));
-        Register("ARC", "A", "ARC [3P|SCE|SCA|SCL|SEA|SED|SER|CSE|CSA|CSL|CONTINUE]", "Enter an arc drawing mode.", request =>
-            ActivateParsedMode(request, ParseArcMode(request.Arguments), "ARC [3P|SCE|SCA|SCL|SEA|SED|SER|CSE|CSA|CSL|CONTINUE]"));
+        Register("ARC", "A", "ARC [3P|CSE|SED|SER|CONTINUE]", "Enter an arc drawing mode.", request =>
+            ActivateParsedMode(request, ParseArcMode(request.Arguments), "ARC [3P|CSE|SED|SER|CONTINUE]"));
         Register("ELLIPSE", "EL", "ELLIPSE [CENTER|AXIS|ARC]", "Enter an ellipse drawing mode.", request =>
             ActivateParsedMode(request, ParseEllipseMode(request.Arguments), "ELLIPSE [CENTER|AXIS|ARC]"));
         RegisterMode("RECTANGLE", "REC", "RECTANGLE", "Enter rectangle drawing mode.", CadCommandLineDrawingMode.Rectangle);
@@ -146,12 +166,12 @@ public sealed class CadCommandLineService : ICadCommandLineService
         RegisterMode("LEADER", "", "LEADER", "Create a leader with override text.", CadCommandLineDrawingMode.Leader);
         Register("DONE", "D", "DONE", "Finish or advance the current interaction step.", request =>
             request.Context.CompleteCurrentDrawing()
-                ? Success("Current step accepted.")
-                : Failure(request.Context.DrawingInputError ?? "The current drawing cannot be completed yet."));
+                ? Success(CadUiText.Get(LangKeys.L10nTerminalStepAccepted))
+                : Failure(request.Context.DrawingInputError ?? CadUiText.Get(LangKeys.L10nTerminalStepIncomplete)));
         Register("CANCEL", "ESC", "CANCEL", "Cancel the current interaction and select.", request =>
         {
             request.Context.Cancel();
-            return Success("Current interaction cancelled. Select mode active.");
+            return Success(CadUiText.Get(LangKeys.L10nTerminalInteractionCancelled));
         });
     }
 
@@ -160,12 +180,13 @@ public sealed class CadCommandLineService : ICadCommandLineService
         string aliases,
         string syntax,
         string description,
-        Func<CadCommandLineRequest, CadCommandLineResult> execute)
+        Func<CadCommandLineRequest, CadCommandLineResult> execute,
+        bool isHidden = false)
     {
         _registry.Register(new DelegateCommandLineHandler(
-            new CadCommandLineDescriptor(name, aliases, syntax, description),
+            new CadCommandLineDescriptor(name, aliases, syntax, description, isHidden),
             request => request.Arguments.Count > (name is "HELP" or "ZOOM" or "CIRCLE" or "ARC" or "ELLIPSE" ? 1 : 0)
-                ? Failure($"Usage: {syntax}") : execute(request)));
+                ? Usage(syntax) : execute(request)));
     }
 
     private void RegisterMode(
@@ -183,39 +204,39 @@ public sealed class CadCommandLineService : ICadCommandLineService
         if (request.Arguments.Count > 0)
         {
             if (!_registry.TryResolve(request.Arguments[0], out var handler) || handler is null)
-                return Failure($"Unknown command '{request.Arguments[0]}'.");
+                return Failure(CadUiText.Format(LangKeys.L10nTerminalUnknownHelpFormat, request.Arguments[0]));
 
             return Success(FormatHelp(handler.Descriptor));
         }
 
         return Success(
             Direct2dCad.Lang.CadUiText.Get("HelpAvailableCommands") + Environment.NewLine +
-            string.Join(Environment.NewLine, Commands.Select(FormatHelp)) + Environment.NewLine +
+            string.Join(Environment.NewLine, ListedCommands.Select(FormatHelp)) + Environment.NewLine +
             Direct2dCad.Lang.CadUiText.Get("HelpCoordinateExamples"));
     }
 
     private static CadCommandLineResult ExecuteUndo(CadCommandLineRequest request)
     {
         if (!request.Context.CanUndo)
-            return Failure("Nothing to undo.");
+            return Failure(CadUiText.Get(LangKeys.L10nTerminalNothingToUndo));
 
         request.Context.Undo();
-        return Success("Undo completed.");
+        return Success(CadUiText.Get(LangKeys.L10nTerminalUndoCompleted));
     }
 
     private static CadCommandLineResult ExecuteRedo(CadCommandLineRequest request)
     {
         if (!request.Context.CanRedo)
-            return Failure("Nothing to redo.");
+            return Failure(CadUiText.Get(LangKeys.L10nTerminalNothingToRedo));
 
         request.Context.Redo();
-        return Success("Redo completed.");
+        return Success(CadUiText.Get(LangKeys.L10nTerminalRedoCompleted));
     }
 
     private static CadCommandLineResult ExecuteFit(CadCommandLineRequest request)
     {
         request.Context.FitToWindow();
-        return Success("View fitted to visible content.");
+        return Success(CadUiText.Get(LangKeys.L10nTerminalViewFitted));
     }
 
     private static CadCommandLineResult ExecuteZoom(CadCommandLineRequest request)
@@ -226,21 +247,21 @@ public sealed class CadCommandLineService : ICadCommandLineService
             return ExecuteFit(request);
         }
 
-        return Failure("Usage: ZOOM EXTENTS");
+        return Usage("ZOOM EXTENTS");
     }
 
     private static CadCommandLineResult ExecuteErase(CadCommandLineRequest request)
     {
         var count = request.Context.DeleteSelection();
         return count > 0
-            ? Success($"Deleted {count} entities.")
-            : Failure("Nothing is selected.");
+            ? Success(CadUiText.Format(LangKeys.L10nTerminalDeletedFormat, count))
+            : Failure(CadUiText.Get(LangKeys.L10nTerminalNothingSelected));
     }
 
     private static CadCommandLineResult ExecuteRenderStatistics(CadCommandLineRequest request)
     {
         if (request.Context.GetRenderStatistics() is not { } statistics)
-            return Failure("Render statistics are not available yet.");
+            return Failure(CadUiText.Get(LangKeys.L10nTerminalRenderStatisticsUnavailable));
 
         return Success(string.Join(Environment.NewLine,
             $"Frame: {statistics.FramesPerSecond:F1} FPS | avg {statistics.AverageFrameMilliseconds:F2} ms | " +
@@ -314,13 +335,13 @@ public sealed class CadCommandLineService : ICadCommandLineService
         CadCommandLineDrawingMode mode)
     {
         return context.TrySetToolMode(mode)
-            ? Success($"{mode} mode active. Specify a point on the canvas or enter X,Y.")
-            : Failure(context.DrawingInputError ?? $"Cannot activate {mode} in the current document or space.");
+            ? Success(CadUiText.Format(LangKeys.L10nTerminalModeActiveFormat, ModeName(mode)))
+            : Failure(context.DrawingInputError ?? CadUiText.Format(LangKeys.L10nTerminalModeUnavailableFormat, ModeName(mode)));
     }
 
     private static CadCommandLineResult ActivateParsedMode(CadCommandLineRequest request,
         CadCommandLineDrawingMode? mode, string syntax) => mode is { } value
-        ? ActivateMode(request.Context, value) : Failure($"Usage: {syntax}");
+        ? ActivateMode(request.Context, value) : Usage(syntax);
 
     private static CadCommandLineResult ExecutePoint(string commandLine, ICadCommandLineContext context)
     {
@@ -331,14 +352,14 @@ public sealed class CadCommandLineService : ICadCommandLineService
                 out var point,
                 out var error))
         {
-            return Failure(error ?? "Invalid point.");
+            return Failure(error ?? CadUiText.Get(LangKeys.L10nTerminalInvalidPoint));
         }
 
         // Echo in the same invariant format the user types; a decimal comma would read as X,Y.
         return context.SubmitDrawingPoint(point)
-            ? Success(string.Create(CultureInfo.InvariantCulture,
-                $"Point accepted: {CadUnitConversion.FromMillimeters(point.X, context.Unit):G10},{CadUnitConversion.FromMillimeters(point.Y, context.Unit):G10}"))
-            : Failure(context.DrawingInputError ?? "The current tool does not accept point input.");
+            ? Success(CadUiText.Format(LangKeys.L10nTerminalPointAcceptedFormat, string.Create(CultureInfo.InvariantCulture,
+                $"{CadUnitConversion.FromMillimeters(point.X, context.Unit):G10},{CadUnitConversion.FromMillimeters(point.Y, context.Unit):G10}")))
+            : Failure(context.DrawingInputError ?? CadUiText.Get(LangKeys.L10nTerminalPointRejected));
     }
 
     private static CadCommandLineDrawingMode? ParseCircleMode(IReadOnlyList<string> arguments)
@@ -377,15 +398,9 @@ public sealed class CadCommandLineService : ICadCommandLineService
 
         return CadCommandLineSyntax.NormalizeCommandName(arguments[0]) switch
         {
-            "SCE" => CadCommandLineDrawingMode.ArcStartCenterEnd,
-            "SCA" => CadCommandLineDrawingMode.ArcStartCenterAngle,
-            "SCL" => CadCommandLineDrawingMode.ArcStartCenterLength,
-            "SEA" => CadCommandLineDrawingMode.ArcStartEndAngle,
             "SED" => CadCommandLineDrawingMode.ArcStartEndDirection,
-            "SER" => CadCommandLineDrawingMode.ArcStartEndRadius,
-            "CSE" => CadCommandLineDrawingMode.ArcCenterStartEnd,
-            "CSA" => CadCommandLineDrawingMode.ArcCenterStartAngle,
-            "CSL" => CadCommandLineDrawingMode.ArcCenterStartLength,
+            "SER" or "SEA" => CadCommandLineDrawingMode.ArcStartEndRadius,
+            "CSE" or "CSA" or "CSL" or "SCE" or "SCA" or "SCL" => CadCommandLineDrawingMode.ArcCenterStartEnd,
             "CONTINUE" or "CON" => CadCommandLineDrawingMode.ArcContinue,
             "3P" => CadCommandLineDrawingMode.ArcThreePoint,
             _ => null
@@ -397,34 +412,38 @@ public sealed class CadCommandLineService : ICadCommandLineService
         var aliases = string.IsNullOrWhiteSpace(command.Aliases)
             ? string.Empty
             : $" ({command.Aliases})";
-        var key="Help"+command.Name;
-        var text=Direct2dCad.Lang.CadUiText.Get(key);
-        return $"  {command.Syntax}{aliases} - {(text==key ? command.Description : text)}";
+        return $"  {command.Syntax}{aliases} - {LocalizedDescription(command)}";
     }
+
+    private static string LocalizedDescription(CadCommandLineDescriptor command) =>
+        CadUiText.GetOrDefault("Help" + command.Name, CadUiText.GetOrDefault("L10nHelp" + command.Name, command.Description));
 
     private static string FormatClipboardSummary(CadCommandLineClipboardSummary summary)
     {
+        static string Count(int count, string one, string many) =>
+            count == 1 ? CadUiText.Get(one) : CadUiText.Format(many, count);
         var parts = new List<string>
         {
-            $"{summary.EntityCount} {(summary.EntityCount == 1 ? "entity" : "entities")}"
+            Count(summary.EntityCount, LangKeys.L10nTerminalEntityOne, LangKeys.L10nTerminalEntitiesFormat)
         };
         if (summary.BlockReferenceCount > 0)
-        {
-            parts.Add(
-                $"{summary.BlockReferenceCount} block " +
-                (summary.BlockReferenceCount == 1 ? "reference" : "references"));
-        }
+            parts.Add(Count(summary.BlockReferenceCount, LangKeys.L10nTerminalBlockReferenceOne, LangKeys.L10nTerminalBlockReferencesFormat));
         if (summary.BlockDefinitionCount > 0)
-        {
-            parts.Add(
-                $"{summary.BlockDefinitionCount} dependent block " +
-                (summary.BlockDefinitionCount == 1 ? "definition" : "definitions"));
-        }
+            parts.Add(Count(summary.BlockDefinitionCount, LangKeys.L10nTerminalBlockDefinitionOne, LangKeys.L10nTerminalBlockDefinitionsFormat));
 
-        return string.Join(", ", parts);
+        return string.Join(CadUiText.Get(LangKeys.L10nTerminalListSeparator), parts);
     }
 
     private static CadCommandLineResult Success(string message) => new(true, message);
+
+    private static CadCommandLineResult Usage(string syntax) => Failure(CadUiText.Format(LangKeys.L10nTerminalUsageFormat, syntax));
+
+    // A tool mode reads as its full mode label when a dedicated key exists, otherwise its resource name.
+    private static string ModeName(CadCommandLineDrawingMode mode) =>
+        CadUiText.GetOrDefault("L10nMode" + mode, CadUiText.GetOrDefault(mode.ToString(), mode.ToString()));
+
+    // Developer commands (RENDERSTATS) still run, but HELP and completion do not offer them.
+    private IEnumerable<CadCommandLineDescriptor> ListedCommands => Commands.Where(command => !command.IsHidden);
 
     private static CadCommandLineResult Failure(string message) => new(false, message);
 

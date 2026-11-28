@@ -41,8 +41,19 @@ public sealed class BlockDefinitionBudgetGuardTests
         var first = Requests(1);
         var second = Requests(4);
 
-        cache.Prepare(first, buildStep: true, Record);
-        cache.Prepare(second, buildStep: true, Record);
+        // Each build step records for at most a few milliseconds; under load a step can stop after one
+        // definition, so each zoom gets the steps it needs before the alternation is measured.
+        void Settle(Direct2DBlockDefinitionCacheRequest[] requests)
+        {
+            for (var step = 0; step < 10; step++)
+            {
+                var before = records;
+                cache.Prepare(requests, buildStep: true, Record);
+                if (records == before) return;
+            }
+        }
+        Settle(first);
+        Settle(second);
         var settled = records;
         for (var turn = 0; turn < 4; turn++)
         {

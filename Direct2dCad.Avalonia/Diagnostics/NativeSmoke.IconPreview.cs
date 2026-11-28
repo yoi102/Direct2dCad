@@ -32,8 +32,22 @@ internal static partial class NativeSmoke
             var template = (IDataTemplate)resources.Resources[action.ToString()]!;
             var tile = new StackPanel { Spacing = 10, VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center };
             tile.Children.Add(template.Build(null)!);
-            tile.Children.Add(new TextBlock { Text = Direct2dCad.Lang.CadUiText.Get(CadEnumLabelData.Key(action)), Foreground = Brushes.White, FontSize = 11, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center });
-            var border = new Border { Child = tile, Padding = new global::Avalonia.Thickness(8), BorderThickness = new global::Avalonia.Thickness(.5), BorderBrush = Brushes.DimGray };
+            tile.Children.Add(
+                new TextBlock
+                {
+                    Text = Direct2dCad.Lang.CadUiText.Get(CadEnumLabelData.Key(action)),
+                    Foreground = Brushes.White,
+                    FontSize = 11,
+                    TextWrapping = TextWrapping.Wrap,
+                    TextAlignment = TextAlignment.Center
+                });
+            var border = new Border
+            {
+                Child = tile,
+                Padding = new global::Avalonia.Thickness(8),
+                BorderThickness = new global::Avalonia.Thickness(.5),
+                BorderBrush = Brushes.DimGray
+            };
             Grid.SetColumn(border, index % 8); Grid.SetRow(border, index++ / 8); grid.Children.Add(border);
         }
         var atlas = new Window { Width = 1040, Height = 560, Background = new SolidColorBrush(Color.Parse("#25252A")), Content = grid };

@@ -1,4 +1,3 @@
-using Direct2dCad.Rendering;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
@@ -9,7 +8,7 @@ using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
-using Direct2dCad.Rendering.Direct2D.Ole;
+using Direct2dCad.Rendering;
 using Direct2dCad.ViewModels.Services.Platform.Printing;
 
 namespace Direct2dCad.wpf.Services.Printing.Vector;
@@ -53,10 +52,10 @@ internal static class CadVectorPrintRenderer
                 null,
                 CadVectorPrintGeometryFactory.ToRect(paperBounds));
 
-            if(request.IsModelSpace)
+            if (request.IsModelSpace)
             {
-                RenderBlock(context,request,BlockId.ModelSpace,CadMatrixD.Identity,paperScale,embeddedRasterDpi,
-                    CadColor.White,null,[],
+                RenderBlock(context, request, BlockId.ModelSpace, CadMatrixD.Identity, paperScale, embeddedRasterDpi,
+                    CadColor.White, null, [],
                     cullBounds: Margin(request.PaperBounds, 1));
                 return visual;
             }

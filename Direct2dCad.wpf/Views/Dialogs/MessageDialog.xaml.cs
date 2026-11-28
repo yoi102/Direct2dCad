@@ -6,18 +6,18 @@ namespace Direct2dCad.wpf.Views.Dialogs;
 public enum MessageDialogButton
 {
     //
-    // 摘要:
+    // Summary:
     //     The message box displays an OK button.
     OK = 0,
 
     //
-    // 摘要:
+    // Summary:
     //     The message box displays OK and Cancel buttons.
     OKCancel = 1,
 }
 
 /// <summary>
-/// MessageDialog.xaml 的交互逻辑
+/// Interaction logic for MessageDialog.xaml
 /// </summary>
 public partial class MessageDialog : UserControl
 {

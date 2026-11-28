@@ -1,4 +1,3 @@
-using Direct2dCad.ChangeTracking;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Rendering.Direct2D.Resources;
@@ -197,7 +196,7 @@ internal sealed class Direct2DTransientSceneRenderer(
                         text.Bounds,
                         text.Style,
                         text.IsInverted,
-                        document.ViewSettings.BackgroundColor,
+                        options.BackgroundColorOverride ?? document.ViewSettings.BackgroundColor,
                         text.InvertedMarginFactor,
                         text.TextStyleId,
                         text.RotationRadians,
@@ -216,7 +215,7 @@ internal sealed class Direct2DTransientSceneRenderer(
                         text.ObliqueAngleRadians,
                         text.Style,
                         text.IsInverted,
-                        document.ViewSettings.BackgroundColor,
+                        options.BackgroundColorOverride ?? document.ViewSettings.BackgroundColor,
                         text.InvertedMarginFactor,
                         text.ShapeFontId);
                     break;

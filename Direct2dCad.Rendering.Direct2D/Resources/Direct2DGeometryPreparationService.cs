@@ -140,7 +140,10 @@ internal sealed class Direct2DGeometryPreparationService(ID2D1Factory factory) :
             if (!_pendingIds.Remove(id))
                 continue;
             if (_invalidated.Contains(id) || !_document.TryGetEntity(id, out var entity) || entity is null || entity.IsErased)
-            { MarkApplied(id); continue; }
+            {
+                MarkApplied(id);
+                continue;
+            }
             _waitingSnapshot = GeometryPreparationSnapshot.Capture(_document, entity);
         }
     }
@@ -186,7 +189,10 @@ internal sealed class Direct2DGeometryPreparationService(ID2D1Factory factory) :
     {
         ThrowIfDisposed();
         foreach (var id in ids)
-        { _invalidated.Add(id); MarkApplied(id); }
+        {
+            _invalidated.Add(id);
+            MarkApplied(id);
+        }
     }
 
     public void Invalidate(EntityId id)

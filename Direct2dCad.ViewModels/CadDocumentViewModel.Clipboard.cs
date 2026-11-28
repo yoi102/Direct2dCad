@@ -1,37 +1,16 @@
-using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 using System.Globalization;
-using Direct2dCad.Client.Common.Settings;
-using Direct2dCad.CommandLine;
-using Direct2dCad.Lang;
-using Direct2dCad.Commands;
 using Direct2dCad.Commands.Clipboard;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
-using Direct2dCad.Db.Cad.Settings;
 using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor;
-using Direct2dCad.Editor.Commands;
-using Direct2dCad.HitTesting;
-using Direct2dCad.Lang.Strings;
-using Direct2dCad.Rendering;
-using Direct2dCad.Rendering.Handles;
+using Direct2dCad.Lang;
 using Direct2dCad.Rendering.Transient;
-using Direct2dCad.ViewModels.Drawing;
 using Direct2dCad.ViewModels.Enums;
-using Direct2dCad.ViewModels.Services.Drawing;
-using Direct2dCad.ViewModels.Services.Events;
 using Direct2dCad.ViewModels.Services.Interactions;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
-using Direct2dCad.ViewModels.Services.Platform.Printing;
-using Direct2dCad.ViewModels.Services.Rendering;
-using Direct2dCad.ViewModels.Services.Snapping;
-using Direct2dCad.ViewModels.Services.Styling;
-using Direct2dCad.ViewModels.Services.Text;
-using MessagePipe;
 
 namespace Direct2dCad.ViewModels;
 
@@ -65,48 +44,22 @@ public partial class CadDocumentViewModel
         if (_paste.HasUserCopySnapshot)
             return BeginPastePreview();
 
-        CadOleImportData? oleObject;
-        try
-        {
-            oleObject = _oleSessions.LoadFromClipboard();
-        }
-        catch
-        {
-            oleObject = null;
-        }
-
+        var readFailureReported = false;
+        var oleObject = ReadClipboard(_oleSessions.LoadFromClipboard, ref readFailureReported);
         if (oleObject is not null)
         {
             _paste.SetSnapshot(CreateOleObjectClipboardSnapshot(oleObject));
             return BeginPastePreviewCore();
         }
 
-        CadImageImportData? image;
-        try
-        {
-            image = _imageImportService.LoadFromClipboard();
-        }
-        catch
-        {
-            image = null;
-        }
-
+        var image = ReadClipboard(_imageImportService.LoadFromClipboard, ref readFailureReported);
         if (image is not null)
         {
             _paste.SetSnapshot(CreateImageClipboardSnapshot(image));
             return BeginPastePreviewCore();
         }
 
-        string? text;
-        try
-        {
-            text = _clipboardTextService.LoadFromClipboard();
-        }
-        catch
-        {
-            text = null;
-        }
-
+        var text = ReadClipboard(_clipboardTextService.LoadFromClipboard, ref readFailureReported);
         if (text is not null)
         {
             DrawingDefaults.Text = text;
@@ -115,6 +68,37 @@ public partial class CadDocumentViewModel
 
         return BeginPastePreview();
     }
+
+    /// <summary>
+    /// Reads one clipboard format. A busy clipboard or damaged content is reported once per paste and the
+    /// next format is tried; any other exception is a defect and is not hidden.
+    /// </summary>
+    private T? ReadClipboard<T>(Func<T?> read, ref bool failureReported) where T : class
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception exception) when (IsClipboardReadFailure(exception))
+        {
+            if (!failureReported)
+            {
+                failureReported = true;
+                _snackbarService.Enqueue(
+                    string.Format(CultureInfo.CurrentUICulture, CadUiText.Get("LowerClipboardReadFailed"), exception.Message),
+                    level: CadMessageLevel.Warning);
+            }
+            return null;
+        }
+    }
+
+    // The platform clipboard reports a busy or unavailable clipboard as COM/external or invalid-operation
+    // errors (a disposed OLE host is an ObjectDisposedException), and damaged or unsupported content as
+    // I/O, format, data or argument errors from the decoders and the OLE payload reader.
+    private static bool IsClipboardReadFailure(Exception exception) => exception is
+        System.Runtime.InteropServices.ExternalException or InvalidOperationException or IOException or
+        InvalidDataException or FormatException or NotSupportedException or ArgumentException or
+        UnauthorizedAccessException or System.Runtime.Serialization.SerializationException;
 
     private void CommitPaste(CadPointD screen)
         => CommitPasteWorldPoint(ScreenToWorld(screen, snapToGrid: true));
@@ -156,7 +140,7 @@ public partial class CadDocumentViewModel
 
     private CadCanvasInteractionResult BeginPastePreviewCore()
     {
-        _pasteTargetLayerId = ResolveExistingDrawingLayerId(DrawingLayerId);
+        _layerChoice.PasteTargetLayerId = ResolveExistingDrawingLayerId(DrawingLayerId);
         _drawingState.Clear();
         _selectionDrag.Clear();
         OnPropertyChanged(nameof(PasteTargetLayerId));

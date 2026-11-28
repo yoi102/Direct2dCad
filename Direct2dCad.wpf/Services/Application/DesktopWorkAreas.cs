@@ -3,31 +3,65 @@ using Direct2dCad.ViewModels.Services.Platform;
 
 namespace Direct2dCad.wpf.Services.Application;
 
-/// <summary>The working areas of the connected monitors, in WPF device-independent units.</summary>
+/// <summary>The working areas of the connected monitors, in a single consistent WPF coordinate space.</summary>
 internal static class DesktopWorkAreas
 {
     private const uint PrimaryMonitorFlag = 1;
 
-    public static IReadOnlyList<CadScreenWorkArea> Get()
+    internal readonly record struct MonitorWorkArea(int Left, int Top, int Right, int Bottom, uint Dpi, bool IsPrimary);
+
+    public static IReadOnlyList<CadScreenWorkArea> Get() => ToUniformDipAreas(GetMonitors());
+
+    /// <summary>
+    /// Converts physical virtual-screen work areas into one uniform DIP coordinate space using the primary
+    /// monitor's DPI scale. Dividing each monitor's shared virtual-screen origin by its own DPI would introduce
+    /// overlaps or phantom gaps whenever connected monitors have different DPI scales.
+    /// </summary>
+    internal static IReadOnlyList<CadScreenWorkArea> ToUniformDipAreas(IReadOnlyList<MonitorWorkArea> monitors)
     {
-        // The WPF host is system-DPI aware, so monitor rectangles are in system-DPI pixels.
-        var dpi = GetDpiForSystem();
-        var scale = dpi > 0 ? dpi / 96.0 : 1.0;
-        var areas = new List<CadScreenWorkArea>();
+        if (monitors.Count == 0)
+            return [];
+        var primary = monitors.FirstOrDefault(monitor => monitor.IsPrimary, monitors[0]);
+        var scale = primary.Dpi > 0 ? primary.Dpi / 96.0 : 1.0;
+        return ToDipAreasForScale(monitors, scale);
+    }
+
+    /// <summary>
+    /// Converts physical virtual-screen work areas into the uniform DIP coordinate space of a window at
+    /// <paramref name="dpiScale"/>, so a live PerMonitorV2 floating window on a secondary-DPI monitor is
+    /// evaluated in its own WPF coordinate space without introducing overlaps or phantom gaps.
+    /// </summary>
+    internal static IReadOnlyList<CadScreenWorkArea> ToDipAreasForScale(
+        IReadOnlyList<MonitorWorkArea> monitors, double dpiScale)
+    {
+        if (monitors.Count == 0)
+            return [];
+        var scale = double.IsFinite(dpiScale) && dpiScale > 0 ? dpiScale : 1.0;
+        return monitors
+            .Select(monitor => new CadScreenWorkArea(
+                new(monitor.Left / scale, monitor.Top / scale, (monitor.Right - monitor.Left) / scale, (monitor.Bottom - monitor.Top) / scale),
+                monitor.IsPrimary))
+            .ToArray();
+    }
+
+    internal static IReadOnlyList<MonitorWorkArea> GetMonitors()
+    {
+        var systemDpi = GetDpiForSystem();
+        var monitors = new List<MonitorWorkArea>();
         MonitorEnumProc callback = (monitor, _, _, _) =>
         {
             var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
             if (GetMonitorInfoW(monitor, ref info))
             {
+                var dpi = GetDpiForMonitor(monitor, EffectiveDpi, out var dpiX, out _) == 0 && dpiX > 0 ? dpiX : systemDpi;
                 var work = info.Work;
-                areas.Add(new(new(work.Left / scale, work.Top / scale, (work.Right - work.Left) / scale, (work.Bottom - work.Top) / scale),
-                    (info.Flags & PrimaryMonitorFlag) != 0));
+                monitors.Add(new(work.Left, work.Top, work.Right, work.Bottom, dpi, (info.Flags & PrimaryMonitorFlag) != 0));
             }
             return true;
         };
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, callback, IntPtr.Zero);
         GC.KeepAlive(callback);
-        return areas;
+        return monitors;
     }
 
     private delegate bool MonitorEnumProc(IntPtr monitor, IntPtr deviceContext, IntPtr bounds, IntPtr data);
@@ -57,4 +91,9 @@ internal static class DesktopWorkAreas
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForSystem();
+
+    private const int EffectiveDpi = 0;
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
 }

@@ -60,13 +60,13 @@ public sealed class CadImage : CadEntity
         _rotatedBounds = CalculateRotatedBounds();
     }
 
-    public void SetBounds(CadRectD bounds)
+    internal void SetBounds(CadRectD bounds)
     {
         _bounds = GuardBounds(bounds);
         _rotatedBounds = CalculateRotatedBounds();
     }
 
-    public void SetImageData(
+    internal void SetImageData(
         int pixelWidth,
         int pixelHeight,
         int stride,
@@ -93,12 +93,12 @@ public sealed class CadImage : CadEntity
         return (byte[])_pixels.Clone();
     }
 
-    public void SetOpacity(double opacity)
+    internal void SetOpacity(double opacity)
     {
         Opacity = GuardOpacity(opacity);
     }
 
-    public void SetRotation(double rotationRadians)
+    internal void SetRotation(double rotationRadians)
     {
         RotationRadians = GuardFinite(rotationRadians, nameof(rotationRadians));
         _rotatedBounds = CalculateRotatedBounds();

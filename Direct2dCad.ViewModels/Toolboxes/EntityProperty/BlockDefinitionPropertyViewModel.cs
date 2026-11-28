@@ -24,6 +24,16 @@ public partial class BlockDefinitionPropertyViewModel : ObservableObject
         _snackbarService = snackbarService ?? throw new ArgumentNullException(nameof(snackbarService));
         BlockId = blockId;
         RefreshFromDefinition();
+        Direct2dCad.Lang.CadUiText.Track(this, static model => model.OnLanguageChanged());
+    }
+
+    private void OnLanguageChanged()
+    {
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(NameLabel));
+        OnPropertyChanged(nameof(EntitiesLabel));
+        OnPropertyChanged(nameof(ReferencesLabel));
+        OnPropertyChanged(nameof(BasePointLabel));
     }
 
     public BlockId BlockId { get; }

@@ -23,9 +23,8 @@ public sealed class ToolSurfaceCoverageTests
                 "Text" => "add_text", "SetOrigin" => "set_view_settings", "EllipseArc" => "add_ellipse_arc",
                 "EllipseAxisEnd" or "EllipseCenter" => "add_ellipse",
                 "CircleCenterDiameter" or "CircleCenterRadius" or "CircleThreePoint" or "CircleTwoPoint" => "add_circle",
-                "ArcCenterStartAngle" or "ArcCenterStartEnd" or "ArcCenterStartLength" or "ArcContinue" or
-                "ArcStartCenterAngle" or "ArcStartCenterEnd" or "ArcStartCenterLength" or "ArcStartEndAngle" or
-                "ArcStartEndDirection" or "ArcStartEndRadius" or "ArcThreePoint" => "add_arc",
+                "ArcCenterStartEnd" or "ArcContinue" or "ArcStartEndDirection" or
+                "ArcStartEndRadius" or "ArcThreePoint" => "add_arc",
                 "Break" or "Chamfer" or "Extend" or "Fillet" or "Join" or "Offset" or "Trim" => "edit_curves",
                 "PolarArray" or "RectArray" => "array_entities",
                 "DimAligned" or "DimAngular" or "DimDiameter" or "DimLinearX" or "DimLinearY" or "DimRadius" or "Leader" => "add_dimension",

@@ -40,12 +40,12 @@ public sealed class CadOleObject : CadEntity
         Opacity = GuardOpacity(opacity);
     }
 
-    public void SetBounds(CadRectD bounds)
+    internal void SetBounds(CadRectD bounds)
     {
         _bounds = GuardBounds(bounds);
     }
 
-    public void SetOleData(
+    internal void SetOleData(
         byte[] oleBytes,
         string contentType = "application/x-ole-storage",
         string sourceName = "")
@@ -62,7 +62,7 @@ public sealed class CadOleObject : CadEntity
         return (byte[])_oleBytes.Clone();
     }
 
-    public void SetOpacity(double opacity)
+    internal void SetOpacity(double opacity)
     {
         Opacity = GuardOpacity(opacity);
     }

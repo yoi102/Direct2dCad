@@ -1,27 +1,11 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Direct2dCad.AI.Contracts;
-using Direct2dCad.Commands;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Styles;
-using Direct2dCad.Db.Data.Styles.FillStyles;
-using Direct2dCad.Db.Data.Text;
-using Direct2dCad.Db.Geometry;
-using Direct2dCad.Application.Platform;
-using Direct2dCad.IO;
-
-using MessagePipe;
 
 
 namespace Direct2dCad.Application.Tools;
-
-/// <summary>
-/// Routes one tool execution session across the open-document workspace. Each touched document
-/// receives its own command batch so its undo history remains independent.
-/// </summary>
 
 public sealed partial class CadWorkspaceToolExecutor
 {

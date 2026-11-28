@@ -1,9 +1,10 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
-using Direct2dCad.ViewModels.Toolboxes;
-using Direct2dCad.ViewModels.Services.Documents;
 using Direct2dCad.Avalonia.Controls;
+using Direct2dCad.ViewModels.Services.Documents;
+using Direct2dCad.ViewModels.Toolboxes;
 namespace Direct2dCad.Avalonia.Views.Toolboxes;
+
 public partial class RecoveryView : UserControl
 {
     public RecoveryView()
@@ -27,8 +28,24 @@ public partial class RecoveryView : UserControl
             CadListContextMenu.Target(clearAll, workspace?.ClearAllRecoveryCommand);
         });
     }
-    private void OpenCopy(object? sender, RoutedEventArgs e) { if (DataContext is DrawingRecoveryToolboxViewModel { Workspace: { } vm } && sender is Control { DataContext: CadRecoveryEntry entry }) vm.OpenRecoveryCopyCommand.Execute(entry); }
-    private void OpenFolder(object? sender, RoutedEventArgs e) { if (DataContext is DrawingRecoveryToolboxViewModel { Workspace: { } vm } && sender is Control { DataContext: CadRecoveryEntry entry }) vm.OpenRecoveryFolderCommand.Execute(entry); }
-    private void OpenSourceFolder(object? sender,RoutedEventArgs e) { if(DataContext is DrawingRecoveryToolboxViewModel {Workspace: {} vm} && sender is Control {DataContext: CadRecoveryEntry entry}) vm.OpenFileFolderCommand.Execute(entry.SourcePath); }
-    private void ClearEntry(object? sender, RoutedEventArgs e) { if (DataContext is DrawingRecoveryToolboxViewModel { Workspace: { } vm } && sender is Control { DataContext: CadRecoveryEntry entry }) vm.ClearRecoveryEntryCommand.Execute(entry); }
+    private void OpenCopy(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is DrawingRecoveryToolboxViewModel { Workspace: { } vm } && sender is Control { DataContext: CadRecoveryEntry entry })
+            vm.OpenRecoveryCopyCommand.Execute(entry);
+    }
+    private void OpenFolder(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is DrawingRecoveryToolboxViewModel { Workspace: { } vm } && sender is Control { DataContext: CadRecoveryEntry entry })
+            vm.OpenRecoveryFolderCommand.Execute(entry);
+    }
+    private void OpenSourceFolder(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is DrawingRecoveryToolboxViewModel { Workspace: { } vm } && sender is Control { DataContext: CadRecoveryEntry entry })
+            vm.OpenFileFolderCommand.Execute(entry.SourcePath);
+    }
+    private void ClearEntry(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is DrawingRecoveryToolboxViewModel { Workspace: { } vm } && sender is Control { DataContext: CadRecoveryEntry entry })
+            vm.ClearRecoveryEntryCommand.Execute(entry);
+    }
 }

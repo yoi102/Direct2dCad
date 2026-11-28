@@ -28,7 +28,8 @@ public sealed class BooleanRegionsCommand : ICadCommand
     public async Task<IReadOnlyList<CadRegionContour>> PrepareAsync(CadDocument document, CancellationToken token = default)
     {
         var snapshots = _sources.Select(id => CadRegionBoolean.GetContours(document.GetEntity(id))).ToArray();
-        var result = await Task.Run(() => CadRegionBoolean.Compute(snapshots, _operation, Array.IndexOf(_sources, _subject), token), token).ConfigureAwait(false);
+        var result = await Task.Run(() => CadRegionBoolean.Compute(snapshots, _operation, Array.IndexOf(_sources, _subject), token), token)
+            .ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         _snapshots = snapshots; _prepared = result;
         return result;
@@ -58,9 +59,7 @@ public sealed class BooleanRegionsCommand : ICadCommand
         CadRegion? result = null;
         try
         {
-            var fill = source switch { CadCircle e => e.FillStyleId, CadEllipse e => e.FillStyleId, CadRectangle e => e.FillStyleId,
-                CadPolyline e => e.FillStyleId, CadCompositePath e => e.FillStyleId, CadRegion e => e.FillStyleId, _ => null };
-            result = document.AddRegion(contours, source.LayerId, CadCurveEditing.GraphicStyle(source), fill, source.Name);
+            result = document.AddRegion(contours, source.LayerId, source.GetGraphicStyleId(), source.GetFillStyleId(), source.Name);
             document.MoveEntityToBlock(result.Id, source.OwnerBlockId);
             result.SetLineWeightState(source.LineWeight, source.UseLayerLineWeight);
             result.SetColorSource(source.ColorSource); result.SetStrokeStyle(source.StrokeStyle);

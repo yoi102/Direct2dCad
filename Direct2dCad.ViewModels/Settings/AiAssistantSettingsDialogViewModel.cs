@@ -99,15 +99,20 @@ public partial class AiAssistantSettingsDialogViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanRefreshModels))]
     private async Task RefreshModelsAsync()
     {
+        var requestedProvider = Provider;
+        var requestedSettings = CreateSettings();
         IsBusy = true;
         ConnectionStatus = Localize("AiConnecting", "Connecting...");
         using var timeout = new CancellationTokenSource(ModelLoadTimeout);
         try
         {
-            var models = await _loadModelsAsync(CreateSettings(), timeout.Token);
-            var target = IsCodex ? CodexModels : LmStudioModels;
+            var models = await _loadModelsAsync(requestedSettings, timeout.Token);
+            if (Provider != requestedProvider)
+                return;
+            var isCodex = requestedProvider == AiAssistantProvider.Codex;
+            var target = isCodex ? CodexModels : LmStudioModels;
             ReplaceModels(target, models);
-            if (IsCodex)
+            if (isCodex)
             {
                 if (!string.IsNullOrWhiteSpace(SelectedCodexModel) &&
                     !CodexModels.Contains(SelectedCodexModel))
@@ -136,13 +141,19 @@ public partial class AiAssistantSettingsDialogViewModel : ObservableObject
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
+            if (Provider != requestedProvider)
+                return;
             ConnectionStatus = string.Format(
                 Localize("AiConnectionTimedOutFormat", "No answer within {0} seconds."),
                 ModelLoadTimeout.TotalSeconds.ToString("0.#", System.Globalization.CultureInfo.CurrentCulture));
         }
         catch (Exception exception)
         {
-            ConnectionStatus = exception.Message;
+            if (Provider != requestedProvider)
+                return;
+            var text = Toolboxes.AiAssistantToolboxViewModel.DescribeFailure(
+                exception, requestedSettings.Provider, requestedSettings.Endpoint, requestedSettings.CodexExecutablePath);
+            ConnectionStatus = text.Details is null ? text.Message : text.Message + Environment.NewLine + text.Details;
         }
         finally
         {

@@ -7,6 +7,7 @@ namespace Direct2dCad.wpf.Controls;
 public sealed class D3D11ImageSource : D3DImage, IDisposable, ID3D11ImageSource
 {
     private IntPtr _surface9Ptr;
+    internal IntPtr Surface9Pointer => _surface9Ptr; // Diagnostics for the Windows integration tests.
     private int _surfaceWidth;
     private int _surfaceHeight;
     private bool _hasBackBuffer;
@@ -24,7 +25,7 @@ public sealed class D3D11ImageSource : D3DImage, IDisposable, ID3D11ImageSource
     {
         ThrowIfDisposed();
 
-        // 指针相同，但 back buffer 不存在时，也需要重新绑定
+        // Same pointer but no back buffer: it must be bound again too
         if (_surface9Ptr == surface9Ptr && _hasBackBuffer)
             return;
 
@@ -84,13 +85,13 @@ public sealed class D3D11ImageSource : D3DImage, IDisposable, ID3D11ImageSource
 
         if (IsFrontBufferAvailable)
         {
-            // WPF front buffer 恢复后，需要重新绑定 back buffer
+            // After WPF restores the front buffer, the back buffer must be bound again
             ApplyBackBuffer();
             Invalidate();
         }
         else
         {
-            // front buffer 不可用时，停止 Invalidate / Render
+            // While the front buffer is unavailable, stop Invalidate / Render
             _hasBackBuffer = false;
         }
     }

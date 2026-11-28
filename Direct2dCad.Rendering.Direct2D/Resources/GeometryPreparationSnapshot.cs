@@ -7,7 +7,6 @@ using Direct2dCad.Db.Data.Text;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Rendering.Direct2D.Entities;
 using Vortice.Direct2D1;
-using Vortice.Mathematics;
 
 namespace Direct2dCad.Rendering.Direct2D.Resources;
 
@@ -65,11 +64,7 @@ internal readonly record struct GeometryPreparationSnapshot(
             case CadSpline spline:
                 var nurbs = spline.Nurbs;
                 var splineClosed = spline.Closed;
-                return new(id, factory =>
-                {
-                    var segments = nurbs.CreateDisplayBeziers();
-                    return (GeometryFactory.CreateSpline(factory, segments, splineClosed), segments.Count);
-                });
+                return new(id, factory => GeometryFactory.CreateSpline(factory, nurbs, splineClosed));
             case CadRegion region:
                 var contours = region.Contours.ToArray(); // immutable owned contours
                 return new(id, factory => (GeometryFactory.CreateRegion(factory, contours), contours.Sum(c => c.Edges.Count)));

@@ -66,27 +66,27 @@
                         <StackPanel Grid.Row="2" Margin="0,6,0,0" Orientation="Horizontal">
                             <Button Width="30" Height="30" Padding="4"
                                     Command="{Binding AddGridSpacingPresetCommand}"
-                                    ToolTip="{I18N {x:Static r:LangKeys.AddGridSpacingPreset}}">
+                                    ToolTip="{I18N {x:Static r:LangKeys.AddGridSpacingPreset}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.AddGridSpacingPreset}}">
                                 <md:PackIcon Kind="Plus" Width="18" Height="18" />
                             </Button>
                             <Button Width="30" Height="30" Margin="4,0,0,0" Padding="4"
                                     Command="{Binding EditGridSpacingPresetCommand}"
-                                    ToolTip="{I18N {x:Static r:LangKeys.EditGridSpacingPreset}}">
+                                    ToolTip="{I18N {x:Static r:LangKeys.EditGridSpacingPreset}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.EditGridSpacingPreset}}">
                                 <md:PackIcon Kind="Pencil" Width="18" Height="18" />
                             </Button>
                             <Button Width="30" Height="30" Margin="4,0,0,0" Padding="4"
                                     Command="{Binding MoveGridSpacingPresetUpCommand}"
-                                    ToolTip="{I18N {x:Static r:LangKeys.MoveUp}}">
+                                    ToolTip="{I18N {x:Static r:LangKeys.MoveUp}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.MoveUp}}">
                                 <md:PackIcon Kind="ArrowUp" Width="18" Height="18" />
                             </Button>
                             <Button Width="30" Height="30" Margin="4,0,0,0" Padding="4"
                                     Command="{Binding MoveGridSpacingPresetDownCommand}"
-                                    ToolTip="{I18N {x:Static r:LangKeys.MoveDown}}">
+                                    ToolTip="{I18N {x:Static r:LangKeys.MoveDown}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.MoveDown}}">
                                 <md:PackIcon Kind="ArrowDown" Width="18" Height="18" />
                             </Button>
                             <Button Width="30" Height="30" Margin="12,0,0,0" Padding="4"
                                     Command="{Binding DeleteGridSpacingPresetCommand}"
-                                    ToolTip="{I18N {x:Static r:LangKeys.DeleteGridSpacingPreset}}">
+                                    ToolTip="{I18N {x:Static r:LangKeys.DeleteGridSpacingPreset}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.DeleteGridSpacingPreset}}">
                                 <md:PackIcon Kind="Delete" Width="18" Height="18" />
                             </Button>
                         </StackPanel>

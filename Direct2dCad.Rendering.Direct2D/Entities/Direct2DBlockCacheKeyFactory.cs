@@ -1,6 +1,5 @@
 using System.Numerics;
 using Direct2dCad.Db;
-using Direct2dCad.Db.Cad;
 using Direct2dCad.Rendering.Direct2D.Scene;
 
 namespace Direct2dCad.Rendering.Direct2D.Entities;

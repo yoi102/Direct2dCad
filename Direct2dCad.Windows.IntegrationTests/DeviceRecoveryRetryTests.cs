@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Reflection;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Rendering;
 using Direct2dCad.Rendering.Direct2D.Hosting;
@@ -29,9 +28,7 @@ public sealed class DeviceRecoveryRetryTests
         host.Render(CadRenderInvalidation.Full);
         Assert.Equal(1, imageSource.PresentCount);
 
-        var target = (ImageSourceDirect2DResource)typeof(Direct2DImageRenderHost)
-            .GetField("_target", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(host)!;
+        var target = host.Target;
         var deviceAvailable = false;
         target.FailDeviceCreationForTesting = () => !deviceAvailable;
         loseDevice = true;
@@ -78,9 +75,7 @@ public sealed class DeviceRecoveryRetryTests
         host.SetRenderOptions(new CadRenderOptions { DrawGrid = false, DrawOrigin = false, DrawGripHandles = false });
         host.Render(CadRenderInvalidation.Full);
 
-        var target = (ImageSourceDirect2DResource)typeof(Direct2DImageRenderHost)
-            .GetField("_target", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(host)!;
+        var target = host.Target;
         var deviceAvailable = false;
         target.FailDeviceCreationForTesting = () => !deviceAvailable;
         loseDevice = true;

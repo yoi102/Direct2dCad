@@ -2,14 +2,13 @@ using AvalonDock.Core;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Direct2dCad.Db;
-using Direct2dCad.ChangeTracking;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor;
-using Direct2dCad.Lang.Strings;
 using Direct2dCad.ViewModels.Collections;
 using Direct2dCad.ViewModels.Services.Events;
+using Direct2dCad.ViewModels.Services.Interactions;
 using Direct2dCad.ViewModels.Services.Platform;
 using MessagePipe;
 
@@ -29,7 +28,7 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
         ISubscriber<CadDocumentInteractionStateChangedMessage> interactionStateChangedSubscriber)
         : base(toolboxLayoutSettingsStore, "toolbox.entity-search", DockZone.RightTop, isOpenByDefault: false)
     {
-        Title = Strings.EntitySearch;
+        TitleKey = Direct2dCad.Lang.LangKeys.EntitySearch;
         _interactionStateChangedSubscription = interactionStateChangedSubscriber.Subscribe(OnInteractionStateChanged);
         Icon = toolboxIconProvider.Search;
         Shortcut = "Ctrl+Shift+T";
@@ -95,6 +94,19 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
     public void Dispose()
     {
         _interactionStateChangedSubscription.Dispose();
+    }
+
+    protected override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        OnPropertyChanged(nameof(ScopeText));
+        OnPropertyChanged(nameof(CurrentSpaceText));
+        OnPropertyChanged(nameof(EntireDocumentText));
+        OnPropertyChanged(nameof(SearchHintText));
+        OnPropertyChanged(nameof(LayerHintText));
+        OnPropertyChanged(nameof(TypeHintText));
+        _resultIndices.Clear();
+        Refresh();
     }
 
     partial void OnSearchTextChanged(string value)
@@ -193,7 +205,11 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
         const CadEntityChangeKind membershipOrOrder = CadEntityChangeKind.Created |
             CadEntityChangeKind.Deleted | CadEntityChangeKind.Layer |
             CadEntityChangeKind.DrawOrder | CadEntityChangeKind.Visibility;
-        if (changes.AffectsDocumentStructure || changes.TableChanges != CadDocumentTableChangeKind.None || changes.AffectsLayouts || changes.AffectsLayoutStructure ||
+        if (changes.AffectsDocumentStructure
+            || changes.TableChanges != CadDocumentTableChangeKind.None
+            || changes.AffectsLayouts
+            || changes.AffectsLayoutStructure
+            ||
             changes.EntityChanges.Any(change => (change.Kind & membershipOrOrder) != 0))
             return false;
 
@@ -277,17 +293,17 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
             GetResourceText("EntitySearchAllTypes", "All types"));
         filters.Add(allTypes);
 
-        foreach (var type in scopedEntities
-                     .Select(GetEntityTypeName)
+        foreach (var typeKey in scopedEntities
+                     .Select(GetEntityTypeKey)
                      .Distinct(StringComparer.Ordinal)
                      .OrderBy(x => x, StringComparer.Ordinal))
         {
-            filters.Add(new EntitySearchTypeFilterOption(type, type));
+            filters.Add(new EntitySearchTypeFilterOption(typeKey, GetLocalizedEntityTypeName(typeKey)));
         }
 
         TypeFilters.ReplaceRange(filters);
-        SelectedTypeFilter = selectedTypeKey is { } typeKey
-            ? TypeFilters.FirstOrDefault(x => string.Equals(x.TypeKey, typeKey, StringComparison.Ordinal)) ?? allTypes
+        SelectedTypeFilter = selectedTypeKey is { } selectedKey
+            ? TypeFilters.FirstOrDefault(x => string.Equals(x.TypeKey, selectedKey, StringComparison.Ordinal)) ?? allTypes
             : allTypes;
     }
 
@@ -308,7 +324,7 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
 
             foreach (var entity in scopedEntities
                          .Where(x => layerId is null || x.LayerId.Equals(layerId.Value))
-                         .Where(x => typeKey is null || string.Equals(GetEntityTypeName(x), typeKey, StringComparison.Ordinal))
+                         .Where(x => typeKey is null || string.Equals(GetEntityTypeKey(x), typeKey, StringComparison.Ordinal))
                          .Where(x => MatchesSearch(document, x, query))
                          .OrderBy(x => document.DocumentSettings.LayerDrawingPriority.GetPriority(x.LayerId))
                          .ThenBy(x => x.ZIndex)
@@ -363,7 +379,7 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
     }
 
     private static string GetResourceText(string key, string fallback)
-        => Strings.ResourceManager.GetString(key, Strings.Culture) ?? fallback;
+        => Direct2dCad.Lang.CadUiText.GetOrDefault(key, fallback);
 
     private static bool MatchesSearch(CadDocument document, CadEntity entity, string? query)
     {
@@ -373,12 +389,14 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
         var layerName = document.TryGetLayer(entity.LayerId, out var layer) && layer is not null
             ? layer.Name
             : string.Empty;
-        var type = GetEntityTypeName(entity);
+        var typeKey = GetEntityTypeKey(entity);
+        var typeDisplay = GetLocalizedEntityTypeName(typeKey);
         var id = entity.Id.Value.ToString();
 
         return Contains(entity.Name, query) ||
                Contains(layerName, query) ||
-               Contains(type, query) ||
+               Contains(typeKey, query) ||
+               Contains(typeDisplay, query) ||
                Contains(id, query);
     }
 
@@ -393,14 +411,15 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
         var layerName = document.TryGetLayer(entity.LayerId, out var layer) && layer is not null
             ? layer.Name
             : entity.LayerId.Value.ToString();
+        var typeDisplay = GetLocalizedEntityTypeName(GetEntityTypeKey(entity));
         var name = string.IsNullOrWhiteSpace(entity.Name)
-            ? $"({GetEntityTypeName(entity)})"
+            ? $"({typeDisplay})"
             : entity.Name.Trim();
 
         return new EntitySearchResultItemViewModel(
             entity.Id,
             name,
-            GetEntityTypeName(entity),
+            typeDisplay,
             layerName,
             entity.ZIndex,
             entity.Bounds,
@@ -408,26 +427,36 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
             entity.IsLocked);
     }
 
-    private static string GetEntityTypeName(CadEntity entity)
-        => entity switch
+    private static readonly IReadOnlyDictionary<Type, string> EntityTypeKeysByType =
+        CadSelectionEntityTypeCatalog.All.ToDictionary(
+            descriptor => descriptor.EntityType,
+            descriptor => descriptor.EntityType == typeof(CadCompositePath)
+                ? "Composite Path"
+                : descriptor.EntityType == typeof(CadOleObject)
+                    ? "OLE Object"
+                    : descriptor.ResourceKey);
+
+    private static readonly IReadOnlyDictionary<string, CadSelectionEntityTypeDescriptor> EntityTypeDescriptorsByKey =
+        BuildEntityTypeDescriptorsByKey();
+
+    private static Dictionary<string, CadSelectionEntityTypeDescriptor> BuildEntityTypeDescriptorsByKey()
+    {
+        var map = new Dictionary<string, CadSelectionEntityTypeDescriptor>(StringComparer.Ordinal);
+        foreach (var descriptor in CadSelectionEntityTypeCatalog.All)
         {
-            CadLine => "Line",
-            CadCircle => "Circle",
-            CadArc => "Arc",
-            CadEllipse => "Ellipse",
-            CadEllipseArc => "EllipseArc",
-            CadRectangle => "Rectangle",
-            CadPolyline polyline when polyline.Closed => "Polyline",
-            CadPolyline => "Polyline",
-            CadSpline => "Spline",
-            CadCompositePath => "Composite Path",
-            CadText => "Text",
-            CadShapeText => "ShapeText",
-            CadImage => "Image",
-            CadOleObject => "OLE Object",
-            CadBlockReference => "BlockReference",
-            _ => entity.GetType().Name
-        };
+            map[descriptor.ResourceKey] = descriptor;
+            map[descriptor.FallbackName] = descriptor;
+        }
+        return map;
+    }
+
+    private static string GetEntityTypeKey(CadEntity entity) =>
+        EntityTypeKeysByType.GetValueOrDefault(entity.GetType()) ?? entity.GetType().Name;
+
+    private static string GetLocalizedEntityTypeName(string typeKey) =>
+        EntityTypeDescriptorsByKey.TryGetValue(typeKey, out var descriptor)
+            ? GetResourceText(descriptor.ResourceKey, descriptor.FallbackName)
+            : typeKey;
 }
 
 public sealed record EntitySearchLayerFilterOption(
@@ -463,12 +492,27 @@ public sealed record EntitySearchResultItemViewModel(
     public string EntityIdText => EntityId.Value.ToString();
 
     public string BoundsText => Bounds.IsEmpty
-        ? "Empty"
+        ? Direct2dCad.Lang.CadUiText.GetOrDefault(Direct2dCad.Lang.LangKeys.Empty, "Empty")
         : $"{Bounds.MinX:0.###}, {Bounds.MinY:0.###} - {Bounds.MaxX:0.###}, {Bounds.MaxY:0.###}";
 
-    public string StatusText => IsVisible
-        ? IsLocked ? "Visible, Locked" : "Visible"
-        : IsLocked ? "Hidden, Locked" : "Hidden";
+    public string StatusText
+    {
+        get
+        {
+            var visibility = IsVisible
+                ? Direct2dCad.Lang.CadUiText.GetOrDefault(Direct2dCad.Lang.LangKeys.Visible, "Visible")
+                : Direct2dCad.Lang.CadUiText.GetOrDefault(Direct2dCad.Lang.LangKeys.Hidden, "Hidden");
+            if (!IsLocked)
+                return visibility;
+            var locked = Direct2dCad.Lang.CadUiText.GetOrDefault(Direct2dCad.Lang.LangKeys.Locked, "Locked");
+            return $"{visibility}, {locked}";
+        }
+    }
 
-    public string ToolTipText => $"Id: {EntityIdText}, Layer: {LayerName}, Z: {ZIndex}, Bounds: {BoundsText}";
+    public string ToolTipText => string.Format(
+        Direct2dCad.Lang.CadUiText.GetOrDefault(Direct2dCad.Lang.LangKeys.EntitySearchTooltipFormat, "Id: {0}, Layer: {1}, Z: {2}, Bounds: {3}"),
+        EntityIdText,
+        LayerName,
+        ZIndex,
+        BoundsText);
 }

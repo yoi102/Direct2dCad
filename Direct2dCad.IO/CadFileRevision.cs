@@ -40,10 +40,7 @@ public static class CadDocumentOrigin
 {
     private static readonly ConditionalWeakTable<CadDocument, Origin> Origins = new();
     private sealed record Origin(CadFileRevision Revision);
-    public static void Set(CadDocument document, CadFileRevision revision)
-    {
-        Origins.Remove(document);
-        Origins.Add(document, new(revision));
-    }
+    public static void Set(CadDocument document, CadFileRevision revision) =>
+        Origins.AddOrUpdate(document, new(revision));
     public static CadFileRevision? Get(CadDocument document) => Origins.TryGetValue(document, out var origin) ? origin.Revision : null;
 }

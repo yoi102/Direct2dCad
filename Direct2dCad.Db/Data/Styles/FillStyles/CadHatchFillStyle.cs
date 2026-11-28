@@ -4,8 +4,8 @@ using Direct2dCad.Db.Geometry;
 namespace Direct2dCad.Db.Data.Styles.FillStyles;
 
 /// <summary>
-/// Hatch 填充样式。
-/// 这里只保存“如何使用 HatchPattern”，不保存 HatchPattern 的线条定义。
+/// Hatch fill style.
+/// Stores only how a HatchPattern is applied, not the pattern's line definitions.
 /// </summary>
 public sealed class CadHatchFillStyle : CadFillStyle
 {
@@ -18,7 +18,7 @@ public sealed class CadHatchFillStyle : CadFillStyle
     public CadPointD HatchOrigin { get; private set; }
 
     /// <summary>
-    /// 是否参与注释比例。注意：Annotative 不是“不跟随窗口缩放”，而是根据 AnnotationScale 修正基准比例。
+    /// Whether the hatch is annotative. Note: Annotative does not mean "does not scale with the view"; it adjusts the base scale by the AnnotationScale.
     /// </summary>
     public bool IsAnnotative { get; private set; }
 

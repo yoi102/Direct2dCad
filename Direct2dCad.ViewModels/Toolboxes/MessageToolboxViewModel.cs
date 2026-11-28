@@ -1,9 +1,7 @@
 using System.Collections.ObjectModel;
 using AvalonDock.Core;
-using AvalonDock.Mvvm.CommunityToolkit;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Direct2dCad.Lang.Strings;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
 
@@ -21,7 +19,7 @@ public partial class MessageToolboxViewModel : CadToolboxViewModelBase, IDisposa
     {
         _messageLog = messageLog ?? throw new ArgumentNullException(nameof(messageLog));
 
-        Title = Strings.Messages;
+        TitleKey = Direct2dCad.Lang.LangKeys.Messages;
         Icon = toolboxIconProvider.Messages;
         Shortcut = "Ctrl+Shift+M";
         CanClose = false;

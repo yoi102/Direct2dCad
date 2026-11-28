@@ -25,6 +25,9 @@ internal static class CadToolPathPolicy
             return Path.GetFullPath(path);
         if (!IsDriveRooted(path, out var drive))
             throw NotLocal(path, name);
+        // Reject NTFS Alternate Data Streams, colon-suffixed device names, and trailing dots/spaces before normalization strips them.
+        if (HasUnsafeWindowsSegments(path[2..]))
+            throw NotLocal(path, name);
         string full;
         try { full = Path.GetFullPath(path); }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
@@ -33,9 +36,24 @@ internal static class CadToolPathPolicy
         }
         // Normalization must not leave the drive the caller named, and must not end in a device.
         if (!IsDriveRooted(full, out var resolved) || char.ToUpperInvariant(resolved) != char.ToUpperInvariant(drive) ||
+            HasUnsafeWindowsSegments(full[2..]) ||
             full[2..].Split('\\', StringSplitOptions.RemoveEmptyEntries).Any(IsReservedDeviceName))
             throw NotLocal(path, name);
         return full;
+    }
+
+    private static bool HasUnsafeWindowsSegments(string tail)
+    {
+        if (tail.Contains(':'))
+            return true;
+        foreach (var segment in tail.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment is "." or "..")
+                continue;
+            if (segment.EndsWith('.') || segment.EndsWith(' ') || IsReservedDeviceName(segment))
+                return true;
+        }
+        return false;
     }
 
     // Only X:\ or X:/ is a local root. Anything fully qualified without one starts with two separators:

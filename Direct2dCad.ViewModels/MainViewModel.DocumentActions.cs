@@ -35,6 +35,31 @@ public partial class MainViewModel
         }
     }
 
+    [RelayCommand]
+    private Task CloseCurrentEditorDocumentAsync() =>
+        CurrentEditorTabViewModel is { } current ? CloseEditorDocumentAsync(current) : Task.CompletedTask;
+
+    private bool CanCloseOtherEditorDocuments(EditorTabViewModel? keep) => CanUseEditorDocument(keep) &&
+        _dockLayoutService.Documents.OfType<EditorTabViewModel>().Any(document => !ReferenceEquals(document, keep));
+
+    /// <summary>Closes every drawing except <paramref name="keep"/> (a document tab's "Close other drawings").</summary>
+    [RelayCommand(CanExecute = nameof(CanCloseOtherEditorDocuments))]
+    private Task CloseOtherEditorDocumentsAsync(EditorTabViewModel? keep) =>
+        CanCloseOtherEditorDocuments(keep) ? CloseEditorDocumentsAsync(keep) : Task.CompletedTask;
+
+    [RelayCommand]
+    private Task CloseAllEditorDocumentsAsync() => CloseEditorDocumentsAsync(null);
+
+    // Each drawing asks about its own unsaved changes; cancelling one stops the batch and leaves the rest open.
+    private async Task CloseEditorDocumentsAsync(EditorTabViewModel? keep)
+    {
+        foreach (var document in _dockLayoutService.Documents.OfType<EditorTabViewModel>().Where(document => !ReferenceEquals(document, keep)).ToArray())
+        {
+            await CloseEditorDocumentAsync(document);
+            if (_dockLayoutService.Documents.Contains(document)) break;
+        }
+    }
+
     private bool CanOpenFileFolder(string? path) => _fileLocationService?.CanOpenContainingFolder(path) == true;
 
     [RelayCommand(CanExecute = nameof(CanOpenFileFolder))]

@@ -1,4 +1,3 @@
-using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Db.Cad.Settings;

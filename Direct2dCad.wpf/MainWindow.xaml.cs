@@ -8,14 +8,13 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using AvalonDock;
 using AvalonDock.DependencyInjection;
-using AvalonDock.Themes;
 using CommunityToolkit.Mvvm.DependencyInjection;
 using Direct2dCad.ViewModels;
 using Direct2dCad.ViewModels.Services.Events;
 using Direct2dCad.ViewModels.Services.Platform;
+using Direct2dCad.ViewModels.Toolboxes;
 using Direct2dCad.wpf.Services.Application;
 using Direct2dCad.wpf.Services.Input;
-using Direct2dCad.ViewModels.Toolboxes;
 using Direct2dCad.wpf.Views.Toolboxes.EntityProperty;
 using MessagePipe;
 
@@ -29,19 +28,22 @@ public partial class MainWindow
     private readonly DispatcherTimer _toolboxLayoutSaveTimer;
     private readonly CadPeriodicWork _recoveryCapture;
     private readonly IDisposable _themeSubscription;
+    private readonly Dictionary<string, ICommand> _toolboxToggleCommands = new(StringComparer.Ordinal);
     private bool _isToolboxLayoutPersistenceActive;
 
     public MainWindow(MainViewModel viewModel, ISubscriber<ThemeChangedEvent> subscriber, IApplicationThemeService applicationThemeService,
         ToggleDockOptions dockOptions,
-        ToolboxLayoutPersistenceService toolboxLayoutPersistence)
+        ToolboxLayoutPersistenceService toolboxLayoutPersistence, WelcomeViewModel welcome)
     {
         InitializeComponent();
+        InitializeStart(welcome);
         var dockTheme = new CadDockTheme(applicationThemeService.IsDarkTheme);
         dockTheme.InstallStableStyles(dockManager);
         dockManager.Theme = dockTheme;
         _viewModel = viewModel;
         _toolboxLayoutPersistence = toolboxLayoutPersistence;
         ApplyToolboxShortcuts();
+        Direct2dCad.ViewModels.Services.Input.CadShortcuts.Changed += OnShortcutsChanged;
         DataContext = _viewModel;
         _keyboardShortcuts = new(this, ResolveShortcutCommand,
             () => RootDialogHost.IsOpen || _viewModel.ApplicationExit.IsConfirming, TryCommitFocusedPropertyEdit,
@@ -64,7 +66,7 @@ public partial class MainWindow
         dockManager.ShowHeaderMinimizeButton = dockOptions.ShowHeaderMinimizeButton;
         dockManager.ShowHeaderOptionsButton = dockOptions.ShowHeaderOptionsButton;
 
-        if (Enum.TryParse<DockLayoutPriority>(dockOptions.LayoutPriority, out DockLayoutPriority priority))
+        if (Enum.TryParse<DockLayoutPriority>(dockOptions.LayoutPriority, out var priority))
         {
             dockManager.LayoutPriority = priority;
         }
@@ -72,17 +74,9 @@ public partial class MainWindow
         _recoveryCapture = _viewModel.CreateRecoveryCapture(exception => WpfCrashLog.Write(exception, "Recovery"));
         _themeSubscription = subscriber.Subscribe((h) =>
         {
-            if (h.IsDark)
-            {
-                if (dockManager.Theme is not CadDockTheme { IsDark: true })
-                    dockManager.Theme = new CadDockTheme(true);
-
-            }
-            else
-            {
-                if (dockManager.Theme is not CadDockTheme { IsDark: false })
-                    dockManager.Theme = new CadDockTheme(false);
-            }
+            var dockDark = SystemParameters.HighContrast ? CadAccessibleTheme.IsSystemWindowDark() : h.IsDark;
+            if (dockManager.Theme is not CadDockTheme theme || theme.IsDark != dockDark)
+                dockManager.Theme = new CadDockTheme(dockDark);
         });
         Closing += OnWindowClosing;
         Loaded += (_, _) => OnWindowLoaded(applicationThemeService);
@@ -92,18 +86,25 @@ public partial class MainWindow
 
     private void OnWindowLoaded(IApplicationThemeService applicationThemeService)
     {
-        if (dockManager.Theme is not CadDockTheme theme || theme.IsDark != applicationThemeService.IsDarkTheme)
-            dockManager.Theme = new CadDockTheme(applicationThemeService.IsDarkTheme);
+        var dockDark = SystemParameters.HighContrast ? CadAccessibleTheme.IsSystemWindowDark() : applicationThemeService.IsDarkTheme;
+        if (dockManager.Theme is not CadDockTheme theme || theme.IsDark != dockDark)
+            dockManager.Theme = new CadDockTheme(dockDark);
 
         _toolboxLayoutPersistence.Restore(
             dockManager,
             _viewModel.LayoutService.Anchorables);
+        CaptureToolboxToggleCommands();
         _isToolboxLayoutPersistenceActive = true;
-        _viewModel.RefreshRecoveryEntries();
-        // Numeric drawing input lives on the canvas; only recovery entries need this dock at startup.
-        _viewModel.DrawingRecovery.IsOpenByDefault = _viewModel.HasRecoveryEntries;
-        _viewModel.DrawingRecovery.IsOpen = _viewModel.HasRecoveryEntries;
+        _viewModel.ShowRecoveryAtStartup();
         _recoveryCapture.Start();
+    }
+
+    private void OnShortcutsChanged(object? sender, EventArgs e)
+    {
+        if (Dispatcher.CheckAccess())
+            ApplyToolboxShortcuts();
+        else
+            Dispatcher.BeginInvoke(ApplyToolboxShortcuts);
     }
 
     private void ApplyToolboxShortcuts()
@@ -111,8 +112,32 @@ public partial class MainWindow
         foreach (var toolbox in _viewModel.LayoutService.Anchorables.OfType<CadToolboxViewModelBase>())
         {
             var shortcut = CadShortcutCatalog.All.FirstOrDefault(s => s.ToolboxId == toolbox.ContentId);
-            if (shortcut is not null)
-                toolbox.Shortcut = shortcut.DisplayGesture;
+            toolbox.Shortcut = shortcut?.DisplayGesture ?? string.Empty;
+        }
+    }
+
+    private void CaptureToolboxToggleCommands()
+    {
+        var bindings = InputBindings.OfType<KeyBinding>().ToArray();
+        if (bindings.Length == 0)
+            return;
+
+        foreach (var toolbox in _viewModel.LayoutService.Anchorables.OfType<CadToolboxViewModelBase>())
+        {
+            if (string.IsNullOrWhiteSpace(toolbox.ContentId) || _toolboxToggleCommands.ContainsKey(toolbox.ContentId))
+                continue;
+            var primary = CadShortcutCatalog.All.FirstOrDefault(s => s.ToolboxId == toolbox.ContentId)
+                ?? Direct2dCad.ViewModels.Services.Input.CadShortcuts.Defaults.FirstOrDefault(s => s.ToolboxId == toolbox.ContentId);
+            if (primary is null)
+                continue;
+            var match = bindings.FirstOrDefault(b =>
+                CadShortcutCatalog.ToCadKey(b.Key) == primary.Key &&
+                CadShortcutCatalog.ToCadModifiers(b.Modifiers) == primary.Modifiers);
+            if (match?.Command is not null)
+            {
+                _toolboxToggleCommands[toolbox.ContentId] = match.Command;
+                InputBindings.Remove(match);
+            }
         }
     }
 
@@ -122,10 +147,14 @@ public partial class MainWindow
         {
             // Forward the framework's real toggle command, including auto-hide and
             // floating state, instead of implementing a second toolbox lifecycle.
-            var primary = CadShortcutCatalog.All.First(s => s.ToolboxId == shortcut.ToolboxId);
-            return InputBindings.OfType<KeyBinding>().FirstOrDefault(b =>
-                CadShortcutCatalog.ToCadKey(b.Key) == primary.Key &&
-                CadShortcutCatalog.ToCadModifiers(b.Modifiers) == primary.Modifiers)?.Command;
+            if (shortcut.ToolboxId is null)
+                return null;
+            if (!_toolboxToggleCommands.TryGetValue(shortcut.ToolboxId, out var cached))
+            {
+                CaptureToolboxToggleCommands();
+                _toolboxToggleCommands.TryGetValue(shortcut.ToolboxId, out cached);
+            }
+            return cached;
         }
         var tab = _viewModel.CurrentEditorTabViewModel;
         return shortcut.Action switch
@@ -135,6 +164,8 @@ public partial class MainWindow
             CadShortcutAction.Save => tab?.SaveFileCommand,
             CadShortcutAction.SaveAs => tab?.SaveAsFileCommand,
             CadShortcutAction.Print => tab?.PrintCommand,
+            CadShortcutAction.CloseDocument => tab is null ? null : _viewModel.CloseCurrentEditorDocumentCommand,
+            CadShortcutAction.OpenSettings => _viewModel.OpenUserSettingsDialogCommand,
             _ => null
         };
     }
@@ -187,6 +218,7 @@ public partial class MainWindow
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        Direct2dCad.ViewModels.Services.Input.CadShortcuts.Changed -= OnShortcutsChanged;
         _keyboardShortcuts.Dispose();
         _recoveryCapture.Dispose();
         _themeSubscription.Dispose();
@@ -247,18 +279,44 @@ public partial class MainWindow
         Process.Start(new ProcessStartInfo("https://github.com/yoi102/Direct2dCad") { UseShellExecute = true });
     }
 
+    private readonly HashSet<EditorTabViewModel> _closingDocuments = [];
+    private readonly HashSet<EditorTabViewModel> _confirmedClosingDocuments = [];
+
     private async void dockManager_DocumentClosing(object? sender, DocumentClosingEventArgs e)
     {
         if (e.Document.Content is not EditorTabViewModel editorTabViewModel)
             return;
+        if (_confirmedClosingDocuments.Remove(editorTabViewModel))
+            return;
 
         e.Cancel = true;
-        var confirmed = await editorTabViewModel.ConfirmCloseAsync();
-        if (!confirmed)
+        if (!_closingDocuments.Add(editorTabViewModel))
             return;
-        dockManager.DocumentClosing -= dockManager_DocumentClosing;
-        e.Document.Close();
-        dockManager.DocumentClosing += dockManager_DocumentClosing;
+        try
+        {
+            var confirmed = await editorTabViewModel.ConfirmCloseAsync();
+            if (!confirmed)
+                return;
+            _confirmedClosingDocuments.Add(editorTabViewModel);
+            try
+            {
+                e.Document.Close();
+            }
+            finally
+            {
+                _confirmedClosingDocuments.Remove(editorTabViewModel);
+            }
+        }
+        catch (Exception ex)
+        {
+            WpfCrashLog.Write(ex, "Document close");
+            Ioc.Default.GetService<Direct2dCad.ViewModels.Services.Platform.Notifications.ICadMessageLog>()?.Add(
+                ex.Message, Direct2dCad.ViewModels.Services.Platform.Notifications.CadMessageLevel.Error, "Close");
+        }
+        finally
+        {
+            _closingDocuments.Remove(editorTabViewModel);
+        }
     }
 
 

@@ -11,7 +11,7 @@ public sealed class CadLayer : IEquatable<CadLayer>
     public CadLineWeight LineWeight { get; private set; }
 
     /// <summary>
-    /// 图层默认图形样式。为空时使用 Layer 自身的 Color / LineWeight / Continuous LineType。
+    /// The layer's default graphic style. When null, the layer's own Color / LineWeight / Continuous LineType are used.
     /// </summary>
     public StyleId? DefaultGraphicStyleId { get; private set; }
 

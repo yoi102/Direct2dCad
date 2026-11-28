@@ -34,7 +34,10 @@ public sealed partial class HeadlessToolExecutionTests
         {
             Endpoint = server.Endpoint, TransportMode = HttpTransportMode.StreamableHttp
         }, http), new() { ProtocolVersion = "2025-11-25" }, cancellationToken: timeout.Token);
-        var capture = client.CallToolAsync("capture_view", cancellationToken: timeout.Token).AsTask();
+        // A cancelled request gets no response, so the call is given up on once the server stopped it; waiting for
+        // the test timeout instead made this test take 20 s.
+        using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var capture = client.CallToolAsync("capture_view", cancellationToken: giveUp.Token).AsTask();
         await started.Task.WaitAsync(timeout.Token);
         var requestId = await observer.ToolRequestId.Task.WaitAsync(timeout.Token);
         using var notificationHttp = new HttpClient();
@@ -49,6 +52,7 @@ public sealed partial class HeadlessToolExecutionTests
         using var response = await notificationHttp.PostAsync(server.Endpoint, notification, timeout.Token);
         response.EnsureSuccessStatusCode();
         await stopped.Task.WaitAsync(TimeSpan.FromSeconds(3), timeout.Token);
+        await giveUp.CancelAsync();
         await AssertMcpCallInterruptedAsync(capture);
     }
 
@@ -221,11 +225,16 @@ public sealed partial class HeadlessToolExecutionTests
         await using var server = await CadMcpServer.StartAsync(0, ui, workspace, cancellationToken: timeout.Token);
         var endpoint = server.Endpoint;
         await using var client = await ConnectMcpAsync(endpoint, "2026-07-28", timeout.Token);
-        var capture = client.CallToolAsync("capture_view", cancellationToken: timeout.Token).AsTask();
+        using var calls = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var capture = client.CallToolAsync("capture_view", cancellationToken: calls.Token).AsTask();
         await started.Task.WaitAsync(timeout.Token);
-        var queued = client.CallToolAsync("add_line", LineArguments(), cancellationToken: timeout.Token).AsTask();
+        var queued = client.CallToolAsync("add_line", LineArguments(), cancellationToken: calls.Token).AsTask();
         await server.DisposeAsync().AsTask().WaitAsync(timeout.Token);
         await stopped.Task.WaitAsync(timeout.Token);
+        // The server is gone. A call it dropped while still queued may get no response at all (the client keeps
+        // waiting for one), which used to run into the test timeout and fail the restart below; what matters is
+        // that the queued call never ran (no entity) and that the port is free again.
+        await calls.CancelAsync();
         await AssertMcpCallInterruptedAsync(capture);
         await AssertMcpCallInterruptedAsync(queued);
         Assert.Empty(document.Session.CadEditor.Document.Entities);

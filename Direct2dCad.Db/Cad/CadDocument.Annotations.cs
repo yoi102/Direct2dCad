@@ -8,7 +8,7 @@ public sealed partial class CadDocument
         var entity = new CadDimension(_ids.NewEntityId(), layer ?? LayerId.Default, owner ?? BlockId.ModelSpace, definition);
         AddEntityCore(entity); entity.RefreshAssociation(this); return entity;
     }
-    public CadDimension RestoreDimension(EntityId id, LayerId layer, BlockId owner, CadDimensionDefinition definition, string name = "")
+    internal CadDimension RestoreDimension(EntityId id, LayerId layer, BlockId owner, CadDimensionDefinition definition, string name = "")
     {
         var entity = new CadDimension(id, layer, owner, definition, name);
         AddEntityCore(entity); entity.RefreshAssociation(this); return entity;

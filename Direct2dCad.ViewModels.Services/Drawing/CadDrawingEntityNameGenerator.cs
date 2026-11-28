@@ -43,15 +43,9 @@ public static class CadDrawingEntityNameGenerator
         CadCanvasToolMode.EllipseAxisEnd => "Ellipse",
         CadCanvasToolMode.EllipseArc => "EllipseArc",
         CadCanvasToolMode.ArcThreePoint or
-        CadCanvasToolMode.ArcStartCenterEnd or
-        CadCanvasToolMode.ArcStartCenterAngle or
-        CadCanvasToolMode.ArcStartCenterLength or
-        CadCanvasToolMode.ArcStartEndAngle or
         CadCanvasToolMode.ArcStartEndDirection or
         CadCanvasToolMode.ArcStartEndRadius or
         CadCanvasToolMode.ArcCenterStartEnd or
-        CadCanvasToolMode.ArcCenterStartAngle or
-        CadCanvasToolMode.ArcCenterStartLength or
         CadCanvasToolMode.ArcContinue => "Arc",
         CadCanvasToolMode.Rectangle => "Rectangle",
         CadCanvasToolMode.Polyline => "Polyline",

@@ -19,21 +19,36 @@ public sealed class CadDynamicInputField : ObservableObject
     public string Label { get; }
     public string Prefix => Key switch
     {
-        "Radius" => "R:", "Diameter" or "Direction" => "D:",
-        "Angle" or "StartAngle" => "A:", "Length" => "L:",
-        "Width" => "W:", "Height" => "H:",
+        "Radius" => "R:",
+        "Diameter" or "Direction" => "D:",
+        "Angle" or "StartAngle" => "A:",
+        "Length" => "L:",
+        "Width" => "W:",
+        "Height" => "H:",
         "GripScale" => "S:",
-        "AxisX" or "EditSpacingX" => "X:", "AxisY" or "EditSpacingY" => "Y:",
-        "EditRadius" => "R:", "EditDistance" => "D:", "EditSecondDistance" => "D2:",
-        "EditRows" => "R:", "EditColumns" => "C:", "EditCount" => "N:", "EditSweep" => "A:", _ => Key + ":"
+        "AxisX" or "EditSpacingX" => "X:",
+        "AxisY" or "EditSpacingY" => "Y:",
+        "EditRadius" => "R:",
+        "EditDistance" => "D:",
+        "EditSecondDistance" => "D2:",
+        "EditRows" => "R:",
+        "EditColumns" => "C:",
+        "EditCount" => "N:",
+        "EditSweep" => "A:",
+        _ => Key + ":"
     };
     public bool IsAngle => Key is "Angle" or "StartAngle" or "Direction" or "EditSweep";
     public string AutomationId => Key switch
     {
-        "EditDistance" or "EditRadius" => "EditDistanceInput", "EditSecondDistance" => "EditSecondDistanceInput",
-        "EditRows" => "EditArrayRowsInput", "EditColumns" => "EditArrayColumnsInput",
-        "EditSpacingX" => "EditArraySpacingXInput", "EditSpacingY" => "EditArraySpacingYInput",
-        "EditCount" => "EditArrayCountInput", "EditSweep" => "EditArraySweepInput", _ => "DynamicInput" + Key
+        "EditDistance" or "EditRadius" => "EditDistanceInput",
+        "EditSecondDistance" => "EditSecondDistanceInput",
+        "EditRows" => "EditArrayRowsInput",
+        "EditColumns" => "EditArrayColumnsInput",
+        "EditSpacingX" => "EditArraySpacingXInput",
+        "EditSpacingY" => "EditArraySpacingYInput",
+        "EditCount" => "EditArrayCountInput",
+        "EditSweep" => "EditArraySweepInput",
+        _ => "DynamicInput" + Key
     };
     public bool IsLocked { get => _isLocked; private set => SetProperty(ref _isLocked, value); }
     public string Text
@@ -52,10 +67,19 @@ public sealed class CadDynamicInputField : ObservableObject
         Key = key;
         Label = Prefix + " " + CadUiText.Get(key switch
         {
-            "AxisX" => "RadiusX", "AxisY" => "RadiusY", "Direction" => "Angle",
-            "EditDistance" => "DistanceParameter", "EditRadius" => "Radius", "EditSecondDistance" => "SecondDistanceParameter",
-            "EditRows" => "ArrayRows", "EditColumns" => "ArrayColumns", "EditSpacingX" => "ArraySpacingX", "EditSpacingY" => "ArraySpacingY",
-            "EditCount" => "ArrayCount", "EditSweep" => "ArraySweep", _ => key
+            "AxisX" => "RadiusX",
+            "AxisY" => "RadiusY",
+            "Direction" => "Angle",
+            "EditDistance" => "DistanceParameter",
+            "EditRadius" => "Radius",
+            "EditSecondDistance" => "SecondDistanceParameter",
+            "EditRows" => "ArrayRows",
+            "EditColumns" => "ArrayColumns",
+            "EditSpacingX" => "ArraySpacingX",
+            "EditSpacingY" => "ArraySpacingY",
+            "EditCount" => "ArrayCount",
+            "EditSweep" => "ArraySweep",
+            _ => key
         }) + (IsAngle ? " (°)" : "");
         _changed = changed;
     }
@@ -102,7 +126,8 @@ public partial class CadDocumentViewModel
         }
     }
     private bool HasLockedDynamicInput => DynamicInputFields.Any(f => f.IsLocked);
-    private CadPointD? DynamicInputAnchor => _gripDrag.IsActive ? GripDynamicInputAnchor : CadCanvasToolMode == CadCanvasToolMode.DimAngular && _dimensionAnchors.Count == 2
+    private CadPointD? DynamicInputAnchor =>
+        _gripDrag.IsActive ? GripDynamicInputAnchor : CadCanvasToolMode == CadCanvasToolMode.DimAngular && _dimensionAnchors.Count == 2
         ? _dimensionAnchors[0].Point : DrawingAnchor;
 
     private DynamicInputKind GetDynamicInputKind()
@@ -125,7 +150,11 @@ public partial class CadDocumentViewModel
             CadCanvasToolMode.CircleCenterDiameter => DynamicInputKind.Diameter,
             CadCanvasToolMode.CircleTwoPoint => DynamicInputKind.Diameter,
             CadCanvasToolMode.Rectangle => DynamicInputKind.Rectangle,
-            CadCanvasToolMode.Line or CadCanvasToolMode.Polyline or CadCanvasToolMode.Polygon or CadCanvasToolMode.Spline or CadCanvasToolMode.SplineCv => DynamicInputKind.Polar,
+            CadCanvasToolMode.Line
+                or CadCanvasToolMode.Polyline
+                or CadCanvasToolMode.Polygon
+                or CadCanvasToolMode.Spline
+                or CadCanvasToolMode.SplineCv => DynamicInputKind.Polar,
             _ => DynamicInputKind.Coordinates
         };
     }
@@ -145,7 +174,7 @@ public partial class CadDocumentViewModel
             _dynamicInputResolvedState = null;
             DynamicInputError = "";
             DynamicInputFields.Clear();
-            string[] keys = kind switch
+            var keys = kind switch
             {
                 DynamicInputKind.Coordinates => ["X", "Y"],
                 DynamicInputKind.Polar => ["Length", "Angle"],
@@ -220,7 +249,7 @@ public partial class CadDocumentViewModel
         {
             _dynamicInputPreview = point;
             ApplyGripDynamicInput(point);
-            if (_gripDrag.IsActive) StepInputError="";
+            if (_gripDrag.IsActive) StepInputError = "";
             DynamicInputError = "";
             RefreshDynamicInputValues();
         }
@@ -311,7 +340,7 @@ public partial class CadDocumentViewModel
     {
         if (_gripDrag.IsActive)
         {
-            if (!TryGetDynamicInputPoint(out var gripPoint)) { DynamicInputError=CadUiText.Get("InvalidDynamicInput"); return false; }
+            if (!TryGetDynamicInputPoint(out var gripPoint)) { DynamicInputError = CadUiText.Get("InvalidDynamicInput"); return false; }
             ApplyGripDynamicInput(gripPoint);
             CommitGripDrag(WorldToScreen(_gripDrag.ActiveDrag!.CurrentPointerWorld), preserveNumericPoint: true);
             return true;
@@ -323,7 +352,10 @@ public partial class CadDocumentViewModel
             return EditParametersValid;
         }
         if (!HasDynamicInput || !TryGetDynamicInputPoint(out var point))
-        { DynamicInputError = CadUiText.Get("InvalidDynamicInput"); return false; }
+        {
+            DynamicInputError = CadUiText.Get("InvalidDynamicInput");
+            return false;
+        }
         var originalState = _dynamicInputResolvedState is not null ? _drawingState.Clone() : null;
         if (_dynamicInputResolvedState is not null) _drawingState.CopyFrom(_dynamicInputResolvedState);
         var accepted = HandleDrawingWorldPoint(point);

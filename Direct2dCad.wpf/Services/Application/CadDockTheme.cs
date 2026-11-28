@@ -38,7 +38,9 @@ internal sealed class CadDockTheme : DictionaryTheme
         foreach (var property in new[] { FrameworkElement.WidthProperty, FrameworkElement.HeightProperty, FrameworkElement.MinHeightProperty })
             buttonStyle.Setters.Add(new Setter(property, new Binding("Anchorable.Root.Manager.ButtonSize")
             {
-                RelativeSource = new RelativeSource(RelativeSourceMode.Self), FallbackValue = 28.0, TargetNullValue = 28.0
+                RelativeSource = new RelativeSource(RelativeSourceMode.Self),
+                FallbackValue = 28.0,
+                TargetNullValue = 28.0
             }));
         resources[typeof(ToggleDockButton)] = buttonStyle;
 

@@ -39,9 +39,9 @@ public sealed class ReleaseVersionConsistencyTests
                 .Select(match => (File: Path.GetRelativePath(root, path), Version: match.Groups["version"].Value)))
             .ToArray();
 
-        // Guards against the scan silently matching nothing after a rename. Build-GitHubRelease.ps1 now reads its
-        // default from Directory.Build.props, so it no longer carries a literal.
-        Assert.True(found.Length >= 7, $"Expected the release defaults to be found, got {found.Length}.");
+        // Guards against the scan silently matching nothing after a rename. Build-GitHubRelease.ps1 and
+        // unsigned-package.yml now read their default from Directory.Build.props, so they no longer carry literals.
+        Assert.True(found.Length >= 6, $"Expected the release defaults to be found, got {found.Length}.");
         Assert.All(found, item => Assert.True(item.Version == product,
             $"{item.File} defaults to {item.Version}, but Directory.Build.props says {product}."));
     }

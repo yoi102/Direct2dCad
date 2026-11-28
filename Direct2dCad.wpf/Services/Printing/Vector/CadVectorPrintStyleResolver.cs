@@ -189,7 +189,7 @@ internal static class CadVectorPrintStyleResolver
         CadEntity entity,
         CadLayer layer)
     {
-        var styleId = GetGraphicStyleId(entity) ?? layer.DefaultGraphicStyleId;
+        var styleId = entity.GetGraphicStyleId() ?? layer.DefaultGraphicStyleId;
         return styleId is { } id &&
                document.TryGetStyle(id, out var style) &&
                style is CadGraphicStyle graphic
@@ -239,41 +239,13 @@ internal static class CadVectorPrintStyleResolver
 
     private static CadFillStyle? ResolveFillStyle(CadDocument document, CadEntity entity)
     {
-        var styleId = entity switch
-        {
-            CadCircle circle => circle.FillStyleId,
-            CadEllipse ellipse => ellipse.FillStyleId,
-            CadRectangle rectangle => rectangle.FillStyleId,
-            CadPolyline { Closed: true } polyline => polyline.FillStyleId,
-            CadSpline { Closed: true } spline => spline.FillStyleId,
-            CadCompositePath { Closed: true } path => path.FillStyleId,
-            CadRegion path => path.FillStyleId,
-            _ => null
-        };
+        var styleId = entity.GetEffectiveFillStyleId();
         return styleId is { } id &&
                document.TryGetStyle(id, out var style) &&
                style is CadFillStyle fill
             ? fill
             : null;
     }
-
-    private static StyleId? GetGraphicStyleId(CadEntity entity) => entity switch
-    {
-        CadLine line => line.GraphicStyleId,
-        CadCircle circle => circle.GraphicStyleId,
-        CadArc arc => arc.GraphicStyleId,
-        CadEllipse ellipse => ellipse.GraphicStyleId,
-        CadEllipseArc ellipseArc => ellipseArc.GraphicStyleId,
-        CadRectangle rectangle => rectangle.GraphicStyleId,
-        CadPolyline polyline => polyline.GraphicStyleId,
-        CadSpline spline => spline.GraphicStyleId,
-        CadCompositePath path => path.GraphicStyleId,
-        CadRegion path => path.GraphicStyleId,
-        CadText text => text.GraphicStyleId,
-        CadShapeText shapeText => shapeText.GraphicStyleId,
-        CadBlockReference block => block.GraphicStyleId,
-        _ => null
-    };
 
     private static PenLineCap ToLineCap(CadStrokeCap cap) => cap switch
     {

@@ -17,8 +17,16 @@ internal static class CadToolFileRevision
     /// <see cref="Task.WaitAsync(CancellationToken)"/> returns on cancellation even while an open is blocked in
     /// the operating system; the abandoned read then ends at its next buffer.
     /// </remarks>
-    public static Task<CadFileRevision> CaptureAsync(string path, CancellationToken cancellationToken) =>
-        Task.Run(() => Capture(path, cancellationToken), cancellationToken).WaitAsync(cancellationToken);
+    public static Task<CadFileRevision> CaptureAsync(string path, CancellationToken cancellationToken)
+    {
+        var captureTask = Task.Run(() => Capture(path, cancellationToken), cancellationToken);
+        _ = captureTask.ContinueWith(
+            static task => _ = task.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return captureTask.WaitAsync(cancellationToken);
+    }
 
     /// <summary>The same revision as <see cref="CadFileRevision.Capture"/>, reading in buffers that check cancellation.</summary>
     public static CadFileRevision Capture(string path, CancellationToken cancellationToken)

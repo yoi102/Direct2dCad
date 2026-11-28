@@ -60,7 +60,8 @@ internal sealed class ToolboxIconProvider : IToolboxIconProvider
         var canvas = new Canvas { Width = 16, Height = 16 };
         var bubble = new Path
         {
-            Data = Geometry.Parse("M2,2.5 C2,1.7 2.7,1 3.5,1 L12.5,1 C13.3,1 14,1.7 14,2.5 L14,10 C14,10.8 13.3,11.5 12.5,11.5 L7,11.5 L3.5,14.5 L4.1,11.5 L3.5,11.5 C2.7,11.5 2,10.8 2,10 Z"),
+            Data = Geometry.Parse(
+                "M2,2.5 C2,1.7 2.7,1 3.5,1 L12.5,1 C13.3,1 14,1.7 14,2.5 L14,10 C14,10.8 13.3,11.5 12.5,11.5 L7,11.5 L3.5,14.5 L4.1,11.5 L3.5,11.5 C2.7,11.5 2,10.8 2,10 Z"),
             StrokeThickness = 1,
             Fill = Brushes.Transparent
         };
@@ -82,7 +83,8 @@ internal sealed class ToolboxIconProvider : IToolboxIconProvider
         var canvas = new Canvas { Width = 16, Height = 16 };
         var bubble = new Path
         {
-            Data = Geometry.Parse("M2,2.5 C2,1.7 2.7,1 3.5,1 L12.5,1 C13.3,1 14,1.7 14,2.5 L14,10 C14,10.8 13.3,11.5 12.5,11.5 L7,11.5 L3.5,14.5 L4.1,11.5 L3.5,11.5 C2.7,11.5 2,10.8 2,10 Z"),
+            Data = Geometry.Parse(
+                "M2,2.5 C2,1.7 2.7,1 3.5,1 L12.5,1 C13.3,1 14,1.7 14,2.5 L14,10 C14,10.8 13.3,11.5 12.5,11.5 L7,11.5 L3.5,14.5 L4.1,11.5 L3.5,11.5 C2.7,11.5 2,10.8 2,10 Z"),
             StrokeThickness = 1,
             Fill = Brushes.Transparent
         };

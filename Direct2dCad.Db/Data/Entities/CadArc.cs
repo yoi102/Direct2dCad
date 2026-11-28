@@ -3,11 +3,11 @@ using Direct2dCad.Db.Geometry;
 namespace Direct2dCad.Db.Data.Entities;
 
 /// <summary>
-/// 圆弧实体。
-/// 角度统一使用 radians。
-/// SweepAngleRadians > 0 表示逆时针，SweepAngleRadians < 0 表示顺时针。
+/// Arc entity.
+/// All angles are in radians.
+/// SweepAngleRadians &gt; 0 means counterclockwise; SweepAngleRadians &lt; 0 means clockwise.
 /// </summary>
-public sealed class CadArc : Curve
+public sealed class CadArc : Curve, ICadGraphicStyledEntity
 {
     private const double TwoPi = Math.PI * 2.0;
     private const double Epsilon = 1e-12;
@@ -19,13 +19,13 @@ public sealed class CadArc : Curve
     public double Radius { get; private set; }
 
     /// <summary>
-    /// 起始角，单位：radians。
+    /// Start angle, in radians.
     /// </summary>
     public double StartAngleRadians { get; private set; }
 
     /// <summary>
-    /// 扫掠角，单位：radians。
-    /// 正数表示逆时针，负数表示顺时针。
+    /// Sweep angle, in radians.
+    /// Positive is counterclockwise, negative is clockwise.
     /// </summary>
     public double SweepAngleRadians { get; private set; }
 
@@ -87,26 +87,26 @@ public sealed class CadArc : Curve
             Center.Y + Math.Sin(angleRadians) * Radius);
     }
 
-    public void SetCenter(CadPointD center)
+    internal void SetCenter(CadPointD center)
     {
         Center = center;
         RebuildDerivedGeometry();
     }
 
-    public void SetRadius(double radius)
+    internal void SetRadius(double radius)
     {
         Radius = GuardRadius(radius);
         RebuildDerivedGeometry();
     }
 
-    public void SetAngles(double startAngleRadians, double sweepAngleRadians)
+    internal void SetAngles(double startAngleRadians, double sweepAngleRadians)
     {
         StartAngleRadians = GuardAngle(startAngleRadians, nameof(startAngleRadians));
         SweepAngleRadians = GuardSweepAngle(sweepAngleRadians);
         RebuildDerivedGeometry();
     }
 
-    public void SetGeometry(
+    internal void SetGeometry(
         CadPointD center,
         double radius,
         double startAngleRadians,
@@ -123,7 +123,7 @@ public sealed class CadArc : Curve
         RebuildDerivedGeometry();
     }
 
-    public void SetGeometryDegrees(
+    internal void SetGeometryDegrees(
         CadPointD center,
         double radius,
         double startAngleDegrees,
@@ -136,7 +136,8 @@ public sealed class CadArc : Curve
             DegreesToRadians(sweepAngleDegrees));
     }
 
-    public void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    internal void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    void ICadGraphicStyledEntity.SetGraphicStyleInternal(StyleId? styleId) => SetGraphicStyleInternal(styleId);
 
     private CadRectD CalculateBounds()
     {

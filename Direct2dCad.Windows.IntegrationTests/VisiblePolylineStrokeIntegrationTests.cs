@@ -229,7 +229,9 @@ public sealed class VisiblePolylineStrokeIntegrationTests
 
 public sealed class DxfStrokeSampleFactAttribute : FactAttribute
 {
-    public DxfStrokeSampleFactAttribute()
+    // xUnit.net v3 takes test source locations from these compiler-supplied arguments.
+    public DxfStrokeSampleFactAttribute([System.Runtime.CompilerServices.CallerFilePath] string? sourceFilePath = null,
+        [System.Runtime.CompilerServices.CallerLineNumber] int sourceLineNumber = -1) : base(sourceFilePath, sourceLineNumber)
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DIRECT2DCAD_UI_DXF_SAMPLE")))
             Skip = "Set DIRECT2DCAD_UI_DXF_SAMPLE to the external Arduino DXF for a full-path pixel reference.";

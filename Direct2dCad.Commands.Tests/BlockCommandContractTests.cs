@@ -220,6 +220,21 @@ public sealed class BlockCommandContractTests
         Assert.Equal(CadPointD.Origin, document.GetBlock(blockId).BasePoint);
     }
 
+    [Fact]
+    public void CreateEntitiesInOwnerClearsResolvedBlockReferenceFlagWhenAddingToBlockDefinition()
+    {
+        var (document, reference) = CreateReference();
+        var blockId = reference.DefinitionBlockId;
+        var inner = new AddLineCommand(new CadPointD(0, 0), new CadPointD(20, 0));
+        var command = new CreateEntitiesInOwnerCommand(inner, blockId);
+
+        var executed = command.Execute(document);
+        Assert.False(executed.HasResolvedBlockReferenceChanges);
+
+        var undone = command.Undo(document);
+        Assert.False(undone.HasResolvedBlockReferenceChanges);
+    }
+
     private static (CadDocument Document, CadBlockReference Reference) CreateReference()
     {
         var document = CadDocument.Create("Reference");

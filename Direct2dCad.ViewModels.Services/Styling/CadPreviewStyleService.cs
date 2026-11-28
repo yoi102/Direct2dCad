@@ -85,7 +85,7 @@ internal readonly struct CadPreviewStyleService(
             : ResolveLayerStrokeColor(layer);
         var lineWeight = ResolveEntityLineWeight(entity, graphic, layer);
 
-        var fill = ResolveTransientFill(ResolveEntityFillStyleId(entity));
+        var fill = ResolveTransientFill(entity.GetEffectiveFillStyleId());
         CadStrokeStyle? strokeStyle = entity.StrokeStyle == CadStrokeStyle.Default
             ? null
             : entity.StrokeStyle;
@@ -178,48 +178,12 @@ internal readonly struct CadPreviewStyleService(
 
     private CadGraphicStyle? ResolveEntityGraphicStyle(CadEntity entity, CadLayer layer)
     {
-        var styleId = ResolveEntityGraphicStyleId(entity) ?? layer.DefaultGraphicStyleId;
+        var styleId = entity.GetGraphicStyleId() ?? layer.DefaultGraphicStyleId;
         return styleId is { } graphicStyleId &&
                document.TryGetStyle(graphicStyleId, out var style) &&
                style is CadGraphicStyle graphic
             ? graphic
             : null;
-    }
-
-    private static StyleId? ResolveEntityGraphicStyleId(CadEntity entity)
-    {
-        return entity switch
-        {
-            CadLine line => line.GraphicStyleId,
-            CadCircle circle => circle.GraphicStyleId,
-            CadEllipse ellipse => ellipse.GraphicStyleId,
-            CadEllipseArc ellipseArc => ellipseArc.GraphicStyleId,
-            CadRectangle rectangle => rectangle.GraphicStyleId,
-            CadArc arc => arc.GraphicStyleId,
-            CadPolyline polyline => polyline.GraphicStyleId,
-            CadSpline spline => spline.GraphicStyleId,
-            CadCompositePath path => path.GraphicStyleId,
-            CadRegion path => path.GraphicStyleId,
-            CadText text => text.GraphicStyleId,
-            CadShapeText shapeText => shapeText.GraphicStyleId,
-            CadBlockReference blockReference => blockReference.GraphicStyleId,
-            _ => null
-        };
-    }
-
-    private static StyleId? ResolveEntityFillStyleId(CadEntity entity)
-    {
-        return entity switch
-        {
-            CadCircle circle => circle.FillStyleId,
-            CadEllipse ellipse => ellipse.FillStyleId,
-            CadRectangle rectangle => rectangle.FillStyleId,
-            CadPolyline { Closed: true } polyline => polyline.FillStyleId,
-            CadSpline { Closed: true } spline => spline.FillStyleId,
-            CadCompositePath { Closed: true } path => path.FillStyleId,
-            CadRegion path => path.FillStyleId,
-            _ => null
-        };
     }
 
     private static CadLineWeight ResolveEntityLineWeight(

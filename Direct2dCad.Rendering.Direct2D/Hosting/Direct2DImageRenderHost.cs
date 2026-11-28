@@ -1,15 +1,14 @@
 using System.Diagnostics;
 using System.Numerics;
-using SharpGen.Runtime;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
-using Direct2dCad.Rendering.Direct2D.Ole;
 using Direct2dCad.Rendering.Direct2D.Resources;
 using Direct2dCad.Rendering.Direct2D.Scene;
 using Direct2dCad.Rendering.Handles;
 using Direct2dCad.Rendering.Transient;
+using SharpGen.Runtime;
 using Vortice;
 using Vortice.Direct2D1;
 using Vortice.Mathematics;
@@ -26,6 +25,9 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     private readonly CadRenderResourceBudget.DocumentLease _resourceDocument;
     private readonly Direct2DSceneRender _renderer;
     private readonly Direct2DMultiDeviceSceneRenderer _multiDeviceRenderer;
+    // Diagnostics for the Windows integration tests.
+    internal ImageSourceDirect2DResource Target => _target;
+    internal Direct2DSceneRender Renderer => _renderer;
     private static readonly TimeSpan DeviceRecoveryRetryInterval = TimeSpan.FromMilliseconds(250);
     private long _lastDeviceRecoveryAttempt;
     private readonly Direct2DDirtyRegionPlanner _dirtyRegionPlanner = new();
@@ -320,8 +322,14 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     public void SetGraphicsDeviceMode(CadGraphicsDeviceMode mode)
     {
         ThrowIfDisposed();
-        _target.SetGraphicsDeviceMode(mode);
-        ResetRendererDeviceResources();
+        try
+        {
+            _target.SetGraphicsDeviceMode(mode);
+        }
+        finally
+        {
+            ResetRendererDeviceResources();
+        }
     }
 
     public void SetOleDrawCallback(CadOleRenderCallback? callback)
@@ -445,7 +453,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
 
         var background = _document is null
             ? FallbackBackgroundColor
-            : ToColor4(_document.ViewSettings.BackgroundColor);
+            : ToColor4(_renderOptions.BackgroundColorOverride ?? _document.ViewSettings.BackgroundColor);
         var transform =
             System.Numerics.Matrix3x2.CreateScale((float)scale) *
             System.Numerics.Matrix3x2.CreateTranslation(
@@ -652,7 +660,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             context.PushAxisAlignedClip(clip, AntialiasMode.Aliased);
             try
             {
-                var background = ToColor4(_document.ViewSettings.BackgroundColor);
+                var background = ToColor4(_renderOptions.BackgroundColorOverride ?? _document.ViewSettings.BackgroundColor);
                 FillScreenRect(context, clip, background);
                 var dirtyWorldBounds = ScreenRectToWorldBounds(
                     clip,
@@ -744,7 +752,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             return !_renderer.HasVisiblePreparationPending;
         }
     }
-    public bool HasPresentedScene=>_hasRenderedFrame;
+    public bool HasPresentedScene => _hasRenderedFrame;
 
     private void RenderCore(
         CadRenderInvalidation? invalidation,
@@ -809,7 +817,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
 
         var background = _document is null
             ? FallbackBackgroundColor
-            : ToColor4(_document.ViewSettings.BackgroundColor);
+            : ToColor4(_renderOptions.BackgroundColorOverride ?? _document.ViewSettings.BackgroundColor);
         var frameStartTimestamp = Stopwatch.GetTimestamp();
         var renderCacheBuildPending = false;
         var combineDirtyRegionPasses = _dirtyRegionPlanner.TryGetCombinedBounds(
@@ -1247,6 +1255,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             MinimumScreenStrokeWidth = _renderOptions.MinimumScreenStrokeWidth,
             EntityLineWeightWorldScale = _renderOptions.EntityLineWeightWorldScale,
             HiddenEntityIds = _renderOptions.HiddenEntityIds,
+            BackgroundColorOverride = _renderOptions.BackgroundColorOverride,
             DirtyWorldBounds = dirtyWorldBounds,
             EntityBoundsQuery = _renderOptions.EntityBoundsQuery,
             EntityBoundsQueryInto = _renderOptions.EntityBoundsQueryInto,
@@ -1483,6 +1492,8 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     private void BeforeDeviceResourcesReleased()
     {
         ResetParallelRenderers();
+        ReleaseClearBrush();
+        _renderer.ResetDeviceResources(null, null, null, null);
     }
 
     private void ResetParallelRenderers()
@@ -1563,7 +1574,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
                 : 0,
             _document is null
                 ? FallbackBackgroundColor.GetHashCode()
-                : _document.ViewSettings.BackgroundColor.GetHashCode());
+                : (_renderOptions.BackgroundColorOverride ?? _document.ViewSettings.BackgroundColor).GetHashCode());
     }
 
     private void InvalidateBaseScene(bool releaseSnapshot)

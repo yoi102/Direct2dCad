@@ -22,6 +22,9 @@
         <DataTemplate DataType="{x:Type vm:InteractionUserSettingsViewModel}">
             <local:InteractionUserSettingsView />
         </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:ShortcutsUserSettingsViewModel}">
+            <local:ShortcutsUserSettingsView />
+        </DataTemplate>
     </UserControl.Resources>
 
     <Grid>

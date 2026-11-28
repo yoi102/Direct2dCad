@@ -13,6 +13,7 @@ public sealed class CadUserSettings
     public CadGeneralUserSettings General { get; set; } = new();
     public CadRenderingUserSettings Rendering { get; set; } = new();
     public CadInteractionUserSettings Interaction { get; set; } = new();
+    public CadShortcutSettings Shortcuts { get; set; } = new();
     public CadMcpUserSettings Mcp { get; set; } = new();
 
     public static CadUserSettings CreateDefault() => new();
@@ -23,10 +24,12 @@ public sealed class CadUserSettings
         Version = CurrentVersion;
         General ??= new CadGeneralUserSettings();
         Interaction ??= new CadInteractionUserSettings();
+        Shortcuts ??= new CadShortcutSettings();
         Mcp ??= new CadMcpUserSettings();
         General.Normalize();
         Rendering.Normalize();
         Interaction.Normalize();
+        Shortcuts.Normalize();
         Mcp.Normalize();
     }
 
@@ -93,6 +96,7 @@ public sealed class CadUserSettings
                 AltMiddleActions = [.. source.Interaction.RadialMenu.AltMiddleActions]
             }
         };
+        Shortcuts = source.Shortcuts.Clone();
         Normalize();
     }
 }
@@ -110,12 +114,14 @@ public sealed class CadMcpUserSettings
         if (Port is < 1 or > 65535)
             Port = 5277;
         AccessToken = AccessToken?.Trim() ?? string.Empty;
+        if (AccessToken.Length > 512 || AccessToken.Any(c => c is <= ' ' or > '~'))
+            AccessToken = string.Empty;
     }
 }
 
 public sealed class CadGeneralUserSettings
 {
-    public int HistoryBudgetMegabytes {get;set;}=256;
+    public int HistoryBudgetMegabytes { get; set; } = 256;
     public bool IsAutoRecoveryEnabled { get; set; } = true;
     public bool IsDarkTheme { get; set; } = true;
     public int CultureLcid { get; set; } = 1033;
@@ -124,7 +130,7 @@ public sealed class CadGeneralUserSettings
 
     internal void Normalize()
     {
-        HistoryBudgetMegabytes=Math.Clamp(HistoryBudgetMegabytes,16,4096);
+        HistoryBudgetMegabytes = Math.Clamp(HistoryBudgetMegabytes, 16, 4096);
         if (CultureLcid is not (1033 or 1041 or 2052))
             CultureLcid = 1033;
 
@@ -139,7 +145,8 @@ public sealed class CadRenderingUserSettings
     public bool IsTextAntialiasingEnabled { get; set; } = true;
     public CadGraphicsDeviceMode GraphicsDeviceMode { get; set; } =
         CadGraphicsDeviceMode.Automatic;
-    public bool ShowFramesPerSecond { get; set; } = true;
+    // A developer aid: off for new settings. A saved file always carries the user's choice.
+    public bool ShowFramesPerSecond { get; set; } = false;
     public bool IsZoomSnapshotPreviewEnabled { get; set; } = false;
     public bool IsLevelOfDetailEnabled { get; set; } = true;
     public bool IsParallelRenderingEnabled { get; set; } = false;
@@ -182,17 +189,17 @@ public sealed class CadInteractionUserSettings
     {
         RadialMenu ??= new CadRadialMenuSettings();
         RadialMenu.Normalize();
-        SelectedEntityStrokeWidth = GuardPositive(SelectedEntityStrokeWidth, 2.0);
-        GripSize = GuardPositive(GripSize, 7.0);
-        GripStrokeWidth = GuardPositive(GripStrokeWidth, 1.0);
-        GripPreviewStrokeWidth = GuardPositive(GripPreviewStrokeWidth, 1.4);
-        SelectionWindowStrokeWidth = GuardPositive(SelectionWindowStrokeWidth, 1.0);
-        SelectionCrossingStrokeWidth = GuardPositive(SelectionCrossingStrokeWidth, 1.0);
+        SelectedEntityStrokeWidth = GuardPositive(SelectedEntityStrokeWidth, 64.0, 2.0);
+        GripSize = GuardPositive(GripSize, 128.0, 7.0);
+        GripStrokeWidth = GuardPositive(GripStrokeWidth, 64.0, 1.0);
+        GripPreviewStrokeWidth = GuardPositive(GripPreviewStrokeWidth, 64.0, 1.4);
+        SelectionWindowStrokeWidth = GuardPositive(SelectionWindowStrokeWidth, 64.0, 1.0);
+        SelectionCrossingStrokeWidth = GuardPositive(SelectionCrossingStrokeWidth, 64.0, 1.0);
     }
 
-    private static double GuardPositive(double value, double fallback)
+    private static double GuardPositive(double value, double maximum, double fallback)
     {
-        return value > 0 && !double.IsNaN(value) && !double.IsInfinity(value)
+        return value > 0 && value <= maximum && double.IsFinite(value)
             ? value
             : fallback;
     }

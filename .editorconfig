@@ -48,7 +48,8 @@ dotnet_style_qualification_for_method = false:suggestion
 dotnet_style_qualification_for_event = false:suggestion
 
 # name all constant fields using PascalCase
-dotnet_naming_rule.constant_fields_should_be_pascal_case.severity = suggestion
+# (Not enforced: "none" keeps the build-level IDE1006 below from applying to constants; see the enforced rules at the end.)
+dotnet_naming_rule.constant_fields_should_be_pascal_case.severity = none
 dotnet_naming_rule.constant_fields_should_be_pascal_case.symbols  = constant_fields
 dotnet_naming_rule.constant_fields_should_be_pascal_case.style    = pascal_case_style
 dotnet_naming_symbols.constant_fields.applicable_kinds   = field
@@ -56,7 +57,8 @@ dotnet_naming_symbols.constant_fields.required_modifiers = const
 dotnet_naming_style.pascal_case_style.capitalization = pascal_case
 
 # static fields should have s_ prefix
-dotnet_naming_rule.static_fields_should_have_prefix.severity = suggestion
+# (Not enforced and not followed: most static fields are PascalCase. "none" keeps the build-level IDE1006 from applying to them.)
+dotnet_naming_rule.static_fields_should_have_prefix.severity = none
 dotnet_naming_rule.static_fields_should_have_prefix.symbols  = static_fields
 dotnet_naming_rule.static_fields_should_have_prefix.style    = static_prefix_style
 dotnet_naming_symbols.static_fields.applicable_kinds   = field
@@ -78,8 +80,10 @@ dotnet_naming_style.camel_case_underscore_style.capitalization = camel_case
 csharp_using_directive_placement = outside_namespace:error
 dotnet_sort_system_directives_first = true
 csharp_prefer_braces = true:silent
-csharp_preserve_single_line_blocks = true:none
-csharp_preserve_single_line_statements = false:none
+# Formatting options take no ":severity" suffix. These two were "true:none" and "false:none", which the formatter
+# could not parse and replaced with its default (true); "true" states what IDE0055 has always applied.
+csharp_preserve_single_line_blocks = true
+csharp_preserve_single_line_statements = true
 csharp_prefer_static_local_function = true:suggestion
 csharp_prefer_simple_using_statement = false:none
 csharp_style_prefer_switch_expression = true:suggestion
@@ -182,3 +186,39 @@ indent_size = 2
 end_of_line = lf
 [*.{cmd,bat}]
 end_of_line = crlf
+
+# Rules enforced in the build (EnforceCodeStyleInBuild in Directory.Build.props). CI builds treat warnings as errors.
+[*.cs]
+# var wherever the type is inferred; explicit types only where var cannot express the same type.
+csharp_style_var_for_built_in_types = true
+csharp_style_var_when_type_is_apparent = true
+csharp_style_var_elsewhere = true
+# Unused usings (reported in the build only with GenerateDocumentationFile, set for non-test projects).
+dotnet_diagnostic.IDE0005.severity = warning
+# Explicit type where var is preferred.
+dotnet_diagnostic.IDE0007.severity = warning
+# Formatting: whitespace, indentation, braces and new lines as configured above.
+dotnet_diagnostic.IDE0055.severity = warning
+# using directives outside the namespace.
+dotnet_diagnostic.IDE0065.severity = warning
+# File-scoped namespaces.
+dotnet_diagnostic.IDE0161.severity = warning
+# Private and internal instance fields are _camelCase. IDE1006 covers every naming rule in the build, so the static-field
+# and constant rules above are set to none: their symbols match those rules first and are not checked.
+dotnet_naming_rule.camel_case_for_private_internal_fields.severity = warning
+dotnet_diagnostic.IDE1006.severity = warning
+
+# Written by tools/Direct2dCad.Avalonia.Generate; scripts/testing/Test-GeneratedViews.ps1 keeps them equal to its output.
+[Direct2dCad.Avalonia/Views/Generated/**.cs]
+dotnet_diagnostic.IDE0055.severity = none
+
+[Direct2dCad.Avalonia/{CadIconData,CadEnumLabelData,EnumValues,GeneratedViews}.cs]
+dotnet_diagnostic.IDE0055.severity = none
+
+# Test projects have not had their formatting pass yet: these rules stay suggestions there.
+[*Tests/**.cs]
+dotnet_diagnostic.IDE0005.severity = suggestion
+dotnet_diagnostic.IDE0007.severity = suggestion
+dotnet_diagnostic.IDE0055.severity = suggestion
+dotnet_naming_rule.camel_case_for_private_internal_fields.severity = suggestion
+dotnet_diagnostic.IDE1006.severity = suggestion

@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [绘图与编辑](DRAWING-AND-EDITING.md) · [标注与交换](ANNOTATION-AND-EXCHANGE.md) · [本次验证](commandline-ai-implementation/validation-2026-10-06/README.md)
 
-2026-10-06 整改后目录：43 个基础命令（另有 28 个别名）、14 个常用操作简写（另有 7 个别名）、101 个 Terminal / AI 共用 CAD 工具。LM Studio 另有运行时 discover_tools 帮助工具。别名和同一命令的几何变体不重复计数；这些目录有功能重叠，数量不代表完整 CAD 能力。此前的[运行时命令目录](validation/2026-10-03/command-coverage/command-catalog.json)保留为历史快照。
+基础命令目录：44 个基础命令（另有 29 个别名；2026-10-06 整改后为 43 个，此后加入 `SPLINECV` / `SPLCV`）。2026-10-06 整改后另有 14 个常用操作简写（另有 7 个别名）、101 个 Terminal / AI 共用 CAD 工具。LM Studio 另有运行时 discover_tools 帮助工具。别名和同一命令的几何变体不重复计数；这些目录有功能重叠，数量不代表完整 CAD 能力。此前的[运行时命令目录](validation/2026-10-03/command-coverage/command-catalog.json)保留为历史快照。
 
 当前行为及验证见[命令行与 AI Agent 整改](COMMANDLINE-AND-AI-IMPLEMENTATION.md)。原[审查](COMMANDLINE-AND-AI-REVIEW.md)保留整改前复现，不能当作当前缺陷状态。
 
@@ -29,7 +29,7 @@ JSON 工具既可以写成 `TOOL <名称> {JSON}`，也可直接写成 `<名称>
 | 帮助和状态 | `HELP`、`CLEAR`、`STATUS`、`RENDERSTATS` |
 | 历史和视图 | `UNDO`、`REDO`、`FIT`、`ZOOM` |
 | 选择和剪贴板 | `SELECT`、`SELECTALL`、`ERASE`、`COPY`、`PASTE` |
-| 创建 | `LINE`、`CIRCLE`、`ARC`、`ELLIPSE`、`RECTANGLE`、`POLYLINE`、`POLYGON`、`SPLINE`、`TEXT` |
+| 创建 | `LINE`、`CIRCLE`、`ARC`、`ELLIPSE`、`RECTANGLE`、`POLYLINE`、`POLYGON`、`SPLINE`、`SPLINECV`、`TEXT` |
 | 交互修改 | `OFFSET`、`TRIM`、`EXTEND`、`FILLET`、`CHAMFER`、`JOIN`、`BREAK`、`RECTARRAY`、`POLARARRAY` |
 | 标注 | `DIMLINEAR`、`DIMVERTICAL`、`DIMALIGNED`、`DIMRADIUS`、`DIMDIAMETER`、`DIMANGULAR`、`LEADER` |
 | 当前步骤 | `ORIGIN`、`MVIEW`、`DONE`、`BACK` / `UNDOPOINT`、`CANCEL` |

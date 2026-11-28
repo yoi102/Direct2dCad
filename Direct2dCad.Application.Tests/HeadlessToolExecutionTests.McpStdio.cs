@@ -13,7 +13,7 @@ using ModelContextProtocol.Protocol;
 
 namespace Direct2dCad.Application.Tests;
 
-public sealed partial class HeadlessToolExecutionTests
+public sealed partial class HeadlessToolExecutionTests : IDisposable
 {
     [Fact]
     public async Task McpStdioListsTheCatalogWithoutTheDesktopApp()
@@ -51,7 +51,7 @@ public sealed partial class HeadlessToolExecutionTests
             accessToken: "stdio-secret", cancellationToken: timeout.Token);
         var launcher = new FakeLauncher();
         await using var bridge = await StdioBridge.StartAsync(
-            Options(server.Endpoint.Port, token: "stdio-secret"), launcher, timeout.Token);
+            Options(server.Port, token: "stdio-secret"), launcher, timeout.Token);
         var client = bridge.Client;
 
         Assert.False((await client.CallToolAsync("create_document",
@@ -110,14 +110,14 @@ public sealed partial class HeadlessToolExecutionTests
             accessToken: "right-token", cancellationToken: timeout.Token);
         var launcher = new FakeLauncher();
 
-        await using (var wrong = await StdioBridge.StartAsync(Options(server.Endpoint.Port, token: "wrong-token"), launcher, timeout.Token))
+        await using (var wrong = await StdioBridge.StartAsync(Options(server.Port, token: "wrong-token"), launcher, timeout.Token))
         {
             var result = await wrong.Client.CallToolAsync("list_documents", cancellationToken: timeout.Token);
             Assert.True(result.IsError);
             Assert.Contains("rejected the MCP access token", Text(result));
             Assert.DoesNotContain("wrong-token", Text(result));
         }
-        await using (var missing = await StdioBridge.StartAsync(Options(server.Endpoint.Port), launcher, timeout.Token))
+        await using (var missing = await StdioBridge.StartAsync(Options(server.Port), launcher, timeout.Token))
         {
             var result = await missing.Client.CallToolAsync("list_documents", cancellationToken: timeout.Token);
             Assert.True(result.IsError);
@@ -143,6 +143,7 @@ public sealed partial class HeadlessToolExecutionTests
                 _ = Task.Run(async () =>
                 {
                     await Task.Delay(600);
+                    ReleasePort(launchPort); // Bound by the app at once, as the real one does on its configured port.
                     launched = await CadMcpServer.StartAsync(launchPort, uiContext, workspace, accessToken: token);
                 });
             }
@@ -202,7 +203,7 @@ public sealed partial class HeadlessToolExecutionTests
         using var uiContext = new McpUiContext();
         using var firstWorkspace = new HeadlessWorkspace();
         var server = await CadMcpServer.StartAsync(0, uiContext, firstWorkspace, cancellationToken: timeout.Token);
-        var port = server.Endpoint.Port;
+        var port = server.Port;
         await using var bridge = await StdioBridge.StartAsync(Options(port, launch: false), new FakeLauncher(), timeout.Token);
         Assert.False((await bridge.Client.CallToolAsync("create_document",
             new Dictionary<string, object?> { ["name"] = "Before" }, cancellationToken: timeout.Token)).IsError);
@@ -225,7 +226,7 @@ public sealed partial class HeadlessToolExecutionTests
         using var uiContext = new McpUiContext();
         using var firstWorkspace = new HeadlessWorkspace();
         var server = await CadMcpServer.StartAsync(0, uiContext, firstWorkspace, cancellationToken: timeout.Token);
-        var port = server.Endpoint.Port;
+        var port = server.Port;
         using var secondWorkspace = new HeadlessWorkspace();
         CadMcpServer? relaunched = null;
         var launcher = new FakeLauncher
@@ -277,7 +278,7 @@ public sealed partial class HeadlessToolExecutionTests
         };
         using var uiContext = new McpUiContext();
         await using var server = await CadMcpServer.StartAsync(0, uiContext, workspace, cancellationToken: timeout.Token);
-        await using var bridge = await StdioBridge.StartAsync(Options(server.Endpoint.Port), new FakeLauncher(), timeout.Token);
+        await using var bridge = await StdioBridge.StartAsync(Options(server.Port), new FakeLauncher(), timeout.Token);
 
         using var call = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         var capture = bridge.Client.CallToolAsync("capture_view", cancellationToken: call.Token).AsTask();
@@ -301,7 +302,7 @@ public sealed partial class HeadlessToolExecutionTests
         var output = new Pipe();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         var run = CadMcpStdioBridge.RunAsync(input.Reader.AsStream(), output.Writer.AsStream(),
-            Options(server.Endpoint.Port), new FakeLauncher(), _ => { }, stop.Token);
+            Options(server.Port), new FakeLauncher(), _ => { }, stop.Token);
         using var reader = new StreamReader(output.Reader.AsStream(), Encoding.UTF8);
         var writer = input.Writer.AsStream();
 
@@ -371,11 +372,40 @@ public sealed partial class HeadlessToolExecutionTests
     private static string Text(CallToolResult result) =>
         string.Join("\n", result.Content.OfType<TextContentBlock>().Select(block => block.Text));
 
-    private static int FreePort()
+    private readonly List<Socket> _reservedPorts = [];
+
+    /// <summary>
+    /// A loopback port nothing listens on, held until the test ends: the socket is bound but not listening, so
+    /// connections to it are refused and no other test or process can take the port in the meantime, as it could
+    /// when a port was bound, read and released before use. The MCP server itself is started on port 0 and
+    /// reports the port it was given (<see cref="CadMcpServer.Port"/>).
+    /// </summary>
+    private int FreePort()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
+        socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        lock (_reservedPorts) _reservedPorts.Add(socket);
+        return ((IPEndPoint)socket.LocalEndPoint!).Port;
+    }
+
+    /// <summary>Gives a port from <see cref="FreePort"/> back right before the test binds it itself.</summary>
+    private void ReleasePort(int port)
+    {
+        lock (_reservedPorts)
+        {
+            var socket = _reservedPorts.Single(candidate => ((IPEndPoint)candidate.LocalEndPoint!).Port == port);
+            _reservedPorts.Remove(socket);
+            socket.Dispose();
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_reservedPorts)
+        {
+            foreach (var socket in _reservedPorts) socket.Dispose();
+            _reservedPorts.Clear();
+        }
     }
 
     private sealed class StdioBridge : IAsyncDisposable

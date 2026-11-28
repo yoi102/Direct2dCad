@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Direct2dCad.ChangeTracking;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Rendering.Direct2D.Scene;

@@ -2,7 +2,7 @@ using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Db.Data.Entities;
 
-public sealed class CadCircle : Curve
+public sealed class CadCircle : Curve, ICadGraphicStyledEntity, ICadFillStyledEntity
 {
     public CadPointD Center { get; private set; }
     public double Radius { get; private set; }
@@ -34,11 +34,11 @@ public sealed class CadCircle : Curve
         Radius = GuardRadius(radius);
     }
 
-    public void SetCenter(CadPointD center) => Center = center;
+    internal void SetCenter(CadPointD center) => Center = center;
 
-    public void SetRadius(double radius) => Radius = GuardRadius(radius);
+    internal void SetRadius(double radius) => Radius = GuardRadius(radius);
 
-    public void SetGeometry(CadPointD center, double radius)
+    internal void SetGeometry(CadPointD center, double radius)
     {
         // Validate before assigning so a rejected value leaves the circle unchanged.
         var checkedRadius = GuardRadius(radius);
@@ -53,7 +53,9 @@ public sealed class CadCircle : Curve
             : radius;
     }
 
-    public void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    internal void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
+    void ICadGraphicStyledEntity.SetGraphicStyleInternal(StyleId? styleId) => SetGraphicStyleInternal(styleId);
 
-    public void SetFillStyleInternal(StyleId? styleId) => FillStyleId = styleId;
+    internal void SetFillStyleInternal(StyleId? styleId) => FillStyleId = styleId;
+    void ICadFillStyledEntity.SetFillStyleInternal(StyleId? styleId) => SetFillStyleInternal(styleId);
 }

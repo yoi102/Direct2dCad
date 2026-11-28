@@ -34,7 +34,7 @@ public sealed class CadCommandLineRegistry
         if (maximumCount <= 0) return [];
         var normalizedPrefix = CadCommandLineSyntax.NormalizeCommandName(prefix);
         return _orderedHandlers
-            .Where(handler => EnumerateNames(handler.Descriptor)
+            .Where(handler => !handler.Descriptor.IsHidden && EnumerateNames(handler.Descriptor)
                 .Any(name => name.StartsWith(normalizedPrefix, StringComparison.OrdinalIgnoreCase)))
             .Select(handler => handler.Descriptor.Name)
             .Distinct(StringComparer.OrdinalIgnoreCase)

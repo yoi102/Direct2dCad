@@ -4,12 +4,9 @@ using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Rendering.Direct2D.Resources;
 using Direct2dCad.Rendering.Direct2D.Scene;
-using Direct2dCad.Rendering.Transient;
 using Vortice;
-using Vortice.DCommon;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
-using Vortice.Mathematics;
 
 namespace Direct2dCad.Rendering.Direct2D.Entities;
 
@@ -86,9 +83,9 @@ internal sealed class Direct2DEntityRenderer(
         }
     }
 
-    private void DrawCore(ID2D1DeviceContext context,CadDocument document,CadEntity entity,
-        Direct2DResourceCache.EntityResourceBucket resources,CadViewport viewport,CadRenderOptions options,
-        ID2D1Brush? strokeBrushOverride,float? strokeWidthOverride,CadColor? strokeColorOverride)
+    private void DrawCore(ID2D1DeviceContext context, CadDocument document, CadEntity entity,
+        Direct2DResourceCache.EntityResourceBucket resources, CadViewport viewport, CadRenderOptions options,
+        ID2D1Brush? strokeBrushOverride, float? strokeWidthOverride, CadColor? strokeColorOverride)
     {
         var strokeBrush = strokeBrushOverride ?? resources.StrokeBrush;
         var strokeWidth = strokeWidthOverride ?? resources.StrokeWidth;
@@ -118,7 +115,7 @@ internal sealed class Direct2DEntityRenderer(
             strokeBrush is not null)
         {
             FillBounds(context, shapeText.InvertedBackgroundBounds, strokeBrush);
-            var invertedBrush = styleResources.GetBrush(context, document.ViewSettings.BackgroundColor);
+            var invertedBrush = styleResources.GetBrush(context, options.BackgroundColorOverride ?? document.ViewSettings.BackgroundColor);
             var resolvedStrokeWidth = ResolveStrokeWidth(strokeWidth, viewport, options, _blockStrokeScale);
             if (resources.GraphicLineTypeStrokeStyle is not null ||
                 !options.EnableGeometryRealizations ||
@@ -246,7 +243,7 @@ internal sealed class Direct2DEntityRenderer(
         }
 
         if (entity is CadText text && resources.TextLayout is not null && strokeBrush is not null)
-            DrawText(context, document, text, resources, strokeBrush);
+            DrawText(context, document, text, resources, options, strokeBrush);
     }
 
     private bool TryDrawSimplified(
@@ -687,6 +684,7 @@ internal sealed class Direct2DEntityRenderer(
         CadDocument document,
         CadText text,
         Direct2DResourceCache.EntityResourceBucket resources,
+        CadRenderOptions options,
         ID2D1Brush strokeBrush)
     {
         var previousTransform = context.Transform;
@@ -698,7 +696,7 @@ internal sealed class Direct2DEntityRenderer(
             if (text.IsInverted)
             {
                 FillBounds(context, text.InvertedBackgroundBounds, strokeBrush);
-                var invertedBrush = styleResources.GetBrush(context, document.ViewSettings.BackgroundColor);
+                var invertedBrush = styleResources.GetBrush(context, options.BackgroundColorOverride ?? document.ViewSettings.BackgroundColor);
                 DrawTextClipped(context, resources.TextLayout!, text.Position, text.TextBounds, invertedBrush, widthAndShear);
                 return;
             }

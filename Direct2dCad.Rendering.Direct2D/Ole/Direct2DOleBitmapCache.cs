@@ -117,8 +117,8 @@ internal sealed class Direct2DOleBitmapCache : IDisposable
         _frameStartStamp = _usageStamp;
         _frame++;
         foreach (var variants in _entries.Values)
-        foreach (var entry in variants)
-            entry.TrimTilesUsedBefore(_frame - TileRetentionFrames);
+            foreach (var entry in variants)
+                entry.TrimTilesUsedBefore(_frame - TileRetentionFrames);
     }
 
     /// <summary>
@@ -218,11 +218,11 @@ internal sealed class Direct2DOleBitmapCache : IDisposable
     public void Clear()
     {
         foreach (var variants in _entries.Values)
-        foreach (var entry in variants)
-        {
-            entry.DetachEstimatedBytesChanged();
-            entry.Dispose();
-        }
+            foreach (var entry in variants)
+            {
+                entry.DetachEstimatedBytesChanged();
+                entry.Dispose();
+            }
 
         _entries.Clear();
         CompleteFrame();

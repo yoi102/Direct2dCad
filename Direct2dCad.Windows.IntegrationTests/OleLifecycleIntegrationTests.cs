@@ -1,4 +1,4 @@
-using Direct2dCad.Ole.Windows;
+using Direct2dCad.Windows.Interop;
 
 namespace Direct2dCad.Windows.IntegrationTests;
 
@@ -17,33 +17,33 @@ public sealed class OleLifecycleIntegrationTests
 
             await RunOnStaThreadAsync(() =>
             {
-                using var initialization = OleInitializationScope.Enter();
+                using var apartment = new OleApartment();
                 byte[] persistedBytes;
-                using (var source = DrawableOleObjectFactory.CreateFromFile(path))
+                using (var source = OleSession.FromFile(path))
                 {
-                    var firstDraw = source.Draw(320, 180);
+                    var firstDraw = source.Draw(320, 180, 0, 0, 320, 180);
                     Assert.Equal(320 * 180 * 4, firstDraw.Length);
-                    persistedBytes = source.GetBackingStorageBytes();
+                    persistedBytes = source.CreateSnapshot().Payload;
                     Assert.NotEmpty(persistedBytes);
                 }
 
-                var viewChangeCount = 0;
-                var closeCount = 0;
-                var reloaded = DrawableOleObjectFactory.CreateFromBytes(persistedBytes);
-                reloaded.HostViewChanged += (_, _) => viewChangeCount++;
-                reloaded.HostClosed += (_, _) => closeCount++;
-                var adviseSink = new OleAdviseSinkBridge(reloaded);
+                var payload = OlePayload.Decode(persistedBytes);
+                Assert.Equal(Path.GetFileName(path), payload.Name);
+                var notifications = new List<bool>();
+                var reloaded = OleSession.Load(payload.Storage, payload.Aspect);
+                reloaded.Changed = notifications.Add;
+                var adviseSink = reloaded.Site!;
 
                 adviseSink.OnViewChange(1, -1);
                 adviseSink.OnClose();
                 var region = reloaded.Draw(640, 360, 120, 80, 200, 140);
 
-                Assert.Equal(1, viewChangeCount);
-                Assert.Equal(1, closeCount);
+                // A view change is not persisted; closing the server is.
+                Assert.Equal([false, true], notifications);
                 Assert.Equal(200 * 140 * 4, region.Length);
 
                 reloaded.Dispose();
-                Assert.Throws<ObjectDisposedException>(() => reloaded.Draw(32, 32));
+                Assert.Throws<ObjectDisposedException>(() => reloaded.Draw(32, 32, 0, 0, 32, 32));
             });
         }
         finally

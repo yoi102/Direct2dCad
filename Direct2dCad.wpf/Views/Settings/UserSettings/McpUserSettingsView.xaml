@@ -34,7 +34,7 @@
                     Command="{Binding CopyEndpointCommand}" />
             <TextBlock Text="{Binding CopyFeedback}" TextWrapping="Wrap" Margin="0,8,0,0" />
             <TextBlock AutomationProperties.AutomationId="McpErrorText" Text="{Binding ErrorMessage}"
-                       TextWrapping="Wrap" Foreground="{DynamicResource MaterialDesign.Brush.Error}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Cad.Brush.ErrorText}"
                        Margin="0,8,0,0" />
             <TextBlock Text="{I18N {x:Static r:LangKeys.McpSettingsHelp}}" TextWrapping="Wrap" Margin="0,16,0,0" />
         </StackPanel>

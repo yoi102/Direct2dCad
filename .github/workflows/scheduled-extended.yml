@@ -1,0 +1,158 @@
+name: Scheduled extended checks
+# Weekly coverage of what pull request CI does not run: the NativeAOT Avalonia publish and its headless smoke,
+# mutation testing of Direct2dCad.Commands, the Scale and Perf test categories, the generated-views check and the
+# architecture check.
+on:
+  schedule:
+    # Saturdays 18:00 UTC (Sundays 03:00 JST).
+    - cron: '0 18 * * 6'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native-aot-smoke:
+    name: NativeAOT publish and headless smoke
+    runs-on: windows-latest
+    # The NativeAOT publish takes 10-15 minutes, the headless smoke about 5.
+    timeout-minutes: 45
+    env:
+      ContinuousIntegrationBuild: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+      # The hosted image has the MSVC linker and Windows SDK that NativeAOT needs. The project pins win-x64 itself;
+      # a global -r would rewrite every shared project's lock file.
+      - name: Publish the Avalonia app with NativeAOT
+        shell: pwsh
+        run: >-
+          dotnet publish Direct2dCad.Avalonia/Direct2dCad.Avalonia.csproj -c Release --nologo -v minimal
+          -p:SmokeTests=true -p:UseSharedCompilation=false -p:TrimmerSingleWarn=false -o TestResults/avalonia-aot/publish
+      - name: Headless smoke against the published executable
+        shell: pwsh
+        run: >-
+          ./scripts/testing/Invoke-AvaloniaHeadlessSmoke.ps1
+          -Executable TestResults/avalonia-aot/publish/Direct2dCad.Avalonia.exe
+          -OutputDirectory TestResults/avalonia-aot/smoke-run -RequireNativeAot
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: avalonia-aot-smoke
+          path: TestResults/avalonia-aot/smoke-run
+          if-no-files-found: ignore
+
+  mutation-commands:
+    name: Mutation testing (Direct2dCad.Commands)
+    runs-on: windows-latest
+    # About 2-4 minutes locally at concurrency 12; a hosted runner has 4 cores.
+    timeout-minutes: 45
+    # No ContinuousIntegrationBuild here: it turns warnings into errors, and Stryker would discard every mutant whose
+    # mutated code merely warns (unreachable code and the like) as a compile error.
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+      - name: Restore local tools
+        shell: pwsh
+        run: dotnet tool restore
+      # Stryker must run from mutation/commands: from the repository root it finds the .slnx and rejects the test
+      # project. The config sets break: 0, so a low score is reported but does not fail the job.
+      - name: Run Stryker
+        shell: pwsh
+        working-directory: mutation/commands
+        run: dotnet tool run dotnet-stryker --concurrency 4
+      - name: Summarize mutation score
+        if: always()
+        shell: pwsh
+        run: |
+          $report = Get-ChildItem -Path mutation/commands/StrykerOutput -Filter mutation-report.json -Recurse -File -ErrorAction SilentlyContinue |
+              Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+          if (!$report) { "## Mutation testing`n`nNo Stryker report was produced." >> $env:GITHUB_STEP_SUMMARY; return }
+          $json = Get-Content -LiteralPath $report.FullName -Raw | ConvertFrom-Json
+          $statuses = @($json.files.PSObject.Properties | ForEach-Object { $_.Value.mutants } | ForEach-Object { $_.status })
+          $count = { param($names) @($statuses | Where-Object { $_ -in $names }).Count }
+          $detected = & $count @('Killed', 'Timeout')
+          $undetected = & $count @('Survived', 'NoCoverage')
+          $score = if ($detected + $undetected) { [math]::Round(100 * $detected / ($detected + $undetected), 2) } else { 0 }
+          @(
+            '## Mutation testing (Direct2dCad.Commands)', '',
+            '| Score | Killed | Timeout | Survived | No coverage | Compile error | Ignored |',
+            '| ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+            "| $score% | $(& $count @('Killed')) | $(& $count @('Timeout')) | $(& $count @('Survived')) | $(& $count @('NoCoverage')) | $(& $count @('CompileError')) | $(& $count @('Ignored')) |"
+          ) -join "`n" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mutation-commands
+          path: mutation/commands/StrykerOutput
+          if-no-files-found: ignore
+
+  scale-perf:
+    name: Scale and Perf tests
+    runs-on: windows-latest
+    # Only the Scale and Perf categories run here (Run-Regression.ps1 -IncludeCategories); they are excluded from
+    # pull request CI. The time includes a full Release solution build.
+    timeout-minutes: 60
+    env:
+      ContinuousIntegrationBuild: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+      - name: Run the Scale and Perf categories
+        shell: pwsh
+        run: >-
+          ./scripts/testing/Run-Regression.ps1 -Configuration Release -IncludeWindowsIntegration
+          -IncludeCategories Scale,Perf -BlameHangTimeout 20m -ResultsDirectory ./TestResults/scale-perf
+      - name: Summarize results
+        if: always()
+        shell: pwsh
+        run: ./scripts/testing/Write-TestSummary.ps1 -ResultsDirectory ./TestResults/scale-perf -Title 'Scale and Perf tests'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: scale-perf-results
+          path: TestResults/scale-perf
+          if-no-files-found: ignore
+
+  repository-checks:
+    name: Generated views and architecture
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      ContinuousIntegrationBuild: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+      - name: Generated views are up to date
+        shell: pwsh
+        run: |
+          $script = './scripts/testing/Test-GeneratedViews.ps1'
+          if (!(Test-Path -LiteralPath $script -PathType Leaf)) {
+            Write-Output "::notice title=Generated views skipped::$script is not in this revision."
+            "## Generated views`n`nSkipped: ``$script`` is not in this revision." >> $env:GITHUB_STEP_SUMMARY
+            return
+          }
+          & $script
+      - name: Architecture check
+        shell: pwsh
+        run: |
+          ./scripts/testing/Test-Architecture.ps1 -RepositoryRoot .
+          ./scripts/testing/Test-ArchitectureGuard.ps1

@@ -25,6 +25,7 @@ if ((Resolve-InstallerVersion -ReleaseVersion '0.2.1' -InstallerVersion '1.1.1' 
 Assert-Throws { Resolve-InstallerVersion -ReleaseVersion '0.3.0' -InstallerVersion '1.1.1' -ReleaseTags $tags } 'an explicit MSI version of an earlier release'
 Assert-Throws { Resolve-InstallerVersion -ReleaseVersion '0.3.0' -InstallerVersion '1.3.0' -ReleaseTags $tags } 'an explicit MSI version that does not belong to the release'
 if ((Get-PreviousReleaseVersion '0.3.0' $tags) -ne '0.2.1') { throw 'The previous release of 0.3.0 is not 0.2.1.' }
+if ((Get-PreviousReleaseVersion '0.3.0' ($tags + @('v0.2.2'))) -ne '0.2.2') { throw 'A v-prefixed release tag is ignored by Get-PreviousReleaseVersion.' }
 if ((Get-PreviousReleaseVersion '0.2.1' $tags) -ne '0.2.0') { throw 'The previous release of 0.2.1 is not 0.2.0.' }
 if ($null -ne (Get-PreviousReleaseVersion '0.1.0' $tags)) { throw 'A release before every tag has a previous release.' }
 

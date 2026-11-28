@@ -3,7 +3,7 @@ using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor;
-using Direct2dCad.Ole.Windows;
+using Direct2dCad.Windows.Interop;
 using Direct2dCad.Rendering;
 using Direct2dCad.ViewModels.Services.Events;
 using Direct2dCad.ViewModels.Services.Interactions;
@@ -80,9 +80,9 @@ public sealed class OlePrintThreadReviewTests
             await File.WriteAllTextAsync(path, "Direct2dCad OLE print thread");
             return await CadPrintService.RunOnStaThreadAsync(() =>
             {
-                using var initialization = OleInitializationScope.Enter();
-                using var source = DrawableOleObjectFactory.CreateFromFile(path);
-                return source.GetBackingStorageBytes();
+                using var apartment = new OleApartment();
+                using var source = OleSession.FromFile(path);
+                return source.CreateSnapshot().Payload;
             });
         }
         finally

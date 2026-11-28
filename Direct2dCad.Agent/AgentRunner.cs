@@ -12,7 +12,7 @@ public sealed class AgentRunner(IAiChatClient chatClient) : IAgentRunner
         ArgumentNullException.ThrowIfNull(request);
         Validate(request);
 
-        IReadOnlyList<AiToolDefinition> selectedTools = SelectInitialTools(request);
+        var selectedTools = SelectInitialTools(request);
         var deltas = reportEvent is null ? null : new AssistantDeltaRelay(reportEvent, SynchronizationContext.Current);
         var contextWindowTokens = NormalizeContextWindow(request.ContextWindowTokens);
         var systemPrompt = $"{request.SystemPrompt.TrimEnd()}\n\n{AgentToolApprovalPolicy.ModelInstructions}";
@@ -20,15 +20,22 @@ public sealed class AgentRunner(IAiChatClient chatClient) : IAgentRunner
         for (var round = 0; round < request.MaximumToolRounds; round++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var attempt = await CompleteWithContextRetryAsync(
-                request,
-                systemPrompt,
-                selectedTools,
-                contextWindowTokens,
-                reportEvent,
-                deltas,
-                cancellationToken);
-            deltas?.Reset();
+            CompletionAttempt attempt;
+            try
+            {
+                attempt = await CompleteWithContextRetryAsync(
+                    request,
+                    systemPrompt,
+                    selectedTools,
+                    contextWindowTokens,
+                    reportEvent,
+                    deltas,
+                    cancellationToken);
+            }
+            finally
+            {
+                deltas?.Reset();
+            }
             cancellationToken.ThrowIfCancellationRequested();
             contextWindowTokens = attempt.ContextWindowTokens;
             var completion = attempt.Completion;
@@ -98,9 +105,9 @@ public sealed class AgentRunner(IAiChatClient chatClient) : IAgentRunner
                     replied++;
                     executing = false;
                     if (content.Images.Count > 0) images.Add((toolCall.Name, content.Images));
-                    cancellationToken.ThrowIfCancellationRequested();
                     await ReportAsync(reportEvent, new AgentRunEvent(
                         AgentRunEventKind.ToolResult, content.Text, toolCall.Name));
+                    cancellationToken.ThrowIfCancellationRequested();
                 }
             }
             catch (Exception exception) { failure = exception; throw; }
@@ -193,14 +200,22 @@ public sealed class AgentRunner(IAiChatClient chatClient) : IAgentRunner
         var prompt = request.UserPrompt.Trim();
         var continuation = new[] { "继续", "接着", "然后", "同样", "刚才", "上一个", "这个", "那个", "它" }
             .Any(term => prompt.Contains(term, StringComparison.Ordinal)) ||
-            System.Text.RegularExpressions.Regex.IsMatch(prompt, @"\b(continue|go\s+on|same|that|it)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            System.Text.RegularExpressions.Regex.IsMatch(
+                prompt, @"\b(continue|go\s+on|same|that|it)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         if (continuation)
         {
             var previous = request.Conversation.Messages
-                .Where(message => message.Role == AiChatRole.User && !message.IsToolResultAttachment && message.Content is not null && message.Content != request.UserPrompt)
+                .Where(
+                    message => message.Role == AiChatRole.User
+                        && !message.IsToolResultAttachment
+                        && message.Content is not null
+                        && message.Content != request.UserPrompt)
                 .TakeLast(4).Reverse();
             var previousTools = previous.SelectMany(message => request.Toolset.SelectTools(message.Content!));
-            var calledNames = request.Conversation.Messages.SelectMany(message => message.ToolCalls ?? []).TakeLast(12).Select(call => call.Name).ToHashSet(StringComparer.Ordinal);
+            var calledNames = request.Conversation.Messages.SelectMany(message => message.ToolCalls ?? [])
+                .TakeLast(12)
+                .Select(call => call.Name)
+                .ToHashSet(StringComparer.Ordinal);
             selected = request.Toolset.ToolDefinitions.Where(tool => calledNames.Contains(tool.Name)).Concat(previousTools).Concat(selected);
         }
         return new[] { AgentToolDiscovery.Definition }.Concat(selected).DistinctBy(tool => tool.Name).ToArray();
@@ -288,9 +303,22 @@ public sealed class AgentRunner(IAiChatClient chatClient) : IAgentRunner
             }
             if (text.Length == 0)
                 return;
-            var pending = reportEvent(new AgentRunEvent(AgentRunEventKind.AssistantDelta, text));
-            if (!pending.IsCompletedSuccessfully)
-                _ = pending.AsTask();
+            try
+            {
+                var pending = reportEvent(new AgentRunEvent(AgentRunEventKind.AssistantDelta, text));
+                if (!pending.IsCompletedSuccessfully)
+                {
+                    _ = pending.AsTask().ContinueWith(
+                        static task => _ = task.Exception,
+                        CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                }
+            }
+            catch (Exception)
+            {
+                // Delta relay callbacks run asynchronously on the UI context; never crash it if the UI closed.
+            }
         }
     }
 

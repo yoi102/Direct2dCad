@@ -21,10 +21,16 @@ public partial class OleObjectPropertyViewModel : EntityPropertyViewModel,
         RefreshFromEntity();
     }
 
-    public string Title => "OLE Object";
+    public string Title => Direct2dCad.Lang.CadUiText.GetOrDefault(Direct2dCad.Lang.LangKeys.OleObject, "OLE Object");
     public EntityId EntityId { get; }
     public string EntityIdText => EntityId.ToString();
     public bool SupportsRotation => false;
+
+    protected override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        OnPropertyChanged(nameof(Title));
+    }
 
     [ObservableProperty] public partial string SourceName { get; private set; } = string.Empty;
     [ObservableProperty] public partial string ContentType { get; private set; } = string.Empty;

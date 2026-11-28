@@ -22,7 +22,8 @@ public sealed record CadDocumentLoadLimits
     public long MaximumValues { get; init; } = 64_000_000;
     public int MaximumDepth { get; init; } = 64;
     public int MaximumBlockDepth { get; init; } = 32;
-    public long MaximumImagePixels { get; init; } = 64L*1024*1024;
+    public long MaximumExpandedBlockInstances { get; init; } = 1_000_000;
+    public long MaximumImagePixels { get; init; } = 64L * 1024 * 1024;
     public int MaximumStringBytes { get; init; } = 16 * 1024 * 1024;
 
     internal void ValidateTable(IReadOnlyList<CadSectionEntry> entries, long fileLength)
@@ -49,9 +50,9 @@ public sealed record CadDocumentLoadLimits
     internal static InvalidDataException Exceeded(string limit, long value, string what) =>
         new($"The drawing exceeds the load limit {limit}: it has more than {value} {what}.");
 
-    internal MessagePackSerializerOptions Secure(MessagePackSerializerOptions options) => options.WithSecurity(
+    internal MessagePackSerializerOptions Secure(MessagePackSerializerOptions options, int? maxDecompressedBytes = null) => options.WithSecurity(
         MessagePackSecurity.UntrustedData.WithMaximumObjectGraphDepth(MaximumDepth)
-            .WithMaximumDecompressedSize(MaximumSectionBytes));
+            .WithMaximumDecompressedSize(Math.Max(0, maxDecompressedBytes ?? MaximumSectionBytes)));
 
     internal sealed class DecodeBudget(CadDocumentLoadLimits limits, CancellationToken token)
     {
@@ -60,11 +61,15 @@ public sealed record CadDocumentLoadLimits
         internal long DecodedBytes => _decoded;
         public void Validate(byte[] payload, MessagePackSerializerOptions options)
         {
+            var remaining = limits.MaximumDecodedBytes - _decoded;
+            if (remaining < 0)
+                throw Exceeded(nameof(MaximumDecodedBytes), limits.MaximumDecodedBytes, "decompressed bytes");
+            var sectionLimit = (int)Math.Min(limits.MaximumSectionBytes, remaining);
             Stamp stamp;
             try
             {
                 stamp = MessagePackSerializer.Deserialize<Stamp>(payload,
-                    limits.Secure(options).WithResolver(new StampResolver(this)), token);
+                    limits.Secure(options, sectionLimit).WithResolver(new StampResolver(this)), token);
             }
             catch (MessagePackSerializationException error) when (error.InnerException is InvalidDataException inner)
             {
@@ -75,6 +80,9 @@ public sealed record CadDocumentLoadLimits
             catch (MessagePackSerializationException error) when (error.InnerException is MessagePackSerializationException { InnerException: null } lz4 &&
                                                                    lz4.Message.Contains("decompressed", StringComparison.OrdinalIgnoreCase))
             {
+                if (sectionLimit < limits.MaximumSectionBytes)
+                    throw new InvalidDataException(
+                        $"The drawing exceeds the load limit {nameof(MaximumDecodedBytes)}: it has more than {limits.MaximumDecodedBytes} decompressed bytes.", error);
                 throw new InvalidDataException(
                     $"The drawing exceeds the load limit {nameof(MaximumSectionBytes)}: a section has more than {limits.MaximumSectionBytes} bytes once decompressed.", error);
             }
@@ -101,7 +109,8 @@ public sealed record CadDocumentLoadLimits
                     break;
                 case MessagePackType.Binary:
                     _embedded = checked(_embedded + (reader.ReadBytes()?.Length ?? 0));
-                    if (_embedded > limits.MaximumEmbeddedBytes) throw Exceeded(nameof(MaximumEmbeddedBytes), limits.MaximumEmbeddedBytes, "bytes of embedded content");
+                    if (_embedded > limits.MaximumEmbeddedBytes)
+                        throw Exceeded(nameof(MaximumEmbeddedBytes), limits.MaximumEmbeddedBytes, "bytes of embedded content");
                     break;
                 case MessagePackType.String:
                     if ((reader.ReadStringSequence()?.Length ?? 0) > limits.MaximumStringBytes)

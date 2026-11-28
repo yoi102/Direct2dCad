@@ -44,6 +44,19 @@
 
             <Style TargetType="ScrollBar"
                    BasedOn="{StaticResource MaterialDesignScrollBarMinimal}" />
+
+            <!--  Status text for the dark start-up theme; ApplicationThemeService (CadAccessibleTheme) replaces them for the light theme and high contrast.  -->
+            <SolidColorBrush x:Key="Cad.Brush.ErrorText" Color="#FFA8A0" />
+            <SolidColorBrush x:Key="Cad.Brush.WarningText" Color="#FFC857" />
+            <SolidColorBrush x:Key="Cad.Brush.ActivityText" Color="#8CC8FF" />
+            <SolidColorBrush x:Key="Cad.Brush.ChatAssistantBackground" Color="#12000000" />
+            <SolidColorBrush x:Key="Cad.Brush.ChatUserBackground" Color="#243F51B5" />
+            <SolidColorBrush x:Key="Cad.Brush.ChatToolBackground" Color="#1828A745" />
+            <SolidColorBrush x:Key="Cad.Brush.ChatErrorBackground" Color="#20D32F2F" />
+            <SolidColorBrush x:Key="Cad.Brush.SetupBannerBackground" Color="#183F51B5" />
+            <SolidColorBrush x:Key="Cad.Brush.SetupBannerBorder" Color="#603F51B5" />
+            <SolidColorBrush x:Key="Cad.Brush.ApprovalBannerBackground" Color="#20FFA000" />
+            <SolidColorBrush x:Key="Cad.Brush.ApprovalBannerBorder" Color="#80FFA000" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

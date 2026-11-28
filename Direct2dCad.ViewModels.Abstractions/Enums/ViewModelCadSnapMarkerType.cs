@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
-using System.Text;
 using Direct2dCad.Client.Common.Attributes;
 using Direct2dCad.Client.Common.Converters;
 using Direct2dCad.Lang.Strings;

@@ -1,17 +1,17 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <UserControl DataContext="{d:DesignInstance Type=vm:OleObjectPropertyViewModel}">
   <EntityHeaderPropertySection />
-  <TextBox Text="{Binding SourceName}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.SourceName}}" />
-  <TextBox Text="{Binding ContentType}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.ContentType}}" />
-  <TextBox Text="{Binding Width}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Width}}" />
-  <TextBox Text="{Binding Height}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Height}}" />
-  <TextBox Text="{Binding CenterX}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.CenterX}}" />
-  <TextBox Text="{Binding CenterY}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.CenterY}}" />
-  <TextBox Text="{Binding Left}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Left}}" />
-  <TextBox Text="{Binding Bottom}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Bottom}}" />
-  <TextBox Text="{Binding Right}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Right}}" />
-  <TextBox Text="{Binding Top}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Top}}" />
-  <TextBox Text="{Binding ZIndex}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.ZIndex}}" />
-  <TextBox Text="{Binding IsVisible}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.IsVisible}}" />
-  <TextBox Text="{Binding Opacity}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Opacity}}" />
+  <TextBox Text="{Binding SourceName, Mode=OneWay}" IsReadOnly="True" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Source}}" />
+  <TextBox Text="{Binding ContentType, Mode=OneWay}" IsReadOnly="True" AutomationProperties.Name="{I18N {x:Static r:LangKeys.ContentType}}" />
+  <NumericUpDown Value="{Binding Width, Mode=TwoWay}" Minimum="{Binding MinimumPositiveLength}" Interval="1" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Width}}" />
+  <NumericUpDown Value="{Binding Height, Mode=TwoWay}" Minimum="{Binding MinimumPositiveLength}" Interval="1" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Height}}" />
+  <NumericUpDown Value="{Binding CenterX, Mode=TwoWay}" Interval="1" AutomationProperties.Name="{I18N {x:Static r:LangKeys.CenterX}}" />
+  <NumericUpDown Value="{Binding CenterY, Mode=TwoWay}" Interval="1" AutomationProperties.Name="{I18N {x:Static r:LangKeys.CenterY}}" />
+  <NumericUpDown Value="{Binding Left, Mode=TwoWay}" Interval="1" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Left}}" />
+  <NumericUpDown Value="{Binding Bottom, Mode=TwoWay}" Interval="1" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Bottom}}" />
+  <NumericUpDown Value="{Binding Right, Mode=TwoWay}" Interval="1" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Right}}" />
+  <NumericUpDown Value="{Binding Top, Mode=TwoWay}" Interval="1" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Top}}" />
+  <NumericUpDown Value="{Binding ZIndex, Mode=TwoWay}" Interval="1" AutomationProperties.Name="{I18N {x:Static r:LangKeys.ZIndex}}" />
+  <CheckBox IsChecked="{Binding IsVisible, Mode=TwoWay}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.IsVisible}}" />
+  <NumericUpDown Value="{Binding Opacity, Mode=TwoWay}" Minimum="0" Maximum="1" Interval="0.05" StringFormat="F2" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Opacity}}" />
 </UserControl>

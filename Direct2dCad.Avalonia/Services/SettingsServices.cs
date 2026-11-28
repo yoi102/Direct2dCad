@@ -1,34 +1,17 @@
 using System.Globalization;
-using System.Text.Json;
 using System.Text.Json.Serialization;
-using Avalonia;
-using global::Avalonia.Media;
-using global::Avalonia.Styling;
-using Direct2dCad.Client.Common.Settings;
-using Direct2dCad.AI.Contracts;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
+using global::Avalonia.Media;
+using global::Avalonia.Styling;
 
 namespace Direct2dCad.Avalonia.Services;
 
 // Settings shared with the WPF host (user, workspace, toolbox, AI) use the stores in ViewModels.Services;
 // this context only covers the Avalonia-specific dock files.
-[JsonSerializable(typeof(DockUiState))]
 [JsonSerializable(typeof(NativeDockState))]
 [JsonSourceGenerationOptions(WriteIndented = true)]
 internal partial class SettingsJsonContext : JsonSerializerContext;
-internal sealed class DockUiState
-{
-    public string[] AutoHidden { get; set; } = [];
-    public double LeftWidth { get; set; } = 280;
-    public double RightWidth { get; set; } = 300;
-    public double BottomHeight { get; set; } = 220;
-    public double LeftTopRatio { get; set; } = .5;
-    public double RightTopRatio { get; set; } = .5;
-    public double BottomLeftRatio { get; set; } = .5;
-    public Dictionary<string, FloatingToolState> Floating { get; set; } = [];
-}
-internal sealed class FloatingToolState { public double Width { get; set; } = 380; public double Height { get; set; } = 550; }
 
 internal static class SettingsPath
 {
@@ -36,19 +19,62 @@ internal static class SettingsPath
     public static CadSettingsLocation Location => CadSettingsLocation.Resolve(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Direct2dCad", "Avalonia"));
     /// <summary>The WPF host's preferences, adopted on the first Avalonia run.</summary>
-    public static string WpfUserSettingsPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Direct2dCad", "user-settings.json");
+    public static string WpfUserSettingsPath => WpfSettingsPath("user-settings.json");
+    /// <summary>A file in the WPF host's settings directory, %APPDATA%\Direct2dCad (read only, until Avalonia saves its own).</summary>
+    public static string WpfSettingsPath(string name) => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Direct2dCad", name);
+    /// <summary>The WPF host keeps AI settings under LocalApplicationData.</summary>
+    public static string WpfAiSettingsPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Direct2dCad", "ai-assistant-settings.json");
     public static string Get(string name) => Location.GetPath(name);
     public static T? Read<T>(string name, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type) => CadSettingsFile.Read(Get(name), type);
-    public static void Write<T>(string name, T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type) => CadSettingsFile.WriteAtomically(Get(name), value, type);
+    public static void Write<T>(string name, T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type) =>
+        CadSettingsFile.WriteAtomically(Get(name), value, type);
 }
-internal sealed class ThemeService : IApplicationThemeService
+internal sealed class ThemeService : IApplicationThemeService, IDisposable
 {
+    private global::Avalonia.Platform.IPlatformSettings? _platform;
+    private bool _disposed;
     public bool IsDarkTheme { get; private set; }
     public Direct2dCad.Db.Cad.CadColor PrimaryColor { get; private set; }
     public Direct2dCad.Db.Cad.CadColor SecondaryColor { get; private set; }
+    public ThemeService()
+    {
+        // Windows high contrast replaces the app's brushes with the system colours and follows their light or dark base.
+        if (global::Avalonia.Application.Current?.PlatformSettings is { } platform)
+        {
+            _platform = platform;
+            platform.ColorValuesChanged += OnColorValuesChanged;
+        }
+    }
+    private void OnColorValuesChanged(object? sender, global::Avalonia.Platform.PlatformColorValues e)
+    {
+        if (!_disposed)
+            global::Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (!_disposed && global::Avalonia.Application.Current is not null)
+                    ApplyThemeLightDark(IsDarkTheme);
+            });
+    }
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        if (_platform is { } platform)
+        {
+            platform.ColorValuesChanged -= OnColorValuesChanged;
+            _platform = null;
+        }
+    }
     public void ToggleThemeLightDark() => ApplyThemeLightDark(!IsDarkTheme);
-    public void ApplyThemeLightDark(bool dark) { IsDarkTheme = dark; global::Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light; }
+    public void ApplyThemeLightDark(bool dark)
+    {
+        IsDarkTheme = dark;
+        var application = global::Avalonia.Application.Current!;
+        var systemDark = HighContrastPalette.Apply(application, HighContrastPalette.IsActive(application));
+        application.RequestedThemeVariant = (systemDark ?? dark) ? ThemeVariant.Dark : ThemeVariant.Light;
+    }
     public void ApplyThemeColors(Direct2dCad.Db.Cad.CadColor primary, Direct2dCad.Db.Cad.CadColor secondary)
     {
         PrimaryColor = primary; SecondaryColor = secondary;
@@ -64,14 +90,39 @@ internal sealed class ThemeService : IApplicationThemeService
                 // Copy their colors before overriding Accent; a blank palette makes every surface black.
                 if (!theme.Palettes.TryGetValue(variant, out var palette))
                 {
-                    Color C(string name) => theme.TryGetResource(name, variant, out var value) && value is Color color ? color : throw new InvalidOperationException("Missing Fluent color: " + name);
+                    Color C(string name) =>
+                        theme.TryGetResource(name, variant, out var value) && value is Color color
+                            ? color
+                            : throw new InvalidOperationException("Missing Fluent color: " + name);
                     palette = new global::Avalonia.Themes.Fluent.ColorPaletteResources
                     {
-                        AltHigh = C("SystemAltHighColor"), AltLow = C("SystemAltLowColor"), AltMedium = C("SystemAltMediumColor"), AltMediumHigh = C("SystemAltMediumHighColor"), AltMediumLow = C("SystemAltMediumLowColor"),
-                        BaseHigh = C("SystemBaseHighColor"), BaseLow = C("SystemBaseLowColor"), BaseMedium = C("SystemBaseMediumColor"), BaseMediumHigh = C("SystemBaseMediumHighColor"), BaseMediumLow = C("SystemBaseMediumLowColor"),
-                        ChromeAltLow = C("SystemChromeAltLowColor"), ChromeBlackHigh = C("SystemChromeBlackHighColor"), ChromeBlackLow = C("SystemChromeBlackLowColor"), ChromeBlackMedium = C("SystemChromeBlackMediumColor"), ChromeBlackMediumLow = C("SystemChromeBlackMediumLowColor"),
-                        ChromeDisabledHigh = C("SystemChromeDisabledHighColor"), ChromeDisabledLow = C("SystemChromeDisabledLowColor"), ChromeGray = C("SystemChromeGrayColor"), ChromeHigh = C("SystemChromeHighColor"), ChromeLow = C("SystemChromeLowColor"), ChromeMedium = C("SystemChromeMediumColor"), ChromeMediumLow = C("SystemChromeMediumLowColor"), ChromeWhite = C("SystemChromeWhiteColor"),
-                        ErrorText = C("SystemErrorTextColor"), ListLow = C("SystemListLowColor"), ListMedium = C("SystemListMediumColor"), RegionColor = C("SystemRegionColor")
+                        AltHigh = C("SystemAltHighColor"),
+                        AltLow = C("SystemAltLowColor"),
+                        AltMedium = C("SystemAltMediumColor"),
+                        AltMediumHigh = C("SystemAltMediumHighColor"),
+                        AltMediumLow = C("SystemAltMediumLowColor"),
+                        BaseHigh = C("SystemBaseHighColor"),
+                        BaseLow = C("SystemBaseLowColor"),
+                        BaseMedium = C("SystemBaseMediumColor"),
+                        BaseMediumHigh = C("SystemBaseMediumHighColor"),
+                        BaseMediumLow = C("SystemBaseMediumLowColor"),
+                        ChromeAltLow = C("SystemChromeAltLowColor"),
+                        ChromeBlackHigh = C("SystemChromeBlackHighColor"),
+                        ChromeBlackLow = C("SystemChromeBlackLowColor"),
+                        ChromeBlackMedium = C("SystemChromeBlackMediumColor"),
+                        ChromeBlackMediumLow = C("SystemChromeBlackMediumLowColor"),
+                        ChromeDisabledHigh = C("SystemChromeDisabledHighColor"),
+                        ChromeDisabledLow = C("SystemChromeDisabledLowColor"),
+                        ChromeGray = C("SystemChromeGrayColor"),
+                        ChromeHigh = C("SystemChromeHighColor"),
+                        ChromeLow = C("SystemChromeLowColor"),
+                        ChromeMedium = C("SystemChromeMediumColor"),
+                        ChromeMediumLow = C("SystemChromeMediumLowColor"),
+                        ChromeWhite = C("SystemChromeWhiteColor"),
+                        ErrorText = C("SystemErrorTextColor"),
+                        ListLow = C("SystemListLowColor"),
+                        ListMedium = C("SystemListMediumColor"),
+                        RegionColor = C("SystemRegionColor")
                     };
                     theme.Palettes[variant] = palette;
                 }
@@ -81,17 +132,37 @@ internal sealed class ThemeService : IApplicationThemeService
                 var themed = global::Avalonia.Application.Current.Resources.ThemeDictionaries;
                 if (!themed.TryGetValue(variant, out var dictionary) || dictionary is not global::Avalonia.Controls.ResourceDictionary resources)
                     themed[variant] = resources = new global::Avalonia.Controls.ResourceDictionary();
-                resources["CadRibbonAccentBrush"] = new SolidColorBrush(ReadableAccent(primary, variant == ThemeVariant.Dark));
+                var darkVariant = variant == ThemeVariant.Dark;
+                resources["CadRibbonAccentBrush"] = new SolidColorBrush(ReadableAccent(primary, darkVariant));
                 resources["CadTitleBarBrush"] = new SolidColorBrush(Color.FromRgb((byte)(primary.R * .55), (byte)(primary.G * .55), (byte)(primary.B * .55)));
-                resources["CadSelectionBrush"] = new SolidColorBrush(Color.FromArgb(variant == ThemeVariant.Dark ? (byte)38 : (byte)24, primary.R, primary.G, primary.B));
-                resources["CadDockHeaderBrush"] = new SolidColorBrush(variant == ThemeVariant.Dark ? Color.Parse("#303237") : Color.Parse("#E9E9ED"));
-                resources["CadPanelBrush"] = new SolidColorBrush(variant == ThemeVariant.Dark ? Color.Parse("#1F2023") : Color.Parse("#FAFAFA"));
+                resources["CadTitleBarForegroundBrush"] = new SolidColorBrush(Colors.White);
+                resources["CadSelectionBrush"] = new SolidColorBrush(
+                    Color.FromArgb(darkVariant ? (byte)38 : (byte)24, primary.R, primary.G, primary.B));
+                resources["CadSelectionForegroundBrush"] = new SolidColorBrush(darkVariant ? Colors.White : Color.Parse("#DD000000"));
+                resources["CadErrorTextBrush"] = new SolidColorBrush(darkVariant ? Color.FromRgb(0xFF, 0xA8, 0xA0) : Color.FromRgb(0xB0, 0x00, 0x20));
+                resources["CadWarningTextBrush"] = new SolidColorBrush(darkVariant ? Color.FromRgb(0xFF, 0xC8, 0x57) : Color.FromRgb(0x8A, 0x5A, 0x00));
+                resources["CadActivityTextBrush"] = new SolidColorBrush(darkVariant ? Color.FromRgb(0x8C, 0xC8, 0xFF) : Color.FromRgb(0x0D, 0x5B, 0xB5));
+                resources["CadChatUserBrush"] = new SolidColorBrush(Color.Parse("#243F51B5"));
+                resources["CadChatToolBrush"] = new SolidColorBrush(Color.Parse("#1828A745"));
+                resources["CadChatErrorBrush"] = new SolidColorBrush(Color.Parse("#20D32F2F"));
+                resources["CadChatAssistantBrush"] = new SolidColorBrush(Color.Parse("#12000000"));
+                resources["CadSetupBannerBrush"] = new SolidColorBrush(Color.Parse("#183F51B5"));
+                resources["CadSetupBannerBorderBrush"] = new SolidColorBrush(Color.Parse("#603F51B5"));
+                resources["CadApprovalBannerBrush"] = new SolidColorBrush(Color.Parse("#20FFA000"));
+                resources["CadApprovalBannerBorderBrush"] = new SolidColorBrush(Color.Parse("#80FFA000"));
+                resources["CadDockHeaderBrush"] = new SolidColorBrush(darkVariant ? Color.Parse("#303237") : Color.Parse("#E9E9ED"));
+                resources["CadPanelBrush"] = new SolidColorBrush(darkVariant ? Color.Parse("#1F2023") : Color.Parse("#FAFAFA"));
                 // Match the WPF Material/MahApps surface rather than Material.Avalonia's black backdrop.
-                resources["MaterialBackgroundBrush"] = new SolidColorBrush(variant == ThemeVariant.Dark ? Color.Parse("#212121") : Color.Parse("#FAFAFA"));
+                resources["MaterialBackgroundBrush"] = new SolidColorBrush(darkVariant ? Color.Parse("#212121") : Color.Parse("#FAFAFA"));
             }
-        global::Avalonia.Application.Current.Resources["SecondaryAccentBrush"] = new SolidColorBrush(Color.FromArgb(secondary.A, secondary.R, secondary.G, secondary.B));
+        global::Avalonia.Application.Current.Resources["SecondaryAccentBrush"] = new SolidColorBrush(
+            Color.FromArgb(secondary.A, secondary.R, secondary.G, secondary.B));
     }
-    public void ApplyTheme(bool dark, Direct2dCad.Db.Cad.CadColor primary, Direct2dCad.Db.Cad.CadColor secondary) { ApplyThemeColors(primary, secondary); ApplyThemeLightDark(dark); }
+    public void ApplyTheme(bool dark, Direct2dCad.Db.Cad.CadColor primary, Direct2dCad.Db.Cad.CadColor secondary)
+    {
+        ApplyThemeColors(primary, secondary);
+        ApplyThemeLightDark(dark);
+    }
     private static Color ReadableAccent(Direct2dCad.Db.Cad.CadColor primary, bool dark)
     {
         static double Channel(byte value) { var srgb = value / 255d; return srgb <= .04045 ? srgb / 12.92 : Math.Pow((srgb + .055) / 1.055, 2.4); }
@@ -108,9 +179,16 @@ internal sealed class ThemeService : IApplicationThemeService
         return dark ? Colors.White : Colors.Black;
     }
 }
-internal sealed class CultureService : IApplicationCultureService
+internal sealed class CultureService(IMainWindowAccessor windows) : IApplicationCultureService
 {
-    public void ChangeCulture(int lcid) { var culture = CultureInfo.GetCultureInfo(lcid); CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = culture; CultureInfo.DefaultThreadCurrentCulture = CultureInfo.DefaultThreadCurrentUICulture = culture; Loc.Refresh(); }
+    public void ChangeCulture(int lcid)
+    {
+        var culture = CultureInfo.GetCultureInfo(lcid);
+        CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = culture;
+        CultureInfo.DefaultThreadCurrentCulture = CultureInfo.DefaultThreadCurrentUICulture = culture;
+        Loc.Refresh();
+        windows.Window?.RefreshLocalizedPanels();
+    }
     public void ChangeCulture(string language) => ChangeCulture(CultureInfo.GetCultureInfo(language).LCID);
     public int GetCurrentCultureLCID() => CultureInfo.CurrentUICulture.LCID;
 }
@@ -127,8 +205,29 @@ internal sealed class IconProvider : IToolboxIconProvider
 internal sealed class SnackbarService(ICadMessageLog log) : ISnackbarService
 {
     public event Action<string>? Message;
-    public void Enqueue(object content, TimeSpan? durationOverride = null, bool promote = false, bool neverConsiderToBeDuplicate = false, CadMessageLevel level = CadMessageLevel.Information) { var text = content.ToString() ?? ""; log.Add(text, level, "Avalonia"); Message?.Invoke(text); }
-    public void EnqueueInAll(object content, TimeSpan? durationOverride = null, bool promote = false, bool neverConsiderToBeDuplicate = false, CadMessageLevel level = CadMessageLevel.Information) => Enqueue(content, durationOverride, promote, neverConsiderToBeDuplicate, level);
-    public void Enqueue(object identifier, object content, TimeSpan? durationOverride = null, bool promote = false, bool neverConsiderToBeDuplicate = false, CadMessageLevel level = CadMessageLevel.Information) => Enqueue(content, durationOverride, promote, neverConsiderToBeDuplicate, level);
+    public void Enqueue(
+        object content,
+        TimeSpan? durationOverride = null,
+        bool promote = false,
+        bool neverConsiderToBeDuplicate = false,
+        CadMessageLevel level = CadMessageLevel.Information)
+    {
+        var text = content.ToString() ?? "";
+        log.Add(text, level, "Avalonia");
+        Message?.Invoke(text);
+    }
+    public void EnqueueInAll(
+        object content,
+        TimeSpan? durationOverride = null,
+        bool promote = false,
+        bool neverConsiderToBeDuplicate = false,
+        CadMessageLevel level = CadMessageLevel.Information) => Enqueue(content, durationOverride, promote, neverConsiderToBeDuplicate, level);
+    public void Enqueue(
+        object identifier,
+        object content,
+        TimeSpan? durationOverride = null,
+        bool promote = false,
+        bool neverConsiderToBeDuplicate = false,
+        CadMessageLevel level = CadMessageLevel.Information) => Enqueue(content, durationOverride, promote, neverConsiderToBeDuplicate, level);
 }
 

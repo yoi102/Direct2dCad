@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using AvalonDock.Controls;
 
@@ -26,6 +27,8 @@ internal sealed class CadWindowShortcutRouter : IDisposable
             new KeyEventHandler(OnWindowKeyDown));
         EventManager.RegisterClassHandler(typeof(Window), Keyboard.KeyUpEvent,
             new KeyEventHandler(OnWindowKeyUp), handledEventsToo: true);
+        EventManager.RegisterClassHandler(typeof(UserControl), Keyboard.GotKeyboardFocusEvent,
+            new KeyboardFocusChangedEventHandler(CadPaneNavigator.OnGotKeyboardFocus), handledEventsToo: true);
     }
 
     internal CadWindowShortcutRouter(Window owner, Func<CadShortcut, ICommand?> resolveCommand,
@@ -94,6 +97,11 @@ internal sealed class CadWindowShortcutRouter : IDisposable
         var shortcut = CadShortcutCatalog.Find(CadShortcutScope.Application, key, modifiers);
         if (shortcut is null || shortcut.Action is CadShortcutAction.Cancel or CadShortcutAction.Confirm) return false;
         if (_isModal()) return true;
+        if (shortcut.Action is CadShortcutAction.NextPane or CadShortcutAction.PreviousPane)
+        {
+            CadPaneNavigator.Move(_owner, focusedElement, shortcut.Action == CadShortcutAction.PreviousPane);
+            return true;
+        }
         var command = _resolveCommand(shortcut);
         if (command is null || !command.CanExecute(null)) return true;
         if (shortcut.Action is CadShortcutAction.Save or CadShortcutAction.SaveAs or CadShortcutAction.Print &&

@@ -8,7 +8,6 @@ using Direct2dCad.Rendering.Handles;
 using Direct2dCad.Rendering.Transient;
 using Vortice;
 using Vortice.Direct2D1;
-using Vortice.Mathematics;
 
 namespace Direct2dCad.Rendering.Direct2D.Scene;
 
@@ -22,7 +21,8 @@ internal sealed class Direct2DLayoutRenderer(
     private readonly Direct2DStyleResourceCache _styleResources = styleResources;
     private readonly Direct2DRenderStatisticsCollector _statistics = statistics;
     private readonly Direct2DSelectionRenderer _selectionRenderer = selectionRenderer;
-    private readonly Action<ID2D1DeviceContext, CadDocument, CadViewport, CadRenderOptions, CadTransientScene?, CadHandleScene?, CadLayoutViewport, bool> _drawScene = drawScene;
+    private readonly Action<
+        ID2D1DeviceContext, CadDocument, CadViewport, CadRenderOptions, CadTransientScene?, CadHandleScene?, CadLayoutViewport, bool> _drawScene = drawScene;
 
     // A redrawn region this small a share of what a viewport shows is drawn entity by entity: replaying a chunk
     // rasterizes all of it, so a 120 x 80 pixel redraw replayed 65-97 chunks and took 18-74 ms.

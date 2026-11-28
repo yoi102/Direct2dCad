@@ -1,12 +1,6 @@
-using System.Globalization;
 using System.Text.Json;
-using Direct2dCad.AI.Contracts;
 using Direct2dCad.Commands;
-using Direct2dCad.Db;
-using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Cad.Settings;
-using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Text;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor.Commands;
 
@@ -35,60 +29,60 @@ public sealed partial class CadDocumentToolExecutor
                 }
                 break;
             case "fit_bounds":
-            {
-                var bounds = arguments.TryGetProperty("entity_id", out var entityIdElement)
-                    ? ResolveEntityBounds(entityIdElement)
-                    : CadRectD.FromLTRB(
-                        RequiredDouble(arguments, "min_x"),
-                        RequiredDouble(arguments, "min_y"),
-                        RequiredDouble(arguments, "max_x"),
-                        RequiredDouble(arguments, "max_y"));
-                editor.Execute(new FitViewportBoundsCommand(
-                    bounds,
-                    OptionalNonNegative(arguments, "padding", 32)));
-                break;
-            }
+                {
+                    var bounds = arguments.TryGetProperty("entity_id", out var entityIdElement)
+                        ? ResolveEntityBounds(entityIdElement)
+                        : CadRectD.FromLTRB(
+                            RequiredDouble(arguments, "min_x"),
+                            RequiredDouble(arguments, "min_y"),
+                            RequiredDouble(arguments, "max_x"),
+                            RequiredDouble(arguments, "max_y"));
+                    editor.Execute(new FitViewportBoundsCommand(
+                        bounds,
+                        OptionalNonNegative(arguments, "padding", 32)));
+                    break;
+                }
             case "zoom_entity":
-            {
-                var bounds = ResolveEntityBounds(arguments.TryGetProperty("entity_id", out var entityId)
-                    ? entityId : throw new ArgumentException("entity_id is required for zoom_entity."));
-                editor.Execute(new FitViewportBoundsCommand(
-                    bounds,
-                    OptionalNonNegative(arguments, "padding", 32)));
-                break;
-            }
+                {
+                    var bounds = ResolveEntityBounds(arguments.TryGetProperty("entity_id", out var entityId)
+                        ? entityId : throw new ArgumentException("entity_id is required for zoom_entity."));
+                    editor.Execute(new FitViewportBoundsCommand(
+                        bounds,
+                        OptionalNonNegative(arguments, "padding", 32)));
+                    break;
+                }
             case "zoom":
-            {
-                var factor = RequiredPositive(arguments, "factor");
-                var anchor = arguments.TryGetProperty("anchor_x", out _) || arguments.TryGetProperty("anchor_y", out _)
-                    ? new CadPointD(
-                        RequiredDouble(arguments, "anchor_x"),
-                        RequiredDouble(arguments, "anchor_y"))
-                    : editor.Viewport.VisibleWorldBounds.Center;
-                editor.Execute(new ZoomViewportCommand(editor.Viewport.WorldToScreen(anchor), factor));
-                break;
-            }
+                {
+                    var factor = RequiredPositive(arguments, "factor");
+                    var anchor = arguments.TryGetProperty("anchor_x", out _) || arguments.TryGetProperty("anchor_y", out _)
+                        ? new CadPointD(
+                            RequiredDouble(arguments, "anchor_x"),
+                            RequiredDouble(arguments, "anchor_y"))
+                        : editor.Viewport.VisibleWorldBounds.Center;
+                    editor.Execute(new ZoomViewportCommand(editor.Viewport.WorldToScreen(anchor), factor));
+                    break;
+                }
             case "pan":
-            {
-                var worldDelta = new CadVectorD(
-                    RequiredDouble(arguments, "delta_x"),
-                    RequiredDouble(arguments, "delta_y"));
-                editor.Execute(new PanViewportCommand(new CadVectorD(
-                    worldDelta.X * editor.Viewport.Zoom,
-                    -worldDelta.Y * editor.Viewport.Zoom)));
-                break;
-            }
+                {
+                    var worldDelta = new CadVectorD(
+                        RequiredDouble(arguments, "delta_x"),
+                        RequiredDouble(arguments, "delta_y"));
+                    editor.Execute(new PanViewportCommand(new CadVectorD(
+                        worldDelta.X * editor.Viewport.Zoom,
+                        -worldDelta.Y * editor.Viewport.Zoom)));
+                    break;
+                }
             case "center":
-            {
-                var point = new CadPointD(
-                    RequiredDouble(arguments, "x"),
-                    RequiredDouble(arguments, "y"));
-                var screenDelta = new CadVectorD(
-                    editor.Viewport.ViewWidth * 0.5 - editor.Viewport.WorldToScreen(point).X,
-                    editor.Viewport.ViewHeight * 0.5 - editor.Viewport.WorldToScreen(point).Y);
-                editor.Execute(new PanViewportCommand(screenDelta));
-                break;
-            }
+                {
+                    var point = new CadPointD(
+                        RequiredDouble(arguments, "x"),
+                        RequiredDouble(arguments, "y"));
+                    var screenDelta = new CadVectorD(
+                        editor.Viewport.ViewWidth * 0.5 - editor.Viewport.WorldToScreen(point).X,
+                        editor.Viewport.ViewHeight * 0.5 - editor.Viewport.WorldToScreen(point).Y);
+                    editor.Execute(new PanViewportCommand(screenDelta));
+                    break;
+                }
             default:
                 throw new ArgumentException("operation must be fit, fit_bounds, zoom, zoom_entity, pan, or center.");
         }
@@ -106,20 +100,28 @@ public sealed partial class CadDocumentToolExecutor
     private string SetViewSettings(JsonElement arguments)
     {
         var document = session.CadEditor.Document;
-        if (!arguments.EnumerateObject().Any())
+        if (!arguments.EnumerateObject().Any(property => property.Name != "document_id"))
             throw new ArgumentException("At least one view setting is required.");
 
         var target = CloneViewSettings(document.ViewSettings);
         var grid = target.Grid;
-        var snapping=target.Snap;
-        if(arguments.TryGetProperty("grid_snap_enabled",out var gs)) snapping=snapping with { GridEnabled=gs.GetBoolean() };
-        if(arguments.TryGetProperty("object_snap_enabled",out var os)) snapping=snapping with { ObjectsEnabled=os.GetBoolean() };
-        if(arguments.TryGetProperty("ortho_enabled",out var ortho)) snapping=snapping with { OrthoEnabled=ortho.GetBoolean(),PolarEnabled=ortho.GetBoolean() ? false : snapping.PolarEnabled };
-        if(arguments.TryGetProperty("polar_enabled",out var polar)) snapping=snapping with { PolarEnabled=polar.GetBoolean(),OrthoEnabled=polar.GetBoolean() ? false : snapping.OrthoEnabled };
-        if(arguments.TryGetProperty("polar_increment_degrees",out _)) snapping=snapping with { PolarIncrementDegrees=RequiredDouble(arguments,"polar_increment_degrees") };
-        if(arguments.TryGetProperty("snap_screen_tolerance",out _)) snapping=snapping with { ScreenTolerance=RequiredDouble(arguments,"snap_screen_tolerance") };
-        if(arguments.TryGetProperty("object_snap_modes",out var modes)) snapping=snapping with { Modes=modes.EnumerateArray().Aggregate(CadObjectSnapModes.None,(flags,e)=>flags|ParseEnumValue<CadObjectSnapModes>(e.GetString()!)) };
-        snapping.Validate(); target.Snap=snapping;
+        var snapping = target.Snap;
+        if (arguments.TryGetProperty("grid_snap_enabled", out var gs)) snapping = snapping with { GridEnabled = gs.GetBoolean() };
+        if (arguments.TryGetProperty("object_snap_enabled", out var os)) snapping = snapping with { ObjectsEnabled = os.GetBoolean() };
+        if (arguments.TryGetProperty("ortho_enabled", out var ortho))
+            snapping = snapping with { OrthoEnabled = ortho.GetBoolean(), PolarEnabled = ortho.GetBoolean() ? false : snapping.PolarEnabled };
+        if (arguments.TryGetProperty("polar_enabled", out var polar))
+            snapping = snapping with { PolarEnabled = polar.GetBoolean(), OrthoEnabled = polar.GetBoolean() ? false : snapping.OrthoEnabled };
+        if (arguments.TryGetProperty("polar_increment_degrees", out _))
+            snapping = snapping with { PolarIncrementDegrees = RequiredDouble(arguments, "polar_increment_degrees") };
+        if (arguments.TryGetProperty("snap_screen_tolerance", out _))
+            snapping = snapping with { ScreenTolerance = RequiredDouble(arguments, "snap_screen_tolerance") };
+        if (arguments.TryGetProperty("object_snap_modes", out var modes))
+            snapping = snapping with
+            {
+                Modes = modes.EnumerateArray().Aggregate(CadObjectSnapModes.None, (flags, e) => flags | ParseEnumValue<CadObjectSnapModes>(e.GetString()!))
+            };
+        snapping.Validate(); target.Snap = snapping;
         var origin = target.Origin;
         var requestedUnit = arguments.TryGetProperty("unit", out _)
             ? ParseEnumValue<CadUnit>(RequiredString(arguments, "unit"))
@@ -164,8 +166,6 @@ public sealed partial class CadDocumentToolExecutor
             origin.StrokeWidth = RequiredPositive(arguments, "origin_stroke_width");
         if (arguments.TryGetProperty("grid_minimum_screen_spacing", out _))
             grid.MinimumScreenSpacing = RequiredPositive(arguments, "grid_minimum_screen_spacing");
-        if (arguments.TryGetProperty("grid_minimum_world_spacing_millimeters", out _))
-            grid.MinimumWorldSpacing = RequiredPositive(arguments, "grid_minimum_world_spacing_millimeters");
         if (arguments.TryGetProperty("grid_minor_line_width", out _))
             grid.MinorLineWidth = RequiredPositive(arguments, "grid_minor_line_width");
         if (arguments.TryGetProperty("grid_major_line_width", out _))
@@ -174,10 +174,6 @@ public sealed partial class CadDocumentToolExecutor
             grid.SnapMarkerLength = RequiredPositive(arguments, "snap_marker_length");
         if (arguments.TryGetProperty("snap_marker_stroke_width", out _))
             grid.SnapMarkerStrokeWidth = RequiredPositive(arguments, "snap_marker_stroke_width");
-        if (arguments.TryGetProperty("grid_snap_spacing_x_millimeters", out _))
-            grid.SnapSpacingX = OptionalNonNegative(arguments, "grid_snap_spacing_x_millimeters", grid.SnapSpacingX);
-        if (arguments.TryGetProperty("grid_snap_spacing_y_millimeters", out _))
-            grid.SnapSpacingY = OptionalNonNegative(arguments, "grid_snap_spacing_y_millimeters", grid.SnapSpacingY);
 
         var hasMajorSpacing = arguments.TryGetProperty("grid_spacing_x_millimeters", out _) ||
                               arguments.TryGetProperty("grid_spacing_y_millimeters", out _);
@@ -235,8 +231,16 @@ public sealed partial class CadDocumentToolExecutor
             grid.MinimumWorldSpacing = Math.Min(minor.SpacingX, minor.SpacingY);
         }
 
+        // Apply explicit overrides after spacing/preset defaults so caller values are preserved.
+        if (arguments.TryGetProperty("grid_minimum_world_spacing_millimeters", out _))
+            grid.MinimumWorldSpacing = RequiredPositive(arguments, "grid_minimum_world_spacing_millimeters");
+        if (arguments.TryGetProperty("grid_snap_spacing_x_millimeters", out _))
+            grid.SnapSpacingX = OptionalNonNegative(arguments, "grid_snap_spacing_x_millimeters", grid.SnapSpacingX);
+        if (arguments.TryGetProperty("grid_snap_spacing_y_millimeters", out _))
+            grid.SnapSpacingY = OptionalNonNegative(arguments, "grid_snap_spacing_y_millimeters", grid.SnapSpacingY);
+
         var hasViewFields = arguments.EnumerateObject().Any(property =>
-            property.Name is not ("unit" or "length_precision" or "angle_precision"));
+            property.Name is not ("document_id" or "unit" or "length_precision" or "angle_precision"));
         if (hasViewFields)
         {
             session.CadEditor.ExecuteInBatch(
@@ -282,63 +286,63 @@ public sealed partial class CadDocumentToolExecutor
         switch (operation)
         {
             case "create":
-            {
-                var name = RequiredString(arguments, "name");
-                EnsureGridPresetNameAvailable(presets, name);
-                var spacingX = RequiredGridSpacing(arguments, "spacing_x_millimeters");
-                var linkAxes = OptionalBool(arguments, "link_axes");
-                var spacingY = linkAxes
-                    ? spacingX
-                    : RequiredGridSpacing(arguments, "spacing_y_millimeters");
-                presets.Add(new CadGridSpacingPreset(Guid.NewGuid(), name, spacingX, spacingY, linkAxes));
-                break;
-            }
-            case "rename":
-            {
-                var name = RequiredString(arguments, "name");
-                EnsureGridPresetNameAvailable(presets, name, presetId);
-                var index = FindGridPresetIndex(presets, presetId);
-                presets[index] = presets[index] with { Name = name };
-                break;
-            }
-            case "update":
-            {
-                var index = FindGridPresetIndex(presets, presetId);
-                var current = presets[index];
-                var name = current.Name;
-                if (OptionalString(arguments, "name") is { } suppliedName)
                 {
-                    EnsureGridPresetNameAvailable(presets, suppliedName, presetId);
-                    name = suppliedName;
+                    var name = RequiredString(arguments, "name");
+                    EnsureGridPresetNameAvailable(presets, name);
+                    var spacingX = RequiredGridSpacing(arguments, "spacing_x_millimeters");
+                    var linkAxes = OptionalBool(arguments, "link_axes");
+                    var spacingY = linkAxes
+                        ? spacingX
+                        : RequiredGridSpacing(arguments, "spacing_y_millimeters");
+                    presets.Add(new CadGridSpacingPreset(Guid.NewGuid(), name, spacingX, spacingY, linkAxes));
+                    break;
                 }
-                var spacingX = arguments.TryGetProperty("spacing_x_millimeters", out _)
-                    ? RequiredGridSpacing(arguments, "spacing_x_millimeters") : current.SpacingX;
-                var linkAxes = arguments.TryGetProperty("link_axes", out var linked) ? linked.GetBoolean() : current.LinkAxes;
-                var spacingY = current.SpacingY;
-                if (arguments.TryGetProperty("spacing_y_millimeters", out _)) spacingY = RequiredGridSpacing(arguments, "spacing_y_millimeters");
-                if (linkAxes) spacingY = spacingX;
-                presets[index] = current with { Name = name, SpacingX = spacingX, SpacingY = spacingY, LinkAxes = linkAxes };
-                break;
-            }
+            case "rename":
+                {
+                    var name = RequiredString(arguments, "name");
+                    EnsureGridPresetNameAvailable(presets, name, presetId);
+                    var index = FindGridPresetIndex(presets, presetId);
+                    presets[index] = presets[index] with { Name = name };
+                    break;
+                }
+            case "update":
+                {
+                    var index = FindGridPresetIndex(presets, presetId);
+                    var current = presets[index];
+                    var name = current.Name;
+                    if (OptionalString(arguments, "name") is { } suppliedName)
+                    {
+                        EnsureGridPresetNameAvailable(presets, suppliedName, presetId);
+                        name = suppliedName;
+                    }
+                    var spacingX = arguments.TryGetProperty("spacing_x_millimeters", out _)
+                        ? RequiredGridSpacing(arguments, "spacing_x_millimeters") : current.SpacingX;
+                    var linkAxes = arguments.TryGetProperty("link_axes", out var linked) ? linked.GetBoolean() : current.LinkAxes;
+                    var spacingY = current.SpacingY;
+                    if (arguments.TryGetProperty("spacing_y_millimeters", out _)) spacingY = RequiredGridSpacing(arguments, "spacing_y_millimeters");
+                    if (linkAxes) spacingY = spacingX;
+                    presets[index] = current with { Name = name, SpacingX = spacingX, SpacingY = spacingY, LinkAxes = linkAxes };
+                    break;
+                }
             case "reorder":
-            {
-                var orderedIds = arguments.GetProperty("preset_ids").EnumerateArray().Select(value => ParseGuid(value, "preset_ids")).ToArray();
-                if (orderedIds.Length != presets.Count || orderedIds.Distinct().Count() != presets.Count ||
-                    orderedIds.Any(id => presets.All(preset => preset.Id != id)))
-                    throw new ArgumentException("preset_ids must contain every preset ID exactly once.");
-                presets = orderedIds.Select(id => presets.Single(preset => preset.Id == id)).ToList();
-                break;
-            }
+                {
+                    var orderedIds = arguments.GetProperty("preset_ids").EnumerateArray().Select(value => ParseGuid(value, "preset_ids")).ToArray();
+                    if (orderedIds.Length != presets.Count || orderedIds.Distinct().Count() != presets.Count ||
+                        orderedIds.Any(id => presets.All(preset => preset.Id != id)))
+                        throw new ArgumentException("preset_ids must contain every preset ID exactly once.");
+                    presets = orderedIds.Select(id => presets.Single(preset => preset.Id == id)).ToList();
+                    break;
+                }
             case "delete":
-            {
-                var index = FindGridPresetIndex(presets, presetId);
-                if (presets.Count <= 2)
-                    throw new ArgumentException("At least two grid presets must remain.");
-                if (grid.MajorSpacingPresetId == presetId || grid.MinorSpacingPresetId == presetId)
-                    throw new ArgumentException("Select another major/minor preset before deleting this preset.");
-                presets.RemoveAt(index);
-                break;
-            }
+                {
+                    var index = FindGridPresetIndex(presets, presetId);
+                    if (presets.Count <= 2)
+                        throw new ArgumentException("At least two grid presets must remain.");
+                    if (grid.MajorSpacingPresetId == presetId || grid.MinorSpacingPresetId == presetId)
+                        throw new ArgumentException("Select another major/minor preset before deleting this preset.");
+                    presets.RemoveAt(index);
+                    break;
+                }
             default:
                 throw new ArgumentException("operation must be list, create, rename, update, reorder, or delete.");
         }
@@ -425,10 +429,19 @@ public sealed partial class CadDocumentToolExecutor
             },
             length_precision = document.DocumentSettings.LengthPrecision,
             angle_precision = document.DocumentSettings.AnglePrecision,
-            snapping = new { grid_enabled=document.ViewSettings.Snap.GridEnabled,objects_enabled=document.ViewSettings.Snap.ObjectsEnabled,
-                ortho_enabled=document.ViewSettings.Snap.OrthoEnabled,polar_enabled=document.ViewSettings.Snap.PolarEnabled,
-                polar_increment_degrees=document.ViewSettings.Snap.PolarIncrementDegrees,screen_tolerance=document.ViewSettings.Snap.ScreenTolerance,
-                modes=Enum.GetValues<CadObjectSnapModes>().Where(m=>m!=CadObjectSnapModes.None && m!=CadObjectSnapModes.Default && (document.ViewSettings.Snap.Modes&m)==m).Select(m=>m.ToString()).ToArray() },
+            snapping = new
+            {
+                grid_enabled = document.ViewSettings.Snap.GridEnabled,
+                objects_enabled = document.ViewSettings.Snap.ObjectsEnabled,
+                ortho_enabled = document.ViewSettings.Snap.OrthoEnabled,
+                polar_enabled = document.ViewSettings.Snap.PolarEnabled,
+                polar_increment_degrees = document.ViewSettings.Snap.PolarIncrementDegrees,
+                screen_tolerance = document.ViewSettings.Snap.ScreenTolerance,
+                modes = Enum.GetValues<CadObjectSnapModes>()
+                    .Where(m => m != CadObjectSnapModes.None && m != CadObjectSnapModes.Default && (document.ViewSettings.Snap.Modes & m) == m)
+                    .Select(m => m.ToString())
+                    .ToArray()
+            },
             grid = new
             {
                 type = grid.Type.ToString(),
@@ -495,17 +508,6 @@ public sealed partial class CadDocumentToolExecutor
         return preset?.Id ?? throw new KeyNotFoundException($"Grid spacing preset not found: {value}");
     }
 
-    private Guid? ResolveCurrentGridPresetId(Guid? id, double spacingX, double spacingY)
-    {
-        var presets = session.CadEditor.Document.ViewSettings.Grid.SpacingPresets;
-        return presets.FirstOrDefault(preset => preset.Id == id)?.Id ??
-               presets.FirstOrDefault(preset =>
-                   NearlyEqual(preset.SpacingX, spacingX) && NearlyEqual(preset.SpacingY, spacingY))?.Id;
-    }
-
-    private static bool NearlyEqual(double left, double right) =>
-        Math.Abs(left - right) <= Math.Max(1.0, Math.Max(Math.Abs(left), Math.Abs(right))) * 1e-9;
-
     private static T ParseEnumValue<T>(string value) where T : struct, Enum
     {
         var normalized = value.Replace("-", string.Empty, StringComparison.Ordinal)
@@ -534,7 +536,7 @@ public sealed partial class CadDocumentToolExecutor
                     ? "layout_viewport_model_space"
                     : "paper_space";
 
-        CadLayout? layout = session.ActiveLayoutId is { } layoutId
+        var layout = session.ActiveLayoutId is { } layoutId
             ? document.GetLayout(layoutId)
             : null;
         return new

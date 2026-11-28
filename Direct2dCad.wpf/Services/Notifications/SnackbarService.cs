@@ -1,4 +1,3 @@
-using System.Windows;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
 using Direct2dCad.wpf.Assists;

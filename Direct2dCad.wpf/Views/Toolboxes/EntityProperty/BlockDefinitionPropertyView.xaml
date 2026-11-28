@@ -21,7 +21,7 @@
                 </Grid.RowDefinitions>
                 <TextBlock Style="{StaticResource PropertyLabel}" Grid.Row="0" Grid.Column="0" Text="X" VerticalAlignment="Center" TextWrapping="Wrap" />
                 <mah:NumericUpDown Style="{DynamicResource PropertyNumericEditor}" AutomationProperties.Name="X" Grid.Row="0" Grid.Column="1" Value="{Binding BasePointX, Mode=TwoWay}" StringFormat="F3" Margin="0,0,4,8" />
-                <Button Grid.Row="0" Grid.RowSpan="2" Grid.Column="2" Width="28" Height="28" Padding="0" Command="{Binding ApplyBasePointCommand}" ToolTip="{Binding BasePointLabel}" Style="{StaticResource MaterialDesignFlatButton}">
+                <Button Grid.Row="0" Grid.RowSpan="2" Grid.Column="2" Width="28" Height="28" Padding="0" Command="{Binding ApplyBasePointCommand}" ToolTip="{Binding BasePointLabel}" AutomationProperties.Name="{Binding BasePointLabel}" Style="{StaticResource MaterialDesignFlatButton}">
                     <md:PackIcon Kind="Check" Width="16" Height="16" />
                 </Button>
                 <TextBlock Style="{StaticResource PropertyLabel}" Grid.Row="1" Grid.Column="0" Text="Y" VerticalAlignment="Center" TextWrapping="Wrap" />

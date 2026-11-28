@@ -5,10 +5,15 @@ namespace Direct2dCad.Avalonia.Services;
 
 internal static class AppCrashLog
 {
+    private static int _installed;
+
     public static void Install()
     {
+        if (Interlocked.Exchange(ref _installed, 1) != 0)
+            return;
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Write(e.ExceptionObject, "Unhandled");
         Dispatcher.UIThread.UnhandledException += (_, e) => Write(e.Exception, "Dispatcher");
+        TaskScheduler.UnobservedTaskException += (_, e) => Write(e.Exception, "UnobservedTask");
     }
     public static void Write(object error, string source)
     {

@@ -117,20 +117,20 @@ public static class CadHatchPatternLines
     {
         return
         [
-            // 横向连续线
+            // Continuous horizontal lines
             new CadHatchLineDefinition(
                 angle: 0,
                 origin: CadPointD.Origin,
                 offset: new CadVectorD(0, height)),
 
-            // 竖向短线，第一行
+            // Short vertical lines, first row
             new CadHatchLineDefinition(
                 angle: 90,
                 origin: CadPointD.Origin,
                 offset: new CadVectorD(width, height * 2),
                 dashPattern: [height, -height]),
 
-            // 竖向短线，第二行错位半砖
+            // Short vertical lines, second row, offset by half a brick
             new CadHatchLineDefinition(
                 angle: 90,
                 origin: new CadPointD(width * 0.5, height),
@@ -143,7 +143,7 @@ public static class CadHatchPatternLines
     {
         var radians = angleDegrees * Math.PI / 180.0;
 
-        // 线方向为 angle，Offset 使用垂直方向，表示平行线之间的间距。
+        // The lines run along angle; Offset is perpendicular to them and is the spacing between parallel lines.
         return new CadVectorD(
             -Math.Sin(radians) * spacing,
             Math.Cos(radians) * spacing);

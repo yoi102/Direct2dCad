@@ -33,10 +33,32 @@ internal static class CadSplineTools
 
     internal static Dictionary<string, object> Properties() => new()
     {
-        ["control_points"] = new { type = "array", minItems = 2, maxItems = 100000, items = new { type = "object", properties = new { x = new { type = "number" }, y = new { type = "number" } }, required = new[] { "x", "y" }, additionalProperties = false } },
+        ["control_points"] = new
+        {
+            type = "array",
+            minItems = 2,
+            maxItems = 100000,
+            items = new
+            {
+                type = "object",
+                properties = new { x = new { type = "number" }, y = new { type = "number" } },
+                required = new[] { "x", "y" },
+                additionalProperties = false
+            }
+        },
         ["degree"] = new { type = "integer", minimum = 1, maximum = 16 },
-        ["knots"] = new { type = "array", items = new { type = "number" }, description = "Nondecreasing knot vector with control_count + degree + 1 entries. Omit to construct uniform knots." },
-        ["weights"] = new { type = "array", items = new { type = "number", exclusiveMinimum = 0.0 }, description = "One positive weight per control; defaults to one." },
+        ["knots"] = new
+        {
+            type = "array",
+            items = new { type = "number" },
+            description = "Nondecreasing knot vector with control_count + degree + 1 entries. Omit to construct uniform knots."
+        },
+        ["weights"] = new
+        {
+            type = "array",
+            items = new { type = "number", exclusiveMinimum = 0.0 },
+            description = "One positive weight per control; defaults to one."
+        },
         ["periodic"] = new { type = "boolean", description = "For explicit knots, periodic controls/weights repeat the first degree entries at the end." }
     };
 }

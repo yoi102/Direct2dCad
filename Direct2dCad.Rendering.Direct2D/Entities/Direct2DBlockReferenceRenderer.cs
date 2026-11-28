@@ -1,9 +1,7 @@
 using System.Numerics;
-using Direct2dCad.ChangeTracking;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Rendering.Direct2D.Ole;
 using Direct2dCad.Rendering.Direct2D.Resources;
@@ -30,11 +28,13 @@ internal sealed class Direct2DBlockReferenceRenderer(
     // their own scales; with a single plan every viewport's preparation replaced the previous one's, so
     // preparation never finished and the host kept preparing and refreshing for as long as the layout showed.
     private const int MaximumPreparedPlans = 4;
+    private const int MaximumExpandedBlockInstances = 1_000_000;
     private readonly Dictionary<Direct2DBlockCacheRequestProfileKey, PreparedPlan> _preparedPlans = [];
     private List<Direct2DBlockDefinitionCacheRequest> _currentRequests = [];
     private long _planUseStamp;
     private readonly Dictionary<BlockId, bool> _definitionCacheability = [];
     private readonly Dictionary<BlockId, IReadOnlySet<EntityId>> _definitionDependencies = [];
+    private readonly Dictionary<EntityId, HashSet<BlockId>> _dependentBlocksByEntity = [];
     private readonly HashSet<BlockId> _staleDefinitionIds = [];
     private Direct2DBlockCacheRequestPlanner? _requestPlanBuilder;
     private CadDocument? _preparedDocument;
@@ -218,6 +218,7 @@ internal sealed class Direct2DBlockReferenceRenderer(
             return;
         }
 
+        var remainingExpansions = MaximumExpandedBlockInstances;
         Draw(
             context,
             document,
@@ -226,7 +227,8 @@ internal sealed class Direct2DBlockReferenceRenderer(
             options,
             parentStyle: null,
             _visitedBlocks,
-            depth: 0);
+            depth: 0,
+            ref remainingExpansions);
     }
 
     public void Draw(
@@ -244,6 +246,7 @@ internal sealed class Direct2DBlockReferenceRenderer(
         CadRenderOptions options)
     {
         _visitedBlocks.Clear();
+        var remainingExpansions = MaximumExpandedBlockInstances;
         Draw(
             context,
             document,
@@ -260,7 +263,8 @@ internal sealed class Direct2DBlockReferenceRenderer(
             options,
             parentStyle: null,
             _visitedBlocks,
-            depth: 0);
+            depth: 0,
+            ref remainingExpansions);
     }
 
     private void Draw(
@@ -271,19 +275,23 @@ internal sealed class Direct2DBlockReferenceRenderer(
         CadRenderOptions options,
         Direct2DBlockRenderStyle? parentStyle,
         HashSet<BlockId> visited,
-        int depth)
+        int depth,
+        ref int remainingExpansions)
     {
-        if (!visited.Add(reference.DefinitionBlockId) ||
+        if (remainingExpansions <= 0 ||
             !document.TryGetBlock(reference.DefinitionBlockId, out var definition) ||
             definition is null ||
             !Direct2DBlockReferenceStyleResolver.TryResolve(
                 document,
                 reference,
                 parentStyle,
-                out var referenceStyle))
+                out var referenceStyle) ||
+            !visited.Add(reference.DefinitionBlockId))
         {
             return;
         }
+
+        remainingExpansions--;
 
         using var coordinates = Direct2DCoordinateSystem.Push(context, CreateWorldTransform(
             definition.BasePoint,
@@ -364,7 +372,8 @@ internal sealed class Direct2DBlockReferenceRenderer(
                         options,
                         referenceStyle,
                         visited,
-                        depth + 1);
+                        depth + 1,
+                        ref remainingExpansions);
                     continue;
                 }
 
@@ -564,6 +573,7 @@ internal sealed class Direct2DBlockReferenceRenderer(
         MarkRequestPlanDirty();
         _definitionCacheability.Clear();
         _definitionDependencies.Clear();
+        _dependentBlocksByEntity.Clear();
         _staleDefinitionIds.Clear();
     }
 
@@ -572,15 +582,12 @@ internal sealed class Direct2DBlockReferenceRenderer(
         bool removeMetadata)
     {
         _staleDefinitionIds.Clear();
-        foreach (var pair in _definitionDependencies)
+        foreach (var change in changes)
         {
-            foreach (var change in changes)
-            {
-                if (!pair.Value.Contains(change.EntityId))
-                    continue;
-                _staleDefinitionIds.Add(pair.Key);
-                break;
-            }
+            if (!_dependentBlocksByEntity.TryGetValue(change.EntityId, out var blocks))
+                continue;
+            foreach (var blockId in blocks)
+                _staleDefinitionIds.Add(blockId);
         }
 
         _definitionCache.InvalidateFailures(_staleDefinitionIds);
@@ -590,10 +597,35 @@ internal sealed class Direct2DBlockReferenceRenderer(
         foreach (var blockId in _staleDefinitionIds)
         {
             _definitionCacheability.Remove(blockId);
-            _definitionDependencies.Remove(blockId);
+            if (_definitionDependencies.Remove(blockId, out var dependencies))
+            {
+                foreach (var entityId in dependencies)
+                {
+                    if (_dependentBlocksByEntity.TryGetValue(entityId, out var blocks))
+                    {
+                        blocks.Remove(blockId);
+                        if (blocks.Count == 0)
+                            _dependentBlocksByEntity.Remove(entityId);
+                    }
+                }
+            }
         }
 
         return _staleDefinitionIds.Count > 0;
+    }
+
+    private void IndexDefinitionDependencies(BlockId blockId, IReadOnlySet<EntityId> dependencies)
+    {
+        _definitionDependencies[blockId] = dependencies;
+        foreach (var entityId in dependencies)
+        {
+            if (!_dependentBlocksByEntity.TryGetValue(entityId, out var blocks))
+            {
+                blocks = [];
+                _dependentBlocksByEntity[entityId] = blocks;
+            }
+            blocks.Add(blockId);
+        }
     }
 
     private bool IsDefinitionCacheable(CadDocument document, BlockId blockId)
@@ -601,9 +633,9 @@ internal sealed class Direct2DBlockReferenceRenderer(
         if (resourceCache.RequiresPrecision(document, blockId)) return false;
         if (_definitionCacheability.TryGetValue(blockId, out var cached))
             return cached;
-        if (!_cacheabilityVisitedBlocks.Add(blockId) ||
-            !document.TryGetBlock(blockId, out var definition) ||
-            definition is null)
+        if (!document.TryGetBlock(blockId, out var definition) ||
+            definition is null ||
+            !_cacheabilityVisitedBlocks.Add(blockId))
         {
             return false;
         }
@@ -656,28 +688,34 @@ internal sealed class Direct2DBlockReferenceRenderer(
             return cached;
         if (entityOrderCache.GetPreparedDependencyEntityIds(document, blockId) is { } prepared)
         {
-            _definitionDependencies[blockId] = prepared;
+            IndexDefinitionDependencies(blockId, prepared);
             return prepared;
         }
         if (!_dependencyVisitedBlocks.Add(blockId))
             return new HashSet<EntityId>();
 
         var dependencies = new HashSet<EntityId>();
-        foreach (var child in entityOrderCache.GetOrderedEntities(document, blockId))
+        try
         {
-            dependencies.Add(child.Id);
-            if (child is not CadBlockReference nested)
-                continue;
-            foreach (var dependency in ResolveDefinitionDependencies(
-                         document,
-                         nested.DefinitionBlockId))
+            foreach (var child in entityOrderCache.GetOrderedEntities(document, blockId))
             {
-                dependencies.Add(dependency);
+                dependencies.Add(child.Id);
+                if (child is not CadBlockReference nested)
+                    continue;
+                foreach (var dependency in ResolveDefinitionDependencies(
+                             document,
+                             nested.DefinitionBlockId))
+                {
+                    dependencies.Add(dependency);
+                }
             }
         }
+        finally
+        {
+            _dependencyVisitedBlocks.Remove(blockId);
+        }
 
-        _dependencyVisitedBlocks.Remove(blockId);
-        _definitionDependencies[blockId] = dependencies;
+        IndexDefinitionDependencies(blockId, dependencies);
         return dependencies;
     }
 
@@ -724,6 +762,7 @@ internal sealed class Direct2DBlockReferenceRenderer(
             isDrawing = true;
 
             _recordVisitedBlocks.Clear();
+            var remainingRecordExpansions = MaximumExpandedBlockInstances;
             RecordDefinitionContent(
                 context,
                 document,
@@ -732,7 +771,8 @@ internal sealed class Direct2DBlockReferenceRenderer(
                 request.Key.DefinitionBlockId,
                 request.Style,
                 _recordVisitedBlocks,
-                ref recordedEntityCount);
+                ref recordedEntityCount,
+                ref remainingRecordExpansions);
 
             var result = context.EndDraw();
             isDrawing = false;
@@ -766,14 +806,18 @@ internal sealed class Direct2DBlockReferenceRenderer(
         BlockId blockId,
         Direct2DBlockRenderStyle referenceStyle,
         HashSet<BlockId> visited,
-        ref int recordedEntityCount)
+        ref int recordedEntityCount,
+        ref int remainingExpansions)
     {
-        if (!visited.Add(blockId) ||
+        if (remainingExpansions <= 0 ||
             !document.TryGetBlock(blockId, out var definition) ||
-            definition is null)
+            definition is null ||
+            !visited.Add(blockId))
         {
             return;
         }
+
+        remainingExpansions--;
 
         try
         {
@@ -836,7 +880,8 @@ internal sealed class Direct2DBlockReferenceRenderer(
                             nested.DefinitionBlockId,
                             nestedStyle,
                             visited,
-                            ref recordedEntityCount);
+                            ref recordedEntityCount,
+                            ref remainingExpansions);
                     }
                     finally
                     {

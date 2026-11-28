@@ -1,6 +1,7 @@
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Editor;
 using Direct2dCad.ViewModels.Services.Documents;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Direct2dCad.ViewModels.Services.Tests;
 
@@ -106,12 +107,13 @@ public sealed class RecoveryLifecycleTests
         try{var e=new CadEditor(CadDocument.Create("discard"));e.AddLine(default,new(10,0));var store=new CadRecoveryStore(path);await store.SaveAsync(e,"");store.RemoveDocument(e.Document.Id.ToString());Assert.Empty(store.List());Assert.Empty(Directory.GetFiles(path));}
         finally{if(Directory.Exists(path))Directory.Delete(path,true);}
     }
-    [Fact]public async Task DelayedBusySurfaceAndDisposalAreBoundToTheOperation()
+    // Off the test's synchronization context the delay's continuation runs inside Advance, so no real-time sleep decides it.
+    [Fact]public Task DelayedBusySurfaceAndDisposalAreBoundToTheOperation()=>Task.Run(async()=>
     {
-        var operation=new CadLongOperation();Assert.False(operation.CancelCommand.CanExecute(null));
+        var clock=new FakeTimeProvider();var operation=new CadLongOperation(clock);Assert.False(operation.CancelCommand.CanExecute(null));
         Assert.Equal(1,await operation.RunAsync("short",ct=>Task.FromResult(1)));Assert.False(operation.IsVisible);
         var pending=operation.RunAsync("long",async ct=>{await Task.Delay(5000,ct);return 2;});Assert.True(operation.IsRunning);
-        await Task.Delay(350);Assert.True(operation.IsVisible);operation.Dispose();await Assert.ThrowsAnyAsync<OperationCanceledException>(async()=>await pending);
+        clock.Advance(TimeSpan.FromMilliseconds(299));Assert.False(operation.IsVisible);clock.Advance(TimeSpan.FromMilliseconds(1));Assert.True(operation.IsVisible);operation.Dispose();await Assert.ThrowsAnyAsync<OperationCanceledException>(async()=>await pending);
         Assert.False(operation.IsRunning);Assert.False(operation.IsVisible);Assert.False(operation.CancelCommand.CanExecute(null));await Assert.ThrowsAsync<ObjectDisposedException>(()=>operation.RunAsync("late",ct=>Task.FromResult(1)));
-    }
+    });
 }

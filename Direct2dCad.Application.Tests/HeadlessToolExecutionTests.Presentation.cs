@@ -29,14 +29,25 @@ public sealed partial class HeadlessToolExecutionTests
         await Execute(executor, "delete_layout_viewport", new { layout_id = layoutId, viewport_id = viewportId });
         Assert.True(session.IsPaperSpaceActive);
         Assert.DoesNotContain(session.CadEditor.Document.GetLayout(new(layoutId)).Viewports, viewport => viewport.Id.Value == viewportId);
-        // One request has one undo batch per document, including layout/content operations.
+        // Each mutating tool call creates an independent undo step (delete viewport, add circle, add viewport, add line, create layout).
+        await Execute(executor, "undo", new { });
+        Assert.Contains(session.CadEditor.Document.GetLayout(new(layoutId)).Viewports, viewport => viewport.Id.Value == viewportId);
+        await Execute(executor, "undo", new { });
+        Assert.DoesNotContain(session.CadEditor.Document.Entities.Values.OfType<CadCircle>(), entity => !entity.IsErased);
+        await Execute(executor, "undo", new { });
+        Assert.DoesNotContain(session.CadEditor.Document.GetLayout(new(layoutId)).Viewports, viewport => viewport.Id.Value == viewportId);
+        await Execute(executor, "undo", new { });
+        Assert.True(paperEntity.IsErased);
         await Execute(executor, "undo", new { });
         Assert.False(session.CadEditor.Document.Layouts.ContainsKey(new(layoutId)));
         Assert.True(session.IsModelSpaceActive);
         Assert.DoesNotContain(session.CadEditor.Document.Entities.Values, entity => !entity.IsErased);
-        await Execute(executor, "redo", new { });
+        for (var step = 0; step < 5; step++)
+            await Execute(executor, "redo", new { });
         Assert.Equal(new BlockId(session.CadEditor.Document.GetLayout(new(layoutId)).PaperSpaceBlockId.Value), paperEntity.OwnerBlockId);
         Assert.False(paperEntity.IsErased);
+        Assert.Single(session.CadEditor.Document.Entities.Values.OfType<CadCircle>(), entity => !entity.IsErased);
+        Assert.DoesNotContain(session.CadEditor.Document.GetLayout(new(layoutId)).Viewports, viewport => viewport.Id.Value == viewportId);
     }
 
     [Fact]

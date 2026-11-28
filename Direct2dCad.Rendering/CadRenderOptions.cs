@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using Direct2dCad.Db;
+using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Rendering;
@@ -33,8 +34,38 @@ public sealed class CadRenderOptions
     // Paper space is 1; a model shown through a layout viewport is 1 / viewport.Scale.
     public double EntityLineWeightWorldScale { get; init; } = 1.0;
     public IReadOnlySet<EntityId> HiddenEntityIds { get; init; } = NoHiddenEntities;
+    public CadColor? BackgroundColorOverride { get; init; }
     public CadRectD? DirtyWorldBounds { get; init; }
     public Func<BlockId, CadRectD, IReadOnlyList<EntityId>>? EntityBoundsQuery { get; init; }
     public Action<BlockId, CadRectD, List<EntityId>>? EntityBoundsQueryInto { get; init; }
     public Func<BlockId, CadRectD, int>? EntityBoundsCount { get; init; }
+
+    public CadRenderOptions WithBackgroundColorOverride(CadColor? color) => new()
+    {
+        ActiveOwnerBlockId = ActiveOwnerBlockId,
+        ActiveLayoutId = ActiveLayoutId,
+        ActiveLayoutViewportId = ActiveLayoutViewportId,
+        DrawGrid = DrawGrid,
+        DrawOrigin = DrawOrigin,
+        DrawGripHandles = DrawGripHandles,
+        DrawLayoutGuides = DrawLayoutGuides,
+        IsAntialiasingEnabled = IsAntialiasingEnabled,
+        IsTextAntialiasingEnabled = IsTextAntialiasingEnabled,
+        IsLevelOfDetailEnabled = IsLevelOfDetailEnabled,
+        AllowApproximateTileScaleFallback = AllowApproximateTileScaleFallback,
+        IsParallelRenderingEnabled = IsParallelRenderingEnabled,
+        ParallelRenderingWorkerCount = ParallelRenderingWorkerCount,
+        ParallelRenderingEntityThreshold = ParallelRenderingEntityThreshold,
+        EnableGeometryRealizations = EnableGeometryRealizations,
+        TransformScaleMultiplier = TransformScaleMultiplier,
+        KeepStrokeWidthScreenConstant = KeepStrokeWidthScreenConstant,
+        MinimumScreenStrokeWidth = MinimumScreenStrokeWidth,
+        EntityLineWeightWorldScale = EntityLineWeightWorldScale,
+        HiddenEntityIds = HiddenEntityIds,
+        BackgroundColorOverride = color,
+        DirtyWorldBounds = DirtyWorldBounds,
+        EntityBoundsQuery = EntityBoundsQuery,
+        EntityBoundsQueryInto = EntityBoundsQueryInto,
+        EntityBoundsCount = EntityBoundsCount
+    };
 }

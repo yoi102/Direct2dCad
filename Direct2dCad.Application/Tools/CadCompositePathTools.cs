@@ -251,18 +251,18 @@ internal static class CadCompositePathTools
         string mode,
         string requiredProperty,
         bool required = true) => new Dictionary<string, object>
-    {
-        ["if"] = new Dictionary<string, object>
         {
-            ["properties"] = new Dictionary<string, object>
+            ["if"] = new Dictionary<string, object>
             {
-                ["mode"] = new Dictionary<string, object> { ["const"] = mode }
-            }
-        },
-        ["then"] = required
+                ["properties"] = new Dictionary<string, object>
+                {
+                    ["mode"] = new Dictionary<string, object> { ["const"] = mode }
+                }
+            },
+            ["then"] = required
             ? new Dictionary<string, object> { ["required"] = new[] { requiredProperty } }
             : new Dictionary<string, object>()
-    };
+        };
 
     private static object EnumSchema(params string[] values) => new { type = "string", @enum = values };
 

@@ -1,0 +1,224 @@
+name: Release
+# Builds both editions from a version tag (the repository's tags are bare versions such as 0.2.1; v0.2.1 also works)
+# or on demand, and uploads them as a draft GitHub release: MSIs, portable ZIPs, checksums, an SPDX SBOM and
+# separate symbol ZIPs. Nothing is published until someone reviews the draft and publishes it.
+#
+# Optional code signing (docs/DELIVERY.md): set the repository secrets SIGNING_CERTIFICATE_BASE64 (a base64-encoded
+# PFX) and SIGNING_CERTIFICATE_PASSWORD, and optionally the variable SIGNING_TIMESTAMP_URL. Without them the signing
+# step is skipped and the release notes say the build is unsigned.
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (major.minor.patch); empty uses Direct2dCadVersion from Directory.Build.props
+        required: false
+        default: ''
+      include_avalonia:
+        description: Build the Avalonia edition too
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    # The WPF publish and MSI take about 10 minutes; the Avalonia NativeAOT publish, its headless and offscreen
+    # GPU validation and its MSI about 25.
+    timeout-minutes: 60
+    env:
+      ContinuousIntegrationBuild: true
+      # Only whether a certificate exists; the secrets themselves reach the signing step alone.
+      HAS_SIGNING_CERTIFICATE: ${{ secrets.SIGNING_CERTIFICATE_BASE64 != '' }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          # The MSI version check compares against the previous release tag.
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+      - name: Resolve the release version
+        id: version
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          . ./scripts/delivery/ReleaseVersion.ps1
+          $repositoryVersion = Get-RepositoryReleaseVersion (Get-Location).Path
+          $requested = if ($env:GITHUB_EVENT_NAME -eq 'push') { $env:GITHUB_REF_NAME } else { $env:INPUT_VERSION }
+          $version = if ($requested) { $requested.Trim() -replace '^v', '' } else { $repositoryVersion }
+          # Fails for anything that is not major.minor.patch.
+          $installerVersion = ConvertTo-InstallerVersion $version
+          if ($version -ne $repositoryVersion) {
+            throw "Release $version does not match Direct2dCadVersion $repositoryVersion in Directory.Build.props. Bump the version first."
+          }
+          $tag = if ($env:GITHUB_EVENT_NAME -eq 'push') { $env:GITHUB_REF_NAME } else { $version }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "installer=$installerVersion" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Output "Release $version (MSI $installerVersion), tag $tag"
+      - name: Release script self-tests
+        shell: pwsh
+        run: |
+          ./scripts/delivery/Test-ReleaseVersion.ps1
+          ./scripts/delivery/Test-ReleaseAssets.ps1
+      - name: Build the WPF edition
+        shell: pwsh
+        run: ./scripts/delivery/Build-GitHubRelease.ps1 -ReleaseVersion '${{ steps.version.outputs.version }}' -OutputDirectory TestResults/release/wpf
+      - name: Build the Avalonia edition
+        if: github.event_name == 'push' || inputs.include_avalonia
+        shell: pwsh
+        run: >-
+          ./Direct2dCad.Avalonia/publish-windows.ps1 -HeadlessValidation
+          -ReleaseVersion '${{ steps.version.outputs.version }}' -InstallerVersion '${{ steps.version.outputs.installer }}'
+          -OutputDirectory TestResults/release/avalonia
+      - name: Collect release assets and symbols
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Asset names follow the published releases: Direct2dCad-<Edition>-<version>-win-x64.<msi|zip> and one
+          # SHA256SUMS.txt for all of them.
+          $assets = New-Item -ItemType Directory -Force -Path TestResults/release/assets
+          $symbols = New-Item -ItemType Directory -Force -Path TestResults/release/symbols
+          Copy-Item -LiteralPath TestResults/release/wpf/dist/Direct2dCad.msi -Destination (Join-Path $assets "Direct2dCad-Wpf-$env:VERSION-win-x64.msi")
+          Copy-Item -LiteralPath TestResults/release/wpf/dist/Direct2dCad.zip -Destination (Join-Path $assets "Direct2dCad-Wpf-$env:VERSION-win-x64.zip")
+          Copy-Item -LiteralPath "TestResults/release/wpf/Direct2dCad-Wpf-$env:VERSION-symbols.zip" -Destination $symbols
+          if (Test-Path -LiteralPath TestResults/release/avalonia) {
+            foreach ($name in @("Direct2dCad-Avalonia-$env:VERSION-win-x64.msi", "Direct2dCad-Avalonia-$env:VERSION-win-x64.zip")) {
+              Copy-Item -LiteralPath (Join-Path TestResults/release/avalonia $name) -Destination $assets
+            }
+            # publish-windows.ps1 ships only the .exe and .dll modules; the NativeAOT PDBs stay in its publish folder.
+            $publish = Get-ChildItem -LiteralPath TestResults/release/avalonia -Directory -Filter 'avalonia-native-*' |
+              Where-Object { $_.Name -ne 'avalonia-native-validation' -and $_.Name -notlike 'avalonia-native-smoke-*' } |
+              Sort-Object Name | Select-Object -First 1
+            $pdbs = @(if ($publish) { Get-ChildItem -LiteralPath $publish.FullName -Filter *.pdb -File })
+            if ($pdbs.Count -gt 0) {
+              Compress-Archive -LiteralPath $pdbs.FullName -DestinationPath (Join-Path $symbols "Direct2dCad-Avalonia-$env:VERSION-symbols.zip")
+            } else {
+              Write-Output '::warning title=No Avalonia symbols::The NativeAOT publish folder has no PDBs; the release has no Avalonia symbols.'
+            }
+          }
+          Get-ChildItem -LiteralPath $assets -File | Where-Object Extension -in '.msi', '.zip' | Sort-Object Name | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          } | Set-Content -LiteralPath (Join-Path $assets 'SHA256SUMS.txt') -Encoding ascii
+          Get-ChildItem $assets, $symbols | Format-Table Name, Length
+      # Signs the MSI packages only: the program files inside them are packaged before this step and stay unsigned.
+      - name: Sign the installers (optional)
+        id: sign
+        if: env.HAS_SIGNING_CERTIFICATE == 'true'
+        shell: pwsh
+        env:
+          SIGNING_CERTIFICATE_BASE64: ${{ secrets.SIGNING_CERTIFICATE_BASE64 }}
+          SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.SIGNING_CERTIFICATE_PASSWORD }}
+          SIGNING_TIMESTAMP_URL: ${{ vars.SIGNING_TIMESTAMP_URL }}
+        run: |
+          $timestamp = if ($env:SIGNING_TIMESTAMP_URL) { $env:SIGNING_TIMESTAMP_URL } else { 'http://timestamp.digicert.com' }
+          $signtool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object { $v = $null; if ([version]::TryParse($_.Directory.Parent.Name, [ref] $v)) { $v } else { [version] '0.0' } } -Descending |
+            Select-Object -First 1
+          if (!$signtool) { throw 'signtool.exe was not found in the Windows SDK.' }
+          $certificate = Join-Path $env:RUNNER_TEMP 'signing.pfx'
+          [IO.File]::WriteAllBytes($certificate, [Convert]::FromBase64String($env:SIGNING_CERTIFICATE_BASE64))
+          try {
+            $installers = @(Get-ChildItem -LiteralPath TestResults/release/assets -Filter *.msi -File | ForEach-Object FullName)
+            & $signtool.FullName sign /fd SHA256 /td SHA256 /tr $timestamp /d Direct2dCad /f $certificate /p $env:SIGNING_CERTIFICATE_PASSWORD $installers
+            if ($LASTEXITCODE -ne 0) { throw 'Signing the installers failed.' }
+            & $signtool.FullName verify /pa $installers
+            if ($LASTEXITCODE -ne 0) { throw 'The signed installers do not verify.' }
+          }
+          finally { Remove-Item -LiteralPath $certificate -Force -ErrorAction SilentlyContinue }
+          . ./scripts/delivery/ReleaseAssets.ps1
+          $null = Update-ReleaseChecksums TestResults/release/assets
+          'signed=true' >> $env:GITHUB_OUTPUT
+      - name: Generate the SBOM
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Pinned Microsoft SBOM tool (NuGet package Microsoft.Sbom.DotNetTool). The build intermediates under
+          # TestResults/release hold the project.assets.json files of both editions, so the component list is the
+          # restored dependency closure of what ships.
+          $tools = Join-Path $env:RUNNER_TEMP 'sbom-tool'
+          dotnet tool install Microsoft.Sbom.DotNetTool --version 4.1.5 --tool-path $tools
+          if ($LASTEXITCODE -ne 0) { throw 'Installing the SBOM tool failed.' }
+          $manifest = 'TestResults/release/sbom'
+          & (Join-Path $tools 'sbom-tool') generate -b TestResults/release/assets -bc TestResults/release -m $manifest `
+            -pn Direct2dCad -pv $env:VERSION -ps Direct2dCad -nsb "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
+          if ($LASTEXITCODE -ne 0) { throw 'SBOM generation failed.' }
+          Copy-Item -LiteralPath (Join-Path $manifest '_manifest/spdx_2.2/manifest.spdx.json') `
+            -Destination "TestResults/release/assets/Direct2dCad-$env:VERSION.spdx.json"
+      - name: Write the release notes
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGNED: ${{ steps.sign.outputs.signed }}
+        run: |
+          . ./scripts/delivery/ReleaseAssets.ps1
+          $names = @(Get-ChildItem TestResults/release/assets, TestResults/release/symbols -File | ForEach-Object Name)
+          $notes = New-ReleaseNotes -Version $env:VERSION -Signed ($env:SIGNED -eq 'true') -AssetNames $names -ChangelogPath CHANGELOG.md
+          $notes | Set-Content -LiteralPath TestResults/release/release-notes.md -Encoding utf8NoBOM
+          $notes >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-assets
+          path: |
+            TestResults/release/assets
+            TestResults/release/release-notes.md
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-symbols
+          path: TestResults/release/symbols
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: release-build-evidence
+          path: |
+            TestResults/release/wpf/release-manifest.json
+            TestResults/release/wpf/validation.json
+            TestResults/release/avalonia/avalonia-native-validation
+            TestResults/release/avalonia/avalonia-native-publish.log
+            TestResults/release/avalonia/avalonia-native-smoke-publish.log
+          if-no-files-found: ignore
+
+  draft-release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The only job that can write: it creates the draft release and uploads the built files to it.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-assets
+          path: release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-symbols
+          path: release/symbols
+      - name: Create the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "Direct2dCad $VERSION" --notes-file release/release-notes.md \
+            release/assets/* release/symbols/*

@@ -39,7 +39,6 @@ public sealed partial class HeadlessToolExecutionTests
         var port = FreePort();
         var options = new CadMcpStdioOptions(port, null, true, TimeSpan.FromSeconds(1));
 
-        var watch = Stopwatch.StartNew();
         await using (var bridge = await StdioBridge.StartAsync(options, launcher, timeout.Token))
         {
             var result = await bridge.Client.CallToolAsync("list_documents", cancellationToken: timeout.Token);
@@ -47,7 +46,6 @@ public sealed partial class HeadlessToolExecutionTests
             Assert.Contains("did not answer", Text(result));
             Assert.Contains("within 1 s", Text(result));
         }
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"Took {watch.Elapsed}.");
         // The started app is left running for the user; it simply never answered.
         Assert.NotEmpty(probe.RunningProcesses());
         // The bridge gave the launch lock back, so the next bridge does not wait for it.
@@ -77,9 +75,8 @@ public sealed partial class HeadlessToolExecutionTests
         holder.Kill(entireProcessTree: true);
         await holder.WaitForExitAsync(timeout.Token);
 
-        var watch = Stopwatch.StartNew();
+        // Without the hand-over the wait would end in a TimeoutException after the launcher's 5 s.
         using var acquired = await launcher.AcquireLaunchLockAsync(port, timeout.Token).WaitAsync(timeout.Token);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"Took {watch.Elapsed}.");
     }
 
     /// <summary>

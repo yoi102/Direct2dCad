@@ -47,14 +47,28 @@
     <Style Selector="ListBox.cadList"><Setter Property="BorderThickness" Value="0" /><Setter Property="Background" Value="Transparent" /></Style>
     <Style Selector="ListBox.cadList ListBoxItem"><Setter Property="Padding" Value="5,3" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /></Style>
     <Style Selector="ListBox.terminalOutput ListBoxItem"><Setter Property="Padding" Value="2,1" /></Style>
-    <Style Selector="ListBox.cadList ListBoxItem:selected /template/ Border#PART_RootBorder"><Setter Property="Background" Value="{DynamicResource CadSelectionBrush}" /><Setter Property="TextBlock.Foreground" Value="{DynamicResource MaterialBodyBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource CadRibbonAccentBrush}" /><Setter Property="BorderThickness" Value="2,0,0,0" /></Style>
+    <Style Selector="ListBox.cadList ListBoxItem:selected /template/ Border#PART_RootBorder"><Setter Property="Background" Value="{DynamicResource CadSelectionBrush}" /><Setter Property="TextBlock.Foreground" Value="{DynamicResource CadSelectionForegroundBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource CadRibbonAccentBrush}" /><Setter Property="BorderThickness" Value="2,0,0,0" /></Style>
     <Style Selector="ListBox.cadList ListBoxItem:selected:pointerover /template/ Border#PART_RootBorder"><Setter Property="Background" Value="{DynamicResource CadSelectionBrush}" /></Style>
+    <Style Selector="Border.chatBubble"><Setter Property="Background" Value="{DynamicResource CadChatAssistantBrush}" /></Style>
+    <Style Selector="Border.chatBubble.chatUser"><Setter Property="Background" Value="{DynamicResource CadChatUserBrush}" /></Style>
+    <Style Selector="Border.chatBubble.chatSystem"><Setter Property="Background" Value="Transparent" /></Style>
+    <Style Selector="Border.chatBubble.chatTool"><Setter Property="Background" Value="{DynamicResource CadChatToolBrush}" /></Style>
+    <Style Selector="Border.chatBubble.chatError"><Setter Property="Background" Value="{DynamicResource CadChatErrorBrush}" /></Style>
+    <Style Selector="TextBlock.chatRole"><Setter Property="Foreground" Value="{DynamicResource CadRibbonAccentBrush}" /></Style>
+    <Style Selector="Border.chatBubble.chatError TextBlock.chatRole"><Setter Property="Foreground" Value="{DynamicResource CadErrorTextBrush}" /></Style>
+    <Style Selector="TextBlock.modifiedMarker"><Setter Property="Foreground" Value="{DynamicResource CadErrorTextBrush}" /></Style>
+    <Style Selector="SelectableTextBlock.termActivity"><Setter Property="Foreground" Value="{DynamicResource CadActivityTextBrush}" /></Style>
+    <Style Selector="SelectableTextBlock.termWarning"><Setter Property="Foreground" Value="{DynamicResource CadWarningTextBrush}" /></Style>
+    <Style Selector="SelectableTextBlock.termError"><Setter Property="Foreground" Value="{DynamicResource CadErrorTextBrush}" /></Style>
+    <Style Selector="ListBox.cadList ListBoxItem:selected SelectableTextBlock"><Setter Property="Foreground" Value="{DynamicResource CadSelectionForegroundBrush}" /></Style>
+    <Style Selector="ListBox.cadList ListBoxItem:selected TextBlock.chatRole"><Setter Property="Foreground" Value="{DynamicResource CadSelectionForegroundBrush}" /></Style>
+    <Style Selector="ListBox.cadList ListBoxItem:selected TextBlock.modifiedMarker"><Setter Property="Foreground" Value="{DynamicResource CadSelectionForegroundBrush}" /></Style>
     <Style Selector="TabControl.singleDockItem /template/ Panel#PART_TabsPanel"><Setter Property="IsVisible" Value="False" /></Style>
     <Style Selector="TabControl.dockRegion"><Setter Property="Background" Value="{DynamicResource CadPanelBrush}" /></Style>
     <Style Selector="TabControl.dockRegion TabItem"><Setter Property="Foreground" Value="{DynamicResource MaterialBodyBrush}" /><Setter Property="Padding" Value="3,0" /></Style>
     <Style Selector="TabControl.dockRegion TabItem:selected /template/ Rectangle#PART_Separator"><Setter Property="IsVisible" Value="False" /></Style>
     <Style Selector="TabControl.documentTabs TabItem"><Setter Property="Padding" Value="8,1" /></Style>
-    <Style Selector="TabControl.documentTabs TabItem:selected /template/ Border#PART_RootBorder"><Setter Property="Background" Value="{DynamicResource CadSelectionBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource CadRibbonAccentBrush}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="4" /></Style>
+    <Style Selector="TabControl.documentTabs TabItem:selected /template/ Border#PART_RootBorder"><Setter Property="Background" Value="{DynamicResource CadSelectionBrush}" /><Setter Property="TextBlock.Foreground" Value="{DynamicResource CadSelectionForegroundBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource CadRibbonAccentBrush}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="4" /></Style>
     <Style Selector="TabControl.documentTabs TabItem:selected /template/ Rectangle#PART_Separator"><Setter Property="IsVisible" Value="False" /></Style>
     <Style Selector="RepeatButton.numericStep"><Setter Property="Margin" Value="0" /><Setter Property="BorderThickness" Value="0" /><Setter Property="Background" Value="Transparent" /></Style>
     <Style Selector="Expander"><Setter Property="MinHeight" Value="28" /><Setter Property="Padding" Value="4,2" /></Style>
@@ -68,8 +82,14 @@
     <Style Selector="TabControl.ribbon Button:disabled /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent" /></Style>
     <Style Selector="TabControl.ribbon PathIcon"><Setter Property="Foreground" Value="{DynamicResource CadRibbonAccentBrush}" /></Style>
     <Style Selector="TabControl.ribbon TextBlock"><Setter Property="Foreground" Value="{DynamicResource CadRibbonAccentBrush}" /></Style>
+    <Style Selector="TabControl.ribbon Path.ribbonStroke"><Setter Property="Stroke" Value="{DynamicResource CadRibbonAccentBrush}" /></Style>
+    <Style Selector="TabControl.ribbon Path.ribbonFill"><Setter Property="Fill" Value="{DynamicResource CadRibbonAccentBrush}" /></Style>
     <Style Selector="TabControl.ribbon ToggleButton"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /></Style>
-    <Style Selector="TabControl.ribbon ToggleButton:checked"><Setter Property="Background" Value="{DynamicResource CadSelectionBrush}" /></Style>
+    <Style Selector="TabControl.ribbon ToggleButton:checked"><Setter Property="Background" Value="{DynamicResource CadSelectionBrush}" /><Setter Property="Foreground" Value="{DynamicResource CadSelectionForegroundBrush}" /></Style>
+    <Style Selector="TabControl.ribbon ToggleButton:checked PathIcon"><Setter Property="Foreground" Value="{DynamicResource CadSelectionForegroundBrush}" /></Style>
+    <Style Selector="TabControl.ribbon ToggleButton:checked TextBlock"><Setter Property="Foreground" Value="{DynamicResource CadSelectionForegroundBrush}" /></Style>
+    <Style Selector="TabControl.ribbon ToggleButton:checked Path.ribbonStroke"><Setter Property="Stroke" Value="{DynamicResource CadSelectionForegroundBrush}" /></Style>
+    <Style Selector="TabControl.ribbon ToggleButton:checked Path.ribbonFill"><Setter Property="Fill" Value="{DynamicResource CadSelectionForegroundBrush}" /></Style>
     <Style Selector="StackPanel.statusControls ToggleButton"><Setter Property="Padding" Value="5,3" /><Setter Property="MinHeight" Value="26" /></Style>
     <Style Selector="StackPanel.statusControls ComboBox"><Setter Property="MinHeight" Value="24" /><Setter Property="Height" Value="24" /><Setter Property="Padding" Value="3,0" /><Setter Property="BorderThickness" Value="0" /><Setter Property="Background" Value="Transparent" /></Style>
     <Style Selector="ToggleButton.statusIcon"><Setter Property="Width" Value="28" /><Setter Property="Height" Value="26" /><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /></Style>

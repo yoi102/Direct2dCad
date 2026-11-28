@@ -40,7 +40,7 @@
                     Padding="0"
                     Command="{Binding RefreshCommand}"
                     Style="{StaticResource MaterialDesignFlatButton}"
-                    ToolTip="{I18N {x:Static r:LangKeys.Refresh}}">
+                    ToolTip="{I18N {x:Static r:LangKeys.Refresh}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Refresh}}">
                 <md:PackIcon Kind="Refresh"
                              Width="16"
                              Height="16" />

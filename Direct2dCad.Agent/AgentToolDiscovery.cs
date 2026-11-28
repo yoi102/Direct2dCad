@@ -38,13 +38,22 @@ internal static class AgentToolDiscovery
                 if (names.ValueKind != JsonValueKind.Array || names.GetArrayLength() is < 1 or > 8 ||
                     names.EnumerateArray().Any(name => name.ValueKind != JsonValueKind.String))
                     throw new ArgumentException("names must contain one to eight tool names.");
-                var loaded = names.EnumerateArray().Select(name => tools.FirstOrDefault(tool => tool.Name.Equals(name.GetString(), StringComparison.OrdinalIgnoreCase))
+                var loaded = names.EnumerateArray()
+                    .Select(name => tools.FirstOrDefault(tool => tool.Name.Equals(name.GetString(), StringComparison.OrdinalIgnoreCase))
                     ?? throw new ArgumentException($"Unknown tool: {name.GetString()}"))
                     .DistinctBy(tool => tool.Name).ToArray();
                 return Loaded(loaded);
             }
             if (!root.TryGetProperty("query", out query) || string.IsNullOrWhiteSpace(query.GetString()))
-                return (Direct2dCad.AI.Contracts.CadJson.Serialize(new { success = true, tool_names = tools.Select(tool => tool.Name).Order(StringComparer.Ordinal), next_step = "Call discover_tools with exact names to load their schemas." }), []);
+                return (
+                    Direct2dCad.AI.Contracts.CadJson.Serialize(
+                        new
+                        {
+                            success = true,
+                            tool_names = tools.Select(tool => tool.Name).Order(StringComparer.Ordinal),
+                            next_step = "Call discover_tools with exact names to load their schemas."
+                        }),
+                    []);
             var text = query.GetString()!;
             var words = text.Split([' ', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             var direct = tools.Select(tool => (Tool: tool, Score: words.Sum(word => tool.Name.Contains(word, StringComparison.OrdinalIgnoreCase) ? 10 :
@@ -60,6 +69,10 @@ internal static class AgentToolDiscovery
     }
 
     private static (string, IReadOnlyList<AiToolDefinition>) Loaded(IReadOnlyList<AiToolDefinition> tools) =>
-        (Direct2dCad.AI.Contracts.CadJson.Serialize(new { success = true, tools = tools.Select(tool => new { name = tool.Name, description = tool.Description }),
-            next_step = "Use these tools on the next request. For a tool still unavailable in a small context, load its exact name alone." }), tools);
+        (Direct2dCad.AI.Contracts.CadJson.Serialize(new
+        {
+            success = true,
+            tools = tools.Select(tool => new { name = tool.Name, description = tool.Description }),
+            next_step = "Use these tools on the next request. For a tool still unavailable in a small context, load its exact name alone."
+        }), tools);
 }

@@ -4,10 +4,11 @@ using AvalonDock.Mvvm;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Direct2dCad.Client.Common.Settings;
-using Direct2dCad.Application.Platform;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.IO;
+using Direct2dCad.Lang;
 using Direct2dCad.Rendering;
+using Direct2dCad.ViewModels.Localization;
 using Direct2dCad.ViewModels.Services.Documents;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
@@ -69,23 +70,30 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // MCP values out of the settings this view model saves even when a host does not.
         _userSettingsStore = userSettingsStore as SessionMcpUserSettingsStore ?? new SessionMcpUserSettingsStore(userSettingsStore);
         _userSettings = _userSettingsStore.Load();
+        Direct2dCad.ViewModels.Services.Input.CadShortcuts.Apply(_userSettings.Shortcuts);
         _mcpService = mcpService;
         _clipboardTextService = clipboardTextService;
         _snackbarService = snackbarService;
         _activeEditorContext = activeEditorContext;
+        (_activeEditorContext as ActiveEditorContext)?.AttachHost(this);
         _editorTabFactory = editorTabFactory;
         _ownsRecoveryStore = recoveryStore is null;
         _recoveryStore = recoveryStore ?? new(trackSession: true);
         _fileLocationService = fileLocationService;
-        DocumentExplorer = _dockLayoutService.GetAnchorable<DocumentExplorerToolboxViewModel>() ?? throw new ArgumentNullException(nameof(DocumentExplorerToolboxViewModel));
+        DocumentExplorer = _dockLayoutService.GetAnchorable<DocumentExplorerToolboxViewModel>()
+            ?? throw new ArgumentNullException(nameof(DocumentExplorerToolboxViewModel));
         DocumentExplorer.Attach(_dockLayoutService, this);
         Layers = _dockLayoutService.GetAnchorable<LayersToolboxViewModel>() ?? throw new ArgumentNullException(nameof(LayersToolboxViewModel));
         Blocks = _dockLayoutService.GetAnchorable<BlocksToolboxViewModel>() ?? throw new ArgumentNullException(nameof(BlocksToolboxViewModel));
-        EntityProperties = _dockLayoutService.GetAnchorable<EntityPropertiesToolboxViewModel>() ?? throw new ArgumentNullException(nameof(EntityPropertiesToolboxViewModel));
-        DrawingRecovery = _dockLayoutService.GetAnchorable<DrawingRecoveryToolboxViewModel>() ?? throw new ArgumentNullException(nameof(DrawingRecoveryToolboxViewModel));
+        EntityProperties = _dockLayoutService.GetAnchorable<EntityPropertiesToolboxViewModel>()
+            ?? throw new ArgumentNullException(nameof(EntityPropertiesToolboxViewModel));
+        DrawingRecovery = _dockLayoutService.GetAnchorable<DrawingRecoveryToolboxViewModel>()
+            ?? throw new ArgumentNullException(nameof(DrawingRecoveryToolboxViewModel));
         DrawingRecovery.Workspace = this;
-        EntitySearch = _dockLayoutService.GetAnchorable<EntitySearchToolboxViewModel>() ?? throw new ArgumentNullException(nameof(EntitySearchToolboxViewModel));
-        SelectionFilter = _dockLayoutService.GetAnchorable<SelectionFilterToolboxViewModel>() ?? throw new ArgumentNullException(nameof(SelectionFilterToolboxViewModel));
+        EntitySearch = _dockLayoutService.GetAnchorable<EntitySearchToolboxViewModel>()
+            ?? throw new ArgumentNullException(nameof(EntitySearchToolboxViewModel));
+        SelectionFilter = _dockLayoutService.GetAnchorable<SelectionFilterToolboxViewModel>()
+            ?? throw new ArgumentNullException(nameof(SelectionFilterToolboxViewModel));
         CommandLine = _dockLayoutService.GetAnchorable<CommandLineToolboxViewModel>() ?? throw new ArgumentNullException(nameof(CommandLineToolboxViewModel));
         Messages = _dockLayoutService.GetAnchorable<MessageToolboxViewModel>() ?? throw new ArgumentNullException(nameof(MessageToolboxViewModel));
         AiAssistant = _dockLayoutService.GetAnchorable<AiAssistantToolboxViewModel>() ?? throw new ArgumentNullException(nameof(AiAssistantToolboxViewModel));
@@ -96,9 +104,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _userSettings.General.PrimaryColor,
             _userSettings.General.SecondaryColor);
         CurrentCultureLCID = _userSettings.General.CultureLcid;
-        cultureSettingService.ChangeCulture(CurrentCultureLCID);
-        DrawingRecovery.RefreshTitle();
-        CommandLine.RefreshKeyboardHelp();
+        ApplyCulture(CurrentCultureLCID);
     }
 
     /// <summary>The MVVM layout tree — bind to DockLayout on the DockingManager.</summary>
@@ -228,7 +234,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         var tab = _dockLayoutService.OpenOrActivateDocument(
            e => false,
-           () => _editorTabFactory.Create(_ => _snackbarService.Enqueue("New document created.")));
+           () => _editorTabFactory.Create(_ => _snackbarService.Enqueue(CadUiText.Get(LangKeys.L10nNoticeDocumentCreated))));
 
         CurrentEditorTabViewModel = tab;
         DocumentExplorer.RefreshDocuments();
@@ -242,16 +248,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     internal EditorTabViewModel CreateTemplateDocument(string key, string? name)
     {
-        var document=Direct2dCad.Db.Cad.CadEngineeringTemplates.Create(key);
+        var document = Direct2dCad.Db.Cad.CadEngineeringTemplates.Create(key);
         if (!string.IsNullOrWhiteSpace(name)) document.Rename(name);
-        var tab=_dockLayoutService.OpenOrActivateDocument(e=>false,()=>_editorTabFactory.Create(newTab =>
+        var tab = _dockLayoutService.OpenOrActivateDocument(e => false, () => _editorTabFactory.Create(newTab =>
         {
-            newTab.Load(document,string.Empty);
-            var viewport=document.Layouts.Values.Single().Viewports.Single();
-            newTab.CadDocumentViewModel.DimensionAnnotationScale=1/viewport.Scale;
-            newTab.CadDocumentViewModel.DimensionUnit=document.DocumentSettings.Unit;
+            newTab.Load(document, string.Empty);
+            var viewport = document.Layouts.Values.Single().Viewports.Single();
+            newTab.CadDocumentViewModel.DimensionAnnotationScale = 1 / viewport.Scale;
+            newTab.CadDocumentViewModel.DimensionUnit = document.DocumentSettings.Unit;
         }));
-        CurrentEditorTabViewModel=tab;
+        CurrentEditorTabViewModel = tab;
         DocumentExplorer.RefreshDocuments();
         return tab;
     }
@@ -262,7 +268,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var fileName = _fileDialogService.OpenD2cadFile();
         if (fileName is null)
             return;
+        await OpenDrawingFileAsync(fileName);
+    }
 
+    /// <summary>Opens <paramref name="fileName"/>, or activates the tab that already shows it.</summary>
+    public async Task OpenDrawingFileAsync(string fileName)
+    {
         try
         {
             var existingTab = _dockLayoutService.Documents
@@ -276,6 +287,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 _dockLayoutService.ActiveDockable = existingTab;
                 CurrentEditorTabViewModel = existingTab;
                 DocumentExplorer.RefreshDocuments();
+                OnFileOpened(fileName);
                 return;
             }
 
@@ -287,17 +299,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
             var activeAfterOpen = _dockLayoutService.ActiveDockable;
 
             var tab = _dockLayoutService.OpenOrActivateDocument(
-            e => e.CurrentFilePath == fileName,
+            e => string.Equals(e.CurrentFilePath, fileName, StringComparison.OrdinalIgnoreCase),
             () => _editorTabFactory.Create(newTab => newTab.Load(document, fileName)));
 
             if (!focusChanged) CurrentEditorTabViewModel = tab;
             else _dockLayoutService.ActiveDockable = activeAfterOpen;
             DocumentExplorer.RefreshDocuments();
+            OnFileOpened(fileName);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            await _dialogService.ShowOrReplaceMessageDialogAsync(DescribeLoadFailure(ex), "Open failed");
+            await CadErrorMessages.ShowAsync(_dialogService, CadFailedOperation.OpenDrawing, ex);
         }
     }
 
@@ -308,7 +321,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     internal static string DescribeLoadFailure(Exception exception)
     {
         InvalidDataException? invalid = null;
-        for (Exception? current = exception; current is not null; current = current.InnerException)
+        for (var current = exception; current is not null; current = current.InnerException)
             if (current is InvalidDataException data) invalid = data;
         return invalid?.Message ?? exception.Message;
     }
@@ -385,6 +398,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void ApplyUserSettings(CadUserSettings settings)
     {
         _userSettings.CopyFrom(settings);
+        Direct2dCad.ViewModels.Services.Input.CadShortcuts.Apply(_userSettings.Shortcuts);
         IsDarkTheme = _userSettings.General.IsDarkTheme;
         _themeSettingService.ApplyTheme(
             _userSettings.General.IsDarkTheme,
@@ -394,16 +408,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (CurrentCultureLCID != _userSettings.General.CultureLcid)
         {
             CurrentCultureLCID = _userSettings.General.CultureLcid;
-            _cultureSettingService.ChangeCulture(CurrentCultureLCID);
-            DrawingRecovery.RefreshTitle();
-            CommandLine.RefreshKeyboardHelp();
+            ApplyCulture(CurrentCultureLCID);
         }
 
         foreach (var editorTab in _dockLayoutService.Documents.OfType<EditorTabViewModel>())
             editorTab.ApplyUserSettings(_userSettings);
 
         if (_mcpService is not null)
-            _ = _mcpService.ConfigureAsync(_userSettings.Mcp.IsEnabled, _userSettings.Mcp.Port, _userSettings.Mcp.AccessToken);
+            CadTaskObserver.Observe(_mcpService.ConfigureAsync(_userSettings.Mcp.IsEnabled, _userSettings.Mcp.Port, _userSettings.Mcp.AccessToken),
+                CadTaskObserver.LogTo(_snackbarService, CadFailedOperation.ConfigureMcp));
     }
 
     [RelayCommand]
@@ -416,11 +429,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             if (InsertImage(_imageImportService.LoadFromFile(fileName)))
-                _snackbarService.Enqueue("Image inserted.");
+                _snackbarService.Enqueue(CadUiText.Get(LangKeys.L10nNoticeImageInserted));
         }
         catch (Exception ex)
         {
-            _ = _dialogService.ShowOrReplaceMessageDialogAsync(ex.Message, "Insert image failed");
+            CadTaskObserver.Observe(CadErrorMessages.ShowAsync(_dialogService, CadFailedOperation.InsertImage, ex),
+                CadTaskObserver.LogTo(_snackbarService, CadFailedOperation.ShowMessage));
         }
     }
 
@@ -432,16 +446,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
             var image = _imageImportService.LoadFromClipboard();
             if (image is null)
             {
-                _snackbarService.Enqueue("Clipboard does not contain an image.", level: CadMessageLevel.Warning);
+                _snackbarService.Enqueue(CadUiText.Get(LangKeys.L10nNoticeClipboardHasNoImage), level: CadMessageLevel.Warning);
                 return;
             }
 
             if (InsertImage(image))
-                _snackbarService.Enqueue("Image pasted.");
+                _snackbarService.Enqueue(CadUiText.Get(LangKeys.L10nNoticeImagePasted));
         }
         catch (Exception ex)
         {
-            _ = _dialogService.ShowOrReplaceMessageDialogAsync(ex.Message, "Paste image failed");
+            CadTaskObserver.Observe(CadErrorMessages.ShowAsync(_dialogService, CadFailedOperation.PasteImage, ex),
+                CadTaskObserver.LogTo(_snackbarService, CadFailedOperation.ShowMessage));
         }
     }
 
@@ -451,7 +466,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var documentViewModel = CurrentEditorTabViewModel?.CadDocumentViewModel;
         if (documentViewModel is null)
         {
-            _snackbarService.Enqueue("Open or create a document before inserting an image.", level: CadMessageLevel.Warning);
+            _snackbarService.Enqueue(CadUiText.Get(LangKeys.L10nNoticeImageNeedsDocument), level: CadMessageLevel.Warning);
             return false;
         }
 
@@ -545,6 +560,26 @@ public partial class MainViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    internal void AttachToolCreatedDocument(EditorTabViewModel tab)
+    {
+        tab.UseRecoveryStore(_recoveryStore);
+        _dockLayoutService.ActiveDockable = tab;
+        ActiveDockContent = tab;
+        DocumentExplorer.RefreshDocuments();
+    }
+
+    internal void DocumentClosedForTool(EditorTabViewModel tab)
+    {
+        var wasCurrent = ReferenceEquals(CurrentEditorTabViewModel, tab);
+        DocumentClosed(tab);
+        if (wasCurrent)
+        {
+            var next = _dockLayoutService.ActiveDockable as EditorTabViewModel ??
+                       _dockLayoutService.Documents.OfType<EditorTabViewModel>().LastOrDefault();
+            ActiveDockContent = next;
+        }
+    }
+
     [RelayCommand]
     private void DocumentClosed(object content)
     {
@@ -600,6 +635,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         _userSettings.General.IsDarkTheme = value;
         SaveUserSettings();
+        PropagateUserSettingsToOpenTabs();
     }
 
     [RelayCommand]
@@ -608,13 +644,28 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (!int.TryParse(lcidString, out var lcid))
             return;
         CurrentCultureLCID = lcid;
-        _cultureSettingService.ChangeCulture(lcid);
-        DrawingRecovery.RefreshTitle();
-        CommandLine.RefreshKeyboardHelp();
-        foreach (var editorTab in _dockLayoutService.Documents.OfType<EditorTabViewModel>())
-            editorTab.RefreshBooleanAvailability();
+        ApplyCulture(lcid);
         _userSettings.General.CultureLcid = lcid;
         SaveUserSettings();
+        PropagateUserSettingsToOpenTabs();
+    }
+
+    private void PropagateUserSettingsToOpenTabs()
+    {
+        if (_userSettings is null)
+            return;
+        foreach (var tab in _dockLayoutService.Documents.OfType<EditorTabViewModel>())
+            tab.ApplyUserSettings(_userSettings);
+    }
+
+    /// <summary>
+    /// Switches the UI language. Markup text refreshes through the host's Loc/I18N extension; every view model that
+    /// tracks <see cref="CadUiText.NotifyLanguageChanged"/> rebuilds the text it holds.
+    /// </summary>
+    private void ApplyCulture(int lcid)
+    {
+        _cultureSettingService.ChangeCulture(lcid);
+        CadUiText.NotifyLanguageChanged();
     }
 
     [RelayCommand]
@@ -631,7 +682,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _ = _dialogService.ShowOrReplaceMessageDialogAsync(ex.Message, "User settings save failed");
+            CadTaskObserver.Observe(CadErrorMessages.ShowAsync(_dialogService, CadFailedOperation.SaveUserSettings, ex),
+                CadTaskObserver.LogTo(_snackbarService, CadFailedOperation.ShowMessage));
         }
     }
 

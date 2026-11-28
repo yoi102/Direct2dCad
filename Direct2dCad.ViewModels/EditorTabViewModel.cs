@@ -15,8 +15,9 @@ using Direct2dCad.Lang.Strings;
 using Direct2dCad.ViewModels.Enums;
 using Direct2dCad.ViewModels.Interactions;
 using Direct2dCad.ViewModels.Layouts;
-using Direct2dCad.ViewModels.Services.Events;
+using Direct2dCad.ViewModels.Localization;
 using Direct2dCad.ViewModels.Services.Documents;
+using Direct2dCad.ViewModels.Services.Events;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
 using Direct2dCad.ViewModels.Services.Platform.Printing;
@@ -100,6 +101,7 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
             Title = cadDocumentViewModel.CadEditor.Document.Name;
             ToolTip = $"id: {cadDocumentViewModel.CadEditor.Document.Id}";
             RefreshModifiedState();
+            InitializeLocalizedText();
         }
         catch
         {
@@ -162,7 +164,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         var target = string.IsNullOrWhiteSpace(filePath) ? CurrentFilePath : Path.GetFullPath(filePath);
         if (string.IsNullOrWhiteSpace(target))
         {
-            if (options.Overwrite || options.ExpectedSha256 is not null) throw new ArgumentException("file_path is required for explicit overwrite authorization.");
+            if (options.Overwrite || options.ExpectedSha256 is not null)
+                throw new ArgumentException("file_path is required for explicit overwrite authorization.");
             if (!options.Interactive) throw new ArgumentException("file_path is required for an unsaved drawing when interactive=false.");
             return await SaveForWorkspaceToolAsync(cancellationToken);
         }
@@ -321,6 +324,16 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         CadDocumentViewModel.RequestRender();
     }
 
+    private bool GuardToolbarDocumentEditable()
+    {
+        var document = CadDocumentViewModel.CadEditor.Document;
+        if (!document.IsReadOnly)
+            return true;
+        ApplyDocumentViewSettingsToToolbar();
+        _snackbarService.Enqueue(document.CompatibilityNotice ?? "The document is read-only.", level: CadMessageLevel.Warning);
+        return false;
+    }
+
     partial void OnViewModelCadUnitChanged(ViewModelCadUnit value)
     {
         OnPropertyChanged(nameof(DocumentUnitSymbol));
@@ -330,6 +343,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         var document = CadDocumentViewModel.CadEditor.Document;
         var unit = (CadUnit)value;
         if (document.DocumentSettings.Unit == unit)
+            return;
+        if (!GuardToolbarDocumentEditable())
             return;
 
         CadDocumentViewModel.SetDocumentUnit(unit);
@@ -342,6 +357,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
 
         var gridType = (CadGridType)value;
         if (CadDocumentViewModel.CadEditor.Document.ViewSettings.Grid.Type == gridType)
+            return;
+        if (!GuardToolbarDocumentEditable())
             return;
 
         CadDocumentViewModel.CadEditor.SetGridType(gridType);
@@ -364,6 +381,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
 
         var markerType = (CadSnapMarkerType)value;
         if (CadDocumentViewModel.CadEditor.Document.ViewSettings.Grid.SnapMarkerType == markerType)
+            return;
+        if (!GuardToolbarDocumentEditable())
             return;
 
         CadDocumentViewModel.CadEditor.SetSnapMarkerType(markerType);
@@ -539,11 +558,15 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
     {
         var target = _fileDialogService.ChooseCompatibleCopyPath(DocumentName + ".compatible.d2cad");
         if (target is null) return false;
-        if(!string.IsNullOrWhiteSpace(CurrentFilePath) && string.Equals(Path.GetFullPath(target),Path.GetFullPath(CurrentFilePath),StringComparison.OrdinalIgnoreCase))
-        { await _dialogService.ShowOrReplaceMessageDialogAsync(Direct2dCad.Lang.CadUiText.Get("CompatibleCopyDifferentPath"),Strings.SaveAs);return false; }
+        if (!string.IsNullOrWhiteSpace(CurrentFilePath)
+            && string.Equals(Path.GetFullPath(target), Path.GetFullPath(CurrentFilePath), StringComparison.OrdinalIgnoreCase))
+        {
+            await _dialogService.ShowOrReplaceMessageDialogAsync(Direct2dCad.Lang.CadUiText.Get("CompatibleCopyDifferentPath"), Strings.SaveAs);
+            return false;
+        }
         var expected = await Task.Run(() => CadFileRevision.Capture(target));
-        var warning=Direct2dCad.Lang.CadUiText.Get(Direct2dCad.Lang.LangKeys.CompatibilityCopyWarning);
-        if(expected.Exists) warning+=Environment.NewLine+Direct2dCad.Lang.CadUiText.Get("CompatibleCopyOverwrite")+Environment.NewLine+target;
+        var warning = Direct2dCad.Lang.CadUiText.Get(Direct2dCad.Lang.LangKeys.CompatibilityCopyWarning);
+        if (expected.Exists) warning += Environment.NewLine + Direct2dCad.Lang.CadUiText.Get("CompatibleCopyOverwrite") + Environment.NewLine + target;
         if (!await _dialogService.ShowOrReplaceMessageDialogWithCancelAsync(
             warning,
             Direct2dCad.Lang.CadUiText.Get(Direct2dCad.Lang.LangKeys.SaveCompatibleCopy))) return false;
@@ -552,7 +575,7 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
             return await SaveCompatibleCopyToAsync(target, expected, CancellationToken.None);
         }
         catch (OperationCanceledException) { return false; }
-        catch (Exception ex) { await _dialogService.ShowOrReplaceMessageDialogAsync(ex.Message, Strings.SaveAs); return false; }
+        catch (Exception ex) { await CadErrorMessages.ShowAsync(_dialogService, CadFailedOperation.SaveCopy, ex); return false; }
     }
 
     private Task<bool> SaveCompatibleCopyToAsync(string target, CadFileRevision expected, CancellationToken cancellationToken) =>
@@ -586,13 +609,15 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
 
         try
         {
-            var editor=CadDocumentViewModel.CadEditor;
-            var version=editor.DocumentChangeVersion;
-            var request=CadDocumentViewModel.CreatePrintRequest(DocumentName);
-            var snapshot=await new CadDocumentStorage().CreateIndependentSnapshotAsync(editor.Document,
-                new(()=>!_disposed && ReferenceEquals(editor,CadDocumentViewModel.CadEditor) && editor.DocumentChangeVersion==version,async ct=>await Task.Delay(1,ct)));
+            var editor = CadDocumentViewModel.CadEditor;
+            var version = editor.DocumentChangeVersion;
+            var request = CadDocumentViewModel.CreatePrintRequest(DocumentName);
+            var snapshot = await new CadDocumentStorage().CreateIndependentSnapshotAsync(editor.Document,
+                new(
+                    () => !_disposed && ReferenceEquals(editor, CadDocumentViewModel.CadEditor) && editor.DocumentChangeVersion == version,
+                    async ct => await Task.Delay(1, ct)));
             var printed = await _printService.PrintAsync(
-                request with {Document=snapshot},
+                request with { Document = snapshot },
                 onPrintStarted: () => _snackbarService.Enqueue(
                     Strings.PrintStarted,
                     neverConsiderToBeDuplicate: true),
@@ -617,7 +642,7 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         }
         catch (Exception ex)
         {
-            await _dialogService.ShowOrReplaceMessageDialogAsync(ex.Message, Strings.PrintFailed);
+            await CadErrorMessages.ShowAsync(_dialogService, CadFailedOperation.Print, ex);
         }
         finally
         {
@@ -730,9 +755,9 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
             catch (CadFileConflictException conflict) when (interactiveConflict)
             {
                 // The file changed again (also after Overwrite or Save As picked it): ask again rather than fail.
-                var choice=await _dialogService.ShowFileConflictDialogAsync(conflict.CurrentRevision.FullPath);
-                if(choice==CadFileConflictChoice.Cancel) return false;
-                if(choice==CadFileConflictChoice.SaveAs) return await TrySaveAsFileAsync();
+                var choice = await _dialogService.ShowFileConflictDialogAsync(conflict.CurrentRevision.FullPath);
+                if (choice == CadFileConflictChoice.Cancel) return false;
+                if (choice == CadFileConflictChoice.SaveAs) return await TrySaveAsFileAsync();
                 overwriteAuthorization = conflict.CurrentRevision;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -745,7 +770,7 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
             }
             catch (Exception ex) when (interactiveConflict)
             {
-                await _dialogService.ShowOrReplaceMessageDialogAsync(ex.Message, "Save failed");
+                await CadErrorMessages.ShowAsync(_dialogService, CadFailedOperation.SaveDrawing, ex);
                 return false;
             }
         }
@@ -973,15 +998,26 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
             return;
         }
 
-        _userSettings.Rendering.IsAntialiasingEnabled = IsAntialiasingEnabled;
-        _userSettings.Rendering.IsTextAntialiasingEnabled = IsTextAntialiasingEnabled;
-        _userSettings.Interaction.SelectedEntityStrokeColor = selectedEntityColor;
-        _userSettings.Interaction.SelectionWindowStrokeColor = selectionWindowStrokeColor;
-        _userSettings.Interaction.SelectionWindowFillColor = selectionWindowFillColor;
-        _userSettings.Interaction.SelectionCrossingStrokeColor = selectionCrossingStrokeColor;
-        _userSettings.Interaction.SelectionCrossingFillColor = selectionCrossingFillColor;
-        _userSettings.Normalize();
+        CadUserSettings merged;
+        try
+        {
+            merged = _userSettingsStore.Load();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            merged = _userSettings.Clone();
+        }
 
+        merged.Rendering.IsAntialiasingEnabled = IsAntialiasingEnabled;
+        merged.Rendering.IsTextAntialiasingEnabled = IsTextAntialiasingEnabled;
+        merged.Interaction.SelectedEntityStrokeColor = selectedEntityColor;
+        merged.Interaction.SelectionWindowStrokeColor = selectionWindowStrokeColor;
+        merged.Interaction.SelectionWindowFillColor = selectionWindowFillColor;
+        merged.Interaction.SelectionCrossingStrokeColor = selectionCrossingStrokeColor;
+        merged.Interaction.SelectionCrossingFillColor = selectionCrossingFillColor;
+        merged.Normalize();
+
+        _userSettings.CopyFrom(merged);
         CadDocumentViewModel.ApplyUserSettings(_userSettings);
         SaveUserSettings();
     }
@@ -994,7 +1030,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _ = _dialogService.ShowOrReplaceMessageDialogAsync(ex.Message, "User settings save failed");
+            CadTaskObserver.Observe(CadErrorMessages.ShowAsync(_dialogService, CadFailedOperation.SaveUserSettings, ex),
+                CadTaskObserver.LogTo(_snackbarService, CadFailedOperation.ShowMessage));
         }
     }
 
@@ -1052,6 +1089,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
             ApplyDocumentViewSettingsToToolbar();
             return;
         }
+        if (!GuardToolbarDocumentEditable())
+            return;
 
         if (!CadDocumentViewModel.CadEditor.TrySetGridSpacingPresets(
                 SelectedMajorGridSpacingPreset.Id,
@@ -1086,6 +1125,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
 
     private void ApplyOriginSettingsFromToolbar()
     {
+        if (!GuardToolbarDocumentEditable())
+            return;
         if (!TryParseColor(ViewModelCadOriginColorText, out var color))
             return;
 
@@ -1106,6 +1147,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
 
     private void ApplyOriginPositionFromToolbar()
     {
+        if (!GuardToolbarDocumentEditable())
+            return;
         var unit = CadDocumentViewModel.CadEditor.Document.DocumentSettings.Unit;
         var x = CadUnitConversion.ToMillimeters(ViewModelCadOriginX, unit);
         var y = CadUnitConversion.ToMillimeters(ViewModelCadOriginY, unit);
@@ -1130,6 +1173,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
     public void ApplyDocumentViewSettings(CadViewSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        if (!GuardToolbarDocumentEditable())
+            return;
         CadDocumentViewModel.CadEditor.SetViewSettings(settings);
         ApplyDocumentViewSettingsToToolbar();
         LayoutWorkspace.RefreshDocumentStructure();
@@ -1138,6 +1183,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
     private void ApplyBackgroundColorFromToolbar()
     {
         if (CadDocumentViewModel.CadEditor.Document.ViewSettings.BackgroundColor == ViewModelCadBackgroundColor)
+            return;
+        if (!GuardToolbarDocumentEditable())
             return;
 
         CadDocumentViewModel.SetBackgroundColor(ViewModelCadBackgroundColor);
@@ -1203,6 +1250,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         _documentScope = scope;
     }
 
+    public event EventHandler? Disposed;
+
     public void Dispose()
     {
         if (_disposed)
@@ -1210,13 +1259,21 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         _disposed = true;
         try
         {
+            Disposed?.Invoke(this, EventArgs.Empty);
+        }
+        finally
+        {
+            Disposed = null;
+        }
+        try
+        {
             Operation.Dispose();
             _recoveryLifetime.Cancel();
-            if (!IsModified || _discardRecoveryOnClose) _ = RemoveRecoveryCopiesAsync();
+            if (!IsModified || _discardRecoveryOnClose)
+                CadTaskObserver.Observe(RemoveRecoveryCopiesAsync(), CadTaskObserver.LogTo(_snackbarService, CadFailedOperation.ShowMessage));
             _recoveryLifetime.Dispose();
             _saveSession.Dispose();
             SaveWorkspaceSettings();
-            SaveUserSettings();
         }
         finally
         {
@@ -1420,9 +1477,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _ = _dialogService.ShowOrReplaceMessageDialogAsync(
-                ex.Message,
-                "Workspace settings save failed");
+            CadTaskObserver.Observe(CadErrorMessages.ShowAsync(_dialogService, CadFailedOperation.SaveWorkspaceSettings, ex),
+                CadTaskObserver.LogTo(_snackbarService, CadFailedOperation.ShowMessage));
         }
     }
 

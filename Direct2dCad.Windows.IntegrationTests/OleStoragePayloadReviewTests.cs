@@ -1,6 +1,5 @@
-using System.Runtime.InteropServices.ComTypes;
 using System.Text;
-using Direct2dCad.Ole.Windows;
+using Direct2dCad.Windows.Interop;
 
 namespace Direct2dCad.Windows.IntegrationTests;
 
@@ -10,20 +9,22 @@ namespace Direct2dCad.Windows.IntegrationTests;
 /// </summary>
 public sealed class OleStoragePayloadReviewTests
 {
+    private const int Content = 1; // DVASPECT_CONTENT
+
     [Fact]
     public void ValidPayloadStillRoundTrips()
     {
-        var payload = new CadOleStoragePayload([1, 2, 3], DVASPECT.DVASPECT_CONTENT, "Sheet");
-        var read = CadOleStoragePayload.FromBytes(payload.ToBytes());
-        Assert.Equal(new byte[] { 1, 2, 3 }, read.StorageBytes);
-        Assert.Equal(DVASPECT.DVASPECT_CONTENT, read.DrawAspect);
+        var payload = new OlePayload([1, 2, 3], Content, "Sheet");
+        var read = OlePayload.Decode(payload.Encode());
+        Assert.Equal(new byte[] { 1, 2, 3 }, read.Storage);
+        Assert.Equal(Content, read.Aspect);
         Assert.Equal("Sheet", read.Name);
     }
 
     [Fact]
     public void StorageLengthClaimingTwoGigabytesIsRejectedWithoutAllocatingIt()
     {
-        var bytes = Envelope(writer => { writer.Write("Sheet"); writer.Write((int)DVASPECT.DVASPECT_CONTENT); writer.Write(int.MaxValue); writer.Write(new byte[16]); });
+        var bytes = Envelope(writer => { writer.Write("Sheet"); writer.Write(Content); writer.Write(int.MaxValue); writer.Write(new byte[16]); });
         AssertRejectedCheaply(bytes);
     }
 
@@ -45,7 +46,7 @@ public sealed class OleStoragePayloadReviewTests
     [Fact]
     public void TruncatedStorageIsRejected()
     {
-        var bytes = new CadOleStoragePayload(new byte[64], DVASPECT.DVASPECT_CONTENT, "Sheet").ToBytes();
+        var bytes = new OlePayload(new byte[64], Content, "Sheet").Encode();
         AssertRejected(bytes[..^10]);
         AssertRejected(bytes[..8]);
     }
@@ -53,13 +54,30 @@ public sealed class OleStoragePayloadReviewTests
     [Fact]
     public void PayloadOverTheEnvelopeBudgetIsRejected()
     {
-        var oversized = new CadOleStoragePayload(new byte[CadOleStoragePayload.MaximumPayloadBytes], DVASPECT.DVASPECT_CONTENT, "Sheet").ToBytes();
-        Assert.Throws<InvalidDataException>(() => CadOleStoragePayload.FromBytes(oversized));
+        Assert.Throws<InvalidDataException>(() => new OlePayload(new byte[OlePayload.MaximumPayloadBytes], Content, "Sheet").Encode());
+        var oversized = Envelope(writer =>
+        {
+            writer.Write("Sheet");
+            writer.Write(Content);
+            writer.Write(OlePayload.MaximumPayloadBytes);
+            writer.Write(new byte[OlePayload.MaximumPayloadBytes]);
+        });
+        Assert.Throws<InvalidDataException>(() => OlePayload.Decode(oversized));
+    }
+
+    [Fact]
+    public void OversizedEncodeRejectsBeforeAllocatingFullEnvelope()
+    {
+        var storage = new byte[OlePayload.MaximumPayloadBytes];
+        var payload = new OlePayload(storage, Content, "Sheet");
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Throws<InvalidDataException>(() => payload.Encode());
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 1024 * 1024, "Encode allocated the oversized payload before rejecting it.");
     }
 
     private static void AssertRejected(byte[] bytes)
     {
-        var exception = Record.Exception(() => CadOleStoragePayload.FromBytes(bytes));
+        var exception = Record.Exception(() => OlePayload.Decode(bytes));
         Assert.True(exception is InvalidDataException or EndOfStreamException, $"Unexpected result: {exception}");
     }
 

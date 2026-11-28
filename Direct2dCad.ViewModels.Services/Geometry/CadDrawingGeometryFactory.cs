@@ -53,24 +53,12 @@ internal static class CadDrawingGeometryFactory
         {
             CadCanvasToolMode.ArcThreePoint =>
                 TryCreateArcFromThreePoints(first, second, third, out geometry),
-            CadCanvasToolMode.ArcStartCenterEnd =>
-                TryCreateArcFromCenterStartEnd(second, first, third, out geometry),
-            CadCanvasToolMode.ArcStartCenterAngle =>
-                TryCreateArcFromCenterStartEnd(second, first, third, out geometry),
-            CadCanvasToolMode.ArcStartCenterLength =>
-                TryCreateArcFromCenterStartLength(second, first, third, out geometry),
-            CadCanvasToolMode.ArcStartEndAngle =>
-                TryCreateArcFromStartEndAngle(first, second, third, out geometry),
             CadCanvasToolMode.ArcStartEndDirection =>
                 TryCreateArcFromStartEndTangent(first, second, third - first, out geometry),
             CadCanvasToolMode.ArcStartEndRadius =>
                 TryCreateArcFromStartEndRadius(first, second, third, out geometry),
             CadCanvasToolMode.ArcCenterStartEnd =>
                 TryCreateArcFromCenterStartEnd(first, second, third, out geometry),
-            CadCanvasToolMode.ArcCenterStartAngle =>
-                TryCreateArcFromCenterStartEnd(first, second, third, out geometry),
-            CadCanvasToolMode.ArcCenterStartLength =>
-                TryCreateArcFromCenterStartLength(first, second, third, out geometry),
             _ => FailArcGeometry(out geometry)
         };
     }
@@ -98,28 +86,6 @@ internal static class CadDrawingGeometryFactory
         return true;
     }
 
-    public static bool TryCreateArcFromCenterStartLength(
-        CadPointD center,
-        CadPointD start,
-        CadPointD lengthPoint,
-        out ArcDrawingGeometry geometry)
-    {
-        geometry = default;
-        var radius = center.DistanceTo(start);
-        var chordLength = start.DistanceTo(lengthPoint);
-        if (radius <= double.Epsilon || chordLength <= double.Epsilon)
-            return false;
-
-        chordLength = Math.Min(chordLength, radius * 2.0);
-        var ratio = Math.Clamp(chordLength / (radius * 2.0), 0.0, 1.0);
-        var sweepAngleRadians = 2.0 * Math.Asin(ratio);
-        if (!IsValidArcGeometry(radius, sweepAngleRadians))
-            return false;
-
-        geometry = new ArcDrawingGeometry(center, radius, AngleFrom(center, start), sweepAngleRadians);
-        return true;
-    }
-
     public static bool TryCreateArcFromThreePoints(
         CadPointD start,
         CadPointD through,
@@ -143,29 +109,6 @@ internal static class CadDrawingGeometryFactory
 
         geometry = new ArcDrawingGeometry(center, radius, startAngle, sweepAngle);
         return true;
-    }
-
-    public static bool TryCreateArcFromStartEndAngle(
-        CadPointD start,
-        CadPointD end,
-        CadPointD anglePoint,
-        out ArcDrawingGeometry geometry)
-    {
-        geometry = default;
-        var chord = end - start;
-        var chordLength = chord.Length;
-        if (chordLength <= double.Epsilon)
-            return false;
-
-        var midpoint = Midpoint(start, end);
-        var leftNormal = chord.Normalize().Perpendicular();
-        var signedSagitta = (anglePoint - midpoint).Dot(leftNormal);
-        if (Math.Abs(signedSagitta) <= double.Epsilon)
-            return false;
-
-        var sweepMagnitude = 4.0 * Math.Atan2(Math.Abs(signedSagitta), chordLength * 0.5);
-        var sweepAngle = -Math.Sign(signedSagitta) * sweepMagnitude;
-        return TryCreateArcFromStartEndSweep(start, end, sweepAngle, out geometry);
     }
 
     public static bool TryCreateArcFromStartEndRadius(

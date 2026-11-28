@@ -1,12 +1,10 @@
 using System.Numerics;
-using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Cad.Settings;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Rendering.Direct2D.Resources;
 using Vortice;
 using Vortice.Direct2D1;
-using Vortice.Mathematics;
 
 namespace Direct2dCad.Rendering.Direct2D.Scene;
 
@@ -150,9 +148,13 @@ internal sealed class Direct2DBackgroundRenderer(
         viewport = Direct2DCoordinateSystem.LocalViewport(viewport, localOrigin);
         if (localOrigin != default) origin = new CadOriginSettings
         {
-            Position = origin.Position - (localOrigin - CadPointD.Origin), DisplayType = origin.DisplayType,
-            MarkerType = origin.MarkerType, LinePattern = origin.LinePattern, Color = origin.Color,
-            Size = origin.Size, StrokeWidth = origin.StrokeWidth
+            Position = origin.Position - (localOrigin - CadPointD.Origin),
+            DisplayType = origin.DisplayType,
+            MarkerType = origin.MarkerType,
+            LinePattern = origin.LinePattern,
+            Color = origin.Color,
+            Size = origin.Size,
+            StrokeWidth = origin.StrokeWidth
         };
         var rasterization = OriginRasterization.Create(
             viewport,

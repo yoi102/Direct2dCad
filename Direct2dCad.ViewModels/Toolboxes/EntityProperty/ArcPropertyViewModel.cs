@@ -2,7 +2,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.ViewModels.Toolboxes.EntityProperty;
@@ -63,7 +62,7 @@ public partial class ArcPropertyViewModel : EntityPropertyViewModel,
     [ObservableProperty]
     public partial bool IsVisible { get; set; }
 
-    public bool ColorControlsEnabled => !UseByLayerColor;
+    public bool ColorControlsEnabled => SupportsColorSourceSelection ? IsExplicitColorSource : !UseByLayerColor;
 
     public bool LineWeightControlsEnabled => !UseByLayerLineWeight;
 
@@ -312,7 +311,7 @@ public partial class TransientArcPropertyViewModel : EntityPropertyViewModel,
     [ObservableProperty]
     public partial bool IsVisible { get; set; }
 
-    public bool ColorControlsEnabled => !UseByLayerColor;
+    public bool ColorControlsEnabled => SupportsColorSourceSelection ? IsExplicitColorSource : !UseByLayerColor;
     public bool LineWeightControlsEnabled => !UseByLayerLineWeight;
 
     public void RefreshFromDocument()

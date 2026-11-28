@@ -36,21 +36,23 @@
         <mah:WindowCommands>
             <Button Margin="15 0 0 0"
                     Content="{md:PackIcon Kind=Github, Size=20}"
+                    ToolTip="{I18N {x:Static r:LangKeys.A11yOpenProjectPage}}"
+                    AutomationProperties.Name="{I18N {x:Static r:LangKeys.A11yOpenProjectPage}}"
                     Click="IconClicked"
                     Width="35"
                     Height="22" />
             <Menu VerticalAlignment="Center"
                   md:MenuAssist.TopLevelMenuItemHeight="25">
-                <MenuItem Foreground="White"
+                <MenuItem Foreground="{DynamicResource MahApps.Brushes.IdealForeground}"
                           AutomationProperties.AutomationId="WindowFileMenu"
-                          Header="{I18N {x:Static r:LangKeys.File}}">
+                          Header="{I18N {x:Static r:LangKeys.KeysMenuFile}}">
                     <MenuItem.Resources>
                         <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
                             <Setter Property="Foreground" Value="{DynamicResource MaterialDesign.Brush.Foreground}" />
                         </Style>
                     </MenuItem.Resources>
                     <MenuItem Command="{Binding NewCommand}"
-                              InputGestureText="{x:Static keys:CadShortcutCatalog.NewGesture}"
+                              InputGestureText="{Binding New, Source={x:Static keys:CadShortcutCatalog.Display}}"
                               ToolTip="{I18N {x:Static r:LangKeys.ShortcutApplicationScope}}"
                               AutomationProperties.HelpText="{I18N {x:Static r:LangKeys.ShortcutApplicationScope}}"
                               Icon="{md:PackIcon Kind=FilePlus}"
@@ -71,7 +73,7 @@
                     </MenuItem>
                     <Separator />
                     <MenuItem Command="{Binding OpenFileCommand}"
-                              InputGestureText="{x:Static keys:CadShortcutCatalog.OpenGesture}"
+                              InputGestureText="{Binding Open, Source={x:Static keys:CadShortcutCatalog.Display}}"
                               ToolTip="{I18N {x:Static r:LangKeys.ShortcutApplicationScope}}"
                               AutomationProperties.HelpText="{I18N {x:Static r:LangKeys.ShortcutApplicationScope}}"
                               Icon="{md:PackIcon Kind=FolderOpen}"
@@ -83,7 +85,7 @@
                               Header="{I18N {x:Static r:LangKeys.ImportDxf}}" />
                     <Separator Visibility="{Binding CurrentEditorTabViewModel, Converter={x:Static cv:DefaultToVisibilityConverter.NotCollapsedInstance}}" />
                     <MenuItem Command="{Binding CurrentEditorTabViewModel.SaveFileCommand}"
-                              InputGestureText="{x:Static keys:CadShortcutCatalog.SaveGesture}"
+                              InputGestureText="{Binding Save, Source={x:Static keys:CadShortcutCatalog.Display}}"
                               ToolTip="{I18N {x:Static r:LangKeys.ShortcutApplicationScope}}"
                               AutomationProperties.HelpText="{I18N {x:Static r:LangKeys.ShortcutApplicationScope}}"
                               Icon="{md:PackIcon Kind=ContentSave}"
@@ -91,7 +93,7 @@
                               Visibility="{Binding CurrentEditorTabViewModel, Converter={x:Static cv:DefaultToVisibilityConverter.NotCollapsedInstance}}"
                               Header="{I18N {x:Static r:LangKeys.Save}}" />
                     <MenuItem Command="{Binding CurrentEditorTabViewModel.SaveAsFileCommand}"
-                              InputGestureText="{x:Static keys:CadShortcutCatalog.SaveAsGesture}"
+                              InputGestureText="{Binding SaveAs, Source={x:Static keys:CadShortcutCatalog.Display}}"
                               ToolTip="{I18N {x:Static r:LangKeys.ShortcutApplicationScope}}"
                               AutomationProperties.HelpText="{I18N {x:Static r:LangKeys.ShortcutApplicationScope}}"
                               Icon="{md:PackIcon Kind=ContentSaveAdd}"
@@ -111,7 +113,7 @@
                     <Separator Visibility="{Binding IsPrintAvailable, Converter={x:Static cv:DefaultToVisibilityConverter.NotCollapsedInstance}}" />
                     <MenuItem Command="{Binding CurrentEditorTabViewModel.PrintCommand}"
                               Icon="{md:PackIcon Kind=Printer}"
-                              InputGestureText="{x:Static keys:CadShortcutCatalog.PrintGesture}"
+                              InputGestureText="{Binding Print, Source={x:Static keys:CadShortcutCatalog.Display}}"
                               ToolTip="{I18N {x:Static r:LangKeys.ShortcutApplicationScope}}"
                               AutomationProperties.HelpText="{I18N {x:Static r:LangKeys.ShortcutApplicationScope}}"
                               AutomationProperties.AutomationId="FileMenuPrintItem"
@@ -129,20 +131,24 @@
                 <ToggleButton Style="{StaticResource MaterialDesignActionSecondaryToggleButton}"
                               Content="{md:PackIcon Kind=PinOff,  Size=20}"
                               IsChecked="{Binding Topmost}"
+                              ToolTip="{I18N {x:Static r:LangKeys.Topmost}}"
+                              AutomationProperties.Name="{I18N {x:Static r:LangKeys.Topmost}}"
                               Background="Transparent"
-                              Foreground="White"
+                              Foreground="{DynamicResource MahApps.Brushes.IdealForeground}"
                               md:ToggleButtonAssist.OnContent="{md:PackIcon Kind=Pin}" />
                 <ToggleButton md:ToggleButtonAssist.OnContent="{md:PackIcon Kind=WeatherNight}"
                               Background="Transparent"
                               Content="{md:PackIcon Kind=WhiteBalanceSunny,Size=20}"
-                              Foreground="White"
+                              Foreground="{DynamicResource MahApps.Brushes.IdealForeground}"
                               IsChecked="{Binding IsDarkTheme}"
+                              ToolTip="{I18N {x:Static r:LangKeys.DarkTheme}}"
+                              AutomationProperties.Name="{I18N {x:Static r:LangKeys.DarkTheme}}"
                               Style="{StaticResource MaterialDesignActionSecondaryToggleButton}" />
 
                 <Menu VerticalAlignment="Center"
                       md:MenuAssist.TopLevelMenuItemHeight="25"
                       Width="70">
-                    <MenuItem Foreground="White"
+                    <MenuItem Foreground="{DynamicResource MahApps.Brushes.IdealForeground}"
                               Header="{Binding CurrentCultureLCID, Converter={x:Static cv:LCIDToStringConverter.Instance}}">
                         <MenuItem Command="{Binding ChangeCultureCommand}"
                                   CommandParameter="1033"
@@ -176,7 +182,7 @@
                 <Grid  Grid.Row="1">
                     <Grid.Resources>
 
-                        <!--侧边栏工具箱的DataTemplate-->
+                        <!--DataTemplate for the sidebar toolboxes-->
                         <!-- DataTemplate: how to render each toolbox VM's content -->
                         <DataTemplate DataType="{x:Type vm_tb:EntityPropertiesToolboxViewModel}">
                             <v_tb:EntityPropertiesToolboxView />
@@ -268,7 +274,7 @@
                                                      LayoutItemContainerStyleSelector="{StaticResource PanesStyleSelector}">
                         <i:Interaction.Triggers>
 
-                            <!-- 文档关闭前 -->
+                            <!-- Before a document closes -->
                             <i:EventTrigger EventName="DocumentClosed">
                                 <i:InvokeCommandAction Command="{Binding DocumentClosedCommand}"
                                                        EventArgsParameterPath="Document.Content"
@@ -287,27 +293,130 @@
                                     <avalonDock:LayoutDocumentPane x:Name="LayoutDocumentPane">
                                         <avalonDock:LayoutDocument Title="{I18N {x:Static r:LangKeys.Welcome}}"
                                                                    ContentId="welcome">
-                                            <Border Background="{DynamicResource AppEditorBg}"
+                                            <Border x:Name="WelcomePage"
+                                                    Background="{DynamicResource MaterialDesign.Brush.Background}"
+                                                    d:DataContext="{d:DesignInstance Type=vm:WelcomeViewModel}"
                                                     Padding="40">
-                                                <StackPanel VerticalAlignment="Center"
-                                                            HorizontalAlignment="Center">
-                                                    <md:PackIcon  Kind="HandWaveOutline"
-                                                                  HorizontalAlignment="Center"
-                                                                  VerticalAlignment="Center"
-                                                                  Width="80"
-                                                                  Height="80" />
-                                                    <TextBlock Margin="0 20 0 0"
-                                                               Text="{I18N {x:Static r:LangKeys.Direct2dCad}}"
-                                                               FontSize="28"
-                                                               FontWeight="Light"
-                                                               HorizontalAlignment="Center" />
-
-                                                    <TextBlock Margin="0 25 0 0"
-                                                               FontSize="13"
-                                                               TextAlignment="Center"
-                                                               LineHeight="24">
-                                                    </TextBlock>
-                                                </StackPanel>
+                                                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                                              HorizontalScrollBarVisibility="Disabled">
+                                                    <Grid MaxWidth="760"
+                                                          VerticalAlignment="Center"
+                                                          HorizontalAlignment="Center">
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="Auto" />
+                                                            <RowDefinition Height="Auto" />
+                                                        </Grid.RowDefinitions>
+                                                        <StackPanel Orientation="Horizontal"
+                                                                    Margin="0 0 0 28">
+                                                            <md:PackIcon Kind="HandWaveOutline"
+                                                                         VerticalAlignment="Center"
+                                                                         Width="56"
+                                                                         Height="56" />
+                                                            <StackPanel Margin="18 0 0 0"
+                                                                        VerticalAlignment="Center">
+                                                                <TextBlock Text="{I18N {x:Static r:LangKeys.Direct2dCad}}"
+                                                                           FontSize="28"
+                                                                           FontWeight="Light" />
+                                                                <TextBlock Margin="0 4 0 0"
+                                                                           Opacity="0.7"
+                                                                           Text="{I18N {x:Static r:LangKeys.StartTagline}}" />
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                        <Grid Grid.Row="1">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="240" />
+                                                                <ColumnDefinition Width="40" />
+                                                                <ColumnDefinition Width="*"
+                                                                                  MinWidth="280" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel>
+                                                                <TextBlock Margin="0 0 0 10"
+                                                                           FontSize="16"
+                                                                           Text="{I18N {x:Static r:LangKeys.StartSection}}" />
+                                                                <Button Style="{StaticResource MaterialDesignFlatButton}"
+                                                                        HorizontalContentAlignment="Left"
+                                                                        Command="{Binding NewDrawingCommand}"
+                                                                        AutomationProperties.AutomationId="WelcomeNewDrawingButton"
+                                                                        AutomationProperties.Name="{I18N {x:Static r:LangKeys.StartNewDrawing}}">
+                                                                    <StackPanel Orientation="Horizontal">
+                                                                        <md:PackIcon Kind="FilePlusOutline" VerticalAlignment="Center" />
+                                                                        <TextBlock Margin="10 0 0 0" Text="{I18N {x:Static r:LangKeys.StartNewDrawing}}" />
+                                                                    </StackPanel>
+                                                                </Button>
+                                                                <Button Style="{StaticResource MaterialDesignFlatButton}"
+                                                                        HorizontalContentAlignment="Left"
+                                                                        Command="{Binding OpenCommand}"
+                                                                        AutomationProperties.AutomationId="WelcomeOpenButton"
+                                                                        AutomationProperties.Name="{I18N {x:Static r:LangKeys.StartOpenDrawing}}">
+                                                                    <StackPanel Orientation="Horizontal">
+                                                                        <md:PackIcon Kind="FolderOpenOutline" VerticalAlignment="Center" />
+                                                                        <TextBlock Margin="10 0 0 0" Text="{I18N {x:Static r:LangKeys.StartOpenDrawing}}" />
+                                                                    </StackPanel>
+                                                                </Button>
+                                                                <Button Style="{StaticResource MaterialDesignFlatButton}"
+                                                                        HorizontalContentAlignment="Left"
+                                                                        Command="{Binding OpenSampleCommand}"
+                                                                        AutomationProperties.AutomationId="WelcomeOpenSampleButton"
+                                                                        AutomationProperties.Name="{I18N {x:Static r:LangKeys.StartOpenSample}}">
+                                                                    <StackPanel Orientation="Horizontal">
+                                                                        <md:PackIcon Kind="ShapeOutline" VerticalAlignment="Center" />
+                                                                        <TextBlock Margin="10 0 0 0" Text="{I18N {x:Static r:LangKeys.StartOpenSample}}" />
+                                                                    </StackPanel>
+                                                                </Button>
+                                                                <TextBlock Margin="0 18 0 0"
+                                                                           FontSize="12"
+                                                                           Opacity="0.6"
+                                                                           TextWrapping="Wrap"
+                                                                           Text="{I18N {x:Static r:LangKeys.StartDropHint}}" />
+                                                            </StackPanel>
+                                                            <DockPanel Grid.Column="2">
+                                                                <DockPanel DockPanel.Dock="Top"
+                                                                           Margin="0 0 0 6">
+                                                                    <Button DockPanel.Dock="Right"
+                                                                            Style="{StaticResource MaterialDesignFlatButton}"
+                                                                            Command="{Binding ClearRecentCommand}"
+                                                                            Content="{I18N {x:Static r:LangKeys.StartClearRecent}}"
+                                                                            ToolTip="{I18N {x:Static r:LangKeys.StartClearRecentHint}}"
+                                                                            AutomationProperties.Name="{I18N {x:Static r:LangKeys.StartClearRecent}}" AutomationProperties.AutomationId="WelcomeClearRecentButton" />
+                                                                    <TextBlock VerticalAlignment="Center"
+                                                                               FontSize="16"
+                                                                               Text="{I18N {x:Static r:LangKeys.StartRecentFiles}}" />
+                                                                </DockPanel>
+                                                                <TextBlock DockPanel.Dock="Top"
+                                                                           Margin="16 4 0 0"
+                                                                           Opacity="0.6"
+                                                                           TextWrapping="Wrap"
+                                                                           Text="{I18N {x:Static r:LangKeys.StartNoRecentFiles}}"
+                                                                           Visibility="{Binding HasRecentFiles, Converter={x:Static cv:DefaultToVisibilityConverter.CollapsedInstance}}" />
+                                                                <ItemsControl ItemsSource="{Binding RecentFiles}"
+                                                                              AutomationProperties.AutomationId="WelcomeRecentFiles">
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate DataType="{x:Type vm:RecentFileItemViewModel}">
+                                                                            <Button Style="{StaticResource MaterialDesignFlatButton}"
+                                                                                    Height="Auto"
+                                                                                    Padding="16 5"
+                                                                                    HorizontalAlignment="Stretch"
+                                                                                    HorizontalContentAlignment="Left"
+                                                                                    ToolTip="{Binding Path}"
+                                                                                    Command="{Binding DataContext.OpenRecentCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" AutomationProperties.Name="{Binding FileName}"
+                                                                                    CommandParameter="{Binding}">
+                                                                                <StackPanel>
+                                                                                    <TextBlock Text="{Binding FileName}"
+                                                                                               TextTrimming="CharacterEllipsis" />
+                                                                                    <TextBlock FontSize="11"
+                                                                                               Opacity="0.65"
+                                                                                               Foreground="{DynamicResource MaterialDesign.Brush.Foreground}"
+                                                                                               Text="{Binding Folder}"
+                                                                                               TextTrimming="CharacterEllipsis" />
+                                                                                </StackPanel>
+                                                                            </Button>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                            </DockPanel>
+                                                        </Grid>
+                                                    </Grid>
+                                                </ScrollViewer>
                                             </Border>
                                         </avalonDock:LayoutDocument>
                                     </avalonDock:LayoutDocumentPane>

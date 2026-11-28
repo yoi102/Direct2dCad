@@ -129,22 +129,6 @@
     <value>3-Point Arc</value>
     <comment>3-Point Arc</comment>
   </data>
-  <data name="ArcStartCenterEnd" xml:space="preserve">
-    <value>Start, Center, End Arc</value>
-    <comment>Start, Center, End Arc</comment>
-  </data>
-  <data name="ArcStartCenterAngle" xml:space="preserve">
-    <value>Start, Center, Angle Arc</value>
-    <comment>Start, Center, Angle Arc</comment>
-  </data>
-  <data name="ArcStartCenterLength" xml:space="preserve">
-    <value>Start, Center, Length Arc</value>
-    <comment>Start, Center, Length Arc</comment>
-  </data>
-  <data name="ArcStartEndAngle" xml:space="preserve">
-    <value>Start, End, Angle Arc</value>
-    <comment>Start, End, Angle Arc</comment>
-  </data>
   <data name="ArcStartEndDirection" xml:space="preserve">
     <value>Start, End, Direction Arc</value>
     <comment>Start, End, Direction Arc</comment>
@@ -156,14 +140,6 @@
   <data name="ArcCenterStartEnd" xml:space="preserve">
     <value>Center, Start, End Arc</value>
     <comment>Center, Start, End Arc</comment>
-  </data>
-  <data name="ArcCenterStartAngle" xml:space="preserve">
-    <value>Center, Start, Angle Arc</value>
-    <comment>Center, Start, Angle Arc</comment>
-  </data>
-  <data name="ArcCenterStartLength" xml:space="preserve">
-    <value>Center, Start, Length Arc</value>
-    <comment>Center, Start, Length Arc</comment>
   </data>
   <data name="ArcContinue" xml:space="preserve">
     <value>Continue Arc</value>
@@ -1767,7 +1743,7 @@
   <data name="QueryingDrawing" xml:space="preserve"><value>Querying drawing…</value></data>
   <data name="CompatibleCopyOverwrite" xml:space="preserve"><value>The selected file will be overwritten.</value></data>
   <data name="HelpAvailableCommands" xml:space="preserve"><value>Available commands:</value></data>
-  <data name="HelpCoordinateExamples" xml:space="preserve"><value>Coordinates: LINE → 1.25,2.75 → @10,0 or @10&lt;45. ARC SCE → start → center → end direction. OFFSET → distance → source → side → DONE. Explicit coordinates bypass snapping.</value></data>
+  <data name="HelpCoordinateExamples" xml:space="preserve"><value>Coordinates: LINE → 1.25,2.75 → @10,0 or @10&lt;45. ARC CSE → center → start → end direction. OFFSET → distance → source → side → DONE. Explicit coordinates bypass snapping.</value></data>
   <data name="HelpHELP" xml:space="preserve"><value>List commands or show command help.</value></data>
   <data name="HelpCLEAR" xml:space="preserve"><value>Clear terminal output.</value></data>
   <data name="HelpSTATUS" xml:space="preserve"><value>Show document and interaction status.</value></data>
@@ -1783,7 +1759,7 @@
   <data name="HelpPASTE" xml:space="preserve"><value>Move the paste preview and click to place.</value></data>
   <data name="HelpLINE" xml:space="preserve"><value>Specify start and end; decimals and relative coordinates are supported.</value></data>
   <data name="HelpCIRCLE" xml:space="preserve"><value>Choose RADIUS, DIAMETER, 2P or 3P; follow the point prompt.</value></data>
-  <data name="HelpARC" xml:space="preserve"><value>SCE: start → center → end direction. 3P: start → through → end.</value></data>
+  <data name="HelpARC" xml:space="preserve"><value>CSE: center → start → end direction. 3P: start → through → end.</value></data>
   <data name="HelpELLIPSE" xml:space="preserve"><value>CENTER: center → first axis end → second axis; ARC adds start/end directions.</value></data>
   <data name="HelpRECTANGLE" xml:space="preserve"><value>Specify opposite corners.</value></data>
   <data name="HelpPOLYLINE" xml:space="preserve"><value>Specify vertices; DONE completes the path.</value></data>
@@ -1810,8 +1786,6 @@
   <data name="PromptArcStart" xml:space="preserve"><value>Specify arc start</value></data>
   <data name="PromptArcThrough" xml:space="preserve"><value>Specify a point on the arc</value></data>
   <data name="PromptArcEnd" xml:space="preserve"><value>Specify end direction</value></data>
-  <data name="PromptArcAngle" xml:space="preserve"><value>Specify angle with a direction point</value></data>
-  <data name="PromptArcLength" xml:space="preserve"><value>Specify chord length with a point</value></data>
   <data name="PromptArcRadius" xml:space="preserve"><value>Specify radius with a point</value></data>
   <data name="MeasurementLength" xml:space="preserve"><value>Length</value></data>
   <data name="MeasurementError" xml:space="preserve"><value>Approximate length; estimated error</value></data>
@@ -2011,5 +1985,1067 @@
   </data>
   <data name="McpTokenCopied" xml:space="preserve">
     <value>Token copied.</value>
+  </data>
+  <data name="LowerClipboardReadFailed" xml:space="preserve">
+    <value>The clipboard could not be read: {0}</value>
+  </data>
+  <data name="KeysMenuFile" xml:space="preserve">
+    <value>_File</value>
+  </data>
+  <data name="KeysMenuView" xml:space="preserve">
+    <value>_View</value>
+  </data>
+  <data name="KeysMenuLanguage" xml:space="preserve">
+    <value>_Language</value>
+  </data>
+  <data name="L10nErrorSaveTitle" xml:space="preserve">
+    <value>Save failed</value>
+  </data>
+  <data name="L10nErrorOpenTitle" xml:space="preserve">
+    <value>Open failed</value>
+  </data>
+  <data name="L10nErrorInsertImageTitle" xml:space="preserve">
+    <value>Insert image failed</value>
+  </data>
+  <data name="L10nErrorPasteImageTitle" xml:space="preserve">
+    <value>Paste image failed</value>
+  </data>
+  <data name="L10nErrorUserSettingsTitle" xml:space="preserve">
+    <value>Settings not saved</value>
+  </data>
+  <data name="L10nErrorWorkspaceSettingsTitle" xml:space="preserve">
+    <value>Drawing workspace settings not saved</value>
+  </data>
+  <data name="L10nErrorSaveDrawing" xml:space="preserve">
+    <value>The drawing could not be saved. Your changes are still open: try again, or use Save As to choose another location.</value>
+  </data>
+  <data name="L10nErrorSaveCopy" xml:space="preserve">
+    <value>The copy could not be saved. The open drawing is unchanged: try again, or choose another location.</value>
+  </data>
+  <data name="L10nErrorOpenDrawing" xml:space="preserve">
+    <value>The drawing could not be opened. Check that the file exists and is a Direct2dCad drawing, then try again.</value>
+  </data>
+  <data name="L10nErrorImportDxf" xml:space="preserve">
+    <value>The DXF file could not be imported. Check that it is an ASCII DXF file, then try again.</value>
+  </data>
+  <data name="L10nErrorExportDxf" xml:space="preserve">
+    <value>The DXF file could not be written. The drawing is unchanged: try again, or choose another location.</value>
+  </data>
+  <data name="L10nErrorPrint" xml:space="preserve">
+    <value>The drawing could not be printed. Check that the printer is available, then try again.</value>
+  </data>
+  <data name="L10nErrorInsertImage" xml:space="preserve">
+    <value>The image could not be inserted. Check that the file is a PNG, JPEG, BMP, GIF, TIFF or WebP image that is not too large, then try again.</value>
+  </data>
+  <data name="L10nErrorPasteImage" xml:space="preserve">
+    <value>The image on the clipboard could not be pasted. Copy it again, or save it to a file and insert it from there.</value>
+  </data>
+  <data name="L10nErrorSaveUserSettings" xml:space="preserve">
+    <value>Your settings could not be saved. They still apply until you close Direct2dCad; check that the settings folder can be written to.</value>
+  </data>
+  <data name="L10nErrorSaveWorkspaceSettings" xml:space="preserve">
+    <value>The workspace settings of this drawing, such as the selection filter, could not be saved. They still apply until you close the drawing.</value>
+  </data>
+  <data name="L10nErrorMcpConfigure" xml:space="preserve">
+    <value>The MCP server could not be started with the current settings. Check the MCP port in Settings, then apply the settings again.</value>
+  </data>
+  <data name="L10nErrorMessageNotShown" xml:space="preserve">
+    <value>A message could not be shown.</value>
+  </data>
+  <data name="L10nErrorReadAccessDenied" xml:space="preserve">
+    <value>You do not have permission to read this file. Check its permissions, or copy it to a folder you can open.</value>
+  </data>
+  <data name="L10nErrorWriteAccessDenied" xml:space="preserve">
+    <value>You do not have permission to write here, or the file is read-only. Choose another location, or check the permissions of the file.</value>
+  </data>
+  <data name="L10nErrorReadFile" xml:space="preserve">
+    <value>The file could not be read. It may be in use by another program, or the drive may be unavailable.</value>
+  </data>
+  <data name="L10nErrorWriteFile" xml:space="preserve">
+    <value>The file could not be written. It may be in use by another program, or the drive may be full or unavailable.</value>
+  </data>
+  <data name="L10nErrorInvalidDrawing" xml:space="preserve">
+    <value>The file is damaged or is not a Direct2dCad drawing. If a recovery copy exists, open it from Drawing recovery.</value>
+  </data>
+  <data name="L10nErrorInvalidDxf" xml:space="preserve">
+    <value>The file is damaged or is not a supported DXF file.</value>
+  </data>
+  <data name="L10nErrorFileConflict" xml:space="preserve">
+    <value>The file was changed by another program after you opened it. Use Save As to keep both versions, or reopen the file to see the other changes.</value>
+  </data>
+  <data name="L10nErrorDetailFormat" xml:space="preserve">
+    <value>Details: {0}</value>
+  </data>
+  <data name="L10nTerminalReady" xml:space="preserve">
+    <value>Direct2dCad command line ready. Type HELP for terminal commands or TOOLS for CAD tools.</value>
+  </data>
+  <data name="L10nTerminalActiveDocumentFormat" xml:space="preserve">
+    <value>Active document: {0}</value>
+  </data>
+  <data name="L10nTerminalNoActiveDocument" xml:space="preserve">
+    <value>No active document.</value>
+  </data>
+  <data name="L10nTerminalValueAccepted" xml:space="preserve">
+    <value>Value accepted.</value>
+  </data>
+  <data name="L10nTerminalValueRejected" xml:space="preserve">
+    <value>This step does not accept that value.</value>
+  </data>
+  <data name="L10nTerminalPointSyntaxForNumberFormat" xml:space="preserve">
+    <value>A number is expected, but "{0}" is point syntax (X,Y). Use a period for decimals, for example 12.5.</value>
+  </data>
+  <data name="L10nTerminalEnterCommand" xml:space="preserve">
+    <value>Enter a command. Type HELP to list available commands.</value>
+  </data>
+  <data name="L10nTerminalUnknownCommandFormat" xml:space="preserve">
+    <value>Unknown command '{0}'. Type HELP to list available commands.</value>
+  </data>
+  <data name="L10nTerminalUnknownHelpFormat" xml:space="preserve">
+    <value>Unknown command '{0}'.</value>
+  </data>
+  <data name="L10nTerminalUsageFormat" xml:space="preserve">
+    <value>Usage: {0}</value>
+  </data>
+  <data name="L10nTerminalStatusFormat" xml:space="preserve">
+    <value>Document: {0} | Entities: {1} | Selected: {2} | Mode: {3}</value>
+  </data>
+  <data name="L10nTerminalNothingToUndo" xml:space="preserve">
+    <value>Nothing to undo.</value>
+  </data>
+  <data name="L10nTerminalUndoCompleted" xml:space="preserve">
+    <value>Undo completed.</value>
+  </data>
+  <data name="L10nTerminalNothingToRedo" xml:space="preserve">
+    <value>Nothing to redo.</value>
+  </data>
+  <data name="L10nTerminalRedoCompleted" xml:space="preserve">
+    <value>Redo completed.</value>
+  </data>
+  <data name="L10nTerminalViewFitted" xml:space="preserve">
+    <value>View fitted to visible content.</value>
+  </data>
+  <data name="L10nTerminalSelectedFormat" xml:space="preserve">
+    <value>Selected {0} entities.</value>
+  </data>
+  <data name="L10nTerminalDeletedFormat" xml:space="preserve">
+    <value>Deleted {0} entities.</value>
+  </data>
+  <data name="L10nTerminalNothingSelected" xml:space="preserve">
+    <value>Nothing is selected.</value>
+  </data>
+  <data name="L10nTerminalCopiedFormat" xml:space="preserve">
+    <value>Copied {0}.</value>
+  </data>
+  <data name="L10nTerminalCopyUnavailable" xml:space="preserve">
+    <value>Nothing is selected or the selection contains no supported CAD content.</value>
+  </data>
+  <data name="L10nTerminalPastePreviewFormat" xml:space="preserve">
+    <value>Paste preview active for {0}. Move it and click to place.</value>
+  </data>
+  <data name="L10nTerminalPasteUnavailable" xml:space="preserve">
+    <value>The clipboard does not contain supported CAD content.</value>
+  </data>
+  <data name="L10nTerminalEntityOne" xml:space="preserve">
+    <value>1 entity</value>
+  </data>
+  <data name="L10nTerminalEntitiesFormat" xml:space="preserve">
+    <value>{0} entities</value>
+  </data>
+  <data name="L10nTerminalBlockReferenceOne" xml:space="preserve">
+    <value>1 block reference</value>
+  </data>
+  <data name="L10nTerminalBlockReferencesFormat" xml:space="preserve">
+    <value>{0} block references</value>
+  </data>
+  <data name="L10nTerminalBlockDefinitionOne" xml:space="preserve">
+    <value>1 dependent block definition</value>
+  </data>
+  <data name="L10nTerminalBlockDefinitionsFormat" xml:space="preserve">
+    <value>{0} dependent block definitions</value>
+  </data>
+  <data name="L10nTerminalListSeparator" xml:space="preserve">
+    <value>, </value>
+  </data>
+  <data name="L10nTerminalStepAccepted" xml:space="preserve">
+    <value>Current step accepted.</value>
+  </data>
+  <data name="L10nTerminalStepIncomplete" xml:space="preserve">
+    <value>The current drawing cannot be completed yet.</value>
+  </data>
+  <data name="L10nTerminalInteractionCancelled" xml:space="preserve">
+    <value>Current interaction cancelled. Select mode active.</value>
+  </data>
+  <data name="L10nTerminalRenderStatisticsUnavailable" xml:space="preserve">
+    <value>Render statistics are not available yet.</value>
+  </data>
+  <data name="L10nTerminalModeActiveFormat" xml:space="preserve">
+    <value>{0} mode active. Specify a point on the canvas or enter X,Y.</value>
+  </data>
+  <data name="L10nTerminalModeUnavailableFormat" xml:space="preserve">
+    <value>Cannot activate {0} in the current document or space.</value>
+  </data>
+  <data name="L10nTerminalInvalidPoint" xml:space="preserve">
+    <value>Invalid point.</value>
+  </data>
+  <data name="L10nTerminalPointAcceptedFormat" xml:space="preserve">
+    <value>Point accepted: {0}</value>
+  </data>
+  <data name="L10nTerminalPointRejected" xml:space="preserve">
+    <value>The current tool does not accept point input.</value>
+  </data>
+  <data name="L10nTerminalDocumentCreatedFormat" xml:space="preserve">
+    <value>Created document "{0}".</value>
+  </data>
+  <data name="L10nTerminalDocumentOpenedFormat" xml:space="preserve">
+    <value>Opened "{0}".</value>
+  </data>
+  <data name="L10nTerminalDocumentSavedFormat" xml:space="preserve">
+    <value>Saved "{0}" to {1}</value>
+  </data>
+  <data name="L10nTerminalDocumentNotSaved" xml:space="preserve">
+    <value>The document was not saved: the save was cancelled or failed.</value>
+  </data>
+  <data name="L10nTerminalLayerListFormat" xml:space="preserve">
+    <value>Layers ({0}): {1}</value>
+  </data>
+  <data name="L10nTerminalLayerOffMark" xml:space="preserve">
+    <value>off</value>
+  </data>
+  <data name="L10nTerminalLayerLockedMark" xml:space="preserve">
+    <value>locked</value>
+  </data>
+  <data name="L10nTerminalLayerFrozenMark" xml:space="preserve">
+    <value>frozen</value>
+  </data>
+  <data name="L10nTerminalLayerCreatedFormat" xml:space="preserve">
+    <value>Created layer "{0}".</value>
+  </data>
+  <data name="L10nTerminalDrawingLayerFormat" xml:space="preserve">
+    <value>Current layer: "{0}".</value>
+  </data>
+  <data name="L10nTerminalLayerRenamedFormat" xml:space="preserve">
+    <value>Layer is now named "{0}".</value>
+  </data>
+  <data name="L10nTerminalLayerOnFormat" xml:space="preserve">
+    <value>Layer "{0}" is on.</value>
+  </data>
+  <data name="L10nTerminalLayerOffFormat" xml:space="preserve">
+    <value>Layer "{0}" is off.</value>
+  </data>
+  <data name="L10nTerminalLayerLockedFormat" xml:space="preserve">
+    <value>Layer "{0}" is locked.</value>
+  </data>
+  <data name="L10nTerminalLayerUnlockedFormat" xml:space="preserve">
+    <value>Layer "{0}" is unlocked.</value>
+  </data>
+  <data name="L10nTerminalLayerFrozenFormat" xml:space="preserve">
+    <value>Layer "{0}" is frozen.</value>
+  </data>
+  <data name="L10nTerminalLayerThawedFormat" xml:space="preserve">
+    <value>Layer "{0}" is thawed.</value>
+  </data>
+  <data name="L10nTerminalToolFailedFormat" xml:space="preserve">
+    <value>{0} failed: {1}</value>
+  </data>
+  <data name="L10nHelpBACK" xml:space="preserve">
+    <value>Undo the last uncommitted drawing point.</value>
+  </data>
+  <data name="L10nHelpSPLINECV" xml:space="preserve">
+    <value>Enter control-point spline drawing mode.</value>
+  </data>
+  <data name="L10nHelpDIMLINEAR" xml:space="preserve">
+    <value>Create a horizontal dimension.</value>
+  </data>
+  <data name="L10nHelpDIMVERTICAL" xml:space="preserve">
+    <value>Create a vertical dimension.</value>
+  </data>
+  <data name="L10nHelpDIMALIGNED" xml:space="preserve">
+    <value>Create an aligned dimension.</value>
+  </data>
+  <data name="L10nHelpDIMRADIUS" xml:space="preserve">
+    <value>Choose a circle or arc and place a radius dimension.</value>
+  </data>
+  <data name="L10nHelpDIMDIAMETER" xml:space="preserve">
+    <value>Choose a circle or arc and place a diameter dimension.</value>
+  </data>
+  <data name="L10nHelpDIMANGULAR" xml:space="preserve">
+    <value>Choose a vertex and two ray points, then place the angle.</value>
+  </data>
+  <data name="L10nHelpLEADER" xml:space="preserve">
+    <value>Create a leader with override text.</value>
+  </data>
+  <data name="L10nStrokeCapFlat" xml:space="preserve">
+    <value>Flat</value>
+  </data>
+  <data name="L10nStrokeCapSquare" xml:space="preserve">
+    <value>Square</value>
+  </data>
+  <data name="L10nStrokeCapRound" xml:space="preserve">
+    <value>Round</value>
+  </data>
+  <data name="L10nStrokeCapTriangle" xml:space="preserve">
+    <value>Triangle</value>
+  </data>
+  <data name="L10nDashSolid" xml:space="preserve">
+    <value>Solid</value>
+  </data>
+  <data name="L10nDashDash" xml:space="preserve">
+    <value>Dash</value>
+  </data>
+  <data name="L10nDashDot" xml:space="preserve">
+    <value>Dot</value>
+  </data>
+  <data name="L10nDashDashDot" xml:space="preserve">
+    <value>Dash dot</value>
+  </data>
+  <data name="L10nDashDashDotDot" xml:space="preserve">
+    <value>Dash dot dot</value>
+  </data>
+  <data name="L10nLineJoinMiter" xml:space="preserve">
+    <value>Miter</value>
+  </data>
+  <data name="L10nLineJoinBevel" xml:space="preserve">
+    <value>Bevel</value>
+  </data>
+  <data name="L10nLineJoinRound" xml:space="preserve">
+    <value>Round</value>
+  </data>
+  <data name="L10nLineJoinMiterOrBevel" xml:space="preserve">
+    <value>Miter or bevel</value>
+  </data>
+  <data name="L10nUnitWithSymbolFormat" xml:space="preserve">
+    <value>{0} ({1})</value>
+  </data>
+  <data name="L10nFileFilterDrawing" xml:space="preserve">
+    <value>Direct2dCad drawings</value>
+  </data>
+  <data name="L10nFileFilterCad" xml:space="preserve">
+    <value>CAD files</value>
+  </data>
+  <data name="L10nFileFilterDxf" xml:space="preserve">
+    <value>DXF files</value>
+  </data>
+  <data name="L10nFileFilterImages" xml:space="preserve">
+    <value>Image files</value>
+  </data>
+  <data name="L10nFileFilterAll" xml:space="preserve">
+    <value>All files</value>
+  </data>
+  <data name="L10nDxfPaperSpace" xml:space="preserve">
+    <value>Paper space layout content</value>
+  </data>
+  <data name="L10nDxf3D" xml:space="preserve">
+    <value>3D or extruded objects</value>
+  </data>
+  <data name="L10nDxfInvalidFormat" xml:space="preserve">
+    <value>Invalid {0}</value>
+  </data>
+  <data name="L10nDxfDegenerateFormat" xml:space="preserve">
+    <value>Degenerate {0}</value>
+  </data>
+  <data name="L10nDxfZeroRadiusFormat" xml:space="preserve">
+    <value>{0} with zero or negative radius</value>
+  </data>
+  <data name="L10nDxfPolylineWidth" xml:space="preserve">
+    <value>Polyline width omitted</value>
+  </data>
+  <data name="L10nDxfTextAlignment" xml:space="preserve">
+    <value>Unsupported TEXT alignment or shape</value>
+  </data>
+  <data name="L10nDxfTextHeight" xml:space="preserve">
+    <value>TEXT with zero or negative height</value>
+  </data>
+  <data name="L10nDxfTextFont" xml:space="preserve">
+    <value>Text font substituted</value>
+  </data>
+  <data name="L10nDxfTextEffects" xml:space="preserve">
+    <value>Text font and effects substituted</value>
+  </data>
+  <data name="L10nDxfMinsert" xml:space="preserve">
+    <value>Block arrays (MINSERT)</value>
+  </data>
+  <data name="L10nDxfAnonymousBlock" xml:space="preserve">
+    <value>Insertions of special anonymous blocks</value>
+  </data>
+  <data name="L10nDxfMissingBlock" xml:space="preserve">
+    <value>Insertions of missing blocks</value>
+  </data>
+  <data name="L10nDxfLineTypeSubstituted" xml:space="preserve">
+    <value>Custom line type substituted</value>
+  </data>
+  <data name="L10nDxfAciColor" xml:space="preserve">
+    <value>ACI color substituted</value>
+  </data>
+  <data name="L10nDxfDimensionFlattened" xml:space="preserve">
+    <value>Dimensions written as plain lines and text</value>
+  </data>
+  <data name="L10nDxfRegionCurves" xml:space="preserve">
+    <value>Regions converted to exact boundary curves</value>
+  </data>
+  <data name="L10nDxfRegionPolylines" xml:space="preserve">
+    <value>Regions converted to boundary polylines</value>
+  </data>
+  <data name="L10nDxfFillOmitted" xml:space="preserve">
+    <value>Fill omitted</value>
+  </data>
+  <data name="L10nDxfLockOmitted" xml:space="preserve">
+    <value>Entity lock omitted</value>
+  </data>
+  <data name="L10nDxfCapsJoinsOmitted" xml:space="preserve">
+    <value>Line caps and joins omitted</value>
+  </data>
+  <data name="L10nDxfDashDotDot" xml:space="preserve">
+    <value>Dash dot dot pattern substituted</value>
+  </data>
+  <data name="L10nDxfLineWeightRounded" xml:space="preserve">
+    <value>Line weight rounded to a standard DXF value</value>
+  </data>
+  <data name="L10nDxfNameReplaced" xml:space="preserve">
+    <value>Layer or block name changed to a valid DXF name</value>
+  </data>
+  <data name="L10nDxfLineTypeOmitted" xml:space="preserve">
+    <value>Custom line type omitted</value>
+  </data>
+  <data name="L10nDxfUnitless" xml:space="preserve">
+    <value>Drawing has no unit</value>
+  </data>
+  <data name="L10nDxfShapeText" xml:space="preserve">
+    <value>CAD text</value>
+  </data>
+  <data name="L10nDxfRasterImage" xml:space="preserve">
+    <value>Raster images</value>
+  </data>
+  <data name="L10nDxfOleObject" xml:space="preserve">
+    <value>OLE objects</value>
+  </data>
+  <data name="L10nDxfSplinePath" xml:space="preserve">
+    <value>Paths with spline segments</value>
+  </data>
+  <data name="L10nDxfReportLineFormat" xml:space="preserve">
+    <value>{0}: {1}</value>
+  </data>
+  <data name="L10nUndoFormat" xml:space="preserve">
+    <value>Undo {0}</value>
+  </data>
+  <data name="L10nRedoFormat" xml:space="preserve">
+    <value>Redo {0}</value>
+  </data>
+  <data name="L10nUndoNothing" xml:space="preserve">
+    <value>Nothing to undo</value>
+  </data>
+  <data name="L10nRedoNothing" xml:space="preserve">
+    <value>Nothing to redo</value>
+  </data>
+  <data name="L10nCommandAddArc" xml:space="preserve">
+    <value>Add Arc</value>
+  </data>
+  <data name="L10nCommandAddCircle" xml:space="preserve">
+    <value>Add Circle</value>
+  </data>
+  <data name="L10nCommandAddCompositePath" xml:space="preserve">
+    <value>Add Composite Path</value>
+  </data>
+  <data name="L10nCommandAddDimension" xml:space="preserve">
+    <value>Add Dimension</value>
+  </data>
+  <data name="L10nCommandAddEllipseArc" xml:space="preserve">
+    <value>Add Elliptical Arc</value>
+  </data>
+  <data name="L10nCommandAddEllipse" xml:space="preserve">
+    <value>Add Ellipse</value>
+  </data>
+  <data name="L10nCommandAddImage" xml:space="preserve">
+    <value>Add Image</value>
+  </data>
+  <data name="L10nCommandAddLayoutViewport" xml:space="preserve">
+    <value>Add Layout Viewport</value>
+  </data>
+  <data name="L10nCommandAddLine" xml:space="preserve">
+    <value>Add Line</value>
+  </data>
+  <data name="L10nCommandAddOLEObject" xml:space="preserve">
+    <value>Add OLE Object</value>
+  </data>
+  <data name="L10nCommandAddPolygon" xml:space="preserve">
+    <value>Add Polygon</value>
+  </data>
+  <data name="L10nCommandAddPolyline" xml:space="preserve">
+    <value>Add Polyline</value>
+  </data>
+  <data name="L10nCommandAddRectangle" xml:space="preserve">
+    <value>Add Rectangle</value>
+  </data>
+  <data name="L10nCommandAddShapeText" xml:space="preserve">
+    <value>Add CAD Text</value>
+  </data>
+  <data name="L10nCommandAddSpline" xml:space="preserve">
+    <value>Add Spline</value>
+  </data>
+  <data name="L10nCommandAddText" xml:space="preserve">
+    <value>Add Text</value>
+  </data>
+  <data name="L10nCommandChangeLayer" xml:space="preserve">
+    <value>Change Layer</value>
+  </data>
+  <data name="L10nCommandCreateBlock" xml:space="preserve">
+    <value>Create Block</value>
+  </data>
+  <data name="L10nCommandCreateFillStyle" xml:space="preserve">
+    <value>Create Fill Style</value>
+  </data>
+  <data name="L10nCommandCreateGraphicStyle" xml:space="preserve">
+    <value>Create Graphic Style</value>
+  </data>
+  <data name="L10nCommandCreateHatchPattern" xml:space="preserve">
+    <value>Create Hatch Pattern</value>
+  </data>
+  <data name="L10nCommandCreateLayer" xml:space="preserve">
+    <value>Create Layer</value>
+  </data>
+  <data name="L10nCommandCreateLayout" xml:space="preserve">
+    <value>Create Layout</value>
+  </data>
+  <data name="L10nCommandCreateLineType" xml:space="preserve">
+    <value>Create Line Type</value>
+  </data>
+  <data name="L10nCommandCreateTextStyle" xml:space="preserve">
+    <value>Create Text Style</value>
+  </data>
+  <data name="L10nCommandDeleteBlock" xml:space="preserve">
+    <value>Delete Block</value>
+  </data>
+  <data name="L10nCommandDeleteEntities" xml:space="preserve">
+    <value>Delete Entities</value>
+  </data>
+  <data name="L10nCommandDeleteHatchPattern" xml:space="preserve">
+    <value>Delete Hatch Pattern</value>
+  </data>
+  <data name="L10nCommandDeleteLayer" xml:space="preserve">
+    <value>Delete Layer</value>
+  </data>
+  <data name="L10nCommandDeleteLayout" xml:space="preserve">
+    <value>Delete Layout</value>
+  </data>
+  <data name="L10nCommandDeleteLineType" xml:space="preserve">
+    <value>Delete Line Type</value>
+  </data>
+  <data name="L10nCommandDeleteStyle" xml:space="preserve">
+    <value>Delete Style</value>
+  </data>
+  <data name="L10nCommandDuplicateEntities" xml:space="preserve">
+    <value>Duplicate Entities</value>
+  </data>
+  <data name="L10nCommandInsertBlock" xml:space="preserve">
+    <value>Insert Block</value>
+  </data>
+  <data name="L10nCommandMirrorEntities" xml:space="preserve">
+    <value>Mirror Entities</value>
+  </data>
+  <data name="L10nCommandMoveEntities" xml:space="preserve">
+    <value>Move Entities</value>
+  </data>
+  <data name="L10nCommandPasteEntities" xml:space="preserve">
+    <value>Paste Entities</value>
+  </data>
+  <data name="L10nCommandRemoveLayoutViewport" xml:space="preserve">
+    <value>Remove Layout Viewport</value>
+  </data>
+  <data name="L10nCommandRenameBlock" xml:space="preserve">
+    <value>Rename Block</value>
+  </data>
+  <data name="L10nCommandRenameEntity" xml:space="preserve">
+    <value>Rename Entity</value>
+  </data>
+  <data name="L10nCommandRenameLayer" xml:space="preserve">
+    <value>Rename Layer</value>
+  </data>
+  <data name="L10nCommandRenameLayout" xml:space="preserve">
+    <value>Rename Layout</value>
+  </data>
+  <data name="L10nCommandRenameLineType" xml:space="preserve">
+    <value>Rename Line Type</value>
+  </data>
+  <data name="L10nCommandRenameStyle" xml:space="preserve">
+    <value>Rename Style</value>
+  </data>
+  <data name="L10nCommandRotateEntities" xml:space="preserve">
+    <value>Rotate Entities</value>
+  </data>
+  <data name="L10nCommandScaleEntities" xml:space="preserve">
+    <value>Scale Entities</value>
+  </data>
+  <data name="L10nCommandSetArcGeometry" xml:space="preserve">
+    <value>Edit Arc</value>
+  </data>
+  <data name="L10nCommandSetBackgroundColor" xml:space="preserve">
+    <value>Set Background Color</value>
+  </data>
+  <data name="L10nCommandSetBlockBasePoint" xml:space="preserve">
+    <value>Set Block Base Point</value>
+  </data>
+  <data name="L10nCommandSetBlockDefinition" xml:space="preserve">
+    <value>Edit Block Definition</value>
+  </data>
+  <data name="L10nCommandSetBlockTransform" xml:space="preserve">
+    <value>Transform Block Reference</value>
+  </data>
+  <data name="L10nCommandSetCircleGeometry" xml:space="preserve">
+    <value>Edit Circle</value>
+  </data>
+  <data name="L10nCommandSetCompositePathGeometry" xml:space="preserve">
+    <value>Edit Composite Path</value>
+  </data>
+  <data name="L10nCommandSetDimension" xml:space="preserve">
+    <value>Edit Dimension</value>
+  </data>
+  <data name="L10nCommandSetDocumentSettings" xml:space="preserve">
+    <value>Change Document Settings</value>
+  </data>
+  <data name="L10nCommandSetDocumentViewSettings" xml:space="preserve">
+    <value>Change View Settings</value>
+  </data>
+  <data name="L10nCommandSetEllipseArcGeometry" xml:space="preserve">
+    <value>Edit Elliptical Arc</value>
+  </data>
+  <data name="L10nCommandSetEllipseGeometry" xml:space="preserve">
+    <value>Edit Ellipse</value>
+  </data>
+  <data name="L10nCommandSetEntityColorSource" xml:space="preserve">
+    <value>Change Color Source</value>
+  </data>
+  <data name="L10nCommandSetEntityColor" xml:space="preserve">
+    <value>Change Color</value>
+  </data>
+  <data name="L10nCommandSetEntityFillStyle" xml:space="preserve">
+    <value>Change Fill Style</value>
+  </data>
+  <data name="L10nCommandSetEntityGraphicStyle" xml:space="preserve">
+    <value>Change Graphic Style</value>
+  </data>
+  <data name="L10nCommandSetEntityLineWeight" xml:space="preserve">
+    <value>Change Line Weight</value>
+  </data>
+  <data name="L10nCommandSetEntityLocked" xml:space="preserve">
+    <value>Lock or Unlock Entities</value>
+  </data>
+  <data name="L10nCommandSetEntityOpacity" xml:space="preserve">
+    <value>Change Opacity</value>
+  </data>
+  <data name="L10nCommandSetEntityOrientation" xml:space="preserve">
+    <value>Change Orientation</value>
+  </data>
+  <data name="L10nCommandSetEntityStrokeStyle" xml:space="preserve">
+    <value>Change Stroke Style</value>
+  </data>
+  <data name="L10nCommandSetEntityVisibility" xml:space="preserve">
+    <value>Show or Hide Entities</value>
+  </data>
+  <data name="L10nCommandSetEntityZIndex" xml:space="preserve">
+    <value>Change Draw Order</value>
+  </data>
+  <data name="L10nCommandSetGraphicStyleProperties" xml:space="preserve">
+    <value>Edit Graphic Style</value>
+  </data>
+  <data name="L10nCommandSetGridType" xml:space="preserve">
+    <value>Change Grid Type</value>
+  </data>
+  <data name="L10nCommandSetImageBounds" xml:space="preserve">
+    <value>Resize Image</value>
+  </data>
+  <data name="L10nCommandSetImageRotation" xml:space="preserve">
+    <value>Rotate Image</value>
+  </data>
+  <data name="L10nCommandSetLayerAppearance" xml:space="preserve">
+    <value>Change Layer Appearance</value>
+  </data>
+  <data name="L10nCommandSetLayerDrawingPriorities" xml:space="preserve">
+    <value>Change Layer Draw Order</value>
+  </data>
+  <data name="L10nCommandSetLayerState" xml:space="preserve">
+    <value>Change Layer State</value>
+  </data>
+  <data name="L10nCommandSetLayoutPaperColor" xml:space="preserve">
+    <value>Change Paper Color</value>
+  </data>
+  <data name="L10nCommandSetLayoutPaper" xml:space="preserve">
+    <value>Change Paper</value>
+  </data>
+  <data name="L10nCommandSetLayoutViewport" xml:space="preserve">
+    <value>Edit Layout Viewport</value>
+  </data>
+  <data name="L10nCommandSetLineGeometry" xml:space="preserve">
+    <value>Edit Line</value>
+  </data>
+  <data name="L10nCommandSetOLEObjectBounds" xml:space="preserve">
+    <value>Resize OLE Object</value>
+  </data>
+  <data name="L10nCommandSetOriginPosition" xml:space="preserve">
+    <value>Move Origin</value>
+  </data>
+  <data name="L10nCommandSetOriginSettings" xml:space="preserve">
+    <value>Change Origin Settings</value>
+  </data>
+  <data name="L10nCommandSetPolylineGeometry" xml:space="preserve">
+    <value>Edit Polyline</value>
+  </data>
+  <data name="L10nCommandSetRectangleCornerRadius" xml:space="preserve">
+    <value>Change Corner Radius</value>
+  </data>
+  <data name="L10nCommandSetRectangleGeometry" xml:space="preserve">
+    <value>Edit Rectangle</value>
+  </data>
+  <data name="L10nCommandSetShapeTextContent" xml:space="preserve">
+    <value>Edit CAD Text</value>
+  </data>
+  <data name="L10nCommandSetShapeTextFont" xml:space="preserve">
+    <value>Change CAD Text Font</value>
+  </data>
+  <data name="L10nCommandSetShapeTextGeometry" xml:space="preserve">
+    <value>Move or Resize CAD Text</value>
+  </data>
+  <data name="L10nCommandSetSnapMarkerType" xml:space="preserve">
+    <value>Change Snap Marker</value>
+  </data>
+  <data name="L10nCommandSetSnapSettings" xml:space="preserve">
+    <value>Change Snap Settings</value>
+  </data>
+  <data name="L10nCommandSetSplineGeometry" xml:space="preserve">
+    <value>Edit Spline</value>
+  </data>
+  <data name="L10nCommandSetTextContent" xml:space="preserve">
+    <value>Edit Text</value>
+  </data>
+  <data name="L10nCommandSetTextGeometry" xml:space="preserve">
+    <value>Move or Resize Text</value>
+  </data>
+  <data name="L10nCommandSetTextInvertedMargin" xml:space="preserve">
+    <value>Change Inverted Text Margin</value>
+  </data>
+  <data name="L10nCommandSetTextInverted" xml:space="preserve">
+    <value>Invert Text</value>
+  </data>
+  <data name="L10nCommandSetTextStyleProperties" xml:space="preserve">
+    <value>Edit Text Style</value>
+  </data>
+  <data name="L10nCommandSetTextStyle" xml:space="preserve">
+    <value>Change Text Style</value>
+  </data>
+  <data name="L10nCommandUpdateOLEObject" xml:space="preserve">
+    <value>Update OLE Object</value>
+  </data>
+  <data name="L10nCommandRectangularArray" xml:space="preserve">
+    <value>Rectangular Array</value>
+  </data>
+  <data name="L10nCommandPolarArray" xml:space="preserve">
+    <value>Polar Array</value>
+  </data>
+  <data name="L10nCommandUnion" xml:space="preserve">
+    <value>Union</value>
+  </data>
+  <data name="L10nCommandIntersection" xml:space="preserve">
+    <value>Intersection</value>
+  </data>
+  <data name="L10nCommandDifference" xml:space="preserve">
+    <value>Difference</value>
+  </data>
+  <data name="L10nCommandOffset" xml:space="preserve">
+    <value>Offset</value>
+  </data>
+  <data name="L10nCommandTrim" xml:space="preserve">
+    <value>Trim</value>
+  </data>
+  <data name="L10nCommandExtend" xml:space="preserve">
+    <value>Extend</value>
+  </data>
+  <data name="L10nCommandFillet" xml:space="preserve">
+    <value>Fillet</value>
+  </data>
+  <data name="L10nCommandChamfer" xml:space="preserve">
+    <value>Chamfer</value>
+  </data>
+  <data name="L10nCommandJoin" xml:space="preserve">
+    <value>Join</value>
+  </data>
+  <data name="L10nCommandBreak" xml:space="preserve">
+    <value>Break</value>
+  </data>
+  <data name="L10nCommandCommandBatch" xml:space="preserve">
+    <value>Several Changes</value>
+  </data>
+  <data name="L10nNoticeDocumentCreated" xml:space="preserve">
+    <value>New document created.</value>
+  </data>
+  <data name="L10nNoticeImageInserted" xml:space="preserve">
+    <value>Image inserted.</value>
+  </data>
+  <data name="L10nNoticeImagePasted" xml:space="preserve">
+    <value>Image pasted.</value>
+  </data>
+  <data name="L10nNoticeClipboardHasNoImage" xml:space="preserve">
+    <value>Clipboard does not contain an image.</value>
+  </data>
+  <data name="L10nNoticeImageNeedsDocument" xml:space="preserve">
+    <value>Open or create a document before inserting an image.</value>
+  </data>
+  <data name="A11yDrawingCanvas" xml:space="preserve">
+    <value>Drawing canvas</value>
+  </data>
+  <data name="A11yCanvasToolStepFormat" xml:space="preserve">
+    <value>Current tool: {0}. {1}</value>
+  </data>
+  <data name="A11yOpenProjectPage" xml:space="preserve">
+    <value>Open the project page on GitHub</value>
+  </data>
+  <data name="A11yScrollToLatestOutput" xml:space="preserve">
+    <value>Scroll to latest output</value>
+  </data>
+  <data name="A11yRemoveAttachment" xml:space="preserve">
+    <value>Remove attachment</value>
+  </data>
+  <data name="A11yMinimize" xml:space="preserve">
+    <value>Minimize</value>
+  </data>
+  <data name="A11yMaximize" xml:space="preserve">
+    <value>Maximize</value>
+  </data>
+  <data name="A11yPanelOptions" xml:space="preserve">
+    <value>Panel options</value>
+  </data>
+  <data name="A11yHidePanel" xml:space="preserve">
+    <value>Hide panel</value>
+  </data>
+  <data name="A11yDockPanel" xml:space="preserve">
+    <value>Dock panel</value>
+  </data>
+  <data name="A11yAiReplyFormat" xml:space="preserve">
+    <value>AI reply: {0}</value>
+  </data>
+  <data name="StartTagline" xml:space="preserve">
+    <value>Create, open and edit 2D CAD drawings.</value>
+  </data>
+  <data name="StartSection" xml:space="preserve">
+    <value>Start</value>
+  </data>
+  <data name="StartNewDrawing" xml:space="preserve">
+    <value>New drawing</value>
+  </data>
+  <data name="StartOpenDrawing" xml:space="preserve">
+    <value>Open…</value>
+  </data>
+  <data name="StartOpenSample" xml:space="preserve">
+    <value>Open sample drawing</value>
+  </data>
+  <data name="StartRecentFiles" xml:space="preserve">
+    <value>Recent files</value>
+  </data>
+  <data name="StartClearRecent" xml:space="preserve">
+    <value>Clear</value>
+  </data>
+  <data name="StartClearRecentHint" xml:space="preserve">
+    <value>Clear the recent files list</value>
+  </data>
+  <data name="StartNoRecentFiles" xml:space="preserve">
+    <value>Drawings you open or save appear here.</value>
+  </data>
+  <data name="StartDropHint" xml:space="preserve">
+    <value>Drop .d2cad or .dxf files on the window to open them.</value>
+  </data>
+  <data name="StartSampleDrawingName" xml:space="preserve">
+    <value>Sample drawing</value>
+  </data>
+  <data name="StartRecentFileMissingFormat" xml:space="preserve">
+    <value>{0} was not found and has been removed from the recent files.</value>
+  </data>
+  <data name="StartAiConfigure" xml:space="preserve">
+    <value>Configure…</value>
+  </data>
+  <data name="StartAiChecking" xml:space="preserve">
+    <value>Checking…</value>
+  </data>
+  <data name="StartAiSetupLmStudio" xml:space="preserve">
+    <value>No model is selected. Start LM Studio's local server and choose a model in the AI settings.</value>
+  </data>
+  <data name="StartAiCodexUnavailable" xml:space="preserve">
+    <value>Codex unavailable</value>
+  </data>
+  <data name="StartAiSetupCodexFormat" xml:space="preserve">
+    <value>Codex could not be started: {0} Check its path and sign-in in the AI settings.</value>
+  </data>
+  <data name="StartAiLmStudioUnreachableFormat" xml:space="preserve">
+    <value>LM Studio is not reachable. Start LM Studio's local server at {0}, then try again.</value>
+  </data>
+  <data name="StartAiCodexNotFoundFormat" xml:space="preserve">
+    <value>The Codex CLI "{0}" was not found. Install it, or set its path in the AI settings.</value>
+  </data>
+  <data name="StartAiServerErrorFormat" xml:space="preserve">
+    <value>The AI server returned an error ({0}).</value>
+  </data>
+  <data name="StartAiDetails" xml:space="preserve">
+    <value>Details</value>
+  </data>
+  <data name="LayoutViewport" xml:space="preserve">
+    <value>Layout Viewport</value>
+  </data>
+  <data name="StartAngle" xml:space="preserve">
+    <value>Start angle</value>
+  </data>
+  <data name="CurrentViewport" xml:space="preserve">
+    <value>Current viewport</value>
+  </data>
+  <data name="SelectedViewport" xml:space="preserve">
+    <value>Selected viewport</value>
+  </data>
+  <data name="ShowLayoutSettings" xml:space="preserve">
+    <value>Show layout settings</value>
+  </data>
+  <data name="ToggleLayoutSettings" xml:space="preserve">
+    <value>Toggle layout settings</value>
+  </data>
+  <data name="L10nModeEllipseCenter" xml:space="preserve">
+    <value>Ellipse (Center)</value>
+  </data>
+  <data name="L10nModeEllipseAxisEnd" xml:space="preserve">
+    <value>Ellipse (Axis, End)</value>
+  </data>
+  <data name="L10nModeArcContinue" xml:space="preserve">
+    <value>Arc (Continue)</value>
+  </data>
+  <data name="L10nModeArcThreePoint" xml:space="preserve">
+    <value>Arc (3-Point)</value>
+  </data>
+  <data name="L10nModeDimLinearX" xml:space="preserve">
+    <value>Horizontal Dimension</value>
+  </data>
+  <data name="L10nModeDimLinearY" xml:space="preserve">
+    <value>Vertical Dimension</value>
+  </data>
+  <data name="OleObject" xml:space="preserve">
+    <value>OLE Object</value>
+  </data>
+  <data name="CompositePath" xml:space="preserve">
+    <value>Composite Path</value>
+  </data>
+  <data name="UnsavedDrawing" xml:space="preserve">
+    <value>Unsaved drawing</value>
+  </data>
+  <data name="NotSavedYet" xml:space="preserve">
+    <value>Not saved yet.</value>
+  </data>
+  <data name="Hidden" xml:space="preserve">
+    <value>Hidden</value>
+  </data>
+  <data name="Empty" xml:space="preserve">
+    <value>Empty</value>
+  </data>
+  <data name="IncreaseValue" xml:space="preserve">
+    <value>Increase value</value>
+  </data>
+  <data name="DecreaseValue" xml:space="preserve">
+    <value>Decrease value</value>
+  </data>
+  <data name="ResetDockLayout" xml:space="preserve">
+    <value>Reset layout</value>
+  </data>
+  <data name="LayerTooltipFormat" xml:space="preserve">
+    <value>Id: {0}, Entities: {1}</value>
+  </data>
+  <data name="EntitySearchTooltipFormat" xml:space="preserve">
+    <value>Id: {0}, Layer: {1}, Z: {2}, Bounds: {3}</value>
+  </data>
+  <data name="LayoutViewportNameFormat" xml:space="preserve">
+    <value>Viewport {0}</value>
+  </data>
+  <data name="NameCannotBeEmpty" xml:space="preserve">
+    <value>Name cannot be empty.</value>
+  </data>
+  <data name="InvalidNumericValue" xml:space="preserve">
+    <value>Invalid numeric value.</value>
+  </data>
+  <data name="Shortcuts" xml:space="preserve">
+    <value>Shortcuts</value>
+  </data>
+  <data name="ShortcutsHelp" xml:space="preserve">
+    <value>Click a shortcut button and press a new key combination. Press Esc to cancel recording.</value>
+  </data>
+  <data name="ShortcutsSearchPlaceholder" xml:space="preserve">
+    <value>Search commands or keys…</value>
+  </data>
+  <data name="ShortcutCategoryAll" xml:space="preserve">
+    <value>All categories</value>
+  </data>
+  <data name="ShortcutCategoryFileAndWindow" xml:space="preserve">
+    <value>File &amp; Window</value>
+  </data>
+  <data name="ShortcutCategoryToolboxes" xml:space="preserve">
+    <value>Tool Panels</value>
+  </data>
+  <data name="ShortcutCategoryCanvasEditing" xml:space="preserve">
+    <value>Canvas Editing</value>
+  </data>
+  <data name="ShortcutCategoryDraftingAndView" xml:space="preserve">
+    <value>Drafting &amp; View</value>
+  </data>
+  <data name="ShortcutCategoryDrawingTools" xml:space="preserve">
+    <value>Drawing Tools</value>
+  </data>
+  <data name="ShortcutCategoryEditingTools" xml:space="preserve">
+    <value>Editing Tools</value>
+  </data>
+  <data name="ShortcutCategoryAnnotationAndBlocks" xml:space="preserve">
+    <value>Annotations &amp; Blocks</value>
+  </data>
+  <data name="ShortcutScopeApplication" xml:space="preserve">
+    <value>Window</value>
+  </data>
+  <data name="ShortcutScopeCanvas" xml:space="preserve">
+    <value>Canvas</value>
+  </data>
+  <data name="ShortcutUnassigned" xml:space="preserve">
+    <value>Unassigned</value>
+  </data>
+  <data name="ShortcutPressKeys" xml:space="preserve">
+    <value>Press keys…</value>
+  </data>
+  <data name="ShortcutClear" xml:space="preserve">
+    <value>Clear</value>
+  </data>
+  <data name="ShortcutResetItem" xml:space="preserve">
+    <value>Default</value>
+  </data>
+  <data name="ShortcutReplaceConflict" xml:space="preserve">
+    <value>Replace</value>
+  </data>
+  <data name="ShortcutConflictFormat" xml:space="preserve">
+    <value>"{0}" is already assigned to "{1}".</value>
+  </data>
+  <data name="ShortcutReservedKey" xml:space="preserve">
+    <value>This key combination is reserved for system or focus navigation.</value>
+  </data>
+  <data name="ShortcutApplicationRequiresModifier" xml:space="preserve">
+    <value>Window shortcuts must include Ctrl, Alt, or use a function key (F1–F12).</value>
+  </data>
+  <data name="ShortcutReservedTextEditing" xml:space="preserve">
+    <value>Standard text-editing shortcuts cannot be bound at window scope.</value>
+  </data>
+  <data name="ShortcutNextPane" xml:space="preserve">
+    <value>Next Pane</value>
+  </data>
+  <data name="ShortcutPreviousPane" xml:space="preserve">
+    <value>Previous Pane</value>
+  </data>
+  <data name="ShortcutPreviousPoint" xml:space="preserve">
+    <value>Undo Last Drawing Point</value>
+  </data>
+  <data name="ShortcutReselect" xml:space="preserve">
+    <value>Reselect Edit Objects</value>
+  </data>
+  <data name="ShortcutNextSnapCandidate" xml:space="preserve">
+    <value>Next Snap Candidate</value>
+  </data>
+  <data name="ShortcutToggleGrid" xml:space="preserve">
+    <value>Toggle Grid Display</value>
+  </data>
+  <data name="ShortcutCloseDocument" xml:space="preserve">
+    <value>Close Active Drawing</value>
   </data>
 </root>

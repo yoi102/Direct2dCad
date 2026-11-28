@@ -192,7 +192,12 @@ public partial class CadCanvas : IDisposable
     private void CadCanvas_Unloaded(object sender, RoutedEventArgs e)
     {
         if (_disposed) return;
+        CancelRenderCachePreparation();
+        CancelPendingViewportInteraction();
         EndCapturedPointerGesture();
+        CloseRadialMenu();
+        UnschedulePointerMove();
+        UnscheduleRenderFlush();
         SetOwnerWindow(null);
         SetValue(IsCursorBadgeVisiblePropertyKey, false);
     }
@@ -503,9 +508,7 @@ public partial class CadCanvas : IDisposable
             return;
         }
         if (DocumentViewModel is null) return;
-        if (DocumentViewModel.TryClearDynamicInputLocks()) return;
-        EndCapturedPointerGesture();
-        ApplyInteractionResult(DocumentViewModel.Escape());
+        ApplyInteractionResult(DocumentViewModel.CancelInteraction(() => EndCapturedPointerGesture()));
     }
 
     private void CadCanvas_KeyDown(object sender, KeyEventArgs e)
@@ -513,29 +516,21 @@ public partial class CadCanvas : IDisposable
 
     internal bool ConfirmInteraction()
     {
-        if (_isRadialMenuActive || DocumentViewModel is not { CanEditDocument: true } document) return false;
-        if (!document.HasActiveDrawingTool && !document.IsGripEditing && !document.IsPastePreviewActive) return false;
-        ApplyInteractionResult(document.CompleteCurrentDrawing());
-        // Invalid/incomplete input still owns the confirmation and displays its prompt.
+        if (_isRadialMenuActive || DocumentViewModel is not { } document ||
+            !document.TryConfirmInteraction(out var result)) return false;
+        ApplyInteractionResult(result);
         return true;
     }
 
     internal void HandleCanvasKey(Key key, ModifierKeys modifiers, KeyEventArgs e)
     {
-        if (e.Handled) return;
-        if (DocumentViewModel is null)
-            return;
-        if (key == Key.Escape && modifiers == ModifierKeys.None && e.IsRepeat)
-        {
-            e.Handled = true;
-            return;
-        }
-
+        if (e.Handled || DocumentViewModel is not { } document) return;
         if (_isRadialMenuActive)
         {
             if (key == Key.Escape && modifiers == ModifierKeys.None)
             {
-                CloseRadialMenu();
+                // A held Escape is consumed without effect.
+                if (!e.IsRepeat) CloseRadialMenu();
                 e.Handled = true;
                 return;
             }
@@ -547,83 +542,32 @@ public partial class CadCanvas : IDisposable
 
         var shortcut = CadShortcutCatalog.Find(CadShortcutScope.Canvas, key, modifiers);
         if (shortcut is null) return;
-
-        if (shortcut.Action == CadShortcutAction.Cancel)
+        if (TryExecuteEditorShortcutAction(shortcut.Action, e.IsRepeat))
         {
-            CancelInteraction();
             e.Handled = true;
             return;
         }
+        // The action semantics are shared with the Avalonia canvas; this host only translates the key.
+        var isRepeat = shortcut.Action == CadShortcutAction.Confirm
+            ? CadEnterKeyGuard.ShouldIgnoreRepeat(e, modifiers) : e.IsRepeat;
+        ApplyInteractionResult(document.HandleShortcut(shortcut, isRepeat, () => EndCapturedPointerGesture()), e);
+    }
 
-        if (shortcut.Action == CadShortcutAction.Confirm)
+    private bool TryExecuteEditorShortcutAction(CadShortcutAction action, bool isRepeat)
+    {
+        CadRadialMenuAction? radial = action switch
         {
-            if (!CadEnterKeyGuard.ShouldIgnoreRepeat(e, modifiers)) ConfirmInteraction();
-            e.Handled = true;
-            return;
-        }
-
-        if (shortcut.Action == CadShortcutAction.PreviousPoint)
-        {
-            ApplyInteractionResult(DocumentViewModel.UndoCurrentDrawingStep(), e);
-            return;
-        }
-
-        if (shortcut.Action == CadShortcutAction.Reselect && DocumentViewModel.IsCurveEditTool)
-        {
-            DocumentViewModel.ReselectEditObjectsCommand.Execute(null);
-            e.Handled = true;
-            return;
-        }
-
-        if (shortcut.Action == CadShortcutAction.Delete)
-        {
-            ApplyInteractionResult(DocumentViewModel.DeleteSelection(), e);
-            return;
-        }
-
-        if (shortcut.Action is CadShortcutAction.NextSelection or CadShortcutAction.PreviousSelection)
-        {
-            ApplyInteractionResult(
-                DocumentViewModel.CycleSelection(
-                    shortcut.Action == CadShortcutAction.PreviousSelection),
-                e);
-            return;
-        }
-
-        if (shortcut.Action == CadShortcutAction.SelectAll)
-        {
-            ApplyInteractionResult(DocumentViewModel.SelectAllEntities(), e);
-            return;
-        }
-
-        switch (shortcut.Action)
-        {
-            case CadShortcutAction.Undo:
-                DocumentViewModel.Undo();
-                e.Handled = true;
-                break;
-
-            case CadShortcutAction.Redo:
-                DocumentViewModel.Redo();
-                e.Handled = true;
-                break;
-
-            case CadShortcutAction.Copy:
-                DocumentViewModel.CopySelection();
-                e.Handled = true;
-                break;
-
-            case CadShortcutAction.Cut:
-                if (DocumentViewModel.CopySelection() is not null)
-                    DocumentViewModel.DeleteSelection();
-
-                e.Handled = true;
-                break;
-
-            case CadShortcutAction.Paste:
-                ApplyInteractionResult(DocumentViewModel.BeginClipboardPastePreview(), e);
-                break;
-        }
+            CadShortcutAction.CreateBlock => CadRadialMenuAction.CreateBlock,
+            CadShortcutAction.BooleanUnion => CadRadialMenuAction.BooleanUnion,
+            CadShortcutAction.BooleanIntersection => CadRadialMenuAction.BooleanIntersection,
+            CadShortcutAction.BooleanDifference => CadRadialMenuAction.BooleanDifference,
+            _ => null
+        };
+        if (radial is null)
+            return false;
+        if (!isRepeat && RadialMenuActionCommand is { } command && command.CanExecute(radial.Value))
+            command.Execute(radial.Value);
+        return true;
     }
 
     private void CadCanvas_KeyUp(object sender, KeyEventArgs e)

@@ -19,7 +19,9 @@ internal static class CadGeometryTools
                 ["document_id"] = DocumentIdSchema(),
                 ["entity_id"] = EntityIdSchema()
             }, ["entity_id"])),
-        Tool("set_entity_geometry", "Replace one entity's exact geometry with an undoable command. Supply the geometry fields for its type; an omitted rectangle corner radius, spline closed flag or shape-text factor keeps its current value.",
+        Tool(
+            "set_entity_geometry",
+            "Replace one entity's exact geometry with an undoable command. Supply the geometry fields for its type; an omitted rectangle corner radius, spline closed flag or shape-text factor keeps its current value.",
             GeometryMutationSchema()),
         Tool("transform_entities", "Move, rotate, uniformly scale, or mirror entities as one undoable document batch.",
             TransformSchema()),
@@ -65,9 +67,9 @@ internal static class CadGeometryTools
             throw new ArgumentException(
                 $"entity_type does not match entity {id.Value}; expected {EntityType(entity)}.");
         }
-        var commands=CreateGeometryCommands(entity, arguments).ToList();
-        if(entity is CadEllipse or CadEllipseArc or CadRectangle && arguments.TryGetProperty("rotation_degrees",out _))
-            commands.Add(new SetEntityOrientationCommand(id,RequiredDouble(arguments,"rotation_degrees")/DegreesPerRadian));
+        var commands = CreateGeometryCommands(entity, arguments).ToList();
+        if (entity is CadEllipse or CadEllipseArc or CadRectangle && arguments.TryGetProperty("rotation_degrees", out _))
+            commands.Add(new SetEntityOrientationCommand(id, RequiredDouble(arguments, "rotation_degrees") / DegreesPerRadian));
         foreach (var command in commands)
             executor.ExecuteCommand(command);
         return new
@@ -189,17 +191,44 @@ internal static class CadGeometryTools
 
     private static object GeometryDto(CadDocumentToolExecutor executor, CadEntity entity) => entity switch
     {
-        CadDimension d => new {kind=d.Definition.Kind.ToString(),anchors=d.Definition.Anchors.Select(a=>PointDto(a.Point)).ToArray(),anchor_references=d.Definition.Anchors.Select(a=>a.Reference).ToArray(),placement=PointDto(d.Definition.Placement),style=d.Definition.Style,annotation_scale=d.Definition.AnnotationScale,text_override=d.Definition.TextOverride,rotation_degrees=d.Definition.LinearRotationRadians*DegreesPerRadian,association=d.AssociationState.ToString(),measurement=d.Measurement,text=d.DisplayText},
-        CadRegion region => new { closed = true, area = region.Area, perimeter = region.Length,
+        CadDimension d => new
+        {
+            kind = d.Definition.Kind.ToString(),
+            anchors = d.Definition.Anchors.Select(a => PointDto(a.Point)).ToArray(),
+            anchor_references = d.Definition.Anchors.Select(a => a.Reference).ToArray(),
+            placement = PointDto(d.Definition.Placement),
+            style = d.Definition.Style,
+            annotation_scale = d.Definition.AnnotationScale,
+            text_override = d.Definition.TextOverride,
+            rotation_degrees = d.Definition.LinearRotationRadians * DegreesPerRadian,
+            association = d.AssociationState.ToString(),
+            measurement = d.Measurement,
+            text = d.DisplayText
+        },
+        CadRegion region => new
+        {
+            closed = true,
+            area = region.Area,
+            perimeter = region.Length,
             perimeter_approximate = region.Contours.Any(c => c.Edges.Any(p => p.IsEllipse)),
-            contours = region.Contours.Select(c => new { signed_area = c.SignedArea, edges = c.Edges.Select(p => new
-            { kind = p.IsLine ? "Line" : p.IsEllipse ? "EllipseArc" : "Arc", start = PointDto(p.Start), end = PointDto(p.End),
-                center = p.IsLine ? null : (object)PointDto(p.Center), radius = p.IsLine || p.IsEllipse ? (double?)null : p.Radius,
-                radius_x = p.IsEllipse ? (double?)p.RadiusX : null,
-                radius_y = p.IsEllipse ? (double?)p.RadiusY : null,
-                rotation_degrees = p.IsEllipse ? (double?)(p.Rotation * DegreesPerRadian) : null,
-                start_angle_degrees = p.IsLine ? (double?)null : p.StartAngle*DegreesPerRadian,
-                sweep_angle_degrees = p.IsLine ? (double?)null : p.Sweep*DegreesPerRadian }).ToArray() }).ToArray() },
+            contours = region.Contours.Select(c => new
+            {
+                signed_area = c.SignedArea,
+                edges = c.Edges.Select(p => new
+                {
+                    kind = p.IsLine ? "Line" : p.IsEllipse ? "EllipseArc" : "Arc",
+                    start = PointDto(p.Start),
+                    end = PointDto(p.End),
+                    center = p.IsLine ? null : (object)PointDto(p.Center),
+                    radius = p.IsLine || p.IsEllipse ? (double?)null : p.Radius,
+                    radius_x = p.IsEllipse ? (double?)p.RadiusX : null,
+                    radius_y = p.IsEllipse ? (double?)p.RadiusY : null,
+                    rotation_degrees = p.IsEllipse ? (double?)(p.Rotation * DegreesPerRadian) : null,
+                    start_angle_degrees = p.IsLine ? (double?)null : p.StartAngle * DegreesPerRadian,
+                    sweep_angle_degrees = p.IsLine ? (double?)null : p.Sweep * DegreesPerRadian
+                }).ToArray()
+            }).ToArray()
+        },
         CadLine line => new { start = PointDto(line.Start), end = PointDto(line.End) },
         CadCircle circle => new { center = PointDto(circle.Center), radius = circle.Radius },
         CadArc arc => new
@@ -211,20 +240,26 @@ internal static class CadGeometryTools
             start = PointDto(arc.StartPoint),
             end = PointDto(arc.EndPoint)
         },
-        CadEllipse ellipse => new { center = PointDto(ellipse.Center), radius_x = ellipse.RadiusX, radius_y = ellipse.RadiusY,rotation_degrees=ellipse.RotationRadians*DegreesPerRadian },
+        CadEllipse ellipse => new
+        {
+            center = PointDto(ellipse.Center),
+            radius_x = ellipse.RadiusX,
+            radius_y = ellipse.RadiusY,
+            rotation_degrees = ellipse.RotationRadians * DegreesPerRadian
+        },
         CadEllipseArc ellipseArc => new
         {
             center = PointDto(ellipseArc.Center),
             radius_x = ellipseArc.RadiusX,
             radius_y = ellipseArc.RadiusY,
-            rotation_degrees=ellipseArc.RotationRadians*DegreesPerRadian,
+            rotation_degrees = ellipseArc.RotationRadians * DegreesPerRadian,
             start_angle_degrees = ellipseArc.StartAngleRadians * DegreesPerRadian,
             sweep_angle_degrees = ellipseArc.SweepAngleRadians * DegreesPerRadian
         },
         CadRectangle rectangle => new
         {
             bounds = RectDto(rectangle.FrameBounds),
-            rotation_degrees=rectangle.RotationRadians*DegreesPerRadian,
+            rotation_degrees = rectangle.RotationRadians * DegreesPerRadian,
             corner_radius_x = rectangle.CornerRadiusX,
             corner_radius_y = rectangle.CornerRadiusY
         },

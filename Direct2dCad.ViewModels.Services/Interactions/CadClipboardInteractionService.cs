@@ -3,7 +3,6 @@ using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles;
-using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor;
 using Direct2dCad.Rendering.Transient;
@@ -90,7 +89,8 @@ internal readonly struct CadClipboardInteractionService(
         {
             case CadDimensionClipboardSnapshot dimension:
                 var previewDocument = Direct2dCad.Db.Cad.CadDocument.Create("preview");
-                var annotation = previewDocument.AddDimension(dimension.Definition with { Anchors = dimension.Definition.Anchors.Select(a => a with { Reference = null }).ToArray() });
+                var annotation = previewDocument.AddDimension(
+                    dimension.Definition with { Anchors = dimension.Definition.Anchors.Select(a => a with { Reference = null }).ToArray() });
                 foreach (var stroke in annotation.Strokes) items.Add(new CadTransientLine(stroke.Start + delta, stroke.End + delta, style));
                 break;
             case CadBlockReferenceClipboardSnapshot blockReference:
@@ -115,7 +115,10 @@ internal readonly struct CadClipboardInteractionService(
                 break;
 
             case CadEllipseClipboardSnapshot ellipse:
-                items.Add(new CadTransientGroup([new CadTransientEllipse(ellipse.Center + delta, ellipse.RadiusX, ellipse.RadiusY, style)],CadMatrixD.CreateRotation(ellipse.RotationRadians,ellipse.Center+delta)));
+                items.Add(
+                    new CadTransientGroup(
+                        [new CadTransientEllipse(ellipse.Center + delta, ellipse.RadiusX, ellipse.RadiusY, style)],
+                        CadMatrixD.CreateRotation(ellipse.RotationRadians, ellipse.Center + delta)));
                 break;
 
             case CadEllipseArcClipboardSnapshot ellipseArc:
@@ -125,7 +128,7 @@ internal readonly struct CadClipboardInteractionService(
                     ellipseArc.RadiusY,
                     ellipseArc.StartAngleRadians,
                     ellipseArc.SweepAngleRadians,
-                    style)],CadMatrixD.CreateRotation(ellipseArc.RotationRadians,ellipseArc.Center+delta)));
+                    style)], CadMatrixD.CreateRotation(ellipseArc.RotationRadians, ellipseArc.Center + delta)));
                 break;
 
             case CadArcClipboardSnapshot arc:
@@ -142,7 +145,7 @@ internal readonly struct CadClipboardInteractionService(
                     rectangle.Bounds.Translate(delta),
                     style,
                     rectangle.CornerRadiusX,
-                    rectangle.CornerRadiusY)],CadMatrixD.CreateRotation(rectangle.RotationRadians,rectangle.Bounds.Center+delta)));
+                    rectangle.CornerRadiusY)], CadMatrixD.CreateRotation(rectangle.RotationRadians, rectangle.Bounds.Center + delta)));
                 break;
 
             case CadPolylineClipboardSnapshot polyline:
@@ -161,7 +164,10 @@ internal readonly struct CadClipboardInteractionService(
 
             case CadRegionClipboardSnapshot region:
                 foreach (var p in region.Contours.SelectMany(c => c.Edges))
-                    items.Add(p.IsLine ? new CadTransientLine(p.Start + delta, p.End + delta, style) : new CadTransientArc(p.Center + delta, p.Radius, p.StartAngle, p.Sweep, style));
+                    items.Add(
+                        p.IsLine
+                            ? new CadTransientLine(p.Start + delta, p.End + delta, style)
+                            : new CadTransientArc(p.Center + delta, p.Radius, p.StartAngle, p.Sweep, style));
                 break;
             case CadCompositePathClipboardSnapshot path:
                 items.Add(new CadTransientGroup(

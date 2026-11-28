@@ -1,8 +1,9 @@
-using Avalonia.Controls;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 namespace Direct2dCad.Avalonia.Controls;
+
 internal static class CadWindowChrome
 {
     private static readonly Cursor VerticalResize = new(StandardCursorType.SizeNorthSouth);
@@ -53,7 +54,12 @@ internal static class CadWindowChrome
 
     private static WindowEdge? ResizeEdge(Window window, Point point)
     {
-        if (!window.CanResize || window.WindowState != WindowState.Normal || point.X < 0 || point.Y < 0 || point.X >= window.Bounds.Width || point.Y >= window.Bounds.Height) return null;
+        if (!window.CanResize
+            || window.WindowState != WindowState.Normal
+            || point.X < 0
+            || point.Y < 0
+            || point.X >= window.Bounds.Width
+            || point.Y >= window.Bounds.Height) return null;
         var left = point.X < window.Padding.Left;
         var right = point.X >= window.Bounds.Width - window.Padding.Right;
         var top = point.Y < window.Padding.Top;

@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Text;
-
 namespace Direct2dCad.Db.Cad.Settings;
 
 public enum CadUnit

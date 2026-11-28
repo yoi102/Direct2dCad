@@ -79,7 +79,7 @@ internal sealed class CadSectionDescriptor
                 $"Section {Kind} version {storedVersion} has no registered reader.");
         }
 
-        object current = reader(payload, options);
+        var current = reader(payload, options);
 
         for (var version = storedVersion; version < CurrentVersion; version++)
         {

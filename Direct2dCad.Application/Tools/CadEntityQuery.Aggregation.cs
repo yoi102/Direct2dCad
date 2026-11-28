@@ -34,7 +34,7 @@ internal static partial class CadEntityQuery
             entity_count = Count,
             type_counts = TypeCounts(),
             layer_counts = _layers.Select(pair => new
-                { layer_id = pair.Key.Value, layer = LayerName(document, pair.Key), count = pair.Value })
+            { layer_id = pair.Key.Value, layer = LayerName(document, pair.Key), count = pair.Value })
                 .OrderByDescending(item => item.count).ThenBy(item => item.layer, StringComparer.OrdinalIgnoreCase).ToArray(),
             owner_space_counts = _owners.Select(pair =>
             {

@@ -1,12 +1,11 @@
-using System.Numerics;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Rendering.Direct2D.Ole;
 using Direct2dCad.Rendering.Direct2D.Overlays;
-using Direct2dCad.Rendering.Handles;
 using Direct2dCad.Rendering.Direct2D.Resources;
 using Direct2dCad.Rendering.Direct2D.Transient;
+using Direct2dCad.Rendering.Handles;
 using Direct2dCad.Rendering.Transient;
 using Vortice.Direct2D1;
 
@@ -31,10 +30,10 @@ internal sealed class Direct2DEntityReferenceRenderer(
 
         if (!reference.UseSourceAppearance)
         {
-            var style=new CadHandleStyle(reference.Style.StrokeColor,reference.Style.FillColor ?? CadColor.Transparent,
-                Size:0,StrokeWidth:reference.Style.StrokeWidth,KeepSizeScreenConstant:reference.Style.KeepStrokeWidthScreenConstant);
-            selectionRenderer.DrawInlineSelectionReference(context,document,viewport,
-                new CadSelectionEntityReference(entity.Id,entity.Bounds,reference.Offset,style),options,cullToViewport:false);
+            var style = new CadHandleStyle(reference.Style.StrokeColor, reference.Style.FillColor ?? CadColor.Transparent,
+                Size: 0, StrokeWidth: reference.Style.StrokeWidth, KeepSizeScreenConstant: reference.Style.KeepStrokeWidthScreenConstant);
+            selectionRenderer.DrawInlineSelectionReference(context, document, viewport,
+                new CadSelectionEntityReference(entity.Id, entity.Bounds, reference.Offset, style), options, cullToViewport: false);
             return;
         }
 
@@ -157,7 +156,7 @@ internal sealed class Direct2DEntityReferenceRenderer(
                     text.ObliqueAngleRadians,
                     reference.Style,
                     text.IsInverted,
-                    document.ViewSettings.BackgroundColor,
+                    options.BackgroundColorOverride ?? document.ViewSettings.BackgroundColor,
                     text.InvertedMarginFactor,
                     text.ShapeFontId);
                 break;
@@ -176,7 +175,7 @@ internal sealed class Direct2DEntityReferenceRenderer(
                     text.TextBounds.Translate(reference.Offset),
                     reference.Style,
                     text.IsInverted,
-                    document.ViewSettings.BackgroundColor,
+                    options.BackgroundColorOverride ?? document.ViewSettings.BackgroundColor,
                     text.InvertedMarginFactor,
                     text.TextStyleId,
                     text.RotationRadians,

@@ -35,7 +35,7 @@ public partial class GeneralUserSettingsViewModel : UserSettingsSectionViewModel
 
     [ObservableProperty] public partial bool IsDarkTheme { get; set; }
     [ObservableProperty] public partial bool IsAutoRecoveryEnabled { get; set; }
-    [ObservableProperty] public partial int HistoryBudgetMegabytes {get;set;}
+    [ObservableProperty] public partial int HistoryBudgetMegabytes { get; set; }
 
     [ObservableProperty] public partial CadColor PrimaryColor { get; set; }
 
@@ -50,8 +50,8 @@ public partial class GeneralUserSettingsViewModel : UserSettingsSectionViewModel
 
         settings.General.IsDarkTheme = IsDarkTheme;
         settings.General.IsAutoRecoveryEnabled = IsAutoRecoveryEnabled;
-        if(HistoryBudgetMegabytes is <16 or >4096)return false;
-        settings.General.HistoryBudgetMegabytes=HistoryBudgetMegabytes;
+        if (HistoryBudgetMegabytes is < 16 or > 4096) return false;
+        settings.General.HistoryBudgetMegabytes = HistoryBudgetMegabytes;
         settings.General.CultureLcid = SelectedCulture.Lcid;
         settings.General.PrimaryColor = PrimaryColor;
         settings.General.SecondaryColor = SecondaryColor;

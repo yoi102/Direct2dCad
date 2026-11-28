@@ -1,31 +1,72 @@
-# M6 分发与 GitHub Release
+# 分发与 GitHub Release
 
-2026-10-03 发布 `0.0.0.2`。仅提供 Windows x64。安装器和便携包均为 .NET 10 自包含版本，程序目录随包包含 .NET 与 Windows Desktop 运行时，不要求目标电脑预先安装 .NET Desktop Runtime。
+当前版本 `0.2.1`（2026-11-17 发布），仅提供 Windows x64。WPF 版与 Avalonia 版各有独立的 MSI 安装器和便携 ZIP，两者使用不同的安装身份（UpgradeCode），可以同时安装：
+
+- **WPF 版**：.NET 11 自包含发布，程序目录随包包含 .NET 与 Windows Desktop 运行时，不要求目标电脑预先安装 .NET Desktop Runtime。
+- **Avalonia 版**：NativeAOT 发布，不引用 WPF，也不需要 .NET 运行时。
+
+两个 MSI 都提供安装目录选择页，创建开始菜单与桌面快捷方式，程序、MSI 属性及快捷方式都使用项目图标。
 
 ## 下载
 
-- [Direct2dCad.msi](https://github.com/yoi102/Direct2dCad/releases/download/0.0.0.2/Direct2dCad.msi) — 安装到 Program Files，并创建开始菜单与桌面快捷方式。程序、MSI 属性及快捷方式都使用项目图标。
-- [Direct2dCad.zip](https://github.com/yoi102/Direct2dCad/releases/download/0.0.0.2/Direct2dCad.zip) — 解压后运行 `Direct2dCad.exe`。
-- [SHA256SUMS.txt](https://github.com/yoi102/Direct2dCad/releases/download/0.0.0.2/SHA256SUMS.txt) — 校验发布文件。
+GitHub Release 页面：[Direct2dCad 0.2.1](https://github.com/yoi102/Direct2dCad/releases/tag/0.2.1)。
 
-GitHub Release 页面：[Direct2dCad 0.0.0.2](https://github.com/yoi102/Direct2dCad/releases/tag/0.0.0.2)。对应的 MSI 内部产品版本为 `1.0.2`，符合 Windows Installer 三段版本规则并高于原 `1.0.0` 安装项目；`ARPVERSION`、主程序文件版本和 GitHub 标签保留 `0.0.0.2`。
+- [Direct2dCad-Wpf-0.2.1-win-x64.msi](https://github.com/yoi102/Direct2dCad/releases/download/0.2.1/Direct2dCad-Wpf-0.2.1-win-x64.msi) / [ZIP](https://github.com/yoi102/Direct2dCad/releases/download/0.2.1/Direct2dCad-Wpf-0.2.1-win-x64.zip) — WPF 版；ZIP 解压后运行 `Direct2dCad.exe`。
+- [Direct2dCad-Avalonia-0.2.1-win-x64.msi](https://github.com/yoi102/Direct2dCad/releases/download/0.2.1/Direct2dCad-Avalonia-0.2.1-win-x64.msi) / [ZIP](https://github.com/yoi102/Direct2dCad/releases/download/0.2.1/Direct2dCad-Avalonia-0.2.1-win-x64.zip) — Avalonia 版；ZIP 解压后运行 `Direct2dCad.Avalonia.exe`，原生 DLL 与 EXE 保持同目录。
+- [SHA256SUMS.txt](https://github.com/yoi102/Direct2dCad/releases/download/0.2.1/SHA256SUMS.txt) — 校验发布文件。
 
-此构建未签名。Windows 可能显示未知发布者；项目没有配置代码签名证书，发布内容不声称已签名。
+MSI 内部产品版本由发布版本推导（`scripts/delivery/ReleaseVersion.ps1`）：`0.minor.patch` 对应 `1.(minor-1).patch`，因此 `0.2.1` 的 ProductVersion 是 `1.1.1`，并高于此前所有 MSI，MajorUpgrade 会替换旧安装。`ARPVERSION`、程序文件版本和 GitHub 标签保留 `0.2.1`。
 
-## 重建
+0.2.1 未签名。Windows 可能显示未知发布者；项目目前没有代码签名证书，发布内容不声称已签名。变更记录见 [CHANGELOG.md](../CHANGELOG.md)。
 
-仓库固定使用 .NET SDK 10.0.401。PowerShell 从干净仓库根目录运行：
+## 版本与工具链
+
+- 产品版本只在 `Directory.Build.props` 的 `Direct2dCadVersion` 定义；`ReleaseVersionConsistencyTests` 检查发布脚本、MSI 工程和工作流中的默认版本与它一致。
+- SDK 由 `global.json` 固定为 `11.0.100`（`rollForward: latestPatch`），目标框架 `net11.0-windows`。
+- 安装器使用 WiX Toolset 7.0.1（`installer/Direct2dCad.Msi`、`installer/Direct2dCad.Avalonia.Msi`，NuGet SDK，lock 文件锁定）。
+- Avalonia 的 NativeAOT 发布另需 Windows SDK 与 Visual Studio Build Tools 的 MSVC 链接器；GitHub 托管的 `windows-latest` 已包含。
+
+## 本机重建
+
+PowerShell 从干净仓库根目录运行。每次使用新的输出目录，发布产物不会写进源码目录。
 
 ```powershell
+# WPF：TestResults/github-release-<版本>/dist 下生成 Direct2dCad.msi、Direct2dCad.zip、SHA256SUMS.txt
 ./scripts/delivery/Build-GitHubRelease.ps1
+
+# Avalonia：.artifacts 下生成 Direct2dCad-Avalonia-<版本>-win-x64.msi / .zip 与 SHA256SUMS-Avalonia-<版本>.txt
+./Direct2dCad.Avalonia/publish-windows.ps1 -HeadlessValidation
 ```
 
-脚本在新的 `TestResults/github-release-0.0.0.2` 目录里发布 win-x64 自包含程序，打包 MSI 和 ZIP，并生成校验和与 `release-manifest.json`。如果该目录已经存在，可传入新的 `-OutputDirectory`。发布产物不会写进源码目录。
+`Build-GitHubRelease.ps1` 发布带 SourceLink 的 portable PDB，在打包前把全部 PDB 移出程序目录，另存为 `Direct2dCad-Wpf-<版本>-symbols.zip`；MSI 与 ZIP 不含 PDB，`Validate-GitHubRelease.ps1` 也会检查这一点。脚本随后核对自包含运行时、托管依赖版本、MSI 属性、快捷方式、安装目录对话框以及 MSI/ZIP 与发布目录逐文件的 SHA-256，并写出 `release-manifest.json` 与 `validation.json`。
+
+## Release 工作流
+
+`.github/workflows/release.yml` 在推送版本标签时运行（与现有标签一致的 `0.3.0` 形式，`v0.3.0` 也可），也可手动运行。标签版本必须等于 `Direct2dCadVersion`，否则先失败，需先更新版本号。工作流：
+
+1. 运行发布脚本自检（`Test-ReleaseVersion.ps1`、`Test-ReleaseAssets.ps1`）。
+2. 用 `Build-GitHubRelease.ps1` 构建 WPF 版，用 `publish-windows.ps1 -HeadlessValidation` 构建 Avalonia 版（手动运行时可取消勾选 Avalonia）。
+3. 按已发布版本的命名整理附件：`Direct2dCad-Wpf-<版本>-win-x64.msi/.zip`、`Direct2dCad-Avalonia-<版本>-win-x64.msi/.zip` 和一个合并的 `SHA256SUMS.txt`。
+4. 可选签名（见下节）。
+5. 用固定版本的 Microsoft SBOM 工具（NuGet 包 `Microsoft.Sbom.DotNetTool` 4.1.5）生成 SPDX 2.2 清单 `Direct2dCad-<版本>.spdx.json`；组件来自两个版本发布时还原的依赖（`project.assets.json`）。
+6. 符号单独上传为 `release-symbols` 构件，并作为 `*-symbols.zip` 附加到 Release：WPF 的 portable PDB 与 Avalonia NativeAOT 的原生 PDB。运行程序不需要它们。
+7. 生成发布说明（签名状态、附件说明、`CHANGELOG.md` 中该版本或 `[Unreleased]` 的内容），只有最后一个 job 拥有 `contents: write`，用 `gh release create --draft` 创建**草稿** Release。审阅附件和说明后需手动发布。
+
+## 代码签名（可选）
+
+工作流在以下 secret 存在时签名，缺失时跳过该步骤，发布说明会写明“unsigned”：
+
+| 名称 | 类型 | 内容 |
+| --- | --- | --- |
+| `SIGNING_CERTIFICATE_BASE64` | secret | PFX 代码签名证书的 Base64，例如 `[Convert]::ToBase64String([IO.File]::ReadAllBytes('codesign.pfx'))` |
+| `SIGNING_CERTIFICATE_PASSWORD` | secret | PFX 密码 |
+| `SIGNING_TIMESTAMP_URL` | variable（可选） | RFC 3161 时间戳服务，默认 `http://timestamp.digicert.com` |
+
+签名使用 Windows SDK 的 `signtool`（SHA-256 摘要与时间戳）只签两个 MSI，并用 `signtool verify /pa` 验证；证书只在运行期间写入 runner 临时目录，结束后删除。签名改变 MSI 字节，随后重新计算 `SHA256SUMS.txt`。MSI 内的程序文件和便携 ZIP 在签名步骤之前已经打包，仍未签名，发布说明会说明这一点；要签程序文件，需要在 `Build-GitHubRelease.ps1` 与 `publish-windows.ps1` 打包前增加签名步骤。没有证书，签名路径尚未实际运行过。
 
 ## 验证状态
 
-- Release 自包含发布成功，runtimeconfig 明确列出随程序包含的 `Microsoft.NETCore.App` 与 `Microsoft.WindowsDesktop.App`。
-- WiX 6 Release 安装包构建成功，0 警告、0 错误；MSI 数据库包含产品图标、ARPVERSION、开始菜单／桌面快捷方式和程序文件。
-- 托管与 Windows UI 回归在本次源码更改前已由本机通过，记录在 [2026-10-03 验证](validation/2026-10-03/README.md)；M6 阶段目录包还通过了隔离目录下的启动和安装脚本生命周期检查。上述结果不等同于本次 MSI 的实机安装、升级或卸载测试。
-- 本次 Release 文件和哈希见 [发布清单](validation/2026-10-03/github-release/verification.json)。
-- 未签名、未在干净 Windows 电脑验收，也未运行云端 CI；真实打印机、外部 OLE Server、DWG 与完整 DXF 兼容保持为单独的验证／开发项。
+- 发布脚本自检（版本推导、符号拆分、校验和刷新、发布说明）随 `scripts/testing/Run-Regression.ps1` 与 Release 工作流运行。
+- `release.yml` 未在 GitHub 上实际运行过；YAML 结构与其中的 PowerShell 已在本机解析检查。
+- 未签名，未在干净 Windows 电脑验收安装、升级与卸载；真实打印机、外部 OLE Server、DWG 与完整 DXF 兼容保持为单独的验证／开发项。
+- 早期 `0.0.0.2` 的发布清单与验证记录保留在 [2026-10-03 验证](validation/2026-10-03/README.md)。

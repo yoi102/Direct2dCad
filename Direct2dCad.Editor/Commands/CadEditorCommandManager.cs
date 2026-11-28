@@ -127,7 +127,7 @@ public sealed class CadEditorCommandManager
     public CadEditorCommandResult Undo()
     {
         EndCoalescing();
-        var entries = _history.PopUndo(_settings.UndoMode);
+        var entries = _history.PeekUndo(_settings.UndoMode);
         if (entries.Count == 0)
         {
             PublishActivity("Undo", CadCommandActivityKind.Undo, 0, false);
@@ -135,21 +135,27 @@ public sealed class CadEditorCommandManager
         }
 
         var results = new List<CadEditorCommandResult>(entries.Count);
-        foreach (var entry in entries)
+        try
         {
-            try
+            foreach (var entry in entries)
+                results.Add(entry.Command.Undo(_context));
+        }
+        catch (Exception originalException)
+        {
+            for (var index = results.Count - 1; index >= 0; index--)
             {
-                var result = entry.Command.Undo(_context);
-                _history.PushUndone(entry);
-                results.Add(result);
+                try { entries[index].Command.Execute(_context); }
+                catch (Exception rollbackException)
+                {
+                    throw new InvalidOperationException(
+                        "Editor undo failed and could not be rolled back completely.",
+                        new AggregateException(originalException, rollbackException));
+                }
             }
-            catch
-            {
-                Publish(CadEditorCommandResult.Combine(results));
-                throw;
-            }
+            throw;
         }
 
+        _history.CommitUndo(entries);
         var combined = CadEditorCommandResult.Combine(results);
         Publish(combined);
         PublishActivity(GetActivityName(entries), CadCommandActivityKind.Undo, entries.Count, combined.HasChanges);
@@ -159,7 +165,7 @@ public sealed class CadEditorCommandManager
     public CadEditorCommandResult Redo()
     {
         EndCoalescing();
-        var entries = _history.PopRedo(_settings.RedoMode);
+        var entries = _history.PeekRedo(_settings.RedoMode);
         if (entries.Count == 0)
         {
             PublishActivity("Redo", CadCommandActivityKind.Redo, 0, false);
@@ -167,21 +173,27 @@ public sealed class CadEditorCommandManager
         }
 
         var results = new List<CadEditorCommandResult>(entries.Count);
-        foreach (var entry in entries)
+        try
         {
-            try
+            foreach (var entry in entries)
+                results.Add(entry.Command.Execute(_context));
+        }
+        catch (Exception originalException)
+        {
+            for (var index = results.Count - 1; index >= 0; index--)
             {
-                var result = entry.Command.Execute(_context);
-                _history.PushRedone(entry);
-                results.Add(result);
+                try { entries[index].Command.Undo(_context); }
+                catch (Exception rollbackException)
+                {
+                    throw new InvalidOperationException(
+                        "Editor redo failed and could not be rolled back completely.",
+                        new AggregateException(originalException, rollbackException));
+                }
             }
-            catch
-            {
-                Publish(CadEditorCommandResult.Combine(results));
-                throw;
-            }
+            throw;
         }
 
+        _history.CommitRedo(entries);
         var combined = CadEditorCommandResult.Combine(results);
         Publish(combined);
         PublishActivity(GetActivityName(entries), CadCommandActivityKind.Redo, entries.Count, combined.HasChanges);

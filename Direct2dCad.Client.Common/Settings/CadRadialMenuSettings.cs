@@ -20,18 +20,13 @@ public enum CadRadialMenuAction
     EllipseCenter,
     EllipseAxisEnd,
     EllipseArc,
-    ArcThreePoint,
-    ArcStartCenterEnd,
-    ArcStartCenterAngle,
-    ArcStartCenterLength,
-    ArcStartEndAngle,
-    ArcStartEndDirection,
-    ArcStartEndRadius,
-    ArcCenterStartEnd,
-    ArcCenterStartAngle,
-    ArcCenterStartLength,
-    ArcContinue,
-    Rectangle,
+    ArcThreePoint = 10,
+    // Reserve removed legacy arc action numeric IDs (11..14, 18..19) so persisted settings keep stable values.
+    ArcStartEndDirection = 15,
+    ArcStartEndRadius = 16,
+    ArcCenterStartEnd = 17,
+    ArcContinue = 20,
+    Rectangle = 21,
     Polyline,
     Polygon,
     Spline,
@@ -112,16 +107,16 @@ public sealed class CadRadialMenuSettings
     public CadRadialMenuAction[] ControlMiddleActions { get; set; } =
     [
         CadRadialMenuAction.CircleCenterDiameter, CadRadialMenuAction.CircleTwoPoint,
-        CadRadialMenuAction.CircleThreePoint, CadRadialMenuAction.ArcStartCenterEnd,
-        CadRadialMenuAction.ArcStartEndAngle, CadRadialMenuAction.ArcCenterStartEnd,
-        CadRadialMenuAction.Polygon, CadRadialMenuAction.Spline
+        CadRadialMenuAction.CircleThreePoint, CadRadialMenuAction.ArcStartEndRadius,
+        CadRadialMenuAction.ArcCenterStartEnd, CadRadialMenuAction.Polygon,
+        CadRadialMenuAction.Spline, CadRadialMenuAction.SplineCv
     ];
 
     public CadRadialMenuAction[] AltMiddleActions { get; set; } =
     [
         CadRadialMenuAction.EllipseAxisEnd, CadRadialMenuAction.EllipseArc,
-        CadRadialMenuAction.ArcStartCenterAngle, CadRadialMenuAction.ArcStartEndDirection,
-        CadRadialMenuAction.ArcContinue, CadRadialMenuAction.SetOrigin,
+        CadRadialMenuAction.ArcStartEndDirection, CadRadialMenuAction.ArcContinue,
+        CadRadialMenuAction.Offset, CadRadialMenuAction.SetOrigin,
         CadRadialMenuAction.FitToWindow, CadRadialMenuAction.Save
     ];
 
@@ -172,10 +167,21 @@ public sealed class CadRadialMenuSettings
             var action = actions is not null && index < actions.Count
                 ? actions[index]
                 : defaults[index];
-            normalized[index] = Enum.IsDefined(action) ? action : defaults[index];
+            normalized[index] = NormalizeAction(action, defaults[index]);
         }
 
         return normalized;
+    }
+
+    private static CadRadialMenuAction NormalizeAction(CadRadialMenuAction action, CadRadialMenuAction fallback)
+    {
+        var migrated = (int)action switch
+        {
+            11 or 12 or 13 or 18 or 19 => CadRadialMenuAction.ArcCenterStartEnd,
+            14 => CadRadialMenuAction.ArcStartEndRadius,
+            _ => action
+        };
+        return Enum.IsDefined(migrated) ? migrated : fallback;
     }
 
     private static CadRadialMenuAction[] GetDefaultActions(CadRadialMenuGesture gesture) => gesture switch
@@ -190,15 +196,15 @@ public sealed class CadRadialMenuSettings
         CadRadialMenuGesture.ControlMiddle =>
         [
             CadRadialMenuAction.CircleCenterDiameter, CadRadialMenuAction.CircleTwoPoint,
-            CadRadialMenuAction.CircleThreePoint, CadRadialMenuAction.ArcStartCenterEnd,
-            CadRadialMenuAction.ArcStartEndAngle, CadRadialMenuAction.ArcCenterStartEnd,
-            CadRadialMenuAction.Polygon, CadRadialMenuAction.Spline
+            CadRadialMenuAction.CircleThreePoint, CadRadialMenuAction.ArcStartEndRadius,
+            CadRadialMenuAction.ArcCenterStartEnd, CadRadialMenuAction.Polygon,
+            CadRadialMenuAction.Spline, CadRadialMenuAction.SplineCv
         ],
         CadRadialMenuGesture.AltMiddle =>
         [
             CadRadialMenuAction.EllipseAxisEnd, CadRadialMenuAction.EllipseArc,
-            CadRadialMenuAction.ArcStartCenterAngle, CadRadialMenuAction.ArcStartEndDirection,
-            CadRadialMenuAction.ArcContinue, CadRadialMenuAction.SetOrigin,
+            CadRadialMenuAction.ArcStartEndDirection, CadRadialMenuAction.ArcContinue,
+            CadRadialMenuAction.Offset, CadRadialMenuAction.SetOrigin,
             CadRadialMenuAction.FitToWindow, CadRadialMenuAction.Save
         ],
         _ =>

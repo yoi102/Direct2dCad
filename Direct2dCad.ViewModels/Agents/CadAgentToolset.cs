@@ -1,8 +1,5 @@
 using Direct2dCad.Agent;
 using Direct2dCad.AI.Contracts;
-using Direct2dCad.ViewModels.Services.Platform;
-using Direct2dCad.ViewModels.Tools;
-using Direct2dCad.ViewModels.Services.Events;
 using MessagePipe;
 
 namespace Direct2dCad.ViewModels.Agents;

@@ -6,7 +6,7 @@
 
 ## 实现
 
-- Avalonia 12.0.5、Material.Avalonia / DataGrid 3.19.0、DialogHost.Avalonia 0.12.3；官方 ColorPicker 后备和 DataGrid 12.0.1；.NET 10、net10.0-windows、win-x64、PublishAot=true。部署程序不引用 WPF，无需安装 .NET Runtime。
+- Avalonia 12.0.5、Material.Avalonia / DataGrid 3.19.0、DialogHost.Avalonia 0.12.3；官方 ColorPicker 后备和 DataGrid 12.0.1；.NET 11、net11.0-windows、win-x64、PublishAot=true。部署程序不引用 WPF，无需安装 .NET Runtime。
 - AvaloniaUseCompiledBindingsByDefault=true、类型化 x:DataType、静态视图分派。开发时读取 WPF 表单和原图标，生成 47 种 ViewModel 视图，无待审查项。MessagePack / JSON 使用生成元数据，AI 异构 DTO 保留明确元数据，MessagePipe 使用显式闭合 broker。
 - 共用绘图、曲线编辑、标注、布尔运算、属性、撤销/重做、图层、块、布局/视口、文件/DXF、恢复和 AI 引擎。包含多文档、搜索/筛选/消息、命令行、图片、剪贴板和文件拖放。
 - Ribbon 保留 WPF 的大小按钮组、下拉层次与矢量图标；工具选中状态绑定实际模式。画布右键菜单有 43 个命令；底栏有网格类型、主/副间距、网格吸附、对象捕捉、正交和极轴。支持文档进度与取消、只读提示、块编辑退出、语言、明暗主题。
@@ -60,7 +60,31 @@
 
 解压 .artifacts/Direct2dCad-Avalonia-win-x64.zip 后运行 Direct2dCad.Avalonia.exe，保持原生 DLL 与 EXE 同目录。每组模块使用独立哈希目录，保留仍在运行的旧版本。
 
-重建：`./Direct2dCad.Avalonia/publish-windows.ps1 -HeadlessValidation`。生成：`dotnet run --project tools/Direct2dCad.Avalonia.Generate -p:UseSharedCompilation=false -- .`。托管构建只需 .NET 10 SDK；NativeAOT 发布仍需 Windows SDK 和 Visual Studio Build Tools 提供的 MSVC 原生链接器，属于 .NET NativeAOT 工具链要求。项目没有自写 C++ 编译步骤。
+重建：`./Direct2dCad.Avalonia/publish-windows.ps1 -HeadlessValidation`。生成：`dotnet run --project tools/Direct2dCad.Avalonia.Generate -p:UseSharedCompilation=false -- .`。托管构建只需 .NET 11 SDK（`global.json` 固定 11.0.100）；NativeAOT 发布仍需 Windows SDK 和 Visual Studio Build Tools 提供的 MSVC 原生链接器，属于 .NET NativeAOT 工具链要求。项目没有自写 C++ 编译步骤。
+
+## 自测 harness 与 SmokeTests 构建开关
+
+进程内自测（`Direct2dCad.Avalonia/Diagnostics`、`Direct2dCad.Windows.Interop` 的 `OleFixtureData` / `InteropSelfChecks`，以及 `--smoke-test`、`--smoke-test-headless`、`--gpu-test-offscreen` 开关）只编译进 Debug 构建或显式传入 `-p:SmokeTests=true` 的构建，并定义 `SMOKE_TESTS` 条件符号。Release 默认 `SmokeTests=false`，发布给用户的可执行文件不含这些代码，向它传上述开关只会正常启动程序。Avalonia.Headless 包仍对所有配置引用，以保持 locked restore 的依赖图一致；发布版不使用它，NativeAOT 会将其裁剪。
+
+`publish-windows.ps1` 因此发布两次：发布包使用 `-p:SmokeTests=false`，并检查其 EXE 不含自测开关字符串；验证使用同一源码、`-p:SmokeTests=true` 的第二份 NativeAOT 发布（独立的 `.artifacts/build-smoke` 中间目录，日志为 `.artifacts/avalonia-native-smoke-publish.log`），且所有 DLL 必须与发布包逐字节一致。包内 `validation.json` 的 `ExecutableSha256` 是运行自测的 smoke EXE，新增的 `ProductExecutableSha256` 是包内发布 EXE；`verify-package.ps1` 和 `build-installer.ps1` 按后者核对包内 EXE。自测证据因此证明同源 smoke 构建，而不再是包内 EXE 本身。
+
+开发机无头自测（托管 Debug 构建，默认含 harness；约 1–5 分钟，不使用桌面、鼠标或键盘）。每次都要使用新的空目录，harness 会在报告旁写入 smoke.dxf 等文件，已存在时失败：
+
+```powershell
+dotnet build Direct2dCad.Avalonia/Direct2dCad.Avalonia.csproj -c Debug -p:ContinuousIntegrationBuild=true
+$run = Join-Path $env:TEMP ('d2c-smoke-' + [Guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $run | Out-Null
+$env:DIRECT2DCAD_SETTINGS_DIRECTORY = "$run/settings"; $env:DIRECT2DCAD_RECOVERY_DIRECTORY = "$run/recovery"
+Start-Process -Wait -FilePath Direct2dCad.Avalonia/bin/Debug/net11.0-windows/win-x64/Direct2dCad.Avalonia.exe -ArgumentList '--smoke-test-headless', "`"$run/native-smoke.json`""
+Get-Content "$run/native-smoke.json" -Raw | ConvertFrom-Json | Select-Object NativeAot, Failure, @{ n = 'Passed'; e = { $_.Passed.Count } }
+```
+
+结果应为 `NativeAot = False`（托管 Debug 构建）、`Failure` 为空、`Passed` 为 94（如需显式标记托管运行也可附加 `--allow-managed-smoke`）。Release 托管构建需显式开启：`dotnet build Direct2dCad.Avalonia/Direct2dCad.Avalonia.csproj -c Release -p:SmokeTests=true -p:ContinuousIntegrationBuild=true`，EXE 位于 `bin/Release/net11.0-windows/win-x64/`。NativeAOT 自测构建（CI 使用，输出目录须为空；其报告中 `NativeAot = True`）：
+
+```powershell
+dotnet publish Direct2dCad.Avalonia/Direct2dCad.Avalonia.csproj -c Release -p:SmokeTests=true -p:ContinuousIntegrationBuild=true -o <空目录>
+```
+
+然后用同样的独立 settings/recovery 目录运行 `<空目录>/Direct2dCad.Avalonia.exe --smoke-test-headless <新空目录>/native-smoke.json`。
 
 ## 此前基线包与精确二进制证据（E8FAB61D）
 

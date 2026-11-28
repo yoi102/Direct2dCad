@@ -117,7 +117,8 @@ public sealed class AgentEntityMutationTests
         var solid = Fill();
         Assert.NotNull(solid);
         await Execute(executor, "set_entity_fill", new { entity_ids = ids, mode = "hatch", pattern = "ANSI31", color = "#00FF00", scale = 2, angle_degrees = 30 });
-        Assert.NotEqual(solid, Fill());
+        var hatch = Fill();
+        Assert.NotEqual(solid, hatch);
         await Execute(executor, "set_entity_fill", new { entity_ids = ids, mode = "gradient", gradient_kind = "Linear",
             stops = new[] { new { offset = 0, color = "#FF0000" }, new { offset = 1, color = "#0000FF" } } });
         var gradient = Fill();
@@ -125,10 +126,19 @@ public sealed class AgentEntityMutationTests
         await Execute(executor, "set_entity_fill", new { entity_ids = ids, mode = "none" });
         Assert.Null(Fill());
         editor.Undo();
+        Assert.Equal(gradient, Fill());
+        editor.Undo();
+        Assert.Equal(hatch, Fill());
+        Assert.False(editor.Document.Styles.ContainsKey(gradient!.Value));
+        editor.Undo();
+        Assert.Equal(solid, Fill());
+        Assert.False(editor.Document.Styles.ContainsKey(hatch!.Value));
+        editor.Undo();
         Assert.True(editor.DocumentHistoryEquals(history));
         Assert.Equal(initialStyles, editor.Document.Styles.Count);
         Assert.Null(Fill());
-        editor.Redo();
+        for (var step = 0; step < 4; step++)
+            editor.Redo();
         Assert.Null(Fill());
         Assert.True(editor.Document.Styles.ContainsKey(gradient!.Value));
     }

@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Geometry;
 using Vortice.Direct2D1;
 

@@ -1,6 +1,5 @@
 using System.Numerics;
 using Direct2dCad.Db.Cad;
-using Direct2dCad.Rendering.Direct2D.Ole;
 using Direct2dCad.Rendering.Direct2D.Scene;
 using Vortice.Direct2D1;
 using Vortice.Mathematics;
@@ -16,12 +15,12 @@ public sealed class Direct2DVectorPage : IDisposable
     public nint DevicePointer => _resources.Device!.NativePointer;
     public nint CommandListPointer => _commands!.NativePointer;
     internal CadRenderStatistics RenderStatistics => _renderer.RenderStatistics;
-    public Direct2DVectorPage(CadDocument document, CadViewport viewport, CadRenderOptions options, CadOleRenderCallback? oleDrawCallback = null, CadScreenRect? outputClip = null)
+    public Direct2DVectorPage(
+        CadDocument document, CadViewport viewport, CadRenderOptions options, CadOleRenderCallback? oleDrawCallback = null, CadScreenRect? outputClip = null)
     {
-        var background = document.ViewSettings.BackgroundColor;
         try
         {
-            document.ViewSettings.BackgroundColor = CadColor.White;
+            var pageOptions = options.WithBackgroundColorOverride(options.BackgroundColorOverride ?? CadColor.White);
             var context = _resources.Context!;
             _renderer.ResetDeviceResources(_resources.Factory, _resources.DwriteFactory, _resources.Device, context, document, false);
             _renderer.OleDrawCallback = oleDrawCallback;
@@ -38,14 +37,13 @@ public sealed class Direct2DVectorPage : IDisposable
                 context.FillRectangle(new Vortice.RawRectF(0, 0, (float)viewport.ViewWidth, (float)viewport.ViewHeight), paper);
                 var clip = outputClip ?? new CadScreenRect(0, 0, (int)Math.Ceiling(viewport.ViewWidth), (int)Math.Ceiling(viewport.ViewHeight));
                 context.PushAxisAlignedClip(new Vortice.RawRectF(clip.X, clip.Y, clip.X + clip.Width, clip.Y + clip.Height), AntialiasMode.Aliased);
-                try { _renderer.BeginFrame(viewportZoom: viewport.Zoom); _renderer.Render(document, viewport, options); }
+                try { _renderer.BeginFrame(viewportZoom: viewport.Zoom); _renderer.Render(document, viewport, pageOptions); }
                 finally { _renderer.CompleteFrame(); context.PopAxisAlignedClip(); }
             }
             finally { context.EndDraw().CheckError(); context.Target = null; }
             _commands.Close().CheckError();
         }
         catch { Dispose(); throw; }
-        finally { document.ViewSettings.BackgroundColor = background; }
     }
     public void Dispose() { _commands?.Dispose(); _commands = null; _renderer.Dispose(); _resources.Dispose(); }
 }

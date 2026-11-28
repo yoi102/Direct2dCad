@@ -2,6 +2,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using Direct2dCad.ViewModels;
 namespace Direct2dCad.wpf.Views;
+
 public partial class CadAnnotationParametersView : UserControl
 {
     public CadAnnotationParametersView() => InitializeComponent();

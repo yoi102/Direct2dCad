@@ -1,8 +1,8 @@
 using AvalonDock.Core;
 using Direct2dCad.IO;
 using Direct2dCad.Rendering;
-using Direct2dCad.ViewModels.Services.Platform.Printing;
 using Direct2dCad.ViewModels.Services.Platform;
+using Direct2dCad.ViewModels.Services.Platform.Printing;
 using Direct2dCad.ViewModels.Toolboxes;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -46,8 +46,12 @@ internal sealed class CadToolWorkspace(
         viewport.SetView(source.Zoom * ratio, new(source.Offset.X * ratio, source.Offset.Y * ratio));
         var options = new CadRenderOptions
         {
-            ActiveOwnerBlockId = owner, ActiveLayoutId = layoutId, ActiveLayoutViewportId = viewportId,
-            DrawGripHandles = false, DrawGrid = layoutId is null, DrawOrigin = layoutId is null,
+            ActiveOwnerBlockId = owner,
+            ActiveLayoutId = layoutId,
+            ActiveLayoutViewportId = viewportId,
+            DrawGripHandles = false,
+            DrawGrid = layoutId is null,
+            DrawOrigin = layoutId is null,
             KeepStrokeWidthScreenConstant = layoutId is null
         };
         bool Current() => !vm.IsDisposed && ReferenceEquals(vm.CadEditor, editor) && editor.DocumentChangeVersion == version &&
@@ -123,7 +127,10 @@ internal sealed class CadToolWorkspace(
 
         dockLayoutService.ActiveDockable = tab;
         activeEditorContext.SetCurrent(tab);
-        RefreshDocumentExplorer();
+        if (TryGetLiveMainViewModel() is { } mainViewModel)
+            mainViewModel.AttachToolCreatedDocument(tab);
+        else
+            RefreshDocumentExplorer();
         return Describe(tab, isActive: true);
     }
 
@@ -157,7 +164,8 @@ internal sealed class CadToolWorkspace(
     public System.Text.Json.JsonElement GetApplicationSettings() =>
         serviceProvider.GetRequiredService<MainViewModel>().GetApplicationSettingsForTools();
 
-    public Task<System.Text.Json.JsonElement> SetApplicationSettingsAsync(System.Text.Json.JsonElement settings, bool reset, CancellationToken cancellationToken) =>
+    public Task<System.Text.Json.JsonElement> SetApplicationSettingsAsync(
+        System.Text.Json.JsonElement settings, bool reset, CancellationToken cancellationToken) =>
         serviceProvider.GetRequiredService<MainViewModel>().SetApplicationSettingsForToolsAsync(settings, reset);
 
     public async Task<CadToolWorkspaceDocument> OpenDocumentAsync(
@@ -174,6 +182,8 @@ internal sealed class CadToolWorkspace(
         {
             dockLayoutService.ActiveDockable = existing;
             activeEditorContext.SetCurrent(existing);
+            if (TryGetLiveMainViewModel() is { } existingMain)
+                existingMain.ActiveDockContent = existing;
             return Describe(existing, isActive: true);
         }
 
@@ -186,7 +196,10 @@ internal sealed class CadToolWorkspace(
             () => editorTabFactory.Create(created => created.Load(document, fullPath)));
         dockLayoutService.ActiveDockable = tab;
         activeEditorContext.SetCurrent(tab);
-        RefreshDocumentExplorer();
+        if (TryGetLiveMainViewModel() is { } mainViewModel)
+            mainViewModel.AttachToolCreatedDocument(tab);
+        else
+            RefreshDocumentExplorer();
         return Describe(tab, isActive: true);
     }
 
@@ -195,6 +208,8 @@ internal sealed class CadToolWorkspace(
         var tab = (EditorTabViewModel)GetRequiredDocument(documentId).Host;
         DockLayoutService.ActiveDockable = tab;
         activeEditorContext.SetCurrent(tab);
+        if (TryGetLiveMainViewModel() is { } mainViewModel)
+            mainViewModel.ActiveDockContent = tab;
         return true;
     }
 
@@ -237,10 +252,14 @@ internal sealed class CadToolWorkspace(
 
         var dockLayoutService = DockLayoutService;
         var wasCurrent = ReferenceEquals(activeEditorContext.Current, tab);
+        var mainViewModel = TryGetLiveMainViewModel();
         dockLayoutService.CloseDocument(tab);
         try
         {
-            tab.Dispose();
+            if (mainViewModel is not null)
+                mainViewModel.DocumentClosedForTool(tab);
+            else
+                tab.Dispose();
         }
         finally
         {
@@ -252,7 +271,8 @@ internal sealed class CadToolWorkspace(
                                .LastOrDefault();
                 activeEditorContext.SetCurrent(next);
             }
-            RefreshDocumentExplorer();
+            if (mainViewModel is null)
+                RefreshDocumentExplorer();
         }
         return true;
     }
@@ -271,6 +291,9 @@ internal sealed class CadToolWorkspace(
             ? remembered
             : null;
     }
+
+    private MainViewModel? TryGetLiveMainViewModel() =>
+        (activeEditorContext as ActiveEditorContext)?.Host;
 
     private void RefreshDocumentExplorer()
     {

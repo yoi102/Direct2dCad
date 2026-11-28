@@ -93,12 +93,19 @@ public sealed class AgentExecutionContractTests
         Assert.Equal(bounds.MinX + 10, entity.Bounds.MinX, 6);
         Assert.Equal(bounds.MinY + 20, entity.Bounds.MinY, 6);
         editor.Undo();
+        Assert.Equal("Updated", entity.Name);
+        Assert.Equal(bounds, entity.Bounds);
+        editor.Undo();
         Assert.True(editor.DocumentHistoryEquals(history));
         Assert.Equal(name, entity.Name);
         Assert.Equal(bounds, entity.Bounds);
         editor.Redo();
         Assert.Equal("Updated", entity.Name);
         Assert.Equal(layer, entity.LayerId);
+        Assert.Equal(bounds, entity.Bounds);
+        editor.Redo();
+        Assert.Equal(bounds.MinX + 10, entity.Bounds.MinX, 6);
+        Assert.Equal(bounds.MinY + 20, entity.Bounds.MinY, 6);
     }
 
     [Fact]

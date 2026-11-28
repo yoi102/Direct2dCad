@@ -10,6 +10,7 @@ namespace Direct2dCad.Editor.Tests;
 public sealed class UndoHistoryMemoryReviewTests
 {
     [Fact]
+    [Trait("Category", "Scale")]
     public void ManyLargeMovesStayUndoableWithinTheDefaultBudget()
     {
         // 120k entities is past the old 100k-object cap, where one move was charged the whole 256 MB budget.
@@ -42,6 +43,7 @@ public sealed class UndoHistoryMemoryReviewTests
     }
 
     [Fact]
+    [Trait("Category", "Scale")]
     public void HistoryIsStillTrimmedWhenTheRetainedPayloadExceedsTheBudget()
     {
         var document = CadDocument.Create("Trim");
