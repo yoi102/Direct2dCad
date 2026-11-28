@@ -47,17 +47,20 @@ public sealed partial class ShortcutRoutingTests
             CadShortcutAction.Undo, CadShortcutAction.Redo, CadShortcutAction.SelectAll })
             Assert.DoesNotContain(CadShortcutCatalog.All, s => s.Scope == CadShortcutScope.Application && s.Action == action);
         foreach (var text in new[] { CadShortcutCatalog.NewGesture, CadShortcutCatalog.OpenGesture,
-            CadShortcutCatalog.SaveGesture, CadShortcutCatalog.SaveAsGesture, CadShortcutCatalog.PrintGesture })
+            CadShortcutCatalog.SaveGesture, CadShortcutCatalog.SaveAsGesture, CadShortcutCatalog.PrintGesture,
+            CadShortcutCatalog.CloseDocumentGesture })
         {
             var gesture = Assert.IsType<KeyGesture>(new KeyGestureConverter().ConvertFromInvariantString(text));
             Assert.NotNull(CadShortcutCatalog.Find(CadShortcutScope.Application, gesture.Key, gesture.Modifiers));
         }
+        Assert.NotNull(CadShortcutCatalog.Find(CadShortcutScope.Application, Key.OemComma, ModifierKeys.Control));
     });
 
     [Theory]
     [InlineData(Key.S, ModifierKeys.Control)]
     [InlineData(Key.S, ModifierKeys.Control | ModifierKeys.Shift)]
     [InlineData(Key.P, ModifierKeys.Control)]
+    [InlineData(Key.W, ModifierKeys.Control)]
     public void FileCommandsReadTheValidatedPropertyBeforeExecuting(Key key, ModifierKeys modifiers) => RunSta(() =>
     {
         var model = new PropertyModel();
@@ -78,6 +81,7 @@ public sealed partial class ShortcutRoutingTests
     [InlineData(Key.S, ModifierKeys.Control)]
     [InlineData(Key.S, ModifierKeys.Control | ModifierKeys.Shift)]
     [InlineData(Key.P, ModifierKeys.Control)]
+    [InlineData(Key.W, ModifierKeys.Control)]
     public void InvalidPropertyBlocksFileCommandAndPreservesTheInput(Key key, ModifierKeys modifiers) => RunSta(() =>
     {
         var model = new PropertyModel();

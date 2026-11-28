@@ -308,6 +308,65 @@ public static class CadShortcuts
         return (definition.DefaultKey, definition.DefaultModifiers);
     }
 
+    /// <summary>
+    /// Validates user-supplied shortcut overrides (unknown IDs, malformed gestures, disallowed scope keys,
+    /// or same-scope conflicts). Returns <see langword="null"/> when valid, or an error message.
+    /// </summary>
+    public static string? Validate(CadShortcutSettings? settings)
+    {
+        if (settings?.Bindings is null || settings.Bindings.Count == 0)
+            return null;
+
+        var definitionsById = Definitions.ToDictionary(d => d.Id, StringComparer.Ordinal);
+        foreach (var (id, raw) in settings.Bindings)
+        {
+            if (!definitionsById.TryGetValue(id, out var definition))
+                return $"Unknown shortcut id '{id}'.";
+            if (string.IsNullOrWhiteSpace(raw))
+                continue;
+            if (!TryParseGesture(raw, out var key, out var modifiers))
+                return $"Invalid shortcut gesture '{raw}' for '{id}'.";
+            if (!IsGestureAllowed(definition.Scope, key, modifiers, out var errorKey))
+                return $"Shortcut gesture '{raw}' is not allowed for '{id}' ({errorKey}).";
+        }
+
+        var used = new Dictionary<(CadShortcutScope Scope, CadKey Key, CadKeyModifiers Modifiers), string>();
+        foreach (var fixedShortcut in FixedShortcuts)
+            used[(fixedShortcut.Scope, fixedShortcut.Key, fixedShortcut.Modifiers)] = fixedShortcut.Action.ToString();
+
+        foreach (var definition in Definitions)
+        {
+            var (key, modifiers) = ResolveBinding(definition, settings);
+            if (key == CadKey.None)
+                continue;
+
+            var conflict = FindConflictOwner(used, definition.Scope, key, modifiers);
+            if (conflict is not null)
+                return $"Shortcut gesture '{FormatGesture(key, modifiers)}' conflicts between '{definition.Id}' and '{conflict}'.";
+
+            used[(definition.Scope, key, modifiers)] = definition.Id;
+        }
+
+        return null;
+    }
+
+    private static string? FindConflictOwner(
+        Dictionary<(CadShortcutScope Scope, CadKey Key, CadKeyModifiers Modifiers), string> used,
+        CadShortcutScope scope,
+        CadKey key,
+        CadKeyModifiers modifiers)
+    {
+        if (used.TryGetValue((scope, key, modifiers), out var direct))
+            return direct;
+        if (scope == CadShortcutScope.Canvas &&
+            used.TryGetValue((CadShortcutScope.DynamicInput, key, modifiers), out var dynamicOwner))
+            return dynamicOwner;
+        if (scope == CadShortcutScope.DynamicInput &&
+            used.TryGetValue((CadShortcutScope.Canvas, key, modifiers), out var canvasOwner))
+            return canvasOwner;
+        return null;
+    }
+
     public static string FormatGesture(CadKey key, CadKeyModifiers modifiers)
     {
         if (key == CadKey.None)

@@ -35,6 +35,7 @@ public partial class MainWindow
         }
         RefreshDockChrome();
         RefreshStatus();
+        RefreshShortcutGestures();
     }
 
     private void SaveDockWindows()

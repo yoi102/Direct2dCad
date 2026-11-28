@@ -20,22 +20,25 @@ public partial class MainWindow
     private ContextMenu CreateDocumentMenu(EditorTabViewModel document)
     {
         var menu = new ContextMenu();
-        MenuItem Item(string key, System.Windows.Input.ICommand command, object? parameter = null, string? gesture = null)
+        MenuItem Item(string key, System.Windows.Input.ICommand command, object? parameter = null)
         {
-            var item = new MenuItem { Command = command, CommandParameter = parameter, InputGesture = gesture is null ? null : KeyGesture.Parse(gesture) };
+            var item = new MenuItem { Command = command, CommandParameter = parameter };
             Loc.Track(item, MenuItem.HeaderProperty, key); menu.Items.Add(item); return item;
         }
-        Item("Save", document.SaveFileCommand, gesture: "Ctrl+S");
-        Item("SaveAs", document.SaveAsFileCommand, gesture: "Ctrl+Shift+S");
+        var save = Item("Save", document.SaveFileCommand);
+        var saveAs = Item("SaveAs", document.SaveAsFileCommand);
         var folder = Item("OpenContainingFolder", _model.OpenFileFolderCommand, document.CurrentFilePath);
         menu.Items.Add(new Separator());
-        Item("Close", _model.CloseEditorDocumentCommand, document);
+        var close = Item("Close", _model.CloseEditorDocumentCommand, document);
         Item("CloseOtherDocuments", _model.CloseOtherEditorDocumentsCommand, document);
         Item("CloseAllDocuments", _model.CloseAllEditorDocumentsCommand);
         menu.Opening += (_, _) =>
         {
             _model.ActivateEditorDocumentCommand.Execute(document);
             folder.CommandParameter = document.CurrentFilePath;
+            save.InputGesture = AvaloniaShortcuts.ToKeyGesture(Direct2dCad.ViewModels.Services.Input.CadShortcuts.FindById("app.Save"));
+            saveAs.InputGesture = AvaloniaShortcuts.ToKeyGesture(Direct2dCad.ViewModels.Services.Input.CadShortcuts.FindById("app.SaveAs"));
+            close.InputGesture = AvaloniaShortcuts.ToKeyGesture(Direct2dCad.ViewModels.Services.Input.CadShortcuts.FindById("app.CloseDocument"));
             foreach (var item in menu.Items.OfType<MenuItem>())
                 if (item.Command is IRelayCommand relay) relay.NotifyCanExecuteChanged();
         };

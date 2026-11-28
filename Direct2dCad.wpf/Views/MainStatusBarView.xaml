@@ -6,6 +6,7 @@
              xmlns:cv="clr-namespace:Direct2dCad.wpf.Converters"
              xmlns:r="clr-namespace:Direct2dCad.Lang;assembly=Direct2dCad.Lang"
              xmlns:ex="clr-namespace:Direct2dCad.wpf.Extensions"
+             xmlns:keys="clr-namespace:Direct2dCad.wpf.Services.Input"
              xmlns:vm_en="clr-namespace:Direct2dCad.ViewModels.Enums;assembly=Direct2dCad.ViewModels.Abstractions"
              AutomationProperties.AutomationId="MainStatusBarSurface">
     <UserControl.Resources>
@@ -95,7 +96,7 @@
             <Button DockPanel.Dock="Right" AutomationProperties.AutomationId="ShowDrawingAssistantButton"
                     Command="{Binding ShowDrawingRecoveryCommand}" Style="{StaticResource StatusActionButton}"
                     AutomationProperties.Name="{I18N {x:Static r:LangKeys.DrawingRecovery}}">
-                <Button.ToolTip><StackPanel><TextBlock Text="{I18N {x:Static r:LangKeys.DrawingRecovery}}" /><TextBlock Text="Ctrl+Shift+D" /></StackPanel></Button.ToolTip>
+                <Button.ToolTip><StackPanel><TextBlock Text="{I18N {x:Static r:LangKeys.DrawingRecovery}}" /><TextBlock Text="{Binding DrawingRecovery, Source={x:Static keys:CadShortcutCatalog.Display}}" /></StackPanel></Button.ToolTip>
                 <md:PackIcon Kind="BackupRestore" Width="18" Height="18" />
             </Button>
             <md:PopupBox x:Name="ViewSettingsPopup" DockPanel.Dock="Right"
@@ -238,7 +239,7 @@
                 </StatusBarItem>
                 <Separator />
                 <StatusBarItem DataContext="{Binding CurrentEditorTabViewModel}" IsEnabled="{Binding CadDocumentViewModel.CanEditDocument}">
-                    <StackPanel Orientation="Horizontal" ToolTip="{I18N {x:Static r:LangKeys.Grid}}">
+                    <StackPanel Orientation="Horizontal" ToolTip="{Binding GridToolTip, Source={x:Static keys:CadShortcutCatalog.Display}}">
                         <Path Style="{StaticResource StatusSettingIcon}" Data="M0,0 H16 V16 H0 Z M8,0 V16 M0,8 H16" />
                         <ComboBox AutomationProperties.AutomationId="GridTypeSelector" Width="68" Height="24"
                                   AutomationProperties.Name="{I18N {x:Static r:LangKeys.Grid}}"
@@ -269,23 +270,23 @@
                     <StackPanel Orientation="Horizontal">
                         <ToggleButton AutomationProperties.AutomationId="GridSnapToggle" Style="{StaticResource StatusIconToggle}"
                                       AutomationProperties.Name="{I18N {x:Static r:LangKeys.GridSnap}}"
-                                      ToolTip="{I18N {x:Static r:LangKeys.GridSnap}}" IsChecked="{Binding IsGridSnapEnabled}">
+                                      ToolTip="{Binding GridSnapToolTip, Source={x:Static keys:CadShortcutCatalog.Display}}" IsChecked="{Binding IsGridSnapEnabled}">
                             <md:PackIcon Kind="Magnet" Width="18" Height="18" />
                         </ToggleButton>
                         <ToggleButton AutomationProperties.AutomationId="ObjectSnapToggle" Style="{StaticResource StatusIconToggle}"
                                       AutomationProperties.Name="{I18N {x:Static r:LangKeys.ObjectSnap}}"
-                                      ToolTip="{I18N {x:Static r:LangKeys.ObjectSnap}}" IsChecked="{Binding IsObjectSnapEnabled}">
+                                      ToolTip="{Binding ObjectSnapToolTip, Source={x:Static keys:CadShortcutCatalog.Display}}" IsChecked="{Binding IsObjectSnapEnabled}">
                             <md:PackIcon Kind="Target" Width="18" Height="18" />
                         </ToggleButton>
                         <ToggleButton AutomationProperties.AutomationId="OrthoToggle" Style="{StaticResource StatusIconToggle}"
                                       AutomationProperties.Name="{I18N {x:Static r:LangKeys.Ortho}}"
-                                      ToolTip="{I18N {x:Static r:LangKeys.Ortho}}" IsChecked="{Binding IsOrthoEnabled}">
+                                      ToolTip="{Binding OrthoToolTip, Source={x:Static keys:CadShortcutCatalog.Display}}" IsChecked="{Binding IsOrthoEnabled}">
                             <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
                                   StrokeThickness="1.8" Width="18" Height="18" Data="M2,1 V16 H17 M2,11 H7 V16" />
                         </ToggleButton>
                         <ToggleButton AutomationProperties.AutomationId="PolarToggle" Style="{StaticResource StatusIconToggle}"
                                       AutomationProperties.Name="{I18N {x:Static r:LangKeys.Polar}}"
-                                      ToolTip="{I18N {x:Static r:LangKeys.Polar}}" IsChecked="{Binding IsPolarEnabled}">
+                                      ToolTip="{Binding PolarToolTip, Source={x:Static keys:CadShortcutCatalog.Display}}" IsChecked="{Binding IsPolarEnabled}">
                             <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
                                   StrokeThickness="1.6" Width="18" Height="18" Data="M1,16 H17 M1,16 L14,3 M8,16 A7,7 0 0 0 6,11" />
                         </ToggleButton>

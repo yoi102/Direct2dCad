@@ -104,7 +104,7 @@ internal sealed class CadWindowShortcutRouter : IDisposable
         }
         var command = _resolveCommand(shortcut);
         if (command is null || !command.CanExecute(null)) return true;
-        if (shortcut.Action is CadShortcutAction.Save or CadShortcutAction.SaveAs or CadShortcutAction.Print &&
+        if (shortcut.Action is CadShortcutAction.Save or CadShortcutAction.SaveAs or CadShortcutAction.Print or CadShortcutAction.CloseDocument &&
             !_commitProperty(focusedElement)) return true;
         command.Execute(null);
         return true;

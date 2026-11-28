@@ -16,6 +16,9 @@
             <Setter Property="BorderThickness" Value="2" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
+        <Style Selector="TextBlock.shortcutName.modified">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
     </UserControl.Styles>
     <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="0,0,4,0">
         <TextBlock Grid.Row="0"
@@ -24,7 +27,7 @@
                    Opacity="0.8"
                    Margin="0,0,0,10" />
 
-        <Grid Grid.Row="1" ColumnDefinitions="*,10,175" Margin="0,0,0,10">
+        <Grid Grid.Row="1" ColumnDefinitions="*,8,165,8,Auto" Margin="0,0,0,10">
             <TextBox Grid.Column="0"
                      AutomationProperties.AutomationId="ShortcutsSearchTextBox"
                      AutomationProperties.Name="{local:Loc ShortcutsSearchPlaceholder}"
@@ -41,6 +44,11 @@
                     </DataTemplate>
                 </ComboBox.ItemTemplate>
             </ComboBox>
+            <Button Grid.Column="4"
+                    AutomationProperties.AutomationId="ResetAllShortcutsButton"
+                    Padding="10,4"
+                    Content="{local:Loc ShortcutResetAll}"
+                    Command="{Binding ResetAllShortcutsCommand}" />
         </Grid>
 
         <Border Grid.Row="2"
@@ -78,7 +86,7 @@
                 <DataTemplate x:DataType="vm:ShortcutBindingItemViewModel">
                     <Grid ColumnDefinitions="*,150,Auto,Auto" Margin="4,3">
                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
-                            <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Classes="shortcutName" Classes.modified="{Binding IsModified}" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
                             <StackPanel Orientation="Horizontal" Spacing="4" Opacity="0.65">
                                 <TextBlock FontSize="11" Text="{Binding CategoryName}" />
                                 <TextBlock FontSize="11" Text="·" />

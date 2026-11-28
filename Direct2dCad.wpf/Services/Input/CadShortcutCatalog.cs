@@ -10,7 +10,17 @@ public sealed class CadShortcutDisplay : INotifyPropertyChanged
 
     internal CadShortcutDisplay()
     {
-        CadShortcuts.Changed += (_, _) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+        CadShortcuts.Changed += (_, _) => NotifyAll();
+        Direct2dCad.Lang.CadUiText.Track(this, static display => display.NotifyAll());
+    }
+
+    private void NotifyAll() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+
+    private static string ToolTipWithShortcut(string resourceKey, string shortcutId)
+    {
+        var label = Direct2dCad.Lang.CadUiText.Get(resourceKey);
+        var gesture = CadShortcuts.GetDisplayGesture(shortcutId);
+        return string.IsNullOrEmpty(gesture) ? label : $"{label} ({gesture})";
     }
 
     public string New => CadShortcuts.NewGesture;
@@ -20,6 +30,12 @@ public sealed class CadShortcutDisplay : INotifyPropertyChanged
     public string Print => CadShortcuts.PrintGesture;
     public string CloseDocument => CadShortcuts.CloseDocumentGesture;
     public string OpenSettings => CadShortcuts.OpenSettingsGesture;
+    public string DrawingRecovery => CadShortcuts.GetDisplayGesture("toolbox.drawing-assistant");
+    public string GridToolTip => ToolTipWithShortcut("Grid", "canvas.ToggleGridDisplay");
+    public string GridSnapToolTip => ToolTipWithShortcut("GridSnap", "canvas.ToggleGridSnap");
+    public string ObjectSnapToolTip => ToolTipWithShortcut("ObjectSnap", "canvas.ToggleObjectSnap");
+    public string OrthoToolTip => ToolTipWithShortcut("Ortho", "canvas.ToggleOrtho");
+    public string PolarToolTip => ToolTipWithShortcut("Polar", "canvas.TogglePolar");
 }
 
 /// <summary>

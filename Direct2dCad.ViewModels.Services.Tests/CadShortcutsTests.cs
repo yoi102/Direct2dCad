@@ -116,4 +116,77 @@ public sealed class CadShortcutsTests
         Assert.Equal("L", CadShortcuts.ForToolMode("Line")?.DisplayGesture);
         Assert.Equal("Ctrl+Shift+L", CadShortcuts.ForToolbox("toolbox.layers")?.DisplayGesture);
     }
+
+    [Fact]
+    public void ValidateRejectsUnknownIdsMalformedOrDisallowedGesturesAndConflicts()
+    {
+        // Default / empty / valid overrides and explicit unbinds pass validation.
+        Assert.Null(CadShortcuts.Validate(null));
+        Assert.Null(CadShortcuts.Validate(new CadShortcutSettings()));
+        Assert.Null(CadShortcuts.Validate(new CadShortcutSettings
+        {
+            Bindings = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tool.Spline"] = "S",
+                ["toolbox.layers"] = "",
+                ["app.OpenSettings"] = "Alt+P",
+                ["tool.Line"] = "Ctrl+Alt+L"
+            }
+        }));
+
+        // Unknown ID is rejected.
+        Assert.NotNull(CadShortcuts.Validate(new CadShortcutSettings
+        {
+            Bindings = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tool.DoesNotExist"] = "S"
+            }
+        }));
+
+        // Malformed gesture text is rejected.
+        Assert.NotNull(CadShortcuts.Validate(new CadShortcutSettings
+        {
+            Bindings = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tool.Spline"] = "Ctrl+NotAKey"
+            }
+        }));
+
+        // Application bare key is rejected.
+        Assert.NotNull(CadShortcuts.Validate(new CadShortcutSettings
+        {
+            Bindings = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["app.Save"] = "S"
+            }
+        }));
+
+        // Same-scope conflict with an existing default binding is rejected.
+        Assert.NotNull(CadShortcuts.Validate(new CadShortcutSettings
+        {
+            Bindings = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tool.Spline"] = "L"
+            }
+        }));
+
+        // Resolving the conflict by unbinding or rebinding the previous owner passes.
+        Assert.Null(CadShortcuts.Validate(new CadShortcutSettings
+        {
+            Bindings = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tool.Spline"] = "L",
+                ["tool.Line"] = ""
+            }
+        }));
+
+        // Cross-scope Canvas <-> DynamicInput conflict (e.g., F4 = NextSnapCandidate) is rejected.
+        Assert.NotNull(CadShortcuts.Validate(new CadShortcutSettings
+        {
+            Bindings = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tool.Spline"] = "F4"
+            }
+        }));
+    }
 }

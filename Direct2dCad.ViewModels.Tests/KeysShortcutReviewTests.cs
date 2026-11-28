@@ -195,12 +195,19 @@ public sealed class KeysShortcutReviewTests
 
         var lineShortcut = CadShortcuts.Find(CadShortcutScope.Canvas, CadKey.L, CadKeyModifiers.None);
         Assert.NotNull(lineShortcut);
-        Assert.True(vm.HandleShortcut(lineShortcut!, isRepeat: false).Handled);
+        var ended = 0;
+        var lineResult = vm.HandleShortcut(lineShortcut!, isRepeat: false, () => ended++);
+        Assert.True(lineResult.Handled);
+        Assert.True(lineResult.ReleaseMouseCapture);
+        Assert.Equal(1, ended);
         Assert.Equal(CadCanvasToolMode.Line, vm.CadCanvasToolMode);
 
         var selectShortcut = CadShortcuts.Find(CadShortcutScope.Canvas, CadKey.V, CadKeyModifiers.None);
         Assert.NotNull(selectShortcut);
-        Assert.True(vm.HandleShortcut(selectShortcut!, isRepeat: false).Handled);
+        var selectResult = vm.HandleShortcut(selectShortcut!, isRepeat: false, () => ended++);
+        Assert.True(selectResult.Handled);
+        Assert.True(selectResult.ReleaseMouseCapture);
+        Assert.Equal(2, ended);
         Assert.Equal(CadCanvasToolMode.Select, vm.CadCanvasToolMode);
 
         var snapBefore = vm.IsObjectSnapEnabled;

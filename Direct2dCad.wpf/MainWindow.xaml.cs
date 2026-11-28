@@ -42,7 +42,10 @@ public partial class MainWindow
         dockManager.Theme = dockTheme;
         _viewModel = viewModel;
         _toolboxLayoutPersistence = toolboxLayoutPersistence;
-        ApplyToolboxShortcuts();
+        // Seed AvalonDock's ToggleDockingManager with fixed, KeyGestureConverter-safe defaults so
+        // every toolbox always gets a toggle KeyBinding we can capture even if the user unbound or
+        // customized it to a punctuation key before startup.
+        SeedDefaultToolboxShortcutsForDockRegistration();
         Direct2dCad.ViewModels.Services.Input.CadShortcuts.Changed += OnShortcutsChanged;
         DataContext = _viewModel;
         _keyboardShortcuts = new(this, ResolveShortcutCommand,
@@ -94,6 +97,7 @@ public partial class MainWindow
             dockManager,
             _viewModel.LayoutService.Anchorables);
         CaptureToolboxToggleCommands();
+        ApplyToolboxShortcuts();
         _isToolboxLayoutPersistenceActive = true;
         _viewModel.ShowRecoveryAtStartup();
         _recoveryCapture.Start();
@@ -105,6 +109,17 @@ public partial class MainWindow
             ApplyToolboxShortcuts();
         else
             Dispatcher.BeginInvoke(ApplyToolboxShortcuts);
+    }
+
+    private void SeedDefaultToolboxShortcutsForDockRegistration()
+    {
+        foreach (var toolbox in _viewModel.LayoutService.Anchorables.OfType<CadToolboxViewModelBase>())
+        {
+            var defaultShortcut = Direct2dCad.ViewModels.Services.Input.CadShortcuts.Defaults
+                .FirstOrDefault(s => s.ToolboxId == toolbox.ContentId);
+            if (defaultShortcut is not null)
+                toolbox.Shortcut = defaultShortcut.DisplayGesture;
+        }
     }
 
     private void ApplyToolboxShortcuts()
@@ -126,13 +141,13 @@ public partial class MainWindow
         {
             if (string.IsNullOrWhiteSpace(toolbox.ContentId) || _toolboxToggleCommands.ContainsKey(toolbox.ContentId))
                 continue;
-            var primary = CadShortcutCatalog.All.FirstOrDefault(s => s.ToolboxId == toolbox.ContentId)
-                ?? Direct2dCad.ViewModels.Services.Input.CadShortcuts.Defaults.FirstOrDefault(s => s.ToolboxId == toolbox.ContentId);
-            if (primary is null)
+            var seed = Direct2dCad.ViewModels.Services.Input.CadShortcuts.Defaults
+                .FirstOrDefault(s => s.ToolboxId == toolbox.ContentId);
+            if (seed is null)
                 continue;
             var match = bindings.FirstOrDefault(b =>
-                CadShortcutCatalog.ToCadKey(b.Key) == primary.Key &&
-                CadShortcutCatalog.ToCadModifiers(b.Modifiers) == primary.Modifiers);
+                CadShortcutCatalog.ToCadKey(b.Key) == seed.Key &&
+                CadShortcutCatalog.ToCadModifiers(b.Modifiers) == seed.Modifiers);
             if (match?.Command is not null)
             {
                 _toolboxToggleCommands[toolbox.ContentId] = match.Command;

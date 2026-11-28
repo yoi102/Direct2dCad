@@ -103,8 +103,8 @@ public partial class CadDocumentViewModel
                     return CadCanvasInteractionResult.HandledOnly;
                 if (!CanEditDocument && mode != CadCanvasToolMode.Select)
                     return CadCanvasInteractionResult.HandledOnly;
-                SetToolMode(mode);
-                return CadCanvasInteractionResult.HandledOnly;
+                endPointerGesture?.Invoke();
+                return SetToolMode(mode);
             default:
                 return CadCanvasInteractionResult.NotHandled;
         }

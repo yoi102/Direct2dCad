@@ -163,7 +163,6 @@ public partial class MainWindow : Window
         _model.ShowRecoveryAtStartup();
         UpdateToolPanels();
         RefreshLocalizedPanels();
-        RefreshShortcutGestures();
         CadShortcuts.Changed += OnShortcutsChanged;
         _notificationTimer.Tick += (_, _) =>
         {
@@ -407,7 +406,7 @@ public partial class MainWindow : Window
                 CadShortcutAction.OpenSettings => _model.OpenUserSettingsDialogCommand,
                 _ => null
             };
-            var needsCommit = appShortcut.Action is CadShortcutAction.Save or CadShortcutAction.SaveAs or CadShortcutAction.Print;
+            var needsCommit = appShortcut.Action is CadShortcutAction.Save or CadShortcutAction.SaveAs or CadShortcutAction.Print or CadShortcutAction.CloseDocument;
             e.Handled = true;
             if (command?.CanExecute(null) == true && (!needsCommit || CadPanelKeyboard.TryCommitProperty(e.Source as Control)))
                 command.Execute(null);
@@ -440,6 +439,27 @@ public partial class MainWindow : Window
         FileMenuSettings.InputGesture = AvaloniaShortcuts.ToKeyGesture(CadShortcuts.FindById("app.OpenSettings"));
         foreach (var (tool, menu) in _toolMenuItems)
             menu.InputGesture = ToolboxGesture(tool);
+        var recoveryLabel = Direct2dCad.Lang.CadUiText.Get("DrawingRecovery");
+        var recoveryGesture = CadShortcuts.GetDisplayGesture("toolbox.drawing-assistant");
+        ToolTip.SetTip(DrawingRecoveryStatusButton, string.IsNullOrEmpty(recoveryGesture) ? recoveryLabel : $"{recoveryLabel} ({recoveryGesture})");
+        foreach (var button in global::Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(RibbonHost).OfType<Controls.CadRibbonDropDownButton>())
+        {
+            if (button.Flyout is not MenuFlyout flyout)
+                continue;
+            foreach (var item in flyout.Items.OfType<MenuItem>())
+            {
+                var shortcutId = global::Avalonia.Automation.AutomationProperties.GetAutomationId(item) switch
+                {
+                    "NewBlankDocumentMenuItem" => "app.New",
+                    "OpenNativeDocumentMenuItem" => "app.Open",
+                    "SaveDocumentMenuItem" => "app.Save",
+                    "SaveAsDocumentMenuItem" => "app.SaveAs",
+                    _ => null
+                };
+                if (shortcutId is not null)
+                    item.InputGesture = AvaloniaShortcuts.ToKeyGesture(CadShortcuts.FindById(shortcutId));
+            }
+        }
     }
     private static KeyGesture? ToolboxGesture(IToolbox toolbox) =>
         toolbox is CadToolboxViewModelBase model

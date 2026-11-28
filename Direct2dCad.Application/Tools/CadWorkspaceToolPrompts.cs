@@ -37,7 +37,7 @@ internal static class CadWorkspaceToolPrompts
         "close_document(on_unsaved=save/discard/cancel). Inspect file_conflict.current_revision or " +
         "get_file_revision before explicitly authorizing overwrite, optionally with expected_sha256. " +
         "save_compatible_copy requires allow_loss=true. get_application_settings and " +
-        "set_application_settings cover general, rendering, interaction, radial-menu and MCP preferences. " +
+        "set_application_settings cover general, rendering, interaction, radial-menu, shortcuts and MCP preferences. " +
         "Inspect get_application_settings.mcp_service for the actual listener state, endpoint and startup " +
         "error. MCP listener changes take effect after the response completes. Reconnect at the configured " +
         "port after changing it.";

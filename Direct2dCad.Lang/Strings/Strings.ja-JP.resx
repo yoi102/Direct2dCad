@@ -2783,6 +2783,9 @@
   <data name="ShortcutResetItem" xml:space="preserve">
     <value>既定</value>
   </data>
+  <data name="ShortcutResetAll" xml:space="preserve">
+    <value>ショートカットをリセット</value>
+  </data>
   <data name="ShortcutReplaceConflict" xml:space="preserve">
     <value>置き換える</value>
   </data>

@@ -55,6 +55,8 @@ public partial class MainViewModel
         // Neither a patch nor a reset may remove or replace the token from inside the tools it protects.
         settings.Mcp.AccessToken = _userSettings.Mcp.AccessToken;
         settings.Normalize();
+        if (Direct2dCad.ViewModels.Services.Input.CadShortcuts.Validate(settings.Shortcuts) is { } shortcutError)
+            throw new InvalidOperationException(shortcutError);
 
         // A changed MCP port is bound before anything is saved. If it cannot be bound, the caller keeps its
         // working listener and the saved settings still name the port that works.

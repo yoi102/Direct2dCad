@@ -5,6 +5,7 @@ using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Editor;
 using Direct2dCad.IO;
 using Direct2dCad.ViewModels.Services.Documents;
+using Direct2dCad.ViewModels.Services.Input;
 
 namespace Direct2dCad.ViewModels.Tests;
 
@@ -83,12 +84,40 @@ public sealed class WorkspaceAiCoverageTests
     [Fact]
     public async Task InvalidSettingsDoNotPersistOrApply()
     {
-        using var context = new MainWindowTestContext();
-        var workspace = context.CreateToolWorkspace();
-        await Call(workspace, "set_application_settings", new { settings = new { interaction = new
-        { radial_menu = new { middle_actions = Enumerable.Repeat("MissingAction", 8).ToArray() } } } }, false);
-        Assert.Equal(256, context.Settings.Load().General.HistoryBudgetMegabytes);
-        Assert.Empty(context.Dialogs.Errors);
+        try
+        {
+            using var context = new MainWindowTestContext();
+            var workspace = context.CreateToolWorkspace();
+            var savedBefore = context.Settings.Saved.Count;
+            await Call(workspace, "set_application_settings", new { settings = new { interaction = new
+            { radial_menu = new { middle_actions = Enumerable.Repeat("MissingAction", 8).ToArray() } } } }, false);
+            await Call(workspace, "set_application_settings", new { settings = new { shortcuts = new
+            { bindings = new Dictionary<string, string> { ["tool.Unknown"] = "S" } } } }, false);
+            await Call(workspace, "set_application_settings", new { settings = new { shortcuts = new
+            { bindings = new Dictionary<string, string> { ["app.Save"] = "S" } } } }, false);
+            await Call(workspace, "set_application_settings", new { settings = new { shortcuts = new
+            { bindings = new Dictionary<string, string> { ["tool.Spline"] = "L" } } } }, false);
+            Assert.Equal(savedBefore, context.Settings.Saved.Count);
+            Assert.Equal(256, context.Settings.Load().General.HistoryBudgetMegabytes);
+            Assert.Equal("L", CadShortcuts.GetDisplayGesture("tool.Line"));
+            Assert.Equal(string.Empty, CadShortcuts.GetDisplayGesture("tool.Spline"));
+            Assert.Empty(context.Dialogs.Errors);
+
+            // Valid shortcut customization persists and updates active CadShortcuts; reset restores defaults.
+            await Call(workspace, "set_application_settings", new { settings = new { shortcuts = new
+            { bindings = new Dictionary<string, string> { ["tool.Spline"] = "S" } } } });
+            Assert.Equal(savedBefore + 1, context.Settings.Saved.Count);
+            Assert.Equal("S", context.Settings.Saved[^1].Shortcuts.Bindings["tool.Spline"]);
+            Assert.Equal("S", CadShortcuts.GetDisplayGesture("tool.Spline"));
+            await Call(workspace, "set_application_settings", new { settings = new { }, reset = true });
+            Assert.Equal(savedBefore + 2, context.Settings.Saved.Count);
+            Assert.Empty(context.Settings.Saved[^1].Shortcuts.Bindings);
+            Assert.Equal(string.Empty, CadShortcuts.GetDisplayGesture("tool.Spline"));
+        }
+        finally
+        {
+            CadShortcuts.ResetToDefaults();
+        }
     }
 
     [Theory]
