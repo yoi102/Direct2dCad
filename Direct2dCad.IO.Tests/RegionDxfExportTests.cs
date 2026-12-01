@@ -133,7 +133,7 @@ public sealed class RegionDxfExportTests
             var records = ReadRecords(path); var hatch = Assert.Single(records, r => r.Type == "HATCH");
             Assert.Equal("SOLID", Value(hatch, 2)); Assert.Equal("1", Value(hatch, 70)); Assert.Equal("0", Value(hatch, 71));
             Assert.Equal("3", Value(hatch, 91)); Assert.Equal("0", Value(hatch, 75));
-            Assert.Equal("65280", Value(hatch, 420)); Assert.Equal((0x02000000 | 127).ToString(), Value(hatch, 440));
+            Assert.Equal("65280", Value(hatch, 420)); Assert.Equal((0x02000000 | 128).ToString(), Value(hatch, 440));
             Assert.Equal(3, hatch.Pairs.Count(p => p.Code == 92 && p.Value == "2"));
             Assert.Equal(6, hatch.Pairs.Count(p => p.Code == 42));
             Assert.Equal(3, records.Count(r => r.Type == "LWPOLYLINE"));

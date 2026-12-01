@@ -9,7 +9,10 @@ public partial class CommandLineToolboxViewModel
     private async Task<CadCommandLineResult> DispatchLineAsync(string commandLine,
         CadDocumentViewModel? document, CadEditor? editor, CancellationToken token, bool emitUnavailableWarning = true)
     {
-        var tool = await _toolCommandLineService.TryExecuteAsync(commandLine, token);
+        // MOVE, ROTATE, SCALE, MIRROR, DUPLICATE and DIST (and their aliases) are one-shot tool commands that take their
+        // values as arguments, and interactive command-line tools. Typed alone they start the interactive tool; the
+        // tool layer used to answer first and only print its usage.
+        var tool = StartsInteractiveTool(commandLine) ? null : await _toolCommandLineService.TryExecuteAsync(commandLine, token);
         token.ThrowIfCancellationRequested();
         if (tool is not null) return new(tool.Success, tool.Message);
         // A delayed dispatcher may decline an input after its tab was closed or replaced.
@@ -31,6 +34,21 @@ public partial class CommandLineToolboxViewModel
             if (help is not null) result = result with { Message = result.Message + Environment.NewLine + help.Message };
         }
         return result;
+    }
+
+    /// <summary>
+    /// A command name with no arguments that is a tool shortcut and that the command line itself also registers, by
+    /// name or alias. Other input still goes to the tool layer first.
+    /// </summary>
+    private bool StartsInteractiveTool(string commandLine)
+    {
+        if (!CadCommandLineSyntax.TryTokenize(commandLine, out var tokens, out _) || tokens.Length != 1)
+            return false;
+        var name = CadCommandLineSyntax.NormalizeCommandName(tokens[0]);
+        return _toolCommandLineService.HasShortcut(name) && _commandLineService.Commands.Any(command =>
+            CadCommandLineSyntax.NormalizeCommandName(command.Name).Equals(name, StringComparison.OrdinalIgnoreCase) ||
+            command.Aliases.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Any(alias => CadCommandLineSyntax.NormalizeCommandName(alias).Equals(name, StringComparison.OrdinalIgnoreCase)));
     }
 
     private async Task<CadCommandLineResult> ExecuteScriptAsync(string commandLine, CancellationToken token)

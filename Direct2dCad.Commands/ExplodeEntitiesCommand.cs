@@ -55,7 +55,9 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
             throw new InvalidOperationException("No explodable entities were selected.");
 
         var allCreated = new List<EntityId>();
-        var changes = CadDocumentChangeSet.Empty;
+        // Combined once at the end: combining per reference copied every earlier change each time, which grew with the
+        // square of the reference count (8,000 references took 16 s and allocated 36 GB).
+        var changes = new List<CadDocumentChangeSet>();
         try
         {
             foreach (var entity in targets)
@@ -64,7 +66,7 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
                 {
                     var pasteChange = ExplodeBlockReference(document, reference, allCreated);
                     if (pasteChange is not null)
-                        changes = CadDocumentChangeSet.Combine([changes, pasteChange]);
+                        changes.Add(pasteChange);
                     reference.Erase();
                     _explodedIds.Add(reference.Id);
                 }
@@ -78,14 +80,20 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
 
             CreatedEntityIds = allCreated.ToArray();
             _executed = true;
-            return CadDocumentChangeSet.Combine([changes, BuildChangeSet(document, undo: false)]);
+            return CadDocumentChangeSet.Combine([.. changes, BuildChangeSet(document, undo: false)]);
         }
         catch
         {
             foreach (var id in _explodedIds)
                 document.GetEntity(id).Restore();
             for (var i = _blockPastes.Count - 1; i >= 0; i--)
+            {
+                // Undo only erases the copies, and erased entities are still saved: a failed explode records no
+                // history, so nothing may stay behind (an OLE copy would keep its whole payload in the file).
                 _blockPastes[i].Undo(document);
+                foreach (var id in _blockPastes[i].CreatedEntityIds)
+                    document.PurgeErasedEntity(id);
+            }
             for (var i = _createdDirectIds.Count - 1; i >= 0; i--)
                 document.RemoveEntity(_createdDirectIds[i]);
             _explodedIds.Clear();
@@ -103,28 +111,28 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
         if (!_executed)
             return CadDocumentChangeSet.Empty;
 
-        var changes = CadDocumentChangeSet.Empty;
+        var changes = new List<CadDocumentChangeSet>(_blockPastes.Count + 1);
         for (var i = _blockPastes.Count - 1; i >= 0; i--)
-            changes = CadDocumentChangeSet.Combine([changes, _blockPastes[i].Undo(document)]);
+            changes.Add(_blockPastes[i].Undo(document));
         foreach (var id in _createdDirectIds)
             document.GetEntity(id).Erase();
         foreach (var id in _explodedIds)
             document.GetEntity(id).Restore();
 
-        return CadDocumentChangeSet.Combine([changes, BuildChangeSet(document, undo: true)]);
+        return CadDocumentChangeSet.Combine([.. changes, BuildChangeSet(document, undo: true)]);
     }
 
     private CadDocumentChangeSet Redo(CadDocument document)
     {
-        var changes = CadDocumentChangeSet.Empty;
+        var changes = new List<CadDocumentChangeSet>(_blockPastes.Count + 1);
         foreach (var paste in _blockPastes)
-            changes = CadDocumentChangeSet.Combine([changes, paste.Execute(document)]);
+            changes.Add(paste.Execute(document));
         foreach (var id in _createdDirectIds)
             document.GetEntity(id).Restore();
         foreach (var id in _explodedIds)
             document.GetEntity(id).Erase();
 
-        return CadDocumentChangeSet.Combine([changes, BuildChangeSet(document, undo: false)]);
+        return CadDocumentChangeSet.Combine([.. changes, BuildChangeSet(document, undo: false)]);
     }
 
     private CadDocumentChangeSet? ExplodeBlockReference(
@@ -146,6 +154,14 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
         var isUniform = Math.Abs(absX - absY) <= 1e-6 * Math.Max(1.0, Math.Max(absX, absY));
         if (!isUniform)
             throw new NotSupportedException($"Cannot explode non-uniformly scaled block '{definition.Name}'.");
+        // Mirrored on one axis, the block draws text, images and OLE objects reversed. Those entities have no mirrored
+        // form: mirroring one turns it half a turn instead, upside down, so exploding would change the drawing.
+        if ((scaleX < 0) != (scaleY < 0) &&
+            childIds.Select(document.GetEntity).FirstOrDefault(IsUnmirrorable) is { } unmirrorable)
+        {
+            throw new NotSupportedException(
+                $"Cannot explode mirrored block '{definition.Name}': it contains {DescribeUnmirrorable(unmirrorable)}, which cannot be mirrored.");
+        }
 
         var snapshot = CadClipboardSnapshotFactory.Create(document, childIds);
         if (snapshot is null)
@@ -195,6 +211,16 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
 
         return pasteChanges;
     }
+
+    private static bool IsUnmirrorable(CadEntity entity) =>
+        entity is CadText or CadShapeText or CadImage or CadOleObject;
+
+    private static string DescribeUnmirrorable(CadEntity entity) => entity switch
+    {
+        CadImage => "an image",
+        CadOleObject => "an OLE object",
+        _ => "text"
+    };
 
     private void ExplodeCurveEntity(CadDocument document, CadEntity source, List<EntityId> allCreated)
     {

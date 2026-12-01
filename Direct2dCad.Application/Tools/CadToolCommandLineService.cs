@@ -12,6 +12,9 @@ public interface ICadToolCommandLineService
 
     IReadOnlyList<string> Complete(string commandText, int maximumCount = 12);
     string? GetInputHint(string commandText) => null;
+
+    /// <summary>Whether the name (or alias) is one of this service's one-shot shortcut commands, such as MOVE dx,dy.</summary>
+    bool HasShortcut(string commandName) => false;
 }
 
 public sealed record CadToolCommandLineExecution(bool Success, string Message);

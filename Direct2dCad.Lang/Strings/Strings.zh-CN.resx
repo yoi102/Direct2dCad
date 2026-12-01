@@ -1858,6 +1858,9 @@
   <data name="L10nErrorExportDxf" xml:space="preserve">
     <value>无法写入 DXF 文件。图纸未改变：请重试，或选择其他位置。</value>
   </data>
+  <data name="L10nErrorExportFile" xml:space="preserve">
+    <value>无法写入导出文件。图纸未改变：请重试，或选择其他位置。</value>
+  </data>
   <data name="L10nErrorPrint" xml:space="preserve">
     <value>无法打印图纸。请确认打印机可用，然后重试。</value>
   </data>

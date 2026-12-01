@@ -803,10 +803,16 @@ public sealed class CadEditor
         return command;
     }
 
-    public PurgeDocumentCommand PurgeUnused(BlockId? protectedBlockId = null, LayerId? protectedLayerId = null)
+    public PurgeDocumentCommand PurgeUnused(
+        BlockId? protectedBlockId = null,
+        LayerId? protectedLayerId = null,
+        IEnumerable<StyleId>? protectedStyleIds = null)
     {
-        var command = new PurgeDocumentCommand(protectedBlockId, protectedLayerId);
-        DocumentCommands.Execute(command);
+        var command = new PurgeDocumentCommand(protectedBlockId, protectedLayerId, protectedStyleIds);
+        // A purge that finds nothing is not run: it would still be an undo step, mark a saved drawing modified and drop
+        // the redo history. The returned command then reports zero purged items.
+        if (!command.FindsNothingToPurge(Document))
+            DocumentCommands.Execute(command);
         return command;
     }
 

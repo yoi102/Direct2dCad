@@ -109,6 +109,26 @@ public sealed class LocalizationReviewTests
         });
     }
 
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("zh-CN")]
+    [InlineData("ja-JP")]
+    public void SvgPdfAndPngExportErrorsDoNotBlameADxfFile(string culture)
+    {
+        // All three used the DXF export sentence ("The DXF file could not be written").
+        InCulture(culture, () =>
+        {
+            Assert.Contains("DXF", CadErrorMessages.Describe(CadFailedOperation.ExportDxf, new InvalidOperationException("x")));
+            foreach (var operation in new[] { CadFailedOperation.ExportSvg, CadFailedOperation.ExportPdf, CadFailedOperation.ExportPng })
+            {
+                var message = CadErrorMessages.Describe(operation, new InvalidOperationException("x"));
+                Assert.StartsWith(CadUiText.Get(LangKeys.L10nErrorExportFile), message);
+                Assert.DoesNotContain("DXF", message);
+            }
+            return 0;
+        });
+    }
+
     [Fact]
     public async Task ASaveFailureShowsALocalizedSentenceAndTheEngineDetail()
     {

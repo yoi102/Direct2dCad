@@ -326,20 +326,26 @@ internal static class CadExportGeometryHelper
 
             var relCenter = new CadVectorD(center.X - baseOrigin.X, center.Y - baseOrigin.Y);
             var centerProj = relCenter.X * normal.X + relCenter.Y * normal.Y;
-            var nMin = (int)Math.Floor((centerProj - halfExtent) / spacing);
-            var nMax = (int)Math.Ceiling((centerProj + halfExtent) / spacing);
-            if (nMax - nMin > maxLinesPerFamily)
+            // Line numbers stay doubles. Far from the pattern origin they exceed int: the cast saturated, the first and
+            // last line became the same int, and the loop counter then wrapped around instead of ending.
+            var first = Math.Floor((centerProj - halfExtent) / spacing);
+            var last = Math.Ceiling((centerProj + halfExtent) / spacing);
+            if (!double.IsFinite(first) || !double.IsFinite(last))
+                continue;
+            if (last - first > maxLinesPerFamily)
             {
-                var mid = (nMin + nMax) / 2;
-                nMin = mid - maxLinesPerFamily / 2;
-                nMax = mid + maxLinesPerFamily / 2;
+                var mid = Math.Truncate((first + last) / 2);
+                first = mid - maxLinesPerFamily / 2;
+                last = mid + maxLinesPerFamily / 2;
             }
 
-            for (var n = nMin; n <= nMax; n++)
+            var lineCount = (int)(last - first);
+            for (var k = 0; k <= lineCount; k++)
             {
+                var offset = (first + k) * spacing;
                 var lineOrigin = new CadPointD(
-                    baseOrigin.X + normal.X * (n * spacing),
-                    baseOrigin.Y + normal.Y * (n * spacing));
+                    baseOrigin.X + normal.X * offset,
+                    baseOrigin.Y + normal.Y * offset);
                 var alongCenter = (center.X - lineOrigin.X) * dir.X + (center.Y - lineOrigin.Y) * dir.Y;
                 var p0 = new CadPointD(
                     lineOrigin.X + dir.X * (alongCenter - halfExtent),

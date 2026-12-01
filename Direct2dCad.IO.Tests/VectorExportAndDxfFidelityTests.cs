@@ -88,7 +88,7 @@ public sealed class VectorExportAndDxfFidelityTests
         Assert.Equal(50.0, regions[0].Area, 6);
         var solidStyle = Assert.IsType<CadGradientFillStyle>(result.Document.Styles[regions[0].FillStyleId!.Value]);
         Assert.True(solidStyle.IsSolid);
-        Assert.Equal(CadColor.FromArgb(191, 0, 0, 255), solidStyle.Stops[0].Color); // 255 - 64 = 191
+        Assert.Equal(CadColor.FromArgb(64, 0, 0, 255), solidStyle.Stops[0].Color); // 0x02000040: the low byte is the opacity
 
         Assert.Equal(100.0, regions[1].Area, 6);
         var hatchStyle = Assert.IsType<CadHatchFillStyle>(result.Document.Styles[regions[1].FillStyleId!.Value]);

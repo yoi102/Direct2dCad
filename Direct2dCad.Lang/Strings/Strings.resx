@@ -2087,6 +2087,9 @@
   <data name="L10nErrorExportDxf" xml:space="preserve">
     <value>The DXF file could not be written. The drawing is unchanged: try again, or choose another location.</value>
   </data>
+  <data name="L10nErrorExportFile" xml:space="preserve">
+    <value>The export file could not be written. The drawing is unchanged: try again, or choose another location.</value>
+  </data>
   <data name="L10nErrorPrint" xml:space="preserve">
     <value>The drawing could not be printed. Check that the printer is available, then try again.</value>
   </data>

@@ -841,7 +841,8 @@ public sealed partial class CadDxfStorage
                 return null;
             }
 
-            var contours = new List<CadRegionContour>(loopCount);
+            // Counts come from the file: never reserve more entries than there are groups left to fill them.
+            var contours = new List<CadRegionContour>(Math.Min(loopCount, count - idx));
             for (var loop = 0; loop < loopCount; loop++)
             {
                 while (idx < count && values[idx].Code != 92)
@@ -868,7 +869,7 @@ public sealed partial class CadDxfStorage
                         Count(_report, "HATCH");
                         return null;
                     }
-                    var verts = new List<(CadPointD Point, double Bulge)>(vertexCount);
+                    var verts = new List<(CadPointD Point, double Bulge)>(Math.Min(vertexCount, count - idx));
                     for (var v = 0; v < vertexCount; v++)
                     {
                         while (idx < count && values[idx].Code != 10)
@@ -988,7 +989,8 @@ public sealed partial class CadDxfStorage
                 var tr = r.Integer(440);
                 if ((tr & unchecked((int)0xFF000000)) == 0x02000000)
                 {
-                    var alpha = (byte)Math.Clamp(255 - (tr & 0xFF), 0, 255);
+                    // 0x020000TT: TT is the opacity, 0 fully transparent and 255 opaque (AutoCAD, ODA, ezdxf).
+                    var alpha = (byte)(tr & 0xFF);
                     fillColor = CadColor.FromArgb(alpha, fillColor.R, fillColor.G, fillColor.B);
                 }
             }
@@ -1047,15 +1049,14 @@ public sealed partial class CadDxfStorage
             var rawEnd = edgeRec.Number(51, 360);
             var aDeg = ccw ? rawStart : 360 - rawEnd;
             var bDeg = ccw ? rawEnd : 360 - rawStart;
-            var deltaDeg = bDeg - aDeg;
-            while (deltaDeg <= 0)
-                deltaDeg += 360;
+            var deltaDeg = WrapSweepDegrees(bDeg - aDeg);
             if (deltaDeg > 360)
                 deltaDeg %= 360;
             if (deltaDeg <= 1e-6)
                 deltaDeg = 360;
             var sweepRad = deltaDeg * Math.PI / 180;
-            var startRad = ccw ? aDeg * Math.PI / 180 : bDeg * Math.PI / 180;
+            // The remainder is exact and leaves angles within one turn unchanged; it only keeps a huge one in range.
+            var startRad = (ccw ? aDeg : bDeg) % 360 * Math.PI / 180;
             edges.Add(CadPlanarPrimitive.Arc(center, radius, startRad, ccw ? sweepRad : -sweepRad));
             return true;
         }
@@ -1075,12 +1076,10 @@ public sealed partial class CadDxfStorage
             var rawEnd = edgeRec.Number(51, 360);
             var aDeg = ccw ? rawStart : 360 - rawEnd;
             var bDeg = ccw ? rawEnd : 360 - rawStart;
-            var deltaDeg = bDeg - aDeg;
-            while (deltaDeg <= 0)
-                deltaDeg += 360;
+            var deltaDeg = WrapSweepDegrees(bDeg - aDeg);
             var isFull = deltaDeg >= 360 - 1e-6;
-            var aPol = aDeg * Math.PI / 180;
-            var bPol = bDeg * Math.PI / 180;
+            var aPol = aDeg % 360 * Math.PI / 180;
+            var bPol = bDeg % 360 * Math.PI / 180;
             var aParam = Math.Atan2(Math.Sin(aPol) / ratio, Math.Cos(aPol));
             var bParam = Math.Atan2(Math.Sin(bPol) / ratio, Math.Cos(bPol));
             var sweep = isFull ? Math.PI * 2 : CadPlanarPrimitive.PositiveAngle(bParam - aParam);
@@ -1090,6 +1089,12 @@ public sealed partial class CadDxfStorage
             edges.Add(CadPlanarPrimitive.EllipseArc(center, rx, ry, rotation, startParam, ccw ? sweep : -sweep));
             return true;
         }
+
+        /// <summary>
+        /// Wraps a non-positive sweep into (0, 360] in one step, as adding 360 until it is positive would. The angles
+        /// come from the file, and a loop never ends for a huge finite one (-1e20 + 360 == -1e20).
+        /// </summary>
+        private static double WrapSweepDegrees(double deltaDeg) => deltaDeg > 0 ? deltaDeg : deltaDeg % 360 + 360;
 
         private CadEntity? ReadInsert(Record r, LayerId layer, BlockId owner)
         {

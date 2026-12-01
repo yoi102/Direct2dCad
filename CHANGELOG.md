@@ -65,6 +65,28 @@ Hardening after 0.2.1: a review of rendering, files, editing, the AI assistant, 
 - Paste is all-or-nothing; Create Block, style, transform and layout undo restore exactly what they changed.
 - Codex no longer budgets against the LM Studio context window; truncated and cut-off model streams are reported as
   such; committed tool calls keep their receipt after a cancel.
+- DXF HATCH import no longer hangs on huge arc or ellipse edge angles and no longer reserves memory for boundary
+  counts the file does not contain. HATCH transparency (group 440) is read and written as AutoCAD does, with the
+  low byte as opacity; it was inverted in both directions. Semi-transparent fills in DXF files exported by earlier
+  builds therefore import with inverted opacity, as they always did in AutoCAD.
+- SVG and PDF export of pattern fills far from the origin (survey coordinates) end and cover the region instead of
+  looping until memory runs out or drawing one misplaced line.
+- Explode refuses a block mirrored on one axis that holds text, images or OLE objects, which have no mirrored form,
+  instead of turning or leaving them unmirrored; a failed explode no longer leaves erased copies in the saved file.
+- Purge keeps the built-in default graphic style and the fill and text styles new entities will be drawn with.
+- Pattern fills turn by their hatch angle on screen and in WPF print. Every writer stores the angle in radians but
+  both drew it as degrees, so a hatch set to 45 degrees turned by less than one.
+- Typing MOVE, ROTATE, SCALE, MIRROR, DUPLICATE or DIST (or an alias) alone in the terminal starts the interactive
+  tool; the one-shot tool commands of the same names answered first and printed their usage. With values, such as
+  `MOVE 10,0`, they still run at once.
+- Exploding thousands of block references, purging a drawing with many styles and undoing a purge of many blocks take
+  time in proportion to the drawing: explode combined its changes once per reference (8,000 references took 16 s and
+  allocated 36 GB), purge scanned every entity once per style (21 s for 1,101 styles over 1M entities), and undo
+  refreshed all block bounds once per restored block.
+- A purge that finds nothing no longer adds an undo step, marks the drawing modified or drops the redo history.
+- SVG, PDF and PNG export errors no longer say that a DXF file could not be written.
+- Avalonia: the Search "select all results" and Layers "set as current" buttons and the fallback cursor badge show
+  their icons.
 
 ## [0.2.1] - 2026-11-17
 

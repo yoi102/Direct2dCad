@@ -147,6 +147,29 @@ public sealed class AvaloniaParityReviewTests
             Assert.Matches(option + @" = settings\.IsOverridden \? null : SettingsPath\.Wpf", app);
     }
 
+    [Fact]
+    public void EveryCadIconNameHasGeneratedPathData()
+    {
+        // CadIcon draws nothing for a name missing from CadIconData, so the button shows only its tooltip. Names
+        // come from the generator's commonIcons list, which the Search "select all results", Layers "set as
+        // current" and fallback cursor badge icons were never added to.
+        var client = Path.Combine(Root(), "Direct2dCad.Avalonia");
+        var known = Regex.Matches(File.ReadAllText(Path.Combine(client, "CadIconData.cs")), "^\"(\\w+)\" =>", RegexOptions.Multiline)
+            .Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+        var sources = Directory.EnumerateFiles(client, "*", SearchOption.AllDirectories)
+            .Where(f => f.EndsWith(".axaml", StringComparison.Ordinal) || f.EndsWith(".cs", StringComparison.Ordinal))
+            .Where(f => Path.GetRelativePath(client, f).Split(Path.DirectorySeparatorChar)[0] is not ("bin" or "obj"));
+        // An element (<controls:CadIcon ... />) or an initializer (new CadIcon { ... }), then its literal names.
+        var used = sources.SelectMany(file => Regex.Matches(File.ReadAllText(file), @"<[\w:]*CadIcon\b[^>]*>|\bCadIcon\s*\{[^}]*\}")
+                .SelectMany(icon => Regex.Matches(icon.Value, @"\b(?:On)?Kind\s*=\s*""(\w+)"""))
+                .Select(m => (File: Path.GetFileName(file), Name: m.Groups[1].Value)))
+            .ToArray();
+
+        Assert.True(used.Length > 40, $"Only {used.Length} CadIcon names were found.");
+        var missing = used.Where(u => !known.Contains(u.Name)).Select(u => $"{u.File}: {u.Name}").Distinct().ToArray();
+        Assert.True(missing.Length == 0, "CadIcon names without path data (add them to commonIcons in the generator):\n" + string.Join("\n", missing));
+    }
+
     private static IEnumerable<(string Name, XElement Root)> GeneratedViews() =>
         Directory.EnumerateFiles(Path.Combine(Root(), "Direct2dCad.Avalonia", "Views", "Generated"), "*.axaml").Order(StringComparer.Ordinal)
             .Select(file => XElement.Load(file))

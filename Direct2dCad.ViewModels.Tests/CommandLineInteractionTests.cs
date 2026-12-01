@@ -32,6 +32,47 @@ public sealed class CommandLineInteractionTests
         finally { File.Delete(path); }
     }
 
+    [Theory]
+    [InlineData("MOVE", CadCanvasToolMode.Move)]
+    [InlineData("m", CadCanvasToolMode.Move)]
+    [InlineData("ROTATE", CadCanvasToolMode.Rotate)]
+    [InlineData("SC", CadCanvasToolMode.Scale)]
+    [InlineData("MIRROR", CadCanvasToolMode.Mirror)]
+    [InlineData("DUPLICATE", CadCanvasToolMode.Copy)]
+    [InlineData("DIST", CadCanvasToolMode.Measure)]
+    public async Task BareTransformCommandsStartTheInteractiveTool(string command, CadCanvasToolMode mode)
+    {
+        // The tool shortcuts with the same names answered first and printed their one-shot usage instead.
+        using var workspace = new ToolExecutionWorkspace();
+        var document = workspace.CreateDocument("Edit");
+        using var context = new Context(new CadToolCommandLineService(workspace));
+        var view = document.GetViewModel();
+        context.View.Attach(view);
+        view.SelectEntities([view.CadEditor.AddLine(new(0, 0), new(10, 0))]);
+
+        await context.Run(command);
+
+        Assert.Equal(mode, view.CadCanvasToolMode);
+    }
+
+    [Fact]
+    public async Task TransformCommandsWithValuesStillRunTheOneShotTool()
+    {
+        using var workspace = new ToolExecutionWorkspace();
+        var document = workspace.CreateDocument("Edit");
+        using var context = new Context(new CadToolCommandLineService(workspace));
+        var view = document.GetViewModel();
+        context.View.Attach(view);
+        var lineId = view.CadEditor.AddLine(new(0, 0), new(10, 0));
+        view.SelectEntities([lineId]);
+
+        await context.Run("MOVE 5,0");
+
+        Assert.Equal(CadCanvasToolMode.Select, view.CadCanvasToolMode);
+        var line = Assert.IsType<CadLine>(view.CadEditor.Document.GetEntity(lineId));
+        Assert.True(line.Start.NearEquals(new(5, 0), 1e-9));
+    }
+
     [Fact]
     public async Task HistoryRecallSuppressesCompletionsUntilTheUserEdits()
     {

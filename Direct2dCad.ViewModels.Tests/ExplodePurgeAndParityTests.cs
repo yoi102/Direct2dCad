@@ -119,7 +119,7 @@ public sealed class ExplodePurgeAndParityTests
         Assert.NotNull(purge);
         Assert.Equal(2, purge!.PurgedBlockCount);
         Assert.Equal(1, purge.PurgedLayerCount);
-        Assert.True(purge.PurgedStyleCount >= 2);
+        Assert.Equal(2, purge.PurgedStyleCount); // the built-in default graphic style stays
         Assert.Equal(1, purge.PurgedHatchPatternCount);
         Assert.Equal(1, purge.PurgedLineTypeCount);
 
@@ -139,6 +139,51 @@ public sealed class ExplodePurgeAndParityTests
         Assert.True(doc.Styles.ContainsKey(unusedStyle));
         Assert.True(doc.HatchPatterns.ContainsKey(unusedPattern));
         Assert.True(doc.LineTypes.ContainsKey(unusedLineType));
+    }
+
+    [Fact]
+    public void APurgeThatFindsNothingAddsNoUndoStepAndKeepsRedo()
+    {
+        // It used to run anyway: an empty "Purge Unused" undo step that marked a saved drawing modified and dropped
+        // the redo history.
+        using var context = new CadToolboxTestContext();
+        var vm = Prepare(context);
+        var commands = vm.CadEditor.DocumentCommands;
+        Assert.NotNull(vm.PurgeUnused()); // clears whatever a new document starts with
+        vm.CadEditor.AddLine(new(0, 0), new(10, 0));
+        vm.CadEditor.AddLine(new(0, 5), new(10, 5));
+        vm.Undo();
+        Assert.True(commands.CanRedo);
+        var history = commands.CreateUndoHistorySnapshot();
+
+        var purge = vm.PurgeUnused();
+
+        Assert.NotNull(purge);
+        Assert.Equal(0, purge!.TotalPurgedCount);
+        Assert.True(commands.UndoHistoryEquals(history));
+        Assert.True(commands.CanRedo);
+    }
+
+    [Fact]
+    public void PurgeKeepsTheFillAndTextStylesTheNextDrawingWillUse()
+    {
+        // Nothing uses these styles until the next circle or text is drawn. Purging them made the next circle come
+        // out without its fill and the next text without its style, with no message.
+        using var context = new CadToolboxTestContext();
+        var vm = Prepare(context);
+        var doc = vm.CadEditor.Document;
+        var circleFill = doc.CreateSolidFillStyle("Next circle", CadColor.Red);
+        var textStyle = doc.CreateTextStyle("Next text", "Arial", 2.5);
+        var unusedFill = doc.CreateSolidFillStyle("Unused", CadColor.Blue);
+        vm.DrawingDefaults.CircleFillStyleId = circleFill;
+        vm.DrawingDefaults.TextStyleId = textStyle;
+
+        var purge = vm.PurgeUnused();
+
+        Assert.NotNull(purge);
+        Assert.True(doc.Styles.ContainsKey(circleFill));
+        Assert.True(doc.Styles.ContainsKey(textStyle));
+        Assert.False(doc.Styles.ContainsKey(unusedFill));
     }
 
     [Fact]

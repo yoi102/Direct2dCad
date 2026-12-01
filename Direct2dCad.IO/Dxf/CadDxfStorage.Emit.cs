@@ -339,7 +339,7 @@ public sealed partial class CadDxfStorage
             {
                 Pair(420, (fill.R << 16) | (fill.G << 8) | fill.B);
                 if (fill.A != 255)
-                    Pair(440, 0x02000000 | (255 - fill.A));
+                    Pair(440, 0x02000000 | fill.A); // the low byte is the opacity, as the import reads it
             }
             else if (e.ColorSource == CadColorSource.Explicit)
             {

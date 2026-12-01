@@ -145,7 +145,8 @@ for fixture in source["fixtures"]:
         assert abs(hatch_area - fixture["area_mm2"]) < fixture["area_mm2"] * 5e-4 + 1e-3, (filename, hatch_area, fixture["area_mm2"])
         assert layout[0].dxftype() == "HATCH"
         if fixture["file"] == "nested-solid-inch.dxf":
-            assert hatch.dxf.transparency == 0x0200007F
+            # Alpha 128: the low byte of group 440 is the opacity (AutoCAD writes 0x0200003F for 75% transparency).
+            assert hatch.dxf.transparency == 0x02000080
             for p, expected_inside in (((80, -35), True), ((85, -35), False), ((95, -35), True), ((105, -35), False)):
                 def contains_triangle(t):
                     def cross(a, b): return (b.x - a.x) * (p[1] - a.y) - (b.y - a.y) * (p[0] - a.x)

@@ -85,7 +85,11 @@ public sealed partial class CadDocument
         return new CadDetachedBlockDefinition(block, entities);
     }
 
-    internal void RestoreBlockDefinition(CadDetachedBlockDefinition snapshot)
+    /// <param name="refreshBounds">
+    /// False when restoring several definitions: the caller then calls <see cref="RefreshBlockReferenceBounds"/> once,
+    /// as every call walks all block references in the document.
+    /// </param>
+    internal void RestoreBlockDefinition(CadDetachedBlockDefinition snapshot, bool refreshBounds = true)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         AddBlockCore(snapshot.Definition);
@@ -94,7 +98,8 @@ public sealed partial class CadDocument
         // another block), so only live entities must have their references in place.
         foreach (var entity in snapshot.Entities)
             AddEntityCore(entity, validateReferences: !entity.IsErased);
-        RefreshBlockReferenceBounds();
+        if (refreshBounds)
+            RefreshBlockReferenceBounds();
     }
 
     public bool IsBlockReferenced(BlockId blockId) =>

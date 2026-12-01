@@ -170,8 +170,8 @@ internal static class Direct2DHatchRenderer
         double zoom,
         bool isLevelOfDetailEnabled)
     {
-        var hatchRotation = DegreesToRadians(hatchStyle.HatchAngle);
-        var angleRadians = DegreesToRadians(line.Angle + hatchStyle.HatchAngle);
+        var hatchRotation = hatchStyle.HatchAngle; // radians, as every writer stores it; line angles are degrees
+        var angleRadians = DegreesToRadians(line.Angle) + hatchRotation;
         var direction = new CadVectorD(Math.Cos(angleRadians), Math.Sin(angleRadians)).Normalize();
         if (direction.LengthSquared <= double.Epsilon)
             return default;
@@ -380,10 +380,10 @@ internal static class Direct2DHatchRenderer
         if (!double.IsFinite(zoom) || !double.IsFinite(scale) || scale <= double.Epsilon)
             return false;
 
-        var hatchRotation = DegreesToRadians(hatchFill.HatchAngle);
+        var hatchRotation = hatchFill.HatchAngle;
         foreach (var line in hatchFill.Lines)
         {
-            var angleRadians = DegreesToRadians(line.Angle + hatchFill.HatchAngle);
+            var angleRadians = DegreesToRadians(line.Angle) + hatchRotation;
             var direction = new CadVectorD(Math.Cos(angleRadians), Math.Sin(angleRadians)).Normalize();
             if (direction.LengthSquared <= double.Epsilon)
                 continue;

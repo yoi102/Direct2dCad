@@ -28,6 +28,8 @@ public sealed partial class CadToolCommandLineService
         new(["AREA"], "AREA [entity_id ...] — Measure selected or supplied closed entities in the current display unit squared.")
     ];
 
+    public bool HasShortcut(string commandName) => FindShortcut(commandName) is not null;
+
     private static Shortcut? FindShortcut(string command) => Shortcuts.FirstOrDefault(s =>
         s.Names.Contains(CadCommandLineSyntax.NormalizeCommandName(command), StringComparer.OrdinalIgnoreCase));
 

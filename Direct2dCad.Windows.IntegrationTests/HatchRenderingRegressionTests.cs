@@ -106,6 +106,38 @@ public sealed class HatchRenderingRegressionTests
         AssertSameLines(drawn, tiled);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Category", "WindowsIntegration")]
+    public void TheHatchAngleIsReadInRadians(bool dashed)
+    {
+        // The tools, the property panel and DXF import store the hatch angle in radians; the screen read it as
+        // degrees, so a hatch turned by 90 degrees drew about 1.6 degrees off its pattern. Solid lines take the
+        // tile path, the dashed ones (a dash cycle too long to tile) the line path.
+        double[]? dashes = dashed ? [1000, -1e-4] : null;
+        CadDocument Document(CadHatchLineDefinition line, double hatchAngleRadians)
+        {
+            var document = Blank();
+            var pattern = document.CreateHatchPattern("pattern", [line]);
+            var fill = document.CreateHatchFillStyle("fill", pattern, CadColor.Green, hatchAngle: hatchAngleRadians);
+            document.AddPolyline([new(-60, -50), new(60, -50), new(60, 50), new(-60, 50)], true, fillStyleId: fill);
+            return document;
+        }
+
+        var vertical = Render(Document(new(90, default, new(4, 0), dashes), 0), 2, out var verticalStatistics);
+        var turned = Render(Document(new(0, default, new(0, 4), dashes), Math.PI / 2), 2, out var turnedStatistics);
+
+        Assert.Equal(dashed, verticalStatistics.HatchTileCacheBytes == 0);
+        Assert.Equal(dashed, turnedStatistics.HatchTileCacheBytes == 0);
+        AssertSameLines(vertical, turned);
+        // Vertical lines: the ink per column alternates, the ink per row is even. The region covers the whole image.
+        static double Variance(IEnumerable<long> sums) { var values = sums.ToArray(); var mean = values.Average(); return values.Average(v => (v - mean) * (v - mean)); }
+        var columns = Variance(Enumerable.Range(0, Size).Select(x => Enumerable.Range(0, Size).Sum(y => (long)turned[(y * Size + x) * 4 + 1])));
+        var rows = Variance(Enumerable.Range(0, Size).Select(y => Enumerable.Range(0, Size).Sum(x => (long)turned[(y * Size + x) * 4 + 1])));
+        Assert.True(columns > 20 * rows, $"Column ink variance {columns:F0} against row ink variance {rows:F0}: the lines are not vertical.");
+    }
+
     [Fact]
     [Trait("Category", "WindowsIntegration")]
     public void DashCyclesShorterThanAPixelAverageToTheirWeightInTiles()

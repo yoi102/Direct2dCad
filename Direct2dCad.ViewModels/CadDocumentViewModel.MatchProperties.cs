@@ -195,7 +195,9 @@ public partial class CadDocumentViewModel
 
         var command = CadEditor.PurgeUnused(
             protectedBlockId: EditingBlockId ?? (CadCanvasToolMode == CadCanvasToolMode.InsertBlock ? _insertBlockDefinitionId : null),
-            protectedLayerId: DrawingLayerId);
+            protectedLayerId: DrawingLayerId,
+            // The drawing defaults point at fill and text styles that stay unused until something is drawn.
+            protectedStyleIds: DrawingDefaults.StyleIds);
         if (command.TotalPurgedCount == 0)
         {
             _snackbarService.Enqueue(CadUiText.Get("NothingToPurge"), level: CadMessageLevel.Information);

@@ -1858,6 +1858,9 @@
   <data name="L10nErrorExportDxf" xml:space="preserve">
     <value>DXF ファイルを書き出せませんでした。図面は変更されていません。もう一度試すか、別の場所を選んでください。</value>
   </data>
+  <data name="L10nErrorExportFile" xml:space="preserve">
+    <value>エクスポートファイルを書き出せませんでした。図面は変更されていません。もう一度試すか、別の場所を選んでください。</value>
+  </data>
   <data name="L10nErrorPrint" xml:space="preserve">
     <value>図面を印刷できませんでした。プリンターが使用できることを確認してから、もう一度試してください。</value>
   </data>

@@ -532,6 +532,14 @@ public sealed class CadDrawingDefaultsViewModel : ObservableObject, ICadDrawingD
         set => SetDrawingSetting(ref _textStyleId, value);
     }
 
+    /// <summary>The fill and text styles new entities are drawn with; PURGE keeps them.</summary>
+    public IEnumerable<StyleId> StyleIds =>
+        new[]
+        {
+            _polylineFillStyleId, _polygonFillStyleId, _splineFillStyleId, _circleFillStyleId,
+            _ellipseFillStyleId, _rectangleFillStyleId, _textStyleId
+        }.Where(id => id.HasValue).Select(id => id!.Value);
+
     public CadColor ArcStrokeColor
     {
         get => _arcStrokeColor;

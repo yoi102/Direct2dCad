@@ -85,7 +85,9 @@ internal static class CadErrorMessages
         CadFailedOperation.SaveCopy => LangKeys.L10nErrorSaveCopy,
         CadFailedOperation.OpenDrawing => LangKeys.L10nErrorOpenDrawing,
         CadFailedOperation.ImportDxf => LangKeys.L10nErrorImportDxf,
-        CadFailedOperation.ExportDxf or CadFailedOperation.ExportSvg or CadFailedOperation.ExportPdf or CadFailedOperation.ExportPng => LangKeys.L10nErrorExportDxf,
+        CadFailedOperation.ExportDxf => LangKeys.L10nErrorExportDxf,
+        // The title names the format; the DXF sentence told SVG, PDF and PNG users that a DXF file failed.
+        CadFailedOperation.ExportSvg or CadFailedOperation.ExportPdf or CadFailedOperation.ExportPng => LangKeys.L10nErrorExportFile,
         CadFailedOperation.Print => LangKeys.L10nErrorPrint,
         CadFailedOperation.InsertImage => LangKeys.L10nErrorInsertImage,
         CadFailedOperation.PasteImage => LangKeys.L10nErrorPasteImage,

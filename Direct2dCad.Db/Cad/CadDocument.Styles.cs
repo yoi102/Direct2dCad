@@ -149,6 +149,32 @@ public sealed partial class CadDocument
         return count;
     }
 
+    /// <summary>
+    /// The styles <see cref="GetLiveStyleReferenceCount"/> counts as used, in one pass over layers and entities: asking
+    /// per style scans every entity each time (1,101 styles over 1M entities took 21 s).
+    /// </summary>
+    public HashSet<StyleId> GetLiveStyleIdsInUse()
+    {
+        var used = new HashSet<StyleId>();
+        foreach (var layer in _layers.Values)
+        {
+            if (layer.DefaultGraphicStyleId is { } layerStyleId)
+                used.Add(layerStyleId);
+        }
+        foreach (var entity in _entities.Values)
+        {
+            if (entity.IsErased)
+                continue;
+            if (entity.GetGraphicStyleId() is { } graphicStyleId)
+                used.Add(graphicStyleId);
+            if (entity.GetFillStyleId() is { } fillStyleId)
+                used.Add(fillStyleId);
+            if (entity is CadText { TextStyleId: { } textStyleId })
+                used.Add(textStyleId);
+        }
+        return used;
+    }
+
     public int GetHatchPatternReferenceCount(HatchPatternId patternId) =>
         _styles.Values.OfType<CadHatchFillStyle>().Count(style => style.PatternId == patternId);
 

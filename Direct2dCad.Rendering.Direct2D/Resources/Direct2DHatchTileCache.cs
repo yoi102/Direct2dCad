@@ -91,7 +91,7 @@ internal sealed class Direct2DHatchTileCache : IDisposable
             hatchFill.Lines,
             hatchFill.ForegroundColor,
             BitConverter.DoubleToInt64Bits(hatchFill.HatchScale),
-            BitConverter.DoubleToInt64Bits(NormalizeDegrees(hatchFill.HatchAngle)),
+            BitConverter.DoubleToInt64Bits(NormalizeRadians(hatchFill.HatchAngle)),
             BitConverter.DoubleToInt64Bits(scaleBucket),
             pixelWidth,
             pixelHeight,
@@ -191,7 +191,7 @@ internal sealed class Direct2DHatchTileCache : IDisposable
         bool isLevelOfDetailEnabled = false)
     {
         var pixels = new byte[checked(pixelWidth * pixelHeight * 4)];
-        var rotation = DegreesToRadians(hatchFill.HatchAngle);
+        var rotation = hatchFill.HatchAngle; // radians; the line angles are degrees
         // Everything about a line family is fixed for the tile; only the sample point varies per pixel.
         var families = new LineFamily[hatchFill.Lines.Count];
         for (var index = 0; index < families.Length; index++)
@@ -317,7 +317,7 @@ internal sealed class Direct2DHatchTileCache : IDisposable
     {
         var width = 0.0;
         var height = 0.0;
-        var rotation = DegreesToRadians(hatchFill.HatchAngle);
+        var rotation = hatchFill.HatchAngle; // radians; the line angles are degrees
         foreach (var line in hatchFill.Lines)
         {
             var angle = DegreesToRadians(line.Angle) + rotation;
@@ -545,10 +545,10 @@ internal sealed class Direct2DHatchTileCache : IDisposable
     private static double ResolveScaleMultiplier(double multiplier) =>
         double.IsFinite(multiplier) && multiplier > double.Epsilon ? multiplier : 1.0;
 
-    private static double NormalizeDegrees(double degrees)
+    private static double NormalizeRadians(double radians)
     {
-        var normalized = degrees % 360.0;
-        return normalized < 0 ? normalized + 360.0 : normalized;
+        var normalized = radians % (2 * Math.PI);
+        return normalized < 0 ? normalized + 2 * Math.PI : normalized;
     }
 
     private static double DegreesToRadians(double degrees) => degrees * Math.PI / 180.0;

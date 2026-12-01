@@ -49,8 +49,8 @@ internal static class CadVectorPrintHatchRenderer
         CadHatchLineDefinition line,
         Pen pen)
     {
-        var hatchRotation = DegreesToRadians(style.HatchAngle);
-        var angle = DegreesToRadians(line.Angle + style.HatchAngle);
+        var hatchRotation = style.HatchAngle; // radians, as every writer stores it; line angles are degrees
+        var angle = DegreesToRadians(line.Angle) + hatchRotation;
         var direction = new CadVectorD(Math.Cos(angle), Math.Sin(angle)).Normalize();
         if (direction.LengthSquared <= double.Epsilon)
             return;
