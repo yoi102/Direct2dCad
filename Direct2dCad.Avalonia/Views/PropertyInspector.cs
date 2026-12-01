@@ -16,6 +16,7 @@ internal sealed class PropertyInspector : ContentControl, IDisposable
     private object? _entity;
     private readonly StackPanel _forms = new();
     private readonly ContentControl _parameters = new(), _properties = new();
+    private readonly Button _unlock = new() { Margin = new Thickness(12, 8, 12, 0), HorizontalAlignment = HorizontalAlignment.Left, IsVisible = false };
     private readonly TextBlock _empty = new() { Margin = new Thickness(12, 8), TextWrapping = TextWrapping.Wrap, Opacity = .7 };
     private readonly StackPanel _association = new()
     {
@@ -33,7 +34,9 @@ internal sealed class PropertyInspector : ContentControl, IDisposable
     {
         DataContext = _model = model;
         Classes.Add("cadProperties");
-        _forms.Children.Add(_parameters); _forms.Children.Add(_properties);
+        _forms.Children.Add(_parameters); _forms.Children.Add(_unlock); _forms.Children.Add(_properties);
+        global::Avalonia.Automation.AutomationProperties.SetAutomationId(_unlock, "UnlockSelectedEntitiesButton");
+        Loc.Track(_unlock, Button.ContentProperty, "Unlock");
         _surface.Children.Add(
             new ScrollViewer { Content = _forms, HorizontalScrollBarVisibility = global::Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
         _surface.Children.Add(_empty);
@@ -61,19 +64,21 @@ internal sealed class PropertyInspector : ContentControl, IDisposable
         _annotationView = _document is null ? null : new Generated.CadAnnotationParametersView { DataContext = _document };
         _editView = _document is null ? null : new Generated.CadEditParametersView { DataContext = _document };
         _reassociate.Command = _document?.ReassociateDimensionCommand; _detach.Command = _document?.DetachDimensionCommand;
+        _unlock.Command = _document?.UnlockSelectedEntitiesCommand;
         Refresh();
     }
     private void DocumentChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(CadDocumentViewModel.IsDimensionContext) or nameof(CadDocumentViewModel.CadCanvasToolMode)
             or nameof(CadDocumentViewModel.HasSelectedDimension) or nameof(CadDocumentViewModel.CanEditDocument)
-            or nameof(CadDocumentViewModel.CanEditDimensionParameters)) Refresh();
+            or nameof(CadDocumentViewModel.CanEditDimensionParameters) or nameof(CadDocumentViewModel.HasLockedSelectedEntities)) Refresh();
     }
     private void Refresh()
     {
         _empty.IsVisible = _document is null;
         _forms.IsVisible = _document is not null;
         _parameters.Content = _document is { IsDimensionContext: true } ? _annotationView : _document is { IsCurveEditTool: true } ? _editView : null;
+        _unlock.IsVisible = _document?.HasLockedSelectedEntities == true;
         if (!ReferenceEquals(_entity, _model.Entity)) { _entity = _model.Entity; _properties.Content = KnownViews.Create(_entity); }
         _properties.IsEnabled = _document?.CanEditDocument == true;
         _association.IsVisible = _document?.HasSelectedDimension == true; _association.IsEnabled = _document?.CanEditDimensionParameters == true;

@@ -53,6 +53,30 @@
                             Value="Center" />
                 </Style>
             </ContextMenu.Resources>
+                <MenuItem Header="{I18N {x:Static r:LangKeys.FinishOperation}}"
+                          InputGestureText="Enter"
+                          Visibility="{Binding CadDocumentViewModel.CanFinishCurrentStep, Converter={x:Static cv:DefaultToVisibilityConverter.NotCollapsedInstance}}"
+                          Command="{Binding FinishCurrentStepCommand}">
+                    <MenuItem.Icon>
+                        <md:PackIcon Kind="Check" />
+                    </MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="{I18N {x:Static r:LangKeys.UndoPreviousPoint}}"
+                          InputGestureText="Backspace"
+                          Visibility="{Binding CadDocumentViewModel.CanUndoCurrentDrawingStep, Converter={x:Static cv:DefaultToVisibilityConverter.NotCollapsedInstance}}"
+                          Command="{Binding UndoCurrentDrawingStepCommand}">
+                    <MenuItem.Icon>
+                        <md:PackIcon Kind="UndoVariant" />
+                    </MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="{I18N {x:Static r:LangKeys.EditReselect}}"
+                          InputGestureText="R"
+                          Visibility="{Binding CadDocumentViewModel.HasEditHudSurface, Converter={x:Static cv:DefaultToVisibilityConverter.NotCollapsedInstance}}"
+                          Command="{Binding ReselectEditObjectsCommand}">
+                    <MenuItem.Icon>
+                        <md:PackIcon Kind="SelectionDrag" />
+                    </MenuItem.Icon>
+                </MenuItem>
                 <MenuItem Header="{I18N {x:Static r:LangKeys.CancelCurrentInteraction}}"
                           InputGestureText="Esc"
                           ToolTip="{I18N {x:Static r:LangKeys.ShortcutApplicationScope}}"
@@ -348,6 +372,52 @@
                 </MenuItem>
             </MenuItem>
             <MenuItem Header="{I18N {x:Static r:LangKeys.EditTools}}" AutomationProperties.AutomationId="EditToolsContextMenu">
+                <MenuItem Header="{I18N {x:Static r:LangKeys.Move}}"
+                          AutomationProperties.AutomationId="MoveContextMenuItem"
+                          Command="{Binding SetCadCanvasToolModeCommand}" CommandParameter="Move">
+                    <MenuItem.Icon><ContentControl ContentTemplate="{StaticResource CadMoveIconTemplate}" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="{I18N {x:Static r:LangKeys.Copy}}"
+                          AutomationProperties.AutomationId="CopyContextMenuItem"
+                          Command="{Binding SetCadCanvasToolModeCommand}" CommandParameter="Copy">
+                    <MenuItem.Icon><ContentControl ContentTemplate="{StaticResource CadCopyIconTemplate}" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="{I18N {x:Static r:LangKeys.Rotate}}"
+                          AutomationProperties.AutomationId="RotateContextMenuItem"
+                          Command="{Binding SetCadCanvasToolModeCommand}" CommandParameter="Rotate">
+                    <MenuItem.Icon><ContentControl ContentTemplate="{StaticResource CadRotateIconTemplate}" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="{I18N {x:Static r:LangKeys.Scale}}"
+                          AutomationProperties.AutomationId="ScaleContextMenuItem"
+                          Command="{Binding SetCadCanvasToolModeCommand}" CommandParameter="Scale">
+                    <MenuItem.Icon><ContentControl ContentTemplate="{StaticResource CadScaleIconTemplate}" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="{I18N {x:Static r:LangKeys.Mirror}}"
+                          AutomationProperties.AutomationId="MirrorContextMenuItem"
+                          Command="{Binding SetCadCanvasToolModeCommand}" CommandParameter="Mirror">
+                    <MenuItem.Icon><ContentControl ContentTemplate="{StaticResource CadMirrorIconTemplate}" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="{I18N {x:Static r:LangKeys.Measure}}"
+                          AutomationProperties.AutomationId="MeasureContextMenuItem"
+                          Command="{Binding SetCadCanvasToolModeCommand}" CommandParameter="Measure">
+                    <MenuItem.Icon><ContentControl ContentTemplate="{StaticResource CadMeasureIconTemplate}" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="{I18N {x:Static r:LangKeys.MatchProperties}}"
+                          AutomationProperties.AutomationId="MatchPropertiesContextMenuItem"
+                          Command="{Binding SetCadCanvasToolModeCommand}" CommandParameter="MatchProperties">
+                    <MenuItem.Icon><ContentControl ContentTemplate="{StaticResource CadMatchPropertiesIconTemplate}" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="{I18N {x:Static r:LangKeys.Explode}}"
+                          AutomationProperties.AutomationId="ExplodeContextMenuItem"
+                          Command="{Binding ExplodeSelectionCommand}">
+                    <MenuItem.Icon><ContentControl ContentTemplate="{StaticResource CadExplodeIconTemplate}" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="{I18N {x:Static r:LangKeys.Purge}}"
+                          AutomationProperties.AutomationId="PurgeContextMenuItem"
+                          Command="{Binding PurgeUnusedCommand}">
+                    <MenuItem.Icon><ContentControl ContentTemplate="{StaticResource CadPurgeIconTemplate}" /></MenuItem.Icon>
+                </MenuItem>
+                <Separator />
                 <MenuItem Header="{I18N {x:Static r:LangKeys.Offset}}"
                           AutomationProperties.AutomationId="OffsetContextMenuItem"
                           Command="{Binding SetCadCanvasToolModeCommand}" CommandParameter="Offset">
@@ -493,14 +563,14 @@
                 Width="42"
                 Height="42"
                 Padding="0"
-                ToolTip="{I18N {x:Static r:LangKeys.Fit}}"
+                ToolTip="{Binding FitToolTip, Source={x:Static keys:CadShortcutCatalog.Display}}"
                 AutomationProperties.Name="{I18N {x:Static r:LangKeys.Fit}}"
                 Command="{Binding FitToWindowCommand}">
             <Button.Style>
                 <Style TargetType="Button" BasedOn="{StaticResource MaterialDesignFlatButton}">
                     <Setter Property="VerticalAlignment" Value="Top" />
                     <Style.Triggers>
-                        <DataTrigger Binding="{Binding CadDocumentViewModel.IsCurveEditTool}" Value="True">
+                        <DataTrigger Binding="{Binding CadDocumentViewModel.HasEditHudSurface}" Value="True">
                             <Setter Property="VerticalAlignment" Value="Bottom" />
                         </DataTrigger>
                     </Style.Triggers>
@@ -523,7 +593,7 @@
                 <Style TargetType="Border">
                     <Setter Property="VerticalAlignment" Value="Top" />
                     <Style.Triggers>
-                        <DataTrigger Binding="{Binding CadDocumentViewModel.IsCurveEditTool}" Value="True">
+                        <DataTrigger Binding="{Binding CadDocumentViewModel.HasEditHudSurface}" Value="True">
                             <Setter Property="VerticalAlignment" Value="Bottom" />
                         </DataTrigger>
                     </Style.Triggers>
@@ -550,7 +620,7 @@
                     <Setter Property="VerticalAlignment" Value="Top" />
                     <Setter Property="Margin" Value="12,46,12,12" />
                     <Style.Triggers>
-                        <DataTrigger Binding="{Binding CadDocumentViewModel.IsCurveEditTool}" Value="True">
+                        <DataTrigger Binding="{Binding CadDocumentViewModel.HasEditHudSurface}" Value="True">
                             <Setter Property="VerticalAlignment" Value="Bottom" />
                             <Setter Property="Margin" Value="12,12,12,46" />
                         </DataTrigger>

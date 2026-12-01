@@ -39,7 +39,7 @@ public partial class CadDocumentViewModel
 
     bool ICadCommandLineContext.TrySetToolMode(CadCommandLineDrawingMode mode)
     {
-        if (!CanEditDocument && mode != CadCommandLineDrawingMode.Select)
+        if (!CanEditDocument && mode is not (CadCommandLineDrawingMode.Select or CadCommandLineDrawingMode.Measure))
         {
             StepInputError = CadUiText.Get(Direct2dCad.Lang.LangKeys.CompatibilityReadOnly);
             return false;
@@ -62,6 +62,37 @@ public partial class CadDocumentViewModel
     void ICadCommandLineContext.Redo() => Redo();
 
     void ICadCommandLineContext.FitToWindow() => FitToWindow();
+
+    bool ICadCommandLineContext.ZoomPrevious()
+    {
+        if (!CadEditor.EditorCommands.CanUndo)
+            return false;
+        CadEditor.UndoEditor();
+        RequestRender();
+        return true;
+    }
+
+    bool ICadCommandLineContext.ZoomToSelection() => ZoomToSelection().Handled;
+
+    string? ICadCommandLineContext.ExplodeSelection()
+    {
+        var (exploded, created) = ExplodeSelection();
+        return exploded > 0
+            ? string.Format(System.Globalization.CultureInfo.CurrentCulture, CadUiText.Get("ExplodedFormat"), exploded, created)
+            : null;
+    }
+
+    string? ICadCommandLineContext.PurgeUnused()
+    {
+        var command = PurgeUnused();
+        return command is { TotalPurgedCount: > 0 }
+            ? string.Format(System.Globalization.CultureInfo.CurrentCulture, CadUiText.Get("PurgedFormat"),
+                command.TotalPurgedCount, command.PurgedBlockCount, command.PurgedLayerCount,
+                command.PurgedStyleCount, command.PurgedHatchPatternCount, command.PurgedLineTypeCount)
+            : null;
+    }
+
+    bool ICadCommandLineContext.BeginBlockInsertionByName(string blockName) => TryBeginBlockInsertionByName(blockName);
 
     int ICadCommandLineContext.SelectAll()
     {

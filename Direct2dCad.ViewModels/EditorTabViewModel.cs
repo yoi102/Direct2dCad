@@ -46,6 +46,7 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
     private readonly IDialogService _dialogService;
     private readonly ISnackbarService _snackbarService;
     private readonly ICadPrintService _printService;
+    private readonly ICadViewCaptureService? _viewCaptureService;
     private readonly IDockLayoutService _dockLayoutService;
     private bool _isSyncingViewSettings;
     private bool _isSyncingUserSettings;
@@ -70,7 +71,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         ISubscriber<CadSelectionFilterChangedMessage> selectionFilterChangedSubscriber,
         ISubscriber<CadDocumentInteractionStateChangedMessage> interactionStateChangedSubscriber,
         IPublisher<EditorTabDocumentSummaryChangedMessage> documentSummaryChangedPublisher,
-        ICadDocumentWriter documentWriter
+        ICadDocumentWriter documentWriter,
+        ICadViewCaptureService? viewCaptureService = null
         )
     {
         _userSettingsStore = userSettingsStore;
@@ -81,6 +83,7 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         _dialogService = dialogService;
         _snackbarService = snackbarService;
         _printService = printService;
+        _viewCaptureService = viewCaptureService;
         _documentSummaryChangedPublisher = documentSummaryChangedPublisher;
         CadDocumentViewModel = cadDocumentViewModel;
         _saveSession = new(CadDocumentViewModel.CadEditor, documentWriter);
@@ -833,6 +836,24 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
     }
 
     [RelayCommand]
+    private void FinishCurrentStep()
+    {
+        CadDocumentViewModel.FinishStepCommand.Execute(null);
+    }
+
+    [RelayCommand]
+    private void UndoCurrentDrawingStep()
+    {
+        CadDocumentViewModel.UndoCurrentDrawingStep();
+    }
+
+    [RelayCommand]
+    private void ReselectEditObjects()
+    {
+        CadDocumentViewModel.ReselectEditObjectsCommand.Execute(null);
+    }
+
+    [RelayCommand]
     private void CancelCurrentInteraction()
     {
         CadDocumentViewModel.Escape();
@@ -1319,6 +1340,7 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
             return;
 
         NotifyBooleanCommands();
+        NotifyExplodePurgeCommands();
         _selectionAvailability.Get(CadDocumentViewModel.CadEditor);
         if (_notifiedSelectionAvailabilityVersion != _selectionAvailability.Version)
         {

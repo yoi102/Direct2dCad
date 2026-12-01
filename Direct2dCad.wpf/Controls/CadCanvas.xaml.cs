@@ -302,6 +302,14 @@ public partial class CadCanvas : IDisposable
             return;
         }
 
+        if (e.ChangedButton == MouseButton.Middle && e.ClickCount == 2)
+        {
+            // Without the radial menu, a middle double-click frames the drawing as in other CAD applications.
+            DocumentViewModel.FitToWindow();
+            e.Handled = true;
+            return;
+        }
+
         if (e.ChangedButton == MouseButton.Left && e.ClickCount == 2 &&
             DocumentViewModel.CanActivateDoubleClickObjectOrSpace)
         {
@@ -321,7 +329,8 @@ public partial class CadCanvas : IDisposable
         var result = DocumentViewModel.PointerDown(
             screen,
             ToPointerButton(e.ChangedButton),
-            forcePan: false,
+            // Holding Space turns a left drag into a pan.
+            forcePan: e.ChangedButton == MouseButton.Left && Keyboard.IsKeyDown(Key.Space),
             modifiers: ToInputModifiers(Keyboard.Modifiers));
 
         ApplyInteractionResult(result, e);

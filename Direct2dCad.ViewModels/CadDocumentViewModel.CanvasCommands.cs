@@ -31,7 +31,11 @@ public partial class CadDocumentViewModel
                 ExitLayoutViewport();
         }
         CadCanvasToolMode = CadCanvasToolMode.Select;
+        _insertBlockDefinitionId = null;
         ClearEditInteraction();
+        ClearTransformInteraction();
+        ClearMeasureInteraction();
+        ClearMatchPropertiesInteraction();
         ClearBooleanInteraction();
         _dimensionAnchors.Clear();
         _reassociateDimension = null;
@@ -60,6 +64,7 @@ public partial class CadDocumentViewModel
             _layoutPan.Cancel();
         EndPan();
         _selectionDrag.Clear();
+        _gripPressScreen = null;
         if (_gripDrag.IsActive)
         {
             _gripDrag.Clear();
@@ -75,12 +80,17 @@ public partial class CadDocumentViewModel
     }
 
     public bool CanUndoCurrentDrawingStep => !IsGripEditing && !IsPastePreviewActive &&
-        _drawingState.GetPendingPointCount(CadCanvasToolMode) > 0;
+        (_drawingState.GetPendingPointCount(CadCanvasToolMode) > 0 ||
+         IsMeasureTool && _measurePoints.Count > 0 ||
+         IsTransformTool && _transformBasePoint is not null);
 
     public bool CanCompletePointSequence => _drawingState.CanComplete(CadCanvasToolMode);
 
     public CadCanvasInteractionResult UndoCurrentDrawingStep()
     {
+        if (TryUndoMeasureStep() || TryUndoTransformStep())
+            return CadCanvasInteractionResult.HandledOnly;
+
         if (!CanUndoCurrentDrawingStep || !_drawingState.UndoLastPoint(CadCanvasToolMode))
         {
             StepInputError = CadUiText.Get("DrawingNoStepToUndo");
@@ -105,7 +115,7 @@ public partial class CadDocumentViewModel
         CadEditor.Undo();
         // The change handler only runs while the canvas is attached, so check here as well.
         EnsureBlockInteractionStillValid();
-        if (PruneEditTargets()) NotifyDrawingUx();
+        if (PruneEditTargets() || PruneTransformTargets() || PruneMatchPropertiesSource()) NotifyDrawingUx();
         RefreshDimensionContext(force: true);
     }
 
@@ -115,7 +125,7 @@ public partial class CadDocumentViewModel
         EndDimensionPropertyEdit();
         CadEditor.Redo();
         EnsureBlockInteractionStillValid();
-        if (PruneEditTargets()) NotifyDrawingUx();
+        if (PruneEditTargets() || PruneTransformTargets() || PruneMatchPropertiesSource()) NotifyDrawingUx();
         RefreshDimensionContext(force: true);
     }
 
@@ -159,7 +169,9 @@ public partial class CadDocumentViewModel
         if (!CanActivateDoubleClickObjectOrSpace)
             return CadCanvasInteractionResult.NotHandled;
         if (ActiveLayoutId is not { } layoutId)
-            return CadCanvasInteractionResult.NotHandled;
+            return TryEditBlockReferenceAt(screen)
+                ? CadCanvasInteractionResult.HandledOnly
+                : CadCanvasInteractionResult.NotHandled;
 
         var layout = CadEditor.Document.GetLayout(layoutId);
         var paperPoint = CadEditor.Viewport.ScreenToWorld(screen);
@@ -281,6 +293,9 @@ public partial class CadDocumentViewModel
         }
         if (CompleteBooleanInteraction()) return CadCanvasInteractionResult.HandledOnly;
         if (CompleteEditInteraction()) return CadCanvasInteractionResult.HandledOnly;
+        if (CompleteTransformInteraction()) return CadCanvasInteractionResult.HandledOnly;
+        if (CompleteMeasureInteraction()) return CadCanvasInteractionResult.HandledOnly;
+        if (CompleteMatchPropertiesInteraction()) return CadCanvasInteractionResult.HandledOnly;
         if (CadCanvasToolMode == CadCanvasToolMode.LayoutViewport)
         {
             CompleteLayoutViewportCreation();

@@ -88,6 +88,9 @@
             </ScrollViewer.Resources>
             <StackPanel>
                 <views:CadAnnotationParametersView DataContext="{Binding DocumentViewModel}"/>
+                <Border DataContext="{Binding DocumentViewModel}" Margin="12,8,12,0" Visibility="{Binding HasLockedSelectedEntities, Converter={StaticResource Bool}, FallbackValue=Collapsed}">
+                    <Button AutomationProperties.AutomationId="UnlockSelectedEntitiesButton" Command="{Binding UnlockSelectedEntitiesCommand}" Content="{I18N {x:Static r:LangKeys.Unlock}}" Style="{StaticResource MaterialDesignOutlinedButton}" Height="28" Padding="10,0" HorizontalAlignment="Left"/>
+                </Border>
                 <ContentControl Content="{Binding Entity}" IsEnabled="{Binding DocumentViewModel.CanEditDocument}" HorizontalContentAlignment="Stretch"/>
             </StackPanel>
         </ScrollViewer>

@@ -19,6 +19,11 @@ FillControlsEnabled = False
 FillColorControlsEnabled = False
 SelectedFillStyleOption = null
 FillColor = CadColor { A = 0, R = 0, G = 0, B = 0, IsTransparent = True }
+SupportsEntityLock = True
+IsLocked = False
+HasHatchFill = False
+HatchScale = 1
+HatchAngleDegrees = 0
 SupportsGeometryOrientation = True
 HasCurveMeasurement = True
 CurveMeasurementDisplay = "Length: ≈ 48.44224101 mm"

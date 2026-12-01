@@ -65,7 +65,14 @@ public enum CadRadialMenuAction
     Leader,
     BooleanUnion,
     BooleanIntersection,
-    BooleanDifference
+    BooleanDifference,
+    Move,
+    Copy,
+    Rotate,
+    Scale,
+    Mirror,
+    Measure,
+    MatchProperties
 }
 
 public static class CadRadialMenuActionCatalog

@@ -406,7 +406,8 @@ public sealed partial class CadDocument
         double scaleX = 1.0,
         double scaleY = 1.0,
         string name = "",
-        BlockId? ownerBlockId = null)
+        BlockId? ownerBlockId = null,
+        bool refreshBounds = true)
     {
         ValidateBlock(definitionBlockId);
 
@@ -430,7 +431,8 @@ public sealed partial class CadDocument
         entity.SetUseLayerColor(graphicStyleId is null);
         entity.SetUseLayerLineWeight(graphicStyleId is null);
         AddEntityCore(entity);
-        RefreshBlockReferenceBounds();
+        if (refreshBounds)
+            RefreshSingleBlockReferenceBounds(entity);
         return entity;
     }
 
@@ -484,10 +486,16 @@ public sealed partial class CadDocument
         if (reference.DefinitionBlockId.Equals(definitionBlockId))
             return;
 
-        RemoveBlockReferenceDefinitionIndex(reference.Id, reference.DefinitionBlockId);
+        var previousDefinitionBlockId = reference.DefinitionBlockId;
+        RemoveBlockReferenceDefinitionIndex(reference.Id, previousDefinitionBlockId);
         reference.SetDefinitionBlockInternal(definitionBlockId);
         GetOrCreateBlockReferenceDefinitionIndex(definitionBlockId).Add(reference.Id);
-        RefreshBlockReferenceBounds();
+        if (!reference.IsErased)
+        {
+            AdjustLiveBlockReferenceCount(previousDefinitionBlockId, -1);
+            AdjustLiveBlockReferenceCount(definitionBlockId, +1);
+        }
+        RefreshSingleBlockReferenceBounds(reference);
     }
 
     public bool TryGetEntity(EntityId entityId, out CadEntity? entity) => _entities.TryGetValue(entityId, out entity);

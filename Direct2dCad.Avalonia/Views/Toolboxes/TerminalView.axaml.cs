@@ -100,8 +100,15 @@ public partial class TerminalView : UserControl
     }
     private void AcceptSuggestion(object? sender, global::Avalonia.Interactivity.RoutedEventArgs e)
     {
+        // A single click on a suggestion accepts it, as in the WPF terminal.
+        if (e.Source is not global::Avalonia.Visual source ||
+            source.FindAncestorOfType<ListBoxItem>(includeSelf: true) is not { DataContext: { } item })
+            return;
         if (DataContext is CommandLineToolboxViewModel vm)
+        {
+            vm.SelectedSuggestion = item as string ?? vm.SelectedSuggestion;
             vm.AcceptSelectedSuggestion();
+        }
         Input.Focus();
         Input.CaretIndex = Input.Text?.Length ?? 0;
     }

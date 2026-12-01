@@ -9,5 +9,8 @@ public interface IFileDialogService
     string? OpenImageFile();
     string? OpenDxfFile() => null;
     string? ExportDxfFile(string fileName) => null;
+    string? ExportSvgFile(string fileName) => null;
+    string? ExportPdfFile(string fileName) => null;
+    string? ExportPngFile(string fileName) => null;
 }
 

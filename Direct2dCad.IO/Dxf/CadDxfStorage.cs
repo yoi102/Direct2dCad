@@ -92,20 +92,12 @@ public sealed partial class CadDxfStorage
             var rgb = r.Integer(420);
             return CadColor.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
         }
-        return Math.Abs((long)r.Integer(62, 7)) switch
-        {
-            1 => CadColor.Red,
-            2 => CadColor.FromRgb(255, 255, 0),
-            3 => CadColor.Green,
-            4 => CadColor.FromRgb(0, 255, 255),
-            5 => CadColor.Blue,
-            6 => CadColor.FromRgb(255, 0, 255),
-            _ => CadColor.White
-        };
+        var aci = Math.Abs((long)r.Integer(62, 7));
+        return aci is >= 1 and <= 255 ? CadDxfAciPalette.ToColor((int)aci) : CadColor.White;
     }
     private static void ReportColor(Record r, Dictionary<string, int> report)
     {
-        if (r.Get(420).Length == 0 && Math.Abs((long)r.Integer(62, 7)) is > 7 and < 256)
+        if (r.Get(420).Length == 0 && Math.Abs((long)r.Integer(62, 7)) > 256)
             Count(report, "ACI color substituted");
     }
     static CadDxfStorage() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);

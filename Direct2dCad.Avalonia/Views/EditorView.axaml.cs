@@ -64,15 +64,22 @@ public partial class EditorView : UserControl, IDisposable
         Canvas.TraceMenu(Canvas.ContextMenu);
         RefreshContextMenuGestures();
         Direct2dCad.ViewModels.Services.Input.CadShortcuts.Changed += OnShortcutsChanged;
+        Direct2dCad.Lang.CadUiText.Track(this, static view => view.PostRefreshShortcutTips());
     }
-    private void OnShortcutsChanged(object? sender, EventArgs e)
+    private void OnShortcutsChanged(object? sender, EventArgs e) => PostRefreshShortcutTips();
+    private void PostRefreshShortcutTips()
     {
         if (!_disposed)
             Dispatcher.UIThread.Post(RefreshContextMenuGestures);
     }
     private void RefreshContextMenuGestures()
     {
-        if (_disposed || Canvas.ContextMenu is null)
+        if (_disposed)
+            return;
+        var fitLabel = Direct2dCad.Lang.CadUiText.Get("Fit");
+        var fitGesture = Direct2dCad.ViewModels.Services.Input.CadShortcuts.GetDisplayGesture("canvas.FitToWindow");
+        ToolTip.SetTip(FitCanvasButton, string.IsNullOrEmpty(fitGesture) ? fitLabel : $"{fitLabel} ({fitGesture})");
+        if (Canvas.ContextMenu is null)
             return;
         UpdateContextMenuGestures(Canvas.ContextMenu.Items, Model);
     }
@@ -173,6 +180,24 @@ public partial class EditorView : UserControl, IDisposable
             or nameof(CadDocumentViewModel.CurrentStepPrompt)
             or nameof(CadDocumentViewModel.HasActiveDrawingTool))
             Dispatcher.UIThread.Post(UpdateCanvasHelp, DispatcherPriority.Background);
+        if (e.PropertyName is nameof(CadDocumentViewModel.HasEditHudSurface))
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_disposed)
+                    FitCanvasButton.VerticalAlignment = Model.CadDocumentViewModel.HasEditHudSurface
+                        ? global::Avalonia.Layout.VerticalAlignment.Bottom
+                        : global::Avalonia.Layout.VerticalAlignment.Top;
+            });
+        if (e.PropertyName is nameof(CadDocumentViewModel.IsPanning))
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_disposed)
+                    return;
+                // Like WPF, the fields step aside while the view pans under them.
+                var panning = Model.CadDocumentViewModel.IsPanning;
+                DynamicPanel.Opacity = panning ? 0 : 1;
+                DynamicPanel.IsHitTestVisible = !panning;
+            });
         if (e.PropertyName is nameof(CadDocumentViewModel.DynamicInputScreenGeometry)
             or nameof(CadDocumentViewModel.DynamicInputScreenMeasurements)
             or nameof(CadDocumentViewModel.HasDynamicInput))

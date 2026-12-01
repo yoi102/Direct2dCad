@@ -97,22 +97,8 @@ public sealed partial class CadDocument
         RefreshBlockReferenceBounds();
     }
 
-    public bool IsBlockReferenced(BlockId blockId)
-    {
-        if (!_blockReferenceIdsByDefinition.TryGetValue(blockId, out var entityIds))
-            return false;
-
-        foreach (var entityId in entityIds)
-        {
-            if (_entities.TryGetValue(entityId, out var entity) &&
-                entity is CadBlockReference { IsErased: false })
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    public bool IsBlockReferenced(BlockId blockId) =>
+        GetBlockReferenceCount(blockId) > 0;
 
     public IReadOnlyList<EntityId> GetBlockReferenceIds(BlockId definitionBlockId)
     {
@@ -132,23 +118,8 @@ public sealed partial class CadDocument
         return result;
     }
 
-    public int GetBlockReferenceCount(BlockId definitionBlockId)
-    {
-        if (!_blockReferenceIdsByDefinition.TryGetValue(definitionBlockId, out var entityIds))
-            return 0;
-
-        var count = 0;
-        foreach (var entityId in entityIds)
-        {
-            if (_entities.TryGetValue(entityId, out var entity) &&
-                entity is CadBlockReference { IsErased: false })
-            {
-                count++;
-            }
-        }
-
-        return count;
-    }
+    public int GetBlockReferenceCount(BlockId definitionBlockId) =>
+        _liveBlockReferenceCountByDefinition.GetValueOrDefault(definitionBlockId);
 
     private void EnsureBlockCanBeRemoved(BlockId blockId)
     {
@@ -302,16 +273,9 @@ public sealed partial class CadDocument
     public int GetEntityInsertionIndex(EntityId entityId)
     {
         var entity = GetEntity(entityId);
-        if (!_blocks.TryGetValue(entity.OwnerBlockId, out var block))
-            return int.MaxValue;
-
-        for (var index = 0; index < block.EntityIds.Count; index++)
-        {
-            if (block.EntityIds[index].Equals(entityId))
-                return index;
-        }
-
-        return int.MaxValue;
+        return _blocks.TryGetValue(entity.OwnerBlockId, out var block)
+            ? block.GetEntityIndex(entityId)
+            : int.MaxValue;
     }
 
     public CadRectD GetBlockBounds(BlockId blockId)
@@ -408,6 +372,18 @@ public sealed partial class CadDocument
         }
 
         return affectedReferenceIds;
+    }
+
+    private void RefreshSingleBlockReferenceBounds(CadBlockReference reference)
+    {
+        if (!reference.IsErased)
+        {
+            var bounds = ResolveBlockReferenceBounds(reference, [], []);
+            reference.SetResolvedBounds(bounds);
+        }
+
+        if (_blockReferenceIdsByDefinition.ContainsKey(reference.OwnerBlockId))
+            RefreshAffectedBlockReferenceBounds([reference.Id]);
     }
 
     internal void AddBlockCore(CadBlockDefinition block)

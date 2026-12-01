@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Direct2dCad.AI.Contracts;
+using Direct2dCad.IO.Imaging;
 using Direct2dCad.Rendering.Direct2D.Hosting;
 using Direct2dCad.ViewModels.Services.Platform;
 
@@ -44,6 +45,32 @@ internal sealed class CadViewCaptureService : ICadViewCaptureService
             catch (Exception exception) { completion.TrySetException(exception); }
         })
         { IsBackground = true, Name = "CAD view capture" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return completion.Task;
+    }
+
+    public Task<byte[]> RenderHighResPngAsync(CadViewCaptureRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Width is < 1 or > 4096 || request.Height is < 1 or > 4096)
+            throw new ArgumentOutOfRangeException(nameof(request));
+        var completion = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var frame = Direct2DOffscreenRenderer.Render(request.Document, request.Viewport, request.Options,
+                    request.Width, request.Height, request.OleDrawCallback);
+                cancellationToken.ThrowIfCancellationRequested();
+                completion.TrySetResult(CadPngWriter.EncodeBgra32(
+                    frame.Pixels, frame.PixelWidth, frame.PixelHeight, frame.Stride, premultipliedAlpha: true));
+            }
+            catch (OperationCanceledException) { completion.TrySetCanceled(cancellationToken); }
+            catch (Exception exception) { completion.TrySetException(exception); }
+        })
+        { IsBackground = true, Name = "CAD PNG export" };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         return completion.Task;

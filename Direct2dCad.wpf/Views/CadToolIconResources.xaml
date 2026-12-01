@@ -629,4 +629,54 @@
             <Path Data="M 3,3 H 19 V 9 H 9 V 19 H 3 Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ContentControl}}" Opacity="0.75" />
         </Canvas></Viewbox>
     </DataTemplate>
+    <DataTemplate x:Key="CadMoveIconTemplate">
+        <Viewbox Stretch="Uniform"><Canvas Width="32" Height="32">
+            <Path Style="{StaticResource CadRibbonIconStrokePath}" Data="M 16,4 V 28 M 4,16 H 28 M 12,8 L 16,4 L 20,8 M 12,24 L 16,28 L 20,24 M 8,12 L 4,16 L 8,20 M 24,12 L 28,16 L 24,20" />
+        </Canvas></Viewbox>
+    </DataTemplate>
+    <DataTemplate x:Key="CadCopyIconTemplate">
+        <Viewbox Stretch="Uniform"><Canvas Width="32" Height="32">
+            <Path Style="{StaticResource CadRibbonIconStrokePath}" Data="M 5,5 H 19 V 19 H 5 Z" Opacity="0.45" />
+            <Path Style="{StaticResource CadRibbonIconStrokePath}" Data="M 13,13 H 27 V 27 H 13 Z" />
+        </Canvas></Viewbox>
+    </DataTemplate>
+    <DataTemplate x:Key="CadRotateIconTemplate">
+        <Viewbox Stretch="Uniform"><Canvas Width="32" Height="32">
+            <Path Style="{StaticResource CadRibbonIconStrokePath}" Data="M 24,14 A 9,9 0 1 0 21,23" />
+            <Path Style="{StaticResource CadRibbonIconStrokePath}" Data="M 20,9 L 25,14 L 19,17" />
+        </Canvas></Viewbox>
+    </DataTemplate>
+    <DataTemplate x:Key="CadScaleIconTemplate">
+        <Viewbox Stretch="Uniform"><Canvas Width="32" Height="32">
+            <Path Style="{StaticResource CadRibbonIconStrokePath}" Data="M 5,15 H 17 V 27 H 5 Z" Opacity="0.45" />
+            <Path Style="{StaticResource CadRibbonIconStrokePath}" Data="M 5,5 H 27 V 27 H 5 Z M 19,13 L 24,8 M 20,8 H 24 V 12" />
+        </Canvas></Viewbox>
+    </DataTemplate>
+    <DataTemplate x:Key="CadMirrorIconTemplate">
+        <Viewbox Stretch="Uniform"><Canvas Width="32" Height="32">
+            <Path Style="{StaticResource CadRibbonIconStrokePath}" Data="M 16,4 V 28" StrokeDashArray="2 2" />
+            <Path Style="{StaticResource CadRibbonIconStrokePath}" Data="M 12,8 L 4,24 H 12 Z" Opacity="0.5" />
+            <Path Style="{StaticResource CadRibbonIconStrokePath}" Data="M 20,8 L 28,24 H 20 Z" />
+        </Canvas></Viewbox>
+    </DataTemplate>
+    <DataTemplate x:Key="CadMeasureIconTemplate">
+        <Viewbox Stretch="Uniform"><Canvas Width="32" Height="32">
+            <Path Style="{StaticResource CadRibbonIconStrokePath}" Data="M 4,11 H 28 V 21 H 4 Z M 10,11 V 16 M 16,11 V 18 M 22,11 V 16" />
+        </Canvas></Viewbox>
+    </DataTemplate>
+    <DataTemplate x:Key="CadMatchPropertiesIconTemplate">
+        <Viewbox Stretch="Uniform"><Canvas Width="32" Height="32">
+            <Path Style="{StaticResource CadRibbonIconStrokePath}" Data="M 6,11 H 24 V 17 H 6 Z M 15,17 V 27 M 24,14 H 27 V 20 H 15" />
+        </Canvas></Viewbox>
+    </DataTemplate>
+    <DataTemplate x:Key="CadExplodeIconTemplate">
+        <Viewbox Stretch="Uniform"><Canvas Width="32" Height="32">
+            <Path Style="{StaticResource CadRibbonIconStrokePath}" Data="M 11,5 H 21 M 11,27 H 21 M 5,11 V 21 M 27,11 V 21 M 16,12 V 8 M 16,20 V 24 M 12,16 H 8 M 20,16 H 24" />
+        </Canvas></Viewbox>
+    </DataTemplate>
+    <DataTemplate x:Key="CadPurgeIconTemplate">
+        <Viewbox Stretch="Uniform"><Canvas Width="32" Height="32">
+            <Path Style="{StaticResource CadRibbonIconStrokePath}" Data="M 6,9 H 26 M 10,9 V 26 H 22 V 9 M 13,5 H 19 V 9 M 14,14 V 22 M 18,14 V 22" />
+        </Canvas></Viewbox>
+    </DataTemplate>
 </ResourceDictionary>

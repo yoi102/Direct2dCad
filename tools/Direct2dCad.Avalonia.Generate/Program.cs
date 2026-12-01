@@ -986,6 +986,7 @@ string? MenuGesture(XElement node)
         {
             "Esc" => "Escape",
             "Del" => "Delete",
+            "Backspace" => "Back",
             _ => raw
         };
     }

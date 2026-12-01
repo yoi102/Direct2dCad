@@ -72,26 +72,35 @@
                 <RowDefinition Height="20" />
                 <RowDefinition Height="32" />
             </Grid.RowDefinitions>
-            <TextBlock Grid.Row="0" Margin="8,2,8,0" FontSize="12" TextTrimming="CharacterEllipsis"
-                       AutomationProperties.AutomationId="CurrentDrawingStepText"
-                       AutomationProperties.LiveSetting="Polite"
-                       DataContext="{Binding CurrentEditorTabViewModel.CadDocumentViewModel}">
-                <TextBlock.ToolTip>
-                    <StackPanel><TextBlock Text="{Binding StepInputError}" /><TextBlock Text="{Binding CurrentStepPrompt}" /></StackPanel>
-                </TextBlock.ToolTip>
-                <TextBlock.Style>
-                    <Style TargetType="TextBlock">
-                        <Setter Property="Visibility" Value="Collapsed" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding HasActiveDrawingTool}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
-                            <DataTrigger Binding="{Binding IsGripEditing}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
-                            <DataTrigger Binding="{Binding IsPastePreviewActive}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </TextBlock.Style>
-                <Run Text="{Binding StepInputError, Mode=OneWay}" Foreground="{DynamicResource MaterialDesign.Brush.Primary}" />
-                <Run Text="{Binding CurrentStepPrompt, Mode=OneWay}" />
-            </TextBlock>
+            <DockPanel Grid.Row="0" Margin="8,2,8,0">
+                <TextBlock DockPanel.Dock="Right" FontSize="12" Margin="10,0,0,0" FontWeight="SemiBold"
+                           Foreground="{DynamicResource MaterialDesign.Brush.Primary}"
+                           AutomationProperties.AutomationId="SnapCandidateStatusText"
+                           Text="{Binding CurrentEditorTabViewModel.CadDocumentViewModel.SnapCandidateStatusText, FallbackValue='', TargetNullValue=''}" />
+                <TextBlock DockPanel.Dock="Right" FontSize="12" Margin="10,0,0,0" Opacity="0.8"
+                           AutomationProperties.AutomationId="SelectionCountText"
+                           Text="{Binding CurrentEditorTabViewModel.CadDocumentViewModel.SelectionCountDisplay, FallbackValue='', TargetNullValue=''}" />
+                <TextBlock FontSize="12" TextTrimming="CharacterEllipsis"
+                           AutomationProperties.AutomationId="CurrentDrawingStepText"
+                           AutomationProperties.LiveSetting="Polite"
+                           DataContext="{Binding CurrentEditorTabViewModel.CadDocumentViewModel}">
+                    <TextBlock.ToolTip>
+                        <StackPanel><TextBlock Text="{Binding StepInputError}" /><TextBlock Text="{Binding CurrentStepPrompt}" /></StackPanel>
+                    </TextBlock.ToolTip>
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasActiveDrawingTool}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                                <DataTrigger Binding="{Binding IsGripEditing}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                                <DataTrigger Binding="{Binding IsPastePreviewActive}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                    <Run Text="{Binding StepInputError, Mode=OneWay}" Foreground="{DynamicResource MaterialDesign.Brush.Primary}" />
+                    <Run Text="{Binding CurrentStepPrompt, Mode=OneWay}" />
+                </TextBlock>
+            </DockPanel>
         <DockPanel Grid.Row="1" Margin="4,0">
             <Button DockPanel.Dock="Right" AutomationProperties.AutomationId="ShowDrawingAssistantButton"
                     Command="{Binding ShowDrawingRecoveryCommand}" Style="{StaticResource StatusActionButton}"
@@ -138,28 +147,24 @@
                                          AutomationProperties.Name="{I18N {x:Static r:LangKeys.PolarAngle}}"
                                          Text="{Binding PolarIncrementDegrees, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True}" />
                             </Grid>
-                            <WrapPanel DataContext="{Binding CadDocumentViewModel}" Margin="0,10,0,12">
-                                <StackPanel Orientation="Horizontal" Margin="0,0,12,0">
-                                    <ToggleButton Style="{StaticResource StatusIconToggle}" IsChecked="{Binding IsPerpendicularSnapEnabled}"
-                                                  AutomationProperties.AutomationId="PerpendicularSnapToggle"
-                                                  AutomationProperties.Name="{I18N {x:Static r:LangKeys.SnapPerpendicular}}"
-                                                  ToolTip="{I18N {x:Static r:LangKeys.SnapPerpendicular}}">
-                                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                              StrokeThickness="1.6" Width="18" Height="18" Data="M2,16 L16,2 M7,11 L12,16 M7,11 L10,8 L15,13" />
-                                    </ToggleButton>
-                                    <TextBlock Text="{I18N {x:Static r:LangKeys.SnapPerpendicular}}" VerticalAlignment="Center" Margin="4,0,0,0" />
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal">
-                                    <ToggleButton Style="{StaticResource StatusIconToggle}" IsChecked="{Binding IsTangentSnapEnabled}"
-                                                  AutomationProperties.AutomationId="TangentSnapToggle"
-                                                  AutomationProperties.Name="{I18N {x:Static r:LangKeys.SnapTangent}}"
-                                                  ToolTip="{I18N {x:Static r:LangKeys.SnapTangent}}">
-                                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
-                                              StrokeThickness="1.6" Width="18" Height="18" Data="M1,4 H18 M16,10 A6,6 0 1 1 4,10 A6,6 0 1 1 16,10" />
-                                    </ToggleButton>
-                                    <TextBlock Text="{I18N {x:Static r:LangKeys.SnapTangent}}" VerticalAlignment="Center" Margin="4,0,0,0" />
-                                </StackPanel>
-                            </WrapPanel>
+                            <Grid DataContext="{Binding CadDocumentViewModel}" Margin="0,6,0,0">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="96" /></Grid.ColumnDefinitions>
+                                <TextBlock Text="{I18N {x:Static r:LangKeys.SnapTolerance}}" Style="{StaticResource StatusDetailsLabel}" />
+                                <TextBox x:Name="SnapToleranceInput" Grid.Column="1"
+                                         AutomationProperties.AutomationId="SnapToleranceInput"
+                                         AutomationProperties.Name="{I18N {x:Static r:LangKeys.SnapTolerance}}"
+                                         Text="{Binding ObjectSnapTolerance, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True}" />
+                            </Grid>
+                            <UniformGrid Columns="2" DataContext="{Binding CadDocumentViewModel}" Margin="0,8,0,12">
+                                <CheckBox Margin="0,2,8,2" Content="{I18N {x:Static r:LangKeys.SnapEndpoint}}" IsChecked="{Binding IsEndpointSnapEnabled}" AutomationProperties.AutomationId="EndpointSnapToggle" />
+                                <CheckBox Margin="0,2,0,2" Content="{I18N {x:Static r:LangKeys.SnapMidpoint}}" IsChecked="{Binding IsMidpointSnapEnabled}" AutomationProperties.AutomationId="MidpointSnapToggle" />
+                                <CheckBox Margin="0,2,8,2" Content="{I18N {x:Static r:LangKeys.SnapCenter}}" IsChecked="{Binding IsCenterSnapEnabled}" AutomationProperties.AutomationId="CenterSnapToggle" />
+                                <CheckBox Margin="0,2,0,2" Content="{I18N {x:Static r:LangKeys.SnapIntersection}}" IsChecked="{Binding IsIntersectionSnapEnabled}" AutomationProperties.AutomationId="IntersectionSnapToggle" />
+                                <CheckBox Margin="0,2,8,2" Content="{I18N {x:Static r:LangKeys.SnapPerpendicular}}" IsChecked="{Binding IsPerpendicularSnapEnabled}" AutomationProperties.AutomationId="PerpendicularSnapToggle" />
+                                <CheckBox Margin="0,2,0,2" Content="{I18N {x:Static r:LangKeys.SnapTangent}}" IsChecked="{Binding IsTangentSnapEnabled}" AutomationProperties.AutomationId="TangentSnapToggle" />
+                                <CheckBox Margin="0,2,8,2" Content="{I18N {x:Static r:LangKeys.SnapQuadrant}}" IsChecked="{Binding IsQuadrantSnapEnabled}" AutomationProperties.AutomationId="QuadrantSnapToggle" />
+                                <CheckBox Margin="0,2,0,2" Content="{I18N {x:Static r:LangKeys.SnapNearest}}" IsChecked="{Binding IsNearestSnapEnabled}" AutomationProperties.AutomationId="NearestSnapToggle" />
+                            </UniformGrid>
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="132" /></Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
@@ -212,10 +217,32 @@
                     <Style TargetType="StatusBarItem"><Setter Property="Padding" Value="4,0" /></Style>
                 </StatusBar.Resources>
                 <StatusBarItem>
-                    <TextBlock AutomationProperties.AutomationId="CurrentToolStatusText" Width="50" TextTrimming="CharacterEllipsis"
+                    <TextBlock AutomationProperties.AutomationId="CurrentToolStatusText" MinWidth="64" MaxWidth="180" TextTrimming="CharacterEllipsis"
                                ToolTip="{Binding CurrentEditorTabViewModel.CadDocumentViewModel.CurrentStepPrompt}"
                                AutomationProperties.HelpText="{Binding CurrentEditorTabViewModel.CadDocumentViewModel.CurrentStepPrompt}"
                                Text="{Binding CurrentEditorTabViewModel.CadDocumentViewModel.CurrentToolNameDisplay}" />
+                </StatusBarItem>
+                <Separator />
+                <StatusBarItem IsEnabled="{Binding CurrentEditorTabViewModel.CadDocumentViewModel.CanEditDocument, FallbackValue=False}">
+                    <ComboBox AutomationProperties.AutomationId="ActiveDrawingLayerSelector"
+                              AutomationProperties.Name="{I18N {x:Static r:LangKeys.CurrentLayer}}"
+                              ToolTip="{I18N {x:Static r:LangKeys.CurrentLayer}}"
+                              Width="118" Height="24"
+                              ItemsSource="{Binding Layers.Layers}"
+                              SelectedItem="{Binding Layers.CurrentDrawingLayer, Mode=TwoWay}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <Border Width="10" Height="10" CornerRadius="2" Margin="0,0,6,0" VerticalAlignment="Center">
+                                        <Border.Background>
+                                            <SolidColorBrush Color="{Binding Color, Converter={x:Static cv:CadColorToMediaColorConverter.Instance}}" />
+                                        </Border.Background>
+                                    </Border>
+                                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
                 </StatusBarItem>
                 <Separator />
                 <StatusBarItem>

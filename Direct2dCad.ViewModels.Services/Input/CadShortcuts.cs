@@ -25,7 +25,8 @@ public enum CadShortcutAction
     SuggestionUp, SuggestionDown, Complete,
     NextField, PreviousField, NextSnapCandidate, SendPrompt, PasteAttachment,
     /// <summary>Move keyboard focus between the main panes, in <see cref="CadPaneNavigation.Order"/>.</summary>
-    NextPane, PreviousPane
+    NextPane, PreviousPane,
+    ZoomIn, ZoomOut, ZoomSelection
 }
 
 /// <summary>The keys the shortcut catalog uses; each host maps its own key type onto these.</summary>
@@ -140,6 +141,9 @@ public static class CadShortcuts
 
         // Drafting Aids & View
         new("canvas.FitToWindow", CadShortcutScope.Canvas, CadShortcutCategory.DraftingAndView, CadShortcutAction.FitToWindow, "Fit", CadKey.D0, CadKeyModifiers.Control),
+        new("canvas.ZoomIn", CadShortcutScope.Canvas, CadShortcutCategory.DraftingAndView, CadShortcutAction.ZoomIn, "ZoomIn", CadKey.Plus, CadKeyModifiers.Control),
+        new("canvas.ZoomOut", CadShortcutScope.Canvas, CadShortcutCategory.DraftingAndView, CadShortcutAction.ZoomOut, "ZoomOut", CadKey.Minus, CadKeyModifiers.Control),
+        new("canvas.ZoomSelection", CadShortcutScope.Canvas, CadShortcutCategory.DraftingAndView, CadShortcutAction.ZoomSelection, "ZoomSelection"),
         new("canvas.ToggleObjectSnap", CadShortcutScope.Canvas, CadShortcutCategory.DraftingAndView, CadShortcutAction.ToggleObjectSnap, "ObjectSnap", CadKey.F3),
         new("dynamic.NextSnapCandidate", CadShortcutScope.DynamicInput, CadShortcutCategory.DraftingAndView, CadShortcutAction.NextSnapCandidate, "ShortcutNextSnapCandidate", CadKey.F4),
         new("canvas.ToggleGridDisplay", CadShortcutScope.Canvas, CadShortcutCategory.DraftingAndView, CadShortcutAction.ToggleGridDisplay, "ShortcutToggleGrid", CadKey.F7),
@@ -171,6 +175,13 @@ public static class CadShortcuts
         new("tool.SetOrigin", CadShortcutScope.Canvas, CadShortcutCategory.DrawingTools, CadShortcutAction.ActivateToolMode, "SetOrigin", ToolMode: "SetOrigin"),
 
         // Editing Tools
+        new("tool.Move", CadShortcutScope.Canvas, CadShortcutCategory.EditingTools, CadShortcutAction.ActivateToolMode, "Move", CadKey.M, ToolMode: "Move"),
+        new("tool.Copy", CadShortcutScope.Canvas, CadShortcutCategory.EditingTools, CadShortcutAction.ActivateToolMode, "Copy", ToolMode: "Copy"),
+        new("tool.Rotate", CadShortcutScope.Canvas, CadShortcutCategory.EditingTools, CadShortcutAction.ActivateToolMode, "Rotate", ToolMode: "Rotate"),
+        new("tool.Scale", CadShortcutScope.Canvas, CadShortcutCategory.EditingTools, CadShortcutAction.ActivateToolMode, "Scale", ToolMode: "Scale"),
+        new("tool.Mirror", CadShortcutScope.Canvas, CadShortcutCategory.EditingTools, CadShortcutAction.ActivateToolMode, "Mirror", ToolMode: "Mirror"),
+        new("tool.MatchProperties", CadShortcutScope.Canvas, CadShortcutCategory.EditingTools, CadShortcutAction.ActivateToolMode, "MatchProperties", ToolMode: "MatchProperties"),
+        new("tool.Measure", CadShortcutScope.Canvas, CadShortcutCategory.DraftingAndView, CadShortcutAction.ActivateToolMode, "Measure", ToolMode: "Measure"),
         new("tool.Offset", CadShortcutScope.Canvas, CadShortcutCategory.EditingTools, CadShortcutAction.ActivateToolMode, "Offset", CadKey.O, ToolMode: "Offset"),
         new("tool.Trim", CadShortcutScope.Canvas, CadShortcutCategory.EditingTools, CadShortcutAction.ActivateToolMode, "Trim", CadKey.T, ToolMode: "Trim"),
         new("tool.Extend", CadShortcutScope.Canvas, CadShortcutCategory.EditingTools, CadShortcutAction.ActivateToolMode, "Extend", CadKey.E, ToolMode: "Extend"),

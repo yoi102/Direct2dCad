@@ -446,7 +446,10 @@ public partial class CadDocumentViewModel
     bool ICadCommandLineContext.SubmitScalarInput(double value)
     {
         StepInputError = "";
-        if (!double.IsFinite(value) || value <= 0 || IsPastePreviewActive) return false;
+        if (!double.IsFinite(value) || IsPastePreviewActive) return false;
+        if (IsTransformTool && _transformBasePoint is not null)
+            return TrySubmitTransformScalar(value);
+        if (value <= 0) return false;
         if (HasDistanceParameter)
         {
             return TrySubmitEditDistance(value);

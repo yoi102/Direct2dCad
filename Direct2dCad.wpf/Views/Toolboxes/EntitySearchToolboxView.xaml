@@ -45,6 +45,19 @@
                              Width="16"
                              Height="16" />
             </Button>
+            <Button DockPanel.Dock="Right"
+                    Width="26"
+                    Height="26"
+                    Padding="0"
+                    Margin="0,0,4,0"
+                    AutomationProperties.AutomationId="SelectAllSearchResultsButton"
+                    Command="{Binding SelectAllResultsCommand}"
+                    Style="{StaticResource MaterialDesignFlatButton}"
+                    ToolTip="{I18N {x:Static r:LangKeys.SelectAllResults}}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.SelectAllResults}}">
+                <md:PackIcon Kind="SelectAll"
+                             Width="16"
+                             Height="16" />
+            </Button>
         </DockPanel>
 
         <Grid Grid.Row="1"

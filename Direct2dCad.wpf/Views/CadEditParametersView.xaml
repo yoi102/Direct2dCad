@@ -9,8 +9,8 @@
     </UserControl.Resources>
     <UserControl.Style>
         <Style TargetType="UserControl">
-            <Setter Property="IsEnabled" Value="{Binding CanEditDocument, FallbackValue=False}" />
-            <Setter Property="Visibility" Value="{Binding IsCurveEditTool, Converter={StaticResource Bool}, FallbackValue=Collapsed}" />
+            <Setter Property="IsEnabled" Value="{Binding CanUseEditHud, FallbackValue=False}" />
+            <Setter Property="Visibility" Value="{Binding HasEditHudSurface, Converter={StaticResource Bool}, FallbackValue=Collapsed}" />
         </Style>
     </UserControl.Style>
     <Border Padding="8,6" CornerRadius="4" MaxWidth="360"
@@ -37,9 +37,49 @@
                               Visibility="{Binding HasCornerParameters, Converter={StaticResource Bool}}">
                     <md:PackIcon Kind="ContentCut" Width="16" Height="16" />
                 </ToggleButton>
+                <ToggleButton AutomationProperties.AutomationId="EditRotateCopiesToggle" IsChecked="{Binding ArrayRotateCopies}"
+                              Margin="0,0,6,0"
+                              Width="22" Height="22"
+                              Style="{StaticResource MaterialDesignFlatPrimaryToggleButton}"
+                              ToolTip="{I18N {x:Static r:LangKeys.RotateCopies}}" Click="Action_OnClick"
+                              AutomationProperties.Name="{I18N {x:Static r:LangKeys.RotateCopies}}"
+                              Visibility="{Binding HasPolarArrayParameters, Converter={StaticResource Bool}}">
+                    <md:PackIcon Kind="RotateRight" Width="16" Height="16" />
+                </ToggleButton>
+                <ToggleButton AutomationProperties.AutomationId="EditMirrorKeepSourceToggle" IsChecked="{Binding MirrorKeepSource}"
+                              Margin="0,0,6,0"
+                              Width="22" Height="22"
+                              Style="{StaticResource MaterialDesignFlatPrimaryToggleButton}"
+                              ToolTip="{I18N {x:Static r:LangKeys.KeepSource}}" Click="Action_OnClick"
+                              AutomationProperties.Name="{I18N {x:Static r:LangKeys.KeepSource}}"
+                              Visibility="{Binding HasMirrorParameters, Converter={StaticResource Bool}}">
+                    <md:PackIcon Kind="ContentCopy" Width="16" Height="16" />
+                </ToggleButton>
+                <TextBlock AutomationProperties.AutomationId="EditSelectionDisplayText" Text="{Binding EditSelectionDisplay}"
+                           Visibility="{Binding HasEditSelection, Converter={StaticResource Bool}}"
+                           FontSize="11" Opacity="0.72" VerticalAlignment="Center" Margin="2,0,0,0" />
             </WrapPanel>
+            <TextBlock AutomationProperties.AutomationId="MeasureSummaryText" Text="{Binding MeasureSummaryText}"
+                       Visibility="{Binding HasMeasureSummary, Converter={StaticResource Bool}}"
+                       Margin="0,4,0,0" TextWrapping="Wrap" FontFamily="Consolas" FontSize="11" FontWeight="SemiBold" />
             <TextBlock AutomationProperties.AutomationId="EditStepPrompt" Text="{Binding EditInstruction}"
                        Margin="0,4,0,0" TextWrapping="Wrap" FontSize="11" Opacity="0.8" />
+            <WrapPanel Margin="0,4,0,0">
+                <Button AutomationProperties.AutomationId="EditAdvanceButton"
+                        Content="{Binding EditActionLabel}"
+                        AutomationProperties.Name="{Binding EditActionLabel}"
+                        Command="{Binding AdvanceEditCommand}"
+                        Click="Action_OnClick"
+                        Height="24" Padding="8,0" Margin="0,0,6,0" FontSize="11"
+                        Style="{StaticResource MaterialDesignFlatMidBgButton}" />
+                <Button AutomationProperties.AutomationId="EditReselectButton"
+                        Content="{I18N {x:Static r:LangKeys.EditReselect}}"
+                        AutomationProperties.Name="{I18N {x:Static r:LangKeys.EditReselect}}"
+                        Command="{Binding ReselectEditObjectsCommand}"
+                        Click="Action_OnClick"
+                        Height="24" Padding="8,0" FontSize="11"
+                        Style="{StaticResource MaterialDesignFlatButton}" />
+            </WrapPanel>
             <TextBlock AutomationProperties.AutomationId="EditFeedback" Text="{Binding EditFeedback}" ToolTip="{Binding EditErrorDetail}"
                        TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Cad.Brush.ErrorText}">
                 <TextBlock.Style>

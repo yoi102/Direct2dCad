@@ -13,6 +13,7 @@ public sealed class CadBlockDefinition : IEquatable<CadBlockDefinition>
 {
     private readonly List<EntityId> _entityIds = new();
     private readonly HashSet<EntityId> _entityIdSet = [];
+    private Dictionary<EntityId, int>? _entityIndices;
 
     public BlockId Id { get; }
     public string Name { get; private set; }
@@ -43,14 +44,38 @@ public sealed class CadBlockDefinition : IEquatable<CadBlockDefinition>
     internal void AddEntity(EntityId entityId)
     {
         if (_entityIdSet.Add(entityId))
+        {
+            var index = _entityIds.Count;
             _entityIds.Add(entityId);
+            if (_entityIndices is not null)
+                _entityIndices[entityId] = index;
+        }
     }
 
     // Undo puts entities back at their old position so draw order is restored exactly.
     internal void InsertEntity(int index, EntityId entityId)
     {
         if (_entityIdSet.Add(entityId))
+        {
             _entityIds.Insert(Math.Clamp(index, 0, _entityIds.Count), entityId);
+            _entityIndices = null;
+        }
+    }
+
+    internal int GetEntityIndex(EntityId entityId)
+    {
+        if (!_entityIdSet.Contains(entityId))
+            return int.MaxValue;
+
+        if (_entityIndices is null)
+        {
+            var map = new Dictionary<EntityId, int>(_entityIds.Count);
+            for (var i = 0; i < _entityIds.Count; i++)
+                map[_entityIds[i]] = i;
+            _entityIndices = map;
+        }
+
+        return _entityIndices.TryGetValue(entityId, out var index) ? index : int.MaxValue;
     }
 
     // Loading adds entities one entity type at a time; this puts them back in the saved
@@ -71,6 +96,7 @@ public sealed class CadBlockDefinition : IEquatable<CadBlockDefinition>
         }
         _entityIds.Clear();
         _entityIds.AddRange(ordered);
+        _entityIndices = null;
     }
 
     // Single removals are mostly of recent entities (paste into a block, drawing inside a block, rollback, DXF
@@ -80,6 +106,7 @@ public sealed class CadBlockDefinition : IEquatable<CadBlockDefinition>
         if (!_entityIdSet.Remove(entityId))
             return false;
         _entityIds.RemoveAt(_entityIds.LastIndexOf(entityId));
+        _entityIndices = null;
         return true;
     }
 
@@ -90,7 +117,10 @@ public sealed class CadBlockDefinition : IEquatable<CadBlockDefinition>
         foreach (var entityId in entityIds)
             removed |= _entityIdSet.Remove(entityId);
         if (removed)
+        {
             _entityIds.RemoveAll(entityIds.Contains);
+            _entityIndices = null;
+        }
     }
 
     /// <summary>
@@ -131,6 +161,7 @@ public sealed class CadBlockDefinition : IEquatable<CadBlockDefinition>
             merged.Add(_entityIds[next++]);
         _entityIds.Clear();
         _entityIds.AddRange(merged);
+        _entityIndices = null;
     }
 
     public bool Equals(CadBlockDefinition? other) => other is not null && Id.Equals(other.Id);

@@ -30,8 +30,13 @@ public interface ICadCommandLineContext
     bool UndoCurrentDrawingStep() => false;
     void Redo();
     void FitToWindow();
+    bool ZoomPrevious() => false;
+    bool ZoomToSelection() => false;
     int SelectAll();
     int DeleteSelection();
+    string? ExplodeSelection() => null;
+    string? PurgeUnused() => null;
+    bool BeginBlockInsertionByName(string blockName) => false;
     CadCommandLineClipboardSummary? CopySelection();
     CadCommandLineClipboardSummary? BeginPaste();
     bool SubmitDrawingPoint(CadCommandLinePoint point);

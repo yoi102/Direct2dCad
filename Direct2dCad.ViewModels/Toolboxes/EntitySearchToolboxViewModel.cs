@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using AvalonDock.Core;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -19,6 +20,7 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
     private readonly IDisposable _interactionStateChangedSubscription;
     private CadDocumentViewModel? _documentViewModel;
     private bool _isRefreshing;
+    private bool _needsRefresh;
     private readonly Dictionary<EntityId, int> _resultIndices = [];
     private (CadEditor? Editor, long Version, BlockId? Owner)? _lastRefreshState;
 
@@ -30,6 +32,7 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
     {
         TitleKey = Direct2dCad.Lang.LangKeys.EntitySearch;
         _interactionStateChangedSubscription = interactionStateChangedSubscriber.Subscribe(OnInteractionStateChanged);
+        PropertyChanged += OnToolboxPropertyChanged;
         Icon = toolboxIconProvider.Search;
         Shortcut = "Ctrl+Shift+T";
         CanClose = false;
@@ -82,17 +85,35 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
     {
         if (ReferenceEquals(_documentViewModel, documentViewModel))
         {
-            RefreshIfChanged();
+            if (IsOpen)
+                RefreshIfChanged();
+            else
+                _needsRefresh = true;
             return;
         }
 
         _documentViewModel = documentViewModel;
+        _lastRefreshState = null;
         OnPropertyChanged(nameof(HasDocument));
-        Refresh();
+
+        if (documentViewModel is null)
+        {
+            ClearResults();
+            return;
+        }
+
+        if (IsOpen)
+            Refresh();
+        else
+        {
+            _needsRefresh = true;
+            OnPropertyChanged(nameof(ResultSummary));
+        }
     }
 
     public void Dispose()
     {
+        PropertyChanged -= OnToolboxPropertyChanged;
         _interactionStateChangedSubscription.Dispose();
     }
 
@@ -106,31 +127,63 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
         OnPropertyChanged(nameof(LayerHintText));
         OnPropertyChanged(nameof(TypeHintText));
         _resultIndices.Clear();
-        Refresh();
+        _lastRefreshState = null;
+        if (IsOpen)
+            Refresh();
+        else
+        {
+            _needsRefresh = true;
+            OnPropertyChanged(nameof(ResultSummary));
+        }
     }
 
     partial void OnSearchTextChanged(string value)
     {
-        if (!_isRefreshing)
-            RefreshResults();
+        if (_isRefreshing)
+            return;
+        if (!IsOpen)
+        {
+            _needsRefresh = true;
+            return;
+        }
+        RefreshResults();
     }
 
     partial void OnSearchScopeChanged(CadEntitySearchScope value)
     {
-        if (!_isRefreshing)
-            Refresh();
+        if (_isRefreshing)
+            return;
+        if (!IsOpen)
+        {
+            _lastRefreshState = null;
+            _needsRefresh = true;
+            return;
+        }
+        Refresh();
     }
 
     partial void OnSelectedLayerFilterChanged(EntitySearchLayerFilterOption? value)
     {
-        if (!_isRefreshing)
-            RefreshResults();
+        if (_isRefreshing)
+            return;
+        if (!IsOpen)
+        {
+            _needsRefresh = true;
+            return;
+        }
+        RefreshResults();
     }
 
     partial void OnSelectedTypeFilterChanged(EntitySearchTypeFilterOption? value)
     {
-        if (!_isRefreshing)
-            RefreshResults();
+        if (_isRefreshing)
+            return;
+        if (!IsOpen)
+        {
+            _needsRefresh = true;
+            return;
+        }
+        RefreshResults();
     }
 
     partial void OnSelectedResultChanged(EntitySearchResultItemViewModel? value)
@@ -157,16 +210,45 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
             _documentViewModel.SelectEntities([SelectedResult.EntityId]);
     }
 
+    [RelayCommand(CanExecute = nameof(HasResults))]
+    private void SelectAllResults()
+    {
+        if (_documentViewModel is null || Results.Count == 0)
+            return;
+
+        var editor = _documentViewModel.CadEditor;
+        var ids = new List<EntityId>(Results.Count);
+        foreach (var item in Results)
+        {
+            if (editor.Document.TryGetEntity(item.EntityId, out var entity) &&
+                entity is { IsErased: false } &&
+                entity.OwnerBlockId.Equals(editor.ActiveOwnerBlockId))
+            {
+                ids.Add(item.EntityId);
+            }
+        }
+        if (ids.Count > 0)
+            _documentViewModel.SelectEntities(ids);
+    }
+
     [RelayCommand]
     private void Refresh()
     {
+        _needsRefresh = false;
         var refreshState = GetRefreshState();
         var scopedEntities = GetScopedEntities().ToArray();
+        var entityCountsByLayer = new Dictionary<LayerId, int>();
+        var typeKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entity in scopedEntities)
+        {
+            entityCountsByLayer[entity.LayerId] = entityCountsByLayer.GetValueOrDefault(entity.LayerId) + 1;
+            typeKeys.Add(GetEntityTypeKey(entity));
+        }
         _isRefreshing = true;
         try
         {
-            RefreshLayerFilters(scopedEntities);
-            RefreshTypeFilters(scopedEntities);
+            RefreshLayerFilters(scopedEntities.Length, entityCountsByLayer);
+            RefreshTypeFilters(typeKeys);
         }
         finally
         {
@@ -177,20 +259,63 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
         _lastRefreshState = refreshState;
     }
 
+    private void ClearResults()
+    {
+        _needsRefresh = false;
+        _isRefreshing = true;
+        try
+        {
+            LayerFilters.ReplaceRange([new EntitySearchLayerFilterOption(null, GetResourceText("EntitySearchAllLayers", "All layers"), 0)]);
+            SelectedLayerFilter = LayerFilters[0];
+            TypeFilters.ReplaceRange([new EntitySearchTypeFilterOption(null, GetResourceText("EntitySearchAllTypes", "All types"))]);
+            SelectedTypeFilter = TypeFilters[0];
+            Results.Clear();
+            _resultIndices.Clear();
+            SelectedResult = null;
+        }
+        finally
+        {
+            _isRefreshing = false;
+        }
+
+        OnPropertyChanged(nameof(HasResults));
+        OnPropertyChanged(nameof(ResultSummary));
+        SelectAllResultsCommand.NotifyCanExecuteChanged();
+    }
+
+    private void OnToolboxPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(IsOpen) || !IsOpen)
+            return;
+
+        if (_needsRefresh || _lastRefreshState != GetRefreshState())
+            RefreshIfChanged();
+    }
+
     private void OnInteractionStateChanged(CadDocumentInteractionStateChangedMessage message)
     {
         if (!ReferenceEquals(message.DocumentViewModel, _documentViewModel))
             return;
+
+        if (!IsOpen)
+        {
+            _needsRefresh = true;
+            return;
+        }
 
         RefreshIfChanged();
     }
 
     private void RefreshIfChanged()
     {
-        if (_isRefreshing || _lastRefreshState == GetRefreshState())
+        if (_isRefreshing)
+            return;
+        if (!_needsRefresh && _lastRefreshState == GetRefreshState())
             return;
         if (!TryRefreshChangedResults())
             Refresh();
+        else
+            _needsRefresh = false;
     }
 
     private bool TryRefreshChangedResults()
@@ -251,22 +376,19 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
             SearchScope == CadEntitySearchScope.CurrentSpace ? editor?.ActiveOwnerBlockId : null);
     }
 
-    private void RefreshLayerFilters(IReadOnlyCollection<CadEntity> scopedEntities)
+    private void RefreshLayerFilters(int totalCount, Dictionary<LayerId, int> entityCountsByLayer)
     {
         var selectedLayerId = SelectedLayerFilter?.LayerId;
         var filters = new List<EntitySearchLayerFilterOption>();
         var allLayers = new EntitySearchLayerFilterOption(
             null,
             GetResourceText("EntitySearchAllLayers", "All layers"),
-            scopedEntities.Count);
+            totalCount);
         filters.Add(allLayers);
 
         if (_documentViewModel is not null)
         {
             var document = _documentViewModel.CadEditor.Document;
-            var entityCountsByLayer = scopedEntities
-                .GroupBy(entity => entity.LayerId)
-                .ToDictionary(group => group.Key, group => group.Count());
             foreach (var layer in document.Layers.Values
                          .OrderBy(x => document.DocumentSettings.LayerDrawingPriority.GetPriority(x.Id))
                          .ThenBy(x => x.Id.Value))
@@ -284,7 +406,7 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
             : allLayers;
     }
 
-    private void RefreshTypeFilters(IReadOnlyCollection<CadEntity> scopedEntities)
+    private void RefreshTypeFilters(HashSet<string> typeKeys)
     {
         var selectedTypeKey = SelectedTypeFilter?.TypeKey;
         var filters = new List<EntitySearchTypeFilterOption>();
@@ -293,10 +415,7 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
             GetResourceText("EntitySearchAllTypes", "All types"));
         filters.Add(allTypes);
 
-        foreach (var typeKey in scopedEntities
-                     .Select(GetEntityTypeKey)
-                     .Distinct(StringComparer.Ordinal)
-                     .OrderBy(x => x, StringComparer.Ordinal))
+        foreach (var typeKey in typeKeys.OrderBy(x => x, StringComparer.Ordinal))
         {
             filters.Add(new EntitySearchTypeFilterOption(typeKey, GetLocalizedEntityTypeName(typeKey)));
         }
@@ -355,6 +474,7 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
 
         OnPropertyChanged(nameof(HasResults));
         OnPropertyChanged(nameof(ResultSummary));
+        SelectAllResultsCommand.NotifyCanExecuteChanged();
     }
 
     private IEnumerable<CadEntity> GetScopedEntities()
@@ -393,11 +513,23 @@ public partial class EntitySearchToolboxViewModel : CadToolboxViewModelBase, IDi
         var typeDisplay = GetLocalizedEntityTypeName(typeKey);
         var id = entity.Id.Value.ToString();
 
-        return Contains(entity.Name, query) ||
-               Contains(layerName, query) ||
-               Contains(typeKey, query) ||
-               Contains(typeDisplay, query) ||
-               Contains(id, query);
+        if (Contains(entity.Name, query) ||
+            Contains(layerName, query) ||
+            Contains(typeKey, query) ||
+            Contains(typeDisplay, query) ||
+            Contains(id, query))
+        {
+            return true;
+        }
+
+        return entity switch
+        {
+            CadText text => Contains(text.Text, query),
+            CadShapeText shapeText => Contains(shapeText.Text, query),
+            CadDimension dim => Contains(dim.Definition.TextOverride, query),
+            CadBlockReference blockRef => document.TryGetBlock(blockRef.DefinitionBlockId, out var block) && block is not null && Contains(block.Name, query),
+            _ => false
+        };
     }
 
     private static bool Contains(string? value, string query)

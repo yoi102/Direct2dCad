@@ -36,6 +36,7 @@ public sealed class CadShortcutDisplay : INotifyPropertyChanged
     public string ObjectSnapToolTip => ToolTipWithShortcut("ObjectSnap", "canvas.ToggleObjectSnap");
     public string OrthoToolTip => ToolTipWithShortcut("Ortho", "canvas.ToggleOrtho");
     public string PolarToolTip => ToolTipWithShortcut("Polar", "canvas.TogglePolar");
+    public string FitToolTip => ToolTipWithShortcut("Fit", "canvas.FitToWindow");
 }
 
 /// <summary>

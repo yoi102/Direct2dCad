@@ -139,7 +139,12 @@ public sealed class RegionDxfExportTests
             Assert.Equal(3, records.Count(r => r.Type == "LWPOLYLINE"));
             Assert.All(records.Where(r => r.Type == "LWPOLYLINE"), r => Assert.Equal("256", Value(r, 62)));
             var result = await io.ImportAsync(path);
-            Assert.Equal(1, result.Unsupported["HATCH"]); // HATCH import is outside this export contract; its boundaries remain usable.
+            Assert.Empty(result.Unsupported);
+            var importedRegion = Assert.Single(result.Document.Entities.Values.OfType<CadRegion>());
+            Assert.Equal(region.Area, importedRegion.Area, 7);
+            var importedFill = Assert.IsType<CadGradientFillStyle>(result.Document.Styles[importedRegion.FillStyleId!.Value]);
+            Assert.True(importedFill.IsSolid);
+            Assert.Equal(CadColor.FromArgb(128, 0, 255, 0), importedFill.Stops[0].Color);
             AssertEquivalent(region, result.Document);
         });
     }
@@ -195,7 +200,7 @@ public sealed class RegionDxfExportTests
 
     private static void AssertEquivalent(CadRegion source, CadDocument document)
     {
-        var curves = document.Entities.Values.OfType<Curve>().ToArray();
+        var curves = document.Entities.Values.OfType<Curve>().Where(c => c is not CadRegion).ToArray();
         var contours = curves.SelectMany(CadRegionBoolean.GetContours).ToArray();
         Assert.Equal(source.Contours.Count, contours.Length);
         var material = CadDocument.Create("material").AddRegion(contours);

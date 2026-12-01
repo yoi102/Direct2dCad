@@ -120,6 +120,8 @@ public sealed class CadCanvas : Control, ID3D11ImageSource, IDisposable
         };
         PointerWheelChanged += Wheel;
         KeyDown += Keys;
+        KeyUp += SpaceReleased;
+        LostFocus += (_, _) => _spaceHeld = false;
         AddHandler(ContextRequestedEvent, (_, e) =>
         {
             // Avalonia may synthesize ContextRequested after capture is released.
@@ -486,6 +488,15 @@ public sealed class CadCanvas : Control, ID3D11ImageSource, IDisposable
             e.Handled = true;
             return;
         }
+        if (kind == PointerUpdateKind.MiddleButtonPressed && e.ClickCount == 2 &&
+            !_document.UserSettings.Interaction.RadialMenu.IsEnabled)
+        {
+            // Without the radial menu, a middle double-click frames the drawing, as in the WPF host.
+            _document.FitToWindow();
+            UpdateCursorBadge();
+            e.Handled = true;
+            return;
+        }
         if (kind == PointerUpdateKind.MiddleButtonPressed && _document.UserSettings.Interaction.RadialMenu.IsEnabled)
         {
             _radial.Show(point, e.KeyModifiers);
@@ -507,7 +518,8 @@ public sealed class CadCanvas : Control, ID3D11ImageSource, IDisposable
             }
         }
         var button = kind == PointerUpdateKind.MiddleButtonPressed ? CadCanvasPointerButton.Middle : CadCanvasPointerButton.Left;
-        var interaction = _document.PointerDown(Cad(point), button, false, Modifiers(e.KeyModifiers));
+        var interaction = _document.PointerDown(Cad(point), button,
+            button == CadCanvasPointerButton.Left && _spaceHeld, Modifiers(e.KeyModifiers));
         Apply(interaction);
         e.Handled = interaction.Handled;
     }
@@ -655,11 +667,25 @@ public sealed class CadCanvas : Control, ID3D11ImageSource, IDisposable
         }
         finally { _release = false; }
     }
+    private bool _spaceHeld;
+    private void SpaceReleased(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Space)
+            _spaceHeld = false;
+    }
     private void Keys(object? sender, KeyEventArgs e)
     {
         if (_radial.IsVisible)
         {
             RadialKeyDown(sender, e);
+            return;
+        }
+        // Holding Space turns a left drag into a pan (unless Space is bound to a canvas shortcut).
+        if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None &&
+            Services.AvaloniaShortcuts.Find(CadShortcutScope.Canvas, e.Key, e.KeyModifiers) is null)
+        {
+            _spaceHeld = true;
+            e.Handled = true;
             return;
         }
         // Gestures and their semantics are shared with the WPF canvas; an unhandled Tab leaves the canvas.

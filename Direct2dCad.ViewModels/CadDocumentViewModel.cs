@@ -428,7 +428,7 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
 
     public CadCanvasInteractionResult SetToolMode(CadCanvasToolMode toolMode)
     {
-        if (CadEditor.Document.IsReadOnly && toolMode != CadCanvasToolMode.Select)
+        if (CadEditor.Document.IsReadOnly && toolMode is not (CadCanvasToolMode.Select or CadCanvasToolMode.Measure))
         {
             _snackbarService.Enqueue(Direct2dCad.Lang.CadUiText.Get(Direct2dCad.Lang.LangKeys.CompatibilityReadOnly));
             return CadCanvasInteractionResult.NotHandled;
@@ -442,6 +442,9 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
             _dynamicInputStep = null;
             BeginDimension(toolMode);
             BeginEditInteraction(toolMode);
+            BeginTransformInteraction(toolMode);
+            BeginMeasureInteraction(toolMode);
+            BeginMatchPropertiesInteraction(toolMode);
             if (modeChanged && toolMode != CadCanvasToolMode.Select)
                 CadEditor.Selection.Clear();
             if (toolMode != CadCanvasToolMode.InsertBlock)
@@ -449,6 +452,7 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
             if (toolMode != CadCanvasToolMode.LayoutViewport)
                 _layoutViewportCreation.Clear();
             CadCanvasToolMode = toolMode;
+            RememberRepeatableToolMode(toolMode);
             _objectSnap.Clear();
             StepInputError = "";
             if (modeChanged)
@@ -456,6 +460,8 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
             _lastCommandLineInputPoint = null;
             ClearInteractionState(clearClipboard: false);
             if (IsCurveEditTool) CadEditor.Selection.Replace(_editTargets);
+            else if (IsTransformTool) CadEditor.Selection.Replace(_transformTargets);
+            else if (IsMatchPropertiesTool && _matchSourceEntityId is { } matchSource) CadEditor.Selection.Replace([matchSource]);
             RaiseInteractionStateChanged(clearBlockDefinitionSelection: modeChanged);
             if (modeChanged)
                 PublishInteractionActivity($"Tool mode: {toolMode}");

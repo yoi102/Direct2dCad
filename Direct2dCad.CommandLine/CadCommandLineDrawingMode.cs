@@ -26,5 +26,6 @@ public enum CadCommandLineDrawingMode
     LayoutViewport, Offset, Trim, Extend, Fillet, Chamfer, Join, Break, RectArray, PolarArray,
     DimLinearX, DimLinearY, DimAligned, DimRadius, DimDiameter, DimAngular, Leader,
     BooleanUnion, BooleanIntersection, BooleanDifference,
-    SplineCv
+    SplineCv,
+    Move, Copy, Rotate, Scale, Mirror, Measure, MatchProperties
 }

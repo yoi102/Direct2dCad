@@ -64,32 +64,51 @@ internal sealed class CadObjectSnapController
     }
 
     private CadDocument? _lastDocument;
+    private readonly List<CadSnapCandidate> _resultScratch = [];
+    private readonly List<SnapPrimitive> _primitivesScratch = [];
+    private readonly HashSet<BlockId> _visitedScratch = [];
+    private readonly List<CadPlanarPrimitive> _localScratch = [];
 
     private readonly record struct ResolveKey(long DocumentVersion, BlockId BlockId, CadViewport Viewport,
         double Zoom, CadPointD Offset, double ViewWidth, double ViewHeight, Func<BlockId, CadRectD, IReadOnlyList<EntityId>> Query,
         CadPointD Pointer, CadPointD? Anchor, CadSnapExclusion? Exclusion);
 
     /// <summary>A primitive near the cursor; <c>Chord</c> numbers the spline a tessellated chord belongs to (0 for exact geometry).</summary>
-    private readonly record struct SnapPrimitive(CadPlanarPrimitive Primitive, EntityId Owner, int Chord);
+    private readonly record struct SnapPrimitive(CadPlanarPrimitive Primitive, CadRectD Bounds, EntityId Owner, int Chord);
 
     public CadPointD Resolve(CadDocument document, BlockId blockId, CadViewport viewport,
         Func<BlockId, CadRectD, IReadOnlyList<EntityId>> query, CadPointD pointer, CadPointD? anchor, CadSnapExclusion? exclusion = null)
     {
         var settings = document.ViewSettings.Snap;
         var tolerance = settings.ScreenTolerance / Math.Max(viewport.Zoom, 1e-9);
-        var result = new List<CadSnapCandidate>();
-        var primitives = new List<SnapPrimitive>();
+        var result = _resultScratch;
+        var primitives = _primitivesScratch;
+        var visited = _visitedScratch;
+        var local = _localScratch;
+        result.Clear();
+        primitives.Clear();
+        visited.Clear();
+        local.Clear();
         if (settings.ObjectsEnabled)
         {
             var bounds = CadRectD.FromLTRB(pointer.X - tolerance * 1.5, pointer.Y - tolerance * 1.5, pointer.X + tolerance * 1.5, pointer.Y + tolerance * 1.5);
-            var visited = new HashSet<BlockId>(); var budget = 4096; var splines = 0;
-            var local = new List<CadPlanarPrimitive>(); var owner = default(EntityId);
+            var budget = 4096; var splines = 0;
+            var owner = default(EntityId);
             void Add(CadPointD p, CadObjectSnapModes kind, int priority, EntityId? other = null)
             {
-                if ((settings.Modes & kind) != 0 && p.DistanceTo(pointer) <= tolerance * 1.5 &&
-                    exclusion?.Excludes(owner, p) != true && (other is not { } second || exclusion?.Excludes(second, p) != true) &&
-                    !result.Any(c => c.Kind == kind && CadGeometryTolerance.Coincident(c.Point, p))) result.Add(new(p, kind, priority));
+                if ((settings.Modes & kind) == 0 || p.DistanceTo(pointer) > tolerance * 1.5 ||
+                    exclusion?.Excludes(owner, p) == true || (other is { } second && exclusion?.Excludes(second, p) == true))
+                    return;
+                for (var i = 0; i < result.Count; i++)
+                {
+                    var existing = result[i];
+                    if (existing.Kind == kind && CadGeometryTolerance.Coincident(existing.Point, p))
+                        return;
+                }
+                result.Add(new(p, kind, priority));
             }
+            void AddPrimitive(CadPlanarPrimitive primitive, EntityId primitiveOwner, int chord) =>
+                primitives.Add(new(primitive, primitive.Bounds, primitiveOwner, chord));
             void AddSplineChords(CadSpline spline, CadMatrixD transform)
             {
                 IReadOnlyList<CadBezierSegmentD> segments;
@@ -111,7 +130,7 @@ internal sealed class CadObjectSnapController
                     if (depth >= 20 || Math.Max(c1.DistanceTo(line.NearestPoint(c1)), c2.DistanceTo(line.NearestPoint(c2))) <= flatness)
                     {
                         chords--;
-                        primitives.Add(new(line, owner, splines));
+                        AddPrimitive(line, owner, splines);
                         return;
                     }
                     static CadPointD Mid(CadPointD p, CadPointD q) => new((p.X + q.X) / 2, (p.Y + q.Y) / 2);
@@ -163,7 +182,7 @@ internal sealed class CadObjectSnapController
                         Add(transform.TransformPoint(p.At(.5)), CadObjectSnapModes.Midpoint, 2);
                     }
                     if (!p.IsLine) Add(transform.TransformPoint(p.Center), CadObjectSnapModes.Center, 3);
-                    if (p.IsLine) primitives.Add(new(CadPlanarPrimitive.Line(transform.TransformPoint(p.Start), transform.TransformPoint(p.End)), owner, 0));
+                    if (p.IsLine) AddPrimitive(CadPlanarPrimitive.Line(transform.TransformPoint(p.Start), transform.TransformPoint(p.End)), owner, 0);
                     else if (Math.Abs(x.Length - y.Length) <= 1e-9 * Math.Max(x.Length, y.Length) && Math.Abs(x.Dot(y)) <= 1e-9 * x.Length * y.Length)
                     {
                         var c = transform.TransformPoint(p.Center); var start = transform.TransformPoint(p.Start);
@@ -171,14 +190,13 @@ internal sealed class CadObjectSnapController
                         {
                             var axis = transform.TransformVector(new(Math.Cos(p.Rotation), Math.Sin(p.Rotation)));
                             var sign = Math.Sign(x.Cross(y));
-                            primitives.Add(new(CadPlanarPrimitive.EllipseArc(c, p.RadiusX * x.Length, p.RadiusY * x.Length,
-                                Math.Atan2(axis.Y, axis.X), p.StartAngle * sign, p.Sweep * sign), owner, 0));
+                            AddPrimitive(CadPlanarPrimitive.EllipseArc(c, p.RadiusX * x.Length, p.RadiusY * x.Length,
+                                Math.Atan2(axis.Y, axis.X), p.StartAngle * sign, p.Sweep * sign), owner, 0);
                         }
-                        else primitives.Add(
-                            new(
-                                CadPlanarPrimitive.Arc(c, p.Radius * x.Length, Math.Atan2(start.Y - c.Y, start.X - c.X), p.Sweep * Math.Sign(x.Cross(y))),
-                                owner,
-                                0));
+                        else AddPrimitive(
+                            CadPlanarPrimitive.Arc(c, p.Radius * x.Length, Math.Atan2(start.Y - c.Y, start.X - c.X), p.Sweep * Math.Sign(x.Cross(y))),
+                            owner,
+                            0);
                     }
                 }
             }
@@ -187,31 +205,50 @@ internal sealed class CadObjectSnapController
             // Bound pair work in dense drawings; basic candidates remain available. Only primitives near the cursor
             // were collected, so the cap now trims crowding rather than whatever entity came first.
             var count = Math.Min(primitives.Count, MaximumPrimitives);
+            Span<double> extremaBuffer = stackalloc double[4];
+            Span<CadPointD> intersectionBuffer = stackalloc CadPointD[4];
             for (var i = 0; i < count; i++)
             {
-                var (p, primitiveOwner, chord) = primitives[i]; owner = primitiveOwner;
+                var (p, pBounds, primitiveOwner, chord) = primitives[i]; owner = primitiveOwner;
                 if ((settings.Modes & CadObjectSnapModes.Nearest) != 0)
                     Add(p.NearestPoint(pointer), CadObjectSnapModes.Nearest, 5);
                 if (!p.IsLine && (settings.Modes & CadObjectSnapModes.Quadrant) != 0)
                 {
-                    foreach (var t in p.ExtremaParameters()) Add(p.At(t), CadObjectSnapModes.Quadrant, 3);
+                    var extremaCount = p.GetExtremaParameters(extremaBuffer);
+                    for (var k = 0; k < extremaCount; k++)
+                        Add(p.At(extremaBuffer[k]), CadObjectSnapModes.Quadrant, 3);
                     // A full ellipse may have an extremum at its parameter seam.
-                    foreach (var t in new[] { 0d, 1d })
-                    {
-                        var tangent = p.TangentAt(t);
-                        if (Math.Min(Math.Abs(tangent.X), Math.Abs(tangent.Y)) <= 1e-10 * tangent.Length)
-                            Add(p.At(t), CadObjectSnapModes.Quadrant, 3);
-                    }
+                    var tangent0 = p.TangentAt(0d);
+                    if (Math.Min(Math.Abs(tangent0.X), Math.Abs(tangent0.Y)) <= 1e-10 * tangent0.Length)
+                        Add(p.At(0d), CadObjectSnapModes.Quadrant, 3);
+                    var tangent1 = p.TangentAt(1d);
+                    if (Math.Min(Math.Abs(tangent1.X), Math.Abs(tangent1.Y)) <= 1e-10 * tangent1.Length)
+                        Add(p.At(1d), CadObjectSnapModes.Quadrant, 3);
                 }
                 if ((settings.Modes & CadObjectSnapModes.Intersection) != 0)
+                {
+                    var pad = CadGeometryTolerance.For(Math.Max(
+                        Math.Max(Math.Abs(pBounds.MinX), Math.Abs(pBounds.MaxX)),
+                        Math.Max(Math.Abs(pBounds.MinY), Math.Abs(pBounds.MaxY)))) * 16.0;
+                    var paddedP = pBounds.Inflate(pad);
                     for (var j = i + 1; j < count; j++)
                     {
-                        var (q, otherOwner, otherChord) = primitives[j];
+                        var (q, qBounds, otherOwner, otherChord) = primitives[j];
                         // Adjacent chords of one spline meet at their shared ends, which are not intersections.
                         if (chord != 0 && otherChord == chord) continue;
+                        if (!paddedP.Intersects(qBounds)) continue;
+                        var overlapMinX = Math.Max(paddedP.MinX, qBounds.MinX);
+                        var overlapMaxX = Math.Min(paddedP.MaxX, qBounds.MaxX);
+                        var overlapMinY = Math.Max(paddedP.MinY, qBounds.MinY);
+                        var overlapMaxY = Math.Min(paddedP.MaxY, qBounds.MaxY);
+                        if (overlapMaxX < bounds.MinX || overlapMinX > bounds.MaxX ||
+                            overlapMaxY < bounds.MinY || overlapMinY > bounds.MaxY)
+                            continue;
                         try
                         {
-                            foreach (var point in CadPlanarGeometry.Intersections(p, q)) Add(point, CadObjectSnapModes.Intersection, 1, otherOwner);
+                            var found = CadPlanarGeometry.TryIntersections(p, q, intersectionBuffer);
+                            for (var k = 0; k < found; k++)
+                                Add(intersectionBuffer[k], CadObjectSnapModes.Intersection, 1, otherOwner);
                         }
                         catch (InvalidOperationException)
                         {
@@ -219,6 +256,7 @@ internal sealed class CadObjectSnapController
                             // exact candidates and free pointer movement remain available.
                         }
                     }
+                }
                 if (anchor is { } a && chord == 0)
                 {
                     if (p.IsLine)
@@ -232,11 +270,10 @@ internal sealed class CadObjectSnapController
                         if (distance > p.Radius + CadGeometryTolerance.Absolute)
                         {
                             var angle = Math.Atan2(a.Y - p.Center.Y, a.X - p.Center.X); var offset = Math.Acos(p.Radius / distance);
-                            foreach (var angle2 in new[] { angle - offset, angle + offset })
-                            {
-                                var point = CadPlanarPrimitive.Point(p.Center, p.Radius, angle2); if (p.Contains(point))
-                                    Add(point, CadObjectSnapModes.Tangent, 4);
-                            }
+                            var p1 = CadPlanarPrimitive.Point(p.Center, p.Radius, angle - offset);
+                            if (p.Contains(p1)) Add(p1, CadObjectSnapModes.Tangent, 4);
+                            var p2 = CadPlanarPrimitive.Point(p.Center, p.Radius, angle + offset);
+                            if (p.Contains(p2)) Add(p2, CadObjectSnapModes.Tangent, 4);
                         }
                     }
                     // Elliptical perpendicular/tangent snap is intentionally unavailable:

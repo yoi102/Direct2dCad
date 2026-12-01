@@ -1,9 +1,10 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="clr-namespace:Direct2dCad.ViewModels.Toolboxes;assembly=Direct2dCad.ViewModels" xmlns:local="clr-namespace:Direct2dCad.Avalonia" x:Class="Direct2dCad.Avalonia.Views.Toolboxes.TerminalView" x:DataType="vm:CommandLineToolboxViewModel" x:CompileBindings="True">
- <Grid RowDefinitions="*,Auto,Auto" Margin="8">
+ <Grid RowDefinitions="*,Auto,Auto,Auto" Margin="8">
   <ListBox x:Name="Output" Classes="cadList terminalOutput" ItemsSource="{Binding Entries}" FontFamily="Cascadia Mono,Consolas" FontSize="12" BorderThickness="0" SelectionMode="Multiple"><ListBox.ItemTemplate><DataTemplate x:DataType="vm:CadCommandLineEntryViewModel"><Grid ColumnDefinitions="70,*"><TextBlock Text="{Binding Timestamp, StringFormat='{}{0:HH:mm:ss}'}" Opacity="0.55" FontSize="11" /><SelectableTextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" local:CadTerminalEntry.Kind="{Binding Kind}" /></Grid></DataTemplate></ListBox.ItemTemplate></ListBox>
   <Button x:Name="NewOutput" Content="↓" IsVisible="False" HorizontalAlignment="Right" VerticalAlignment="Bottom" Click="FollowOutput" AutomationProperties.Name="{local:Loc A11yScrollToLatestOutput}" ToolTip.Tip="{local:Loc A11yScrollToLatestOutput}" AutomationProperties.AutomationId="FollowCommandLineOutputButton" />
-  <ListBox Grid.Row="1" x:Name="Suggestions" IsVisible="{Binding HasSuggestions}" ItemsSource="{Binding Suggestions}" SelectedItem="{Binding SelectedSuggestion, Mode=TwoWay}" MaxHeight="120" DoubleTapped="AcceptSuggestion" />
+  <ListBox Grid.Row="1" x:Name="Suggestions" IsVisible="{Binding HasSuggestions}" ItemsSource="{Binding Suggestions}" SelectedItem="{Binding SelectedSuggestion, Mode=TwoWay}" MaxHeight="120" Tapped="AcceptSuggestion" />
   <Grid Grid.Row="2" ColumnDefinitions="20,*"><TextBlock Text=">" Foreground="{DynamicResource CadRibbonAccentBrush}" FontSize="16" VerticalAlignment="Center" /><TextBox Grid.Column="1" x:Name="Input" Text="{Binding CommandText, Mode=TwoWay}" FontFamily="Cascadia Mono,Consolas" Background="Transparent" KeyDown="TerminalKey" AutomationProperties.AutomationId="CommandInput" /></Grid>
+  <TextBlock Grid.Row="3" Margin="20,3,0,0" FontSize="11" Opacity="0.8" TextWrapping="Wrap" Text="{Binding InputHint}" IsVisible="{Binding InputHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" AutomationProperties.AutomationId="CommandLineInputHint" />
  </Grid>
 </UserControl>
 

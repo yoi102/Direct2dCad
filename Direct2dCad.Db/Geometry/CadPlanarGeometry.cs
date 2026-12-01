@@ -55,6 +55,29 @@ public readonly record struct CadPlanarPrimitive(CadPointD Start, CadPointD End,
     public double Length => IsLine ? Start.DistanceTo(End) : IsEllipse
         ? CadCurveMeasurements.EllipseLength(RadiusX, RadiusY, StartAngle, Sweep, CadCurveMeasurements.DefaultError, default).Value
         : Radius * Math.Abs(Sweep);
+    public int GetExtremaParameters(Span<double> destination)
+    {
+        if (IsLine || destination.IsEmpty)
+            return 0;
+        var c = Math.Cos(Rotation);
+        var s = Math.Sin(Rotation);
+        var x = Math.Atan2(-RadiusY * s, RadiusX * c);
+        var y = Math.Atan2(RadiusY * c, RadiusX * s);
+        var count = 0;
+        TryAddAngle(x, destination, ref count);
+        TryAddAngle(x + Math.PI, destination, ref count);
+        TryAddAngle(y, destination, ref count);
+        TryAddAngle(y + Math.PI, destination, ref count);
+        return count;
+    }
+    private void TryAddAngle(double angle, Span<double> destination, ref int count)
+    {
+        if (count >= destination.Length)
+            return;
+        var t = AngleParameter(angle);
+        if (t > 0 && t < 1)
+            destination[count++] = t;
+    }
     public IEnumerable<double> ExtremaParameters()
     {
         if (IsLine)
@@ -63,7 +86,8 @@ public readonly record struct CadPlanarPrimitive(CadPointD Start, CadPointD End,
         var s = Math.Sin(Rotation);
         var x = Math.Atan2(-RadiusY * s, RadiusX * c);
         var y = Math.Atan2(RadiusY * c, RadiusX * s);
-        foreach (var angle in new[] { x, x + Math.PI, y, y + Math.PI })
+        double[] angles = [x, x + Math.PI, y, y + Math.PI];
+        foreach (var angle in angles)
         {
             var t = AngleParameter(angle);
             if (t > 0 && t < 1)
@@ -75,8 +99,13 @@ public readonly record struct CadPlanarPrimitive(CadPointD Start, CadPointD End,
         get
         {
             var bounds = CadRectD.Empty.ExpandToInclude(Start).ExpandToInclude(End);
-            foreach (var t in ExtremaParameters())
-                bounds = bounds.ExpandToInclude(At(t));
+            if (!IsLine)
+            {
+                Span<double> extrema = stackalloc double[4];
+                var count = GetExtremaParameters(extrema);
+                for (var i = 0; i < count; i++)
+                    bounds = bounds.ExpandToInclude(At(extrema[i]));
+            }
             return bounds;
         }
     }
@@ -156,23 +185,67 @@ public static class CadPlanarGeometry
     public static double Cross(CadVectorD a, CadVectorD b) => a.X * b.Y - a.Y * b.X;
     public static IReadOnlyList<CadPointD> Intersections(CadPlanarPrimitive a, CadPlanarPrimitive b, bool extendA = false, bool extendB = false)
     {
+        if (!extendA && !extendB && !BoundsMayIntersect(a.Bounds, b.Bounds))
+            return [];
         if (a.IsEllipse || b.IsEllipse)
             return CadConicIntersections.Intersections(a, b, extendA, extendB);
-        var result = new List<CadPointD>(2);
-        void Add(CadPointD p)
+        Span<CadPointD> buffer = stackalloc CadPointD[2];
+        var count = TryIntersectionsNonEllipse(a, b, buffer, extendA, extendB);
+        if (count == 0)
+            return [];
+        var list = new List<CadPointD>(count);
+        for (var i = 0; i < count; i++)
+            list.Add(buffer[i]);
+        return list;
+    }
+
+    public static int TryIntersections(
+        CadPlanarPrimitive a,
+        CadPlanarPrimitive b,
+        Span<CadPointD> destination,
+        bool extendA = false,
+        bool extendB = false)
+    {
+        if (destination.IsEmpty)
+            return 0;
+        if (!extendA && !extendB && !BoundsMayIntersect(a.Bounds, b.Bounds))
+            return 0;
+        if (a.IsEllipse || b.IsEllipse)
         {
-            if ((!extendA && !a.Contains(p)) || (!extendB && !b.Contains(p)) || result.Any(q => CadGeometryTolerance.Coincident(p, q)))
-                return;
-            result.Add(p);
+            var points = CadConicIntersections.Intersections(a, b, extendA, extendB);
+            var copyCount = Math.Min(points.Count, destination.Length);
+            for (var i = 0; i < copyCount; i++)
+                destination[i] = points[i];
+            return copyCount;
         }
+        return TryIntersectionsNonEllipse(a, b, destination, extendA, extendB);
+    }
+
+    private static bool BoundsMayIntersect(CadRectD aBounds, CadRectD bBounds)
+    {
+        var scale = Math.Max(
+            Math.Max(Math.Max(Math.Abs(aBounds.MinX), Math.Abs(aBounds.MaxX)), Math.Max(Math.Abs(aBounds.MinY), Math.Abs(aBounds.MaxY))),
+            Math.Max(Math.Max(Math.Abs(bBounds.MinX), Math.Abs(bBounds.MaxX)), Math.Max(Math.Abs(bBounds.MinY), Math.Abs(bBounds.MaxY))));
+        var pad = CadGeometryTolerance.For(scale) * 16.0;
+        return aBounds.Inflate(pad).Intersects(bBounds);
+    }
+
+    private static int TryIntersectionsNonEllipse(
+        CadPlanarPrimitive a,
+        CadPlanarPrimitive b,
+        Span<CadPointD> destination,
+        bool extendA,
+        bool extendB)
+    {
+        var count = 0;
         if (a.IsLine && b.IsLine)
         {
             var u = a.End - a.Start;
             var v = b.End - b.Start;
             var den = Cross(u, v);
             if (Math.Abs(den) <= 1e-12 * Math.Sqrt(u.LengthSquared * v.LengthSquared))
-                return result;
-            Add(a.At(Cross(b.Start - a.Start, v) / den));
+                return 0;
+            TryAddIntersection(a, b, extendA, extendB, a.At(Cross(b.Start - a.Start, v) / den), destination, ref count);
         }
         else if (a.IsLine || b.IsLine)
         {
@@ -182,30 +255,49 @@ public static class CadPlanarGeometry
             var v = line.Start - arc.Center;
             var aa = u.X * u.X + u.Y * u.Y;
             if (aa <= 1e-20)
-                return result;
+                return 0;
             var closest = -u.Dot(v) / aa;
             var distance = line.At(closest).DistanceTo(arc.Center);
             var discriminant = arc.Radius * arc.Radius - distance * distance;
             var tolerance = 2 * CadGeometryTolerance.For(Math.Max(arc.Radius, distance)) * Math.Max(arc.Radius, distance);
             if (discriminant < -tolerance)
-                return result;
+                return 0;
             var delta = Math.Sqrt(Math.Max(0, discriminant) / aa);
-            Add(line.At(closest - delta));
-            Add(line.At(closest + delta));
+            TryAddIntersection(a, b, extendA, extendB, line.At(closest - delta), destination, ref count);
+            TryAddIntersection(a, b, extendA, extendB, line.At(closest + delta), destination, ref count);
         }
         else
         {
             var d = a.Center.DistanceTo(b.Center);
             var tolerance = CadGeometryTolerance.For(Math.Max(a.Radius, b.Radius));
             if (d <= tolerance || d > a.Radius + b.Radius + tolerance || d < Math.Abs(a.Radius - b.Radius) - tolerance)
-                return result;
+                return 0;
             var x = (a.Radius * a.Radius - b.Radius * b.Radius + d * d) / (2 * d);
             var h = Math.Sqrt(Math.Max(0, a.Radius * a.Radius - x * x));
             var ux = (b.Center.X - a.Center.X) / d;
             var uy = (b.Center.Y - a.Center.Y) / d;
-            Add(new(a.Center.X + x * ux - h * uy, a.Center.Y + x * uy + h * ux));
-            Add(new(a.Center.X + x * ux + h * uy, a.Center.Y + x * uy - h * ux));
+            TryAddIntersection(a, b, extendA, extendB, new(a.Center.X + x * ux - h * uy, a.Center.Y + x * uy + h * ux), destination, ref count);
+            TryAddIntersection(a, b, extendA, extendB, new(a.Center.X + x * ux + h * uy, a.Center.Y + x * uy - h * ux), destination, ref count);
         }
-        return result;
+        return count;
+    }
+
+    private static void TryAddIntersection(
+        CadPlanarPrimitive a,
+        CadPlanarPrimitive b,
+        bool extendA,
+        bool extendB,
+        CadPointD point,
+        Span<CadPointD> destination,
+        ref int count)
+    {
+        if (count >= destination.Length || (!extendA && !a.Contains(point)) || (!extendB && !b.Contains(point)))
+            return;
+        for (var i = 0; i < count; i++)
+        {
+            if (CadGeometryTolerance.Coincident(point, destination[i]))
+                return;
+        }
+        destination[count++] = point;
     }
 }

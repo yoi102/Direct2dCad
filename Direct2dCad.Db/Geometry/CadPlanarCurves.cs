@@ -14,6 +14,14 @@ public static class CadPlanarCurves
         return error is null ? primitives : throw new NotSupportedException(error);
     }
 
+    /// <summary>Exact primitives for EXPLODE, including rounded rectangle sides and corner arcs.</summary>
+    public static IReadOnlyList<CadPlanarPrimitive> GetExplodablePrimitives(CadEntity entity)
+    {
+        if (entity is CadRectangle { HasRoundedCorners: true } rounded)
+            return RoundedRectangle(rounded).ToArray();
+        return Get(entity);
+    }
+
     /// <summary>Non-throwing <see cref="Get"/> for per-frame callers (object snap, measurement) that skip unsupported entities.</summary>
     public static bool TryGet(CadEntity entity, out IReadOnlyList<CadPlanarPrimitive> primitives)
     {

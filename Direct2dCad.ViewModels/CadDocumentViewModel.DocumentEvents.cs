@@ -111,6 +111,7 @@ public partial class CadDocumentViewModel
     private void RaiseInteractionStateChanged(bool clearBlockDefinitionSelection = false)
     {
         NotifyDrawingUx();
+        OnPropertyChanged(nameof(SelectionCountDisplay));
         _interactionStateChangedPublisher.Publish(
             new CadDocumentInteractionStateChangedMessage(
                 this,

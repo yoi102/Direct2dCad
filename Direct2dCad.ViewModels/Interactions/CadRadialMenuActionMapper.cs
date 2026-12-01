@@ -48,6 +48,13 @@ public static class CadRadialMenuActionMapper
             CadRadialMenuAction.Leader => CadCanvasToolMode.Leader,
             CadRadialMenuAction.Text => CadCanvasToolMode.Text,
             CadRadialMenuAction.SetOrigin => CadCanvasToolMode.SetOrigin,
+            CadRadialMenuAction.Move => CadCanvasToolMode.Move,
+            CadRadialMenuAction.Copy => CadCanvasToolMode.Copy,
+            CadRadialMenuAction.Rotate => CadCanvasToolMode.Rotate,
+            CadRadialMenuAction.Scale => CadCanvasToolMode.Scale,
+            CadRadialMenuAction.Mirror => CadCanvasToolMode.Mirror,
+            CadRadialMenuAction.Measure => CadCanvasToolMode.Measure,
+            CadRadialMenuAction.MatchProperties => CadCanvasToolMode.MatchProperties,
             _ => null
         };
 

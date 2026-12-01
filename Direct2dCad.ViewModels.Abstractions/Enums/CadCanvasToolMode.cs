@@ -73,5 +73,19 @@ public enum CadCanvasToolMode
     [LocalizedDescription("BooleanIntersection", typeof(Strings))] BooleanIntersection,
     [LocalizedDescription("BooleanDifference", typeof(Strings))] BooleanDifference,
     [LocalizedDescription("SplineCv", typeof(Strings))]
-    SplineCv
+    SplineCv,
+    [LocalizedDescription("Move", typeof(Strings))]
+    Move,
+    [LocalizedDescription("Copy", typeof(Strings))]
+    Copy,
+    [LocalizedDescription("Rotate", typeof(Strings))]
+    Rotate,
+    [LocalizedDescription("Scale", typeof(Strings))]
+    Scale,
+    [LocalizedDescription("Mirror", typeof(Strings))]
+    Mirror,
+    [LocalizedDescription("Measure", typeof(Strings))]
+    Measure,
+    [LocalizedDescription("MatchProperties", typeof(Strings))]
+    MatchProperties
 }

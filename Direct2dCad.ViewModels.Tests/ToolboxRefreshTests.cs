@@ -73,6 +73,7 @@ public sealed class ToolboxRefreshTests
         using var context = new CadToolboxTestContext();
         AddSelectedLines(context, 1000);
         var editor = context.Document.CadEditor;
+        context.Search.IsOpen = true;
         context.Search.Attach(context.Document);
         context.Search.SelectedResult = context.Search.Results[10];
         var selectedId = context.Search.SelectedResult.EntityId;
@@ -93,6 +94,7 @@ public sealed class ToolboxRefreshTests
         var editor = context.Document.CadEditor;
         var first = editor.AddCircle(CadPointD.Origin, 5);
         var second = editor.AddCircle(new CadPointD(20, 0), 5);
+        context.Search.IsOpen = true;
         context.Search.Attach(context.Document);
         var unchanged = context.Search.Results.Single(item => item.EntityId == second);
         context.Search.SelectedResult = context.Search.Results.Single(item => item.EntityId == first);
@@ -118,6 +120,7 @@ public sealed class ToolboxRefreshTests
         var editor = context.Document.CadEditor;
         var first = editor.AddCircle(CadPointD.Origin, 5);
         var second = editor.AddCircle(new CadPointD(20, 0), 5);
+        context.Search.IsOpen = true;
         context.Search.Attach(context.Document);
         editor.MoveEntities([first], new CadVectorD(10, 0));
         editor.MoveEntities([second], new CadVectorD(10, 0));

@@ -796,6 +796,29 @@ public sealed class CadEditor
         return command.CreatedEntityIds.ToArray();
     }
 
+    public ExplodeEntitiesCommand ExplodeEntities(IEnumerable<EntityId> entityIds)
+    {
+        var command = new ExplodeEntitiesCommand(entityIds);
+        DocumentCommands.Execute(command);
+        return command;
+    }
+
+    public PurgeDocumentCommand PurgeUnused(BlockId? protectedBlockId = null, LayerId? protectedLayerId = null)
+    {
+        var command = new PurgeDocumentCommand(protectedBlockId, protectedLayerId);
+        DocumentCommands.Execute(command);
+        return command;
+    }
+
+    public CadDocumentChangeSet MatchProperties(EntityId sourceEntityId, IEnumerable<EntityId> targetEntityIds) =>
+        DocumentCommands.Execute(new MatchPropertiesCommand(sourceEntityId, targetEntityIds));
+
+    public CadDocumentChangeSet SetEntityLocked(EntityId entityId, bool isLocked) =>
+        SetEntityLocked([entityId], isLocked);
+
+    public CadDocumentChangeSet SetEntityLocked(IEnumerable<EntityId> entityIds, bool isLocked) =>
+        DocumentCommands.Execute(new SetEntityLockedCommand(entityIds, isLocked));
+
     public IReadOnlyList<EntityId> PasteEntities(CadClipboardSnapshot snapshot, CadVectorD delta, LayerId? targetLayerId = null)
     {
         var command = new PasteEntitiesCommand(snapshot, delta, targetLayerId, ActiveOwnerBlockId);

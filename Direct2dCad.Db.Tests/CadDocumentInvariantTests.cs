@@ -125,4 +125,50 @@ public sealed class CadDocumentInvariantTests
         Assert.Equal(20, polyline.Length);
         Assert.True(polyline.Bounds.NearEquals(CadRectD.FromLTRB(0, 0, 6, 8)));
     }
+
+    [Fact]
+    public void LiveLayerAndBlockReferenceCountsTrackAddEraseRestoreLayerChangeAndBatchInsert()
+    {
+        var doc = CadDocument.Create("LiveCounts");
+        var walls = doc.CreateLayer("Walls", CadColor.Red, CadLineWeight.Default);
+        var doors = doc.CreateLayer("Doors", CadColor.Blue, CadLineWeight.Default);
+        var blockId = doc.CreateBlockDefinition("Pin", CadPointD.Origin);
+        var circle = doc.AddCircle(CadPointD.Origin, 5, walls);
+        doc.MoveEntityToBlock(circle.Id, blockId);
+
+        Assert.Equal(1, doc.GetEntityCountOnLayer(walls));
+        Assert.True(doc.HasEntitiesOnLayer(walls));
+        Assert.Equal(0, doc.GetBlockReferenceCount(blockId));
+        Assert.False(doc.IsBlockReferenced(blockId));
+
+        var refs = new List<Direct2dCad.Db.Data.Entities.CadBlockReference>();
+        for (var i = 0; i < 20; i++)
+            refs.Add(doc.AddBlockReference(blockId, new CadPointD(i * 10, 0), walls, refreshBounds: false));
+        doc.RefreshBlockReferenceBounds();
+
+        Assert.Equal(21, doc.GetEntityCountOnLayer(walls));
+        Assert.Equal(20, doc.GetBlockReferenceCount(blockId));
+        Assert.True(doc.IsBlockReferenced(blockId));
+        Assert.Equal(-5, refs[0].Bounds.MinX, 6);
+        Assert.Equal(195, refs[^1].Bounds.MaxX, 6);
+
+        doc.ChangeEntityLayer(refs[0].Id, doors);
+        Assert.Equal(20, doc.GetEntityCountOnLayer(walls));
+        Assert.Equal(1, doc.GetEntityCountOnLayer(doors));
+
+        refs[0].Erase();
+        Assert.Equal(0, doc.GetEntityCountOnLayer(doors));
+        Assert.False(doc.HasEntitiesOnLayer(doors));
+        Assert.Equal(19, doc.GetBlockReferenceCount(blockId));
+
+        refs[0].Restore();
+        Assert.Equal(1, doc.GetEntityCountOnLayer(doors));
+        Assert.Equal(20, doc.GetBlockReferenceCount(blockId));
+
+        var single = doc.AddBlockReference(blockId, new CadPointD(500, 0), doors);
+        Assert.Equal(2, doc.GetEntityCountOnLayer(doors));
+        Assert.Equal(21, doc.GetBlockReferenceCount(blockId));
+        Assert.Equal(495, single.Bounds.MinX, 6);
+        Assert.Equal(505, single.Bounds.MaxX, 6);
+    }
 }

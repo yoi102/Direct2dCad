@@ -14,6 +14,9 @@ public static class CadFileDialogFilters
     public static CadFileDialogFilter Drawing => new(CadUiText.Get(LangKeys.L10nFileFilterDrawing), "*.d2cad");
     public static CadFileDialogFilter CadFiles => new(CadUiText.Get(LangKeys.L10nFileFilterCad), "*.d2cad;*.dxf");
     public static CadFileDialogFilter Dxf => new(CadUiText.Get(LangKeys.L10nFileFilterDxf), "*.dxf");
+    public static CadFileDialogFilter Svg => new(CadUiText.Get(LangKeys.L10nFileFilterSvg), "*.svg");
+    public static CadFileDialogFilter Pdf => new(CadUiText.Get(LangKeys.L10nFileFilterPdf), "*.pdf");
+    public static CadFileDialogFilter Png => new(CadUiText.Get(LangKeys.L10nFileFilterPng), "*.png");
     public static CadFileDialogFilter Images => new(CadUiText.Get(LangKeys.L10nFileFilterImages),
         "*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp", ShowPatterns: false);
     public static CadFileDialogFilter AllFiles => new(CadUiText.Get(LangKeys.L10nFileFilterAll), "*.*");

@@ -80,6 +80,7 @@ public partial class CadDocumentViewModel
         {
             OnPropertyChanged(nameof(SnapCandidateDisplay));
             OnPropertyChanged(nameof(HasSnapCandidates));
+            OnPropertyChanged(nameof(SnapCandidateStatusText));
         }
         return point;
     }

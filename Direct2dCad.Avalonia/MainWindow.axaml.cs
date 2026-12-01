@@ -310,7 +310,9 @@ public partial class MainWindow : Window
             or nameof(CadDocumentViewModel.StepInputError)
             or nameof(CadDocumentViewModel.CurrentPointerWorldXDisplay)
             or nameof(CadDocumentViewModel.CurrentPointerWorldYDisplay)
-            or nameof(CadDocumentViewModel.DocumentUnit))
+            or nameof(CadDocumentViewModel.DocumentUnit)
+            or nameof(CadDocumentViewModel.SnapCandidateStatusText)
+            or nameof(CadDocumentViewModel.SelectionCountDisplay))
             RefreshStatus();
     }
     private void RefreshStatus()
@@ -324,6 +326,10 @@ public partial class MainWindow : Window
         StepError.IsVisible = showStep && !string.IsNullOrEmpty(StepError.Text);
         StepPrompt.Text = _statusDocument?.CurrentStepPrompt ?? "";
         StepPrompt.IsVisible = showStep;
+        SnapBadge.Text = _statusDocument?.SnapCandidateStatusText ?? "";
+        SnapBadge.IsVisible = !string.IsNullOrEmpty(SnapBadge.Text);
+        SelectionBadge.Text = _statusDocument?.SelectionCountDisplay ?? "";
+        SelectionBadge.IsVisible = !string.IsNullOrEmpty(SelectionBadge.Text);
         ToolTip.SetTip(StepText, string.Join(Environment.NewLine, new[] { StepError.Text, StepPrompt.Text }.Where(text => text.Length > 0)));
         Coordinates.Text = _statusDocument is { } d
             ? $"X {d.CurrentPointerWorldXDisplay}   Y {d.CurrentPointerWorldYDisplay}   {_model.CurrentEditorTabViewModel?.DocumentUnitSymbol}"
@@ -442,22 +448,31 @@ public partial class MainWindow : Window
         var recoveryLabel = Direct2dCad.Lang.CadUiText.Get("DrawingRecovery");
         var recoveryGesture = CadShortcuts.GetDisplayGesture("toolbox.drawing-assistant");
         ToolTip.SetTip(DrawingRecoveryStatusButton, string.IsNullOrEmpty(recoveryGesture) ? recoveryLabel : $"{recoveryLabel} ({recoveryGesture})");
-        foreach (var button in global::Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(RibbonHost).OfType<Controls.CadRibbonDropDownButton>())
+        foreach (var button in global::Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(RibbonHost).OfType<Button>())
         {
-            if (button.Flyout is not MenuFlyout flyout)
-                continue;
-            foreach (var item in flyout.Items.OfType<MenuItem>())
+            if (button is Controls.CadRibbonDropDownButton { Flyout: MenuFlyout flyout })
             {
-                var shortcutId = global::Avalonia.Automation.AutomationProperties.GetAutomationId(item) switch
+                foreach (var item in flyout.Items.OfType<MenuItem>())
                 {
-                    "NewBlankDocumentMenuItem" => "app.New",
-                    "OpenNativeDocumentMenuItem" => "app.Open",
-                    "SaveDocumentMenuItem" => "app.Save",
-                    "SaveAsDocumentMenuItem" => "app.SaveAs",
-                    _ => null
-                };
-                if (shortcutId is not null)
-                    item.InputGesture = AvaloniaShortcuts.ToKeyGesture(CadShortcuts.FindById(shortcutId));
+                    var shortcutId = global::Avalonia.Automation.AutomationProperties.GetAutomationId(item) switch
+                    {
+                        "NewBlankDocumentMenuItem" => "app.New",
+                        "OpenNativeDocumentMenuItem" => "app.Open",
+                        "SaveDocumentMenuItem" => "app.Save",
+                        "SaveAsDocumentMenuItem" => "app.SaveAs",
+                        _ => null
+                    };
+                    if (shortcutId is not null)
+                        item.InputGesture = AvaloniaShortcuts.ToKeyGesture(CadShortcuts.FindById(shortcutId));
+                }
+            }
+
+            if (button.CommandParameter is string toolMode &&
+                CadShortcuts.Definitions.FirstOrDefault(d => string.Equals(d.ToolMode, toolMode, StringComparison.Ordinal)) is { } def)
+            {
+                var label = Direct2dCad.Lang.CadUiText.Get(def.ResourceKey);
+                var gesture = CadShortcuts.ForToolMode(toolMode)?.DisplayGesture;
+                ToolTip.SetTip(button, string.IsNullOrEmpty(gesture) ? label : $"{label} ({gesture})");
             }
         }
     }

@@ -4,6 +4,7 @@ using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Cad.Settings;
 using Direct2dCad.Db.Data.Entities;
+using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.IO.Dxf;
@@ -35,6 +36,8 @@ public sealed partial class CadDxfStorage
         private readonly Dictionary<string, List<Record>> _blockItems = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, (int Depth, long ExpandedInstances)> _blockStats = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<CadColor, StyleId> _explicitColorStyles = [];
+        private readonly Dictionary<CadColor, StyleId> _solidFillStyles = [];
+        private readonly Dictionary<string, HatchPatternId> _hatchPatterns = new(StringComparer.OrdinalIgnoreCase);
         private int _imported;
 
         public DxfImporter(CadDxfLimits limits, Action<string>? afterEncodingDetected, CancellationToken token)
@@ -479,6 +482,12 @@ public sealed partial class CadDxfStorage
                     case "TEXT":
                         entity = ReadText(r, layer);
                         break;
+                    case "MTEXT":
+                        entity = ReadMText(r, layer);
+                        break;
+                    case "HATCH":
+                        entity = ReadHatch(r, layer);
+                        break;
                     case "INSERT":
                         entity = ReadInsert(r, layer, owner);
                         break;
@@ -641,7 +650,7 @@ public sealed partial class CadDxfStorage
 
         private CadEntity? ReadText(Record r, LayerId layer)
         {
-            if (r.Integer(72) != 0 || r.Integer(73) != 0 || r.Integer(71) != 0 || r.Number(51) != 0 || Math.Abs(r.Number(41, 1) - 1) > 1e-12)
+            if (r.Integer(71) != 0 || r.Number(51) != 0 || Math.Abs(r.Number(41, 1) - 1) > 1e-12)
             {
                 Count(_report, "TEXT alignment/shape");
                 return null;
@@ -651,9 +660,435 @@ public sealed partial class CadDxfStorage
                 Count(_report, "TEXT with zero or negative height");
                 return null;
             }
-            var text = _document.AddText(Decode(r.Get(1)), Point(r), r.Number(40) * _factor, r.Number(50) * Math.PI / 180, layer);
+            var hAlign = r.Integer(72);
+            var vAlign = r.Integer(73);
+            var content = Decode(r.Get(1));
+            var height = r.Number(40) * _factor;
+            var rotation = r.Number(50) * Math.PI / 180;
+            var position = Point(r);
+            if (hAlign != 0 || vAlign != 0)
+            {
+                var hasAlignPoint = r.Find(11) is not null || r.Find(21) is not null;
+                if (hAlign is 3 or 5 && hasAlignPoint)
+                {
+                    var p2 = Point(r, 11);
+                    var span = p2 - position;
+                    if (r.Find(50) is null && span.Length > CadGeometryTolerance.Absolute)
+                        rotation = Math.Atan2(span.Y, span.X);
+                }
+                else if (hasAlignPoint)
+                {
+                    var alignPoint = Point(r, 11);
+                    var approxWidth = content.Length * height * 0.6;
+                    var dx = hAlign switch { 1 or 4 => -approxWidth * 0.5, 2 => -approxWidth, _ => 0.0 };
+                    var dy = (hAlign == 4 || vAlign == 2) ? -height * 0.5 : (vAlign == 3 ? -height : 0.0);
+                    position = OffsetRotated(alignPoint, dx, dy, rotation);
+                }
+            }
+            var text = _document.AddText(content, position, height, rotation, layer);
             Count(_report, "TEXT font substituted");
             return text;
+        }
+
+        private CadEntity? ReadMText(Record r, LayerId layer)
+        {
+            var rawHeight = r.Number(40, 2.5);
+            if (!(rawHeight > 0))
+            {
+                Count(_report, "MTEXT with zero or negative height");
+                return null;
+            }
+            var raw = new StringBuilder();
+            foreach (var p in r.Values)
+            {
+                if (p.Code == 3)
+                    raw.Append(p.Value);
+            }
+            raw.Append(r.Get(1));
+            var content = StripMTextFormatting(Decode(raw.ToString()));
+            if (string.IsNullOrEmpty(content))
+                return null;
+
+            var height = rawHeight * _factor;
+            double rotation;
+            if (r.Find(50) is not null)
+                rotation = r.Number(50) * Math.PI / 180;
+            else if (r.Find(11) is not null || r.Find(21) is not null)
+            {
+                var dxVec = r.Number(11);
+                var dyVec = r.Number(21);
+                rotation = (Math.Abs(dxVec) > 1e-12 || Math.Abs(dyVec) > 1e-12) ? Math.Atan2(dyVec, dxVec) : 0;
+            }
+            else
+                rotation = 0;
+
+            var attachment = r.Integer(71, 1);
+            var lines = content.Split('\n');
+            var longestLine = lines.Max(static line => line.Length);
+            var approxWidth = longestLine * height * 0.6;
+            var totalHeight = height * Math.Max(1, lines.Length);
+            var dx = attachment switch
+            {
+                2 or 5 or 8 => -approxWidth * 0.5,
+                3 or 6 or 9 => -approxWidth,
+                _ => 0.0
+            };
+            var dy = attachment switch
+            {
+                1 or 2 or 3 => -height,
+                4 or 5 or 6 => -totalHeight * 0.5,
+                _ => 0.0
+            };
+            var position = OffsetRotated(Point(r), dx, dy, rotation);
+            var text = _document.AddText(content, position, height, rotation, layer);
+            Count(_report, "TEXT font substituted");
+            return text;
+        }
+
+        private static CadPointD OffsetRotated(CadPointD origin, double dx, double dy, double rotation)
+        {
+            if (dx == 0 && dy == 0)
+                return origin;
+            var cos = Math.Cos(rotation);
+            var sin = Math.Sin(rotation);
+            return new CadPointD(origin.X + dx * cos - dy * sin, origin.Y + dx * sin + dy * cos);
+        }
+
+        internal static string StripMTextFormatting(string input)
+        {
+            if (string.IsNullOrEmpty(input))
+                return string.Empty;
+            var sb = new StringBuilder(input.Length);
+            for (var i = 0; i < input.Length; i++)
+            {
+                var c = input[i];
+                if (c is '{' or '}')
+                    continue;
+                if (c == '\\' && i + 1 < input.Length)
+                {
+                    var next = input[++i];
+                    switch (next)
+                    {
+                        case '\\':
+                        case '{':
+                        case '}':
+                            sb.Append(next);
+                            break;
+                        case 'P':
+                            sb.Append('\n');
+                            break;
+                        case '~':
+                            sb.Append(' ');
+                            break;
+                        case 'L':
+                        case 'l':
+                        case 'O':
+                        case 'o':
+                        case 'K':
+                        case 'k':
+                            break;
+                        case 'S':
+                            var stackEnd = input.IndexOf(';', i + 1);
+                            if (stackEnd >= 0)
+                            {
+                                sb.Append(input.Substring(i + 1, stackEnd - i - 1).Replace('^', '/').Replace('#', '/'));
+                                i = stackEnd;
+                            }
+                            break;
+                        case 'f':
+                        case 'F':
+                        case 'H':
+                        case 'C':
+                        case 'c':
+                        case 'W':
+                        case 'Q':
+                        case 'T':
+                        case 'A':
+                        case 'p':
+                            var codeEnd = input.IndexOf(';', i + 1);
+                            if (codeEnd >= 0)
+                                i = codeEnd;
+                            break;
+                        default:
+                            sb.Append(next);
+                            break;
+                    }
+                    continue;
+                }
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        private CadEntity? ReadHatch(Record r, LayerId layer)
+        {
+            var values = r.Values;
+            var count = values.Count;
+            var idx = -1;
+            var loopCount = 0;
+            for (var i = 0; i < count; i++)
+            {
+                if (values[i].Code == 91)
+                {
+                    loopCount = (int)Math.Truncate(Parse(values[i], r.Type));
+                    idx = i + 1;
+                    break;
+                }
+            }
+            if (idx < 0 || loopCount <= 0)
+            {
+                Count(_report, "HATCH");
+                return null;
+            }
+
+            var contours = new List<CadRegionContour>(loopCount);
+            for (var loop = 0; loop < loopCount; loop++)
+            {
+                while (idx < count && values[idx].Code != 92)
+                    idx++;
+                if (idx >= count)
+                {
+                    Count(_report, "HATCH");
+                    return null;
+                }
+                var flags = (int)Math.Truncate(Parse(values[idx++], r.Type));
+                var edges = new List<CadPlanarPrimitive>();
+                if ((flags & 2) != 0)
+                {
+                    // Polyline boundary path
+                    var vertexCount = 0;
+                    while (idx < count && values[idx].Code is 72 or 73 or 93)
+                    {
+                        if (values[idx].Code == 93)
+                            vertexCount = (int)Math.Truncate(Parse(values[idx], r.Type));
+                        idx++;
+                    }
+                    if (vertexCount < 2)
+                    {
+                        Count(_report, "HATCH");
+                        return null;
+                    }
+                    var verts = new List<(CadPointD Point, double Bulge)>(vertexCount);
+                    for (var v = 0; v < vertexCount; v++)
+                    {
+                        while (idx < count && values[idx].Code != 10)
+                            idx++;
+                        if (idx >= count)
+                            break;
+                        var x = FiniteScaled(Parse(values[idx++], r.Type), _factor);
+                        var y = 0d;
+                        var bulge = 0d;
+                        if (idx < count && values[idx].Code == 20)
+                            y = FiniteScaled(Parse(values[idx++], r.Type), _factor);
+                        if (idx < count && values[idx].Code == 42)
+                            bulge = Parse(values[idx++], r.Type);
+                        verts.Add((new CadPointD(x, y), bulge));
+                    }
+                    if (verts.Count < 2)
+                    {
+                        Count(_report, "HATCH");
+                        return null;
+                    }
+                    for (var v = 0; v < verts.Count; v++)
+                    {
+                        var a = verts[v];
+                        var b = verts[(v + 1) % verts.Count].Point;
+                        if (a.Point.DistanceTo(b) <= CadGeometryTolerance.Absolute)
+                            continue;
+                        if (Math.Abs(a.Bulge) < 1e-12)
+                            edges.Add(CadPlanarPrimitive.Line(a.Point, b));
+                        else
+                        {
+                            var chord = b - a.Point;
+                            var offset = (1 - a.Bulge * a.Bulge) / (4 * a.Bulge);
+                            var center = new CadPointD(
+                                (a.Point.X + b.X) * 0.5 - chord.Y * offset,
+                                (a.Point.Y + b.Y) * 0.5 + chord.X * offset);
+                            var radius = center.DistanceTo(a.Point);
+                            var startAngle = Math.Atan2(a.Point.Y - center.Y, a.Point.X - center.X);
+                            edges.Add(CadPlanarPrimitive.Arc(center, radius, startAngle, 4 * Math.Atan(a.Bulge)));
+                        }
+                    }
+                }
+                else
+                {
+                    // Edge boundary path
+                    if (idx >= count || values[idx].Code != 93)
+                    {
+                        Count(_report, "HATCH");
+                        return null;
+                    }
+                    var edgeCount = (int)Math.Truncate(Parse(values[idx++], r.Type));
+                    for (var e = 0; e < edgeCount; e++)
+                    {
+                        while (idx < count && values[idx].Code != 72)
+                            idx++;
+                        if (idx >= count)
+                        {
+                            Count(_report, "HATCH");
+                            return null;
+                        }
+                        var edgeType = (int)Math.Truncate(Parse(values[idx++], r.Type));
+                        var edgeStartIdx = idx;
+                        while (idx < count && values[idx].Code is not (72 or 97 or 92 or 75))
+                            idx++;
+                        var slice = values.Slice(edgeStartIdx, idx - edgeStartIdx);
+                        var edgeRec = new Record("HATCH", slice);
+                        switch (edgeType)
+                        {
+                            case 1:
+                                var p0 = new CadPointD(FiniteScaled(edgeRec.Number(10), _factor), FiniteScaled(edgeRec.Number(20), _factor));
+                                var p1 = new CadPointD(FiniteScaled(edgeRec.Number(11), _factor), FiniteScaled(edgeRec.Number(21), _factor));
+                                if (p0.DistanceTo(p1) > CadGeometryTolerance.Absolute)
+                                    edges.Add(CadPlanarPrimitive.Line(p0, p1));
+                                break;
+                            case 2:
+                                if (!TryReadHatchCircularArcEdge(edgeRec, edges))
+                                {
+                                    Count(_report, "HATCH");
+                                    return null;
+                                }
+                                break;
+                            case 3:
+                                if (!TryReadHatchEllipseArcEdge(edgeRec, edges))
+                                {
+                                    Count(_report, "HATCH");
+                                    return null;
+                                }
+                                break;
+                            default:
+                                Count(_report, "HATCH");
+                                return null;
+                        }
+                    }
+                }
+
+                // Skip source boundary object references (code 97 + handles 330)
+                if (idx < count && values[idx].Code == 97)
+                {
+                    idx++;
+                    while (idx < count && values[idx].Code == 330)
+                        idx++;
+                }
+
+                if (edges.Count > 0)
+                    contours.Add(new CadRegionContour(edges));
+            }
+
+            if (contours.Count == 0)
+            {
+                Count(_report, "HATCH");
+                return null;
+            }
+
+            var hasExplicitColor = r.Get(420).Length > 0 || r.Integer(62, 256) is not (0 or 256);
+            var fillColor = hasExplicitColor ? ReadColor(r) : _document.GetLayer(layer).Color;
+            if (r.Find(440) is not null)
+            {
+                var tr = r.Integer(440);
+                if ((tr & unchecked((int)0xFF000000)) == 0x02000000)
+                {
+                    var alpha = (byte)Math.Clamp(255 - (tr & 0xFF), 0, 255);
+                    fillColor = CadColor.FromArgb(alpha, fillColor.R, fillColor.G, fillColor.B);
+                }
+            }
+
+            var patternName = Decode(r.Get(2, "SOLID")).Trim();
+            var isSolid = r.Integer(70, 1) == 1 || patternName.Equals("SOLID", StringComparison.OrdinalIgnoreCase);
+            StyleId fillStyleId;
+            if (isSolid)
+            {
+                if (!_solidFillStyles.TryGetValue(fillColor, out fillStyleId))
+                {
+                    fillStyleId = _document.CreateSolidFillStyle(
+                        $"DXF-Fill-{fillColor.A:X2}{fillColor.R:X2}{fillColor.G:X2}{fillColor.B:X2}",
+                        fillColor);
+                    _solidFillStyles[fillColor] = fillStyleId;
+                }
+            }
+            else
+            {
+                var safeName = string.IsNullOrWhiteSpace(patternName) ? "ANSI31" : patternName;
+                if (!_hatchPatterns.TryGetValue(safeName, out var patternId))
+                {
+                    var lines = safeName.ToUpperInvariant() switch
+                    {
+                        "ANSI37" or "CROSS" or "NET" => CadHatchPatternLines.Grid(5),
+                        "HORIZ" or "LINE" => CadHatchPatternLines.Horizontal(5),
+                        "VERT" => CadHatchPatternLines.Vertical(5),
+                        _ => CadHatchPatternLines.Diagonal45(5)
+                    };
+                    patternId = _document.CreateHatchPattern($"DXF-{safeName}", lines);
+                    _hatchPatterns[safeName] = patternId;
+                }
+                var scale = r.Number(41, 1);
+                if (!(scale > 0))
+                    scale = 1;
+                var angle = r.Number(52, 0) * Math.PI / 180;
+                fillStyleId = _document.CreateHatchFillStyle(
+                    $"DXF-Hatch-{safeName}-{_imported}",
+                    patternId,
+                    fillColor,
+                    hatchScale: scale,
+                    hatchAngle: angle);
+            }
+
+            return _document.AddRegion(contours, layer, fillStyleId: fillStyleId);
+        }
+
+        private bool TryReadHatchCircularArcEdge(Record edgeRec, List<CadPlanarPrimitive> edges)
+        {
+            var center = new CadPointD(FiniteScaled(edgeRec.Number(10), _factor), FiniteScaled(edgeRec.Number(20), _factor));
+            var radius = edgeRec.Number(40) * _factor;
+            if (!(radius > 0))
+                return false;
+            var ccw = edgeRec.Integer(73, 1) != 0;
+            var rawStart = edgeRec.Number(50);
+            var rawEnd = edgeRec.Number(51, 360);
+            var aDeg = ccw ? rawStart : 360 - rawEnd;
+            var bDeg = ccw ? rawEnd : 360 - rawStart;
+            var deltaDeg = bDeg - aDeg;
+            while (deltaDeg <= 0)
+                deltaDeg += 360;
+            if (deltaDeg > 360)
+                deltaDeg %= 360;
+            if (deltaDeg <= 1e-6)
+                deltaDeg = 360;
+            var sweepRad = deltaDeg * Math.PI / 180;
+            var startRad = ccw ? aDeg * Math.PI / 180 : bDeg * Math.PI / 180;
+            edges.Add(CadPlanarPrimitive.Arc(center, radius, startRad, ccw ? sweepRad : -sweepRad));
+            return true;
+        }
+
+        private bool TryReadHatchEllipseArcEdge(Record edgeRec, List<CadPlanarPrimitive> edges)
+        {
+            var center = new CadPointD(FiniteScaled(edgeRec.Number(10), _factor), FiniteScaled(edgeRec.Number(20), _factor));
+            var major = new CadVectorD(FiniteScaled(edgeRec.Number(11), _factor), FiniteScaled(edgeRec.Number(21), _factor));
+            var rx = major.Length;
+            var ratio = edgeRec.Number(40);
+            var ry = rx * ratio;
+            if (!(rx > 0) || !(ry > 0))
+                return false;
+            var rotation = Math.Atan2(major.Y, major.X);
+            var ccw = edgeRec.Integer(73, 1) != 0;
+            var rawStart = edgeRec.Number(50);
+            var rawEnd = edgeRec.Number(51, 360);
+            var aDeg = ccw ? rawStart : 360 - rawEnd;
+            var bDeg = ccw ? rawEnd : 360 - rawStart;
+            var deltaDeg = bDeg - aDeg;
+            while (deltaDeg <= 0)
+                deltaDeg += 360;
+            var isFull = deltaDeg >= 360 - 1e-6;
+            var aPol = aDeg * Math.PI / 180;
+            var bPol = bDeg * Math.PI / 180;
+            var aParam = Math.Atan2(Math.Sin(aPol) / ratio, Math.Cos(aPol));
+            var bParam = Math.Atan2(Math.Sin(bPol) / ratio, Math.Cos(bPol));
+            var sweep = isFull ? Math.PI * 2 : CadPlanarPrimitive.PositiveAngle(bParam - aParam);
+            if (sweep <= 1e-9)
+                sweep = Math.PI * 2;
+            var startParam = ccw ? aParam : bParam;
+            edges.Add(CadPlanarPrimitive.EllipseArc(center, rx, ry, rotation, startParam, ccw ? sweep : -sweep));
+            return true;
         }
 
         private CadEntity? ReadInsert(Record r, LayerId layer, BlockId owner)
@@ -676,7 +1111,8 @@ public sealed partial class CadDxfStorage
                 rotationRadians: r.Number(50) * Math.PI / 180,
                 scaleX: r.Number(41, 1),
                 scaleY: r.Number(42, 1),
-                ownerBlockId: owner);
+                ownerBlockId: owner,
+                refreshBounds: false);
         }
 
         private void ApplyProperties(Record r, CadEntity entity, LayerId layer, BlockId owner)

@@ -128,19 +128,8 @@ public sealed partial class CadDocument
         return true;
     }
 
-    public bool HasEntitiesOnLayer(LayerId layerId)
-    {
-        if (!_entityIdsByLayer.TryGetValue(layerId, out var entityIds))
-            return false;
-
-        foreach (var entityId in entityIds)
-        {
-            if (_entities.TryGetValue(entityId, out var entity) && !entity.IsErased)
-                return true;
-        }
-
-        return false;
-    }
+    public bool HasEntitiesOnLayer(LayerId layerId) =>
+        GetEntityCountOnLayer(layerId) > 0;
 
     public IReadOnlyList<EntityId> GetEntityIdsOnLayer(LayerId layerId)
     {
@@ -157,20 +146,8 @@ public sealed partial class CadDocument
         return result;
     }
 
-    public int GetEntityCountOnLayer(LayerId layerId)
-    {
-        if (!_entityIdsByLayer.TryGetValue(layerId, out var entityIds))
-            return 0;
-
-        var count = 0;
-        foreach (var entityId in entityIds)
-        {
-            if (_entities.TryGetValue(entityId, out var entity) && !entity.IsErased)
-                count++;
-        }
-
-        return count;
-    }
+    public int GetEntityCountOnLayer(LayerId layerId) =>
+        _liveEntityCountByLayer.GetValueOrDefault(layerId);
 
     private void EnsureLayerCanBeRemoved(LayerId layerId)
     {

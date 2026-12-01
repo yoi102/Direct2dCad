@@ -264,6 +264,32 @@ public sealed class LayersToolboxBehaviorTests
         Assert.Equal(fixture.Order(), fixture.DocumentOrder());
     }
 
+    [Fact]
+    public void CurrentDrawingLayerSynchronizesBetweenLayersToolboxAndDocument()
+    {
+        using var fixture = new Fixture();
+        var walls = fixture.Document.CreateLayer("Walls", CadColor.Red, CadLineWeight.Default);
+        fixture.Toolbox.Attach(fixture.Context.Document);
+
+        Assert.Equal(LayerId.Default, fixture.Toolbox.CurrentDrawingLayer?.LayerId);
+        Assert.True(fixture.Item(LayerId.Default).IsCurrentDrawingLayer);
+        Assert.False(fixture.Item(walls).IsCurrentDrawingLayer);
+
+        // Setting via item command updates document and marks only the new active layer.
+        fixture.Item(walls).SetAsCurrentCommand.Execute(null);
+        Assert.Equal(walls, fixture.Context.Document.DrawingLayerId);
+        Assert.Equal(walls, fixture.Toolbox.CurrentDrawingLayer?.LayerId);
+        Assert.True(fixture.Item(walls).IsCurrentDrawingLayer);
+        Assert.False(fixture.Item(LayerId.Default).IsCurrentDrawingLayer);
+
+        // Changing DrawingLayerId externally (e.g. CLI / property panel) syncs back on interaction state change.
+        fixture.Context.Document.DrawingLayerId = LayerId.Default;
+        fixture.Context.Publish();
+        Assert.Equal(LayerId.Default, fixture.Toolbox.CurrentDrawingLayer?.LayerId);
+        Assert.True(fixture.Item(LayerId.Default).IsCurrentDrawingLayer);
+        Assert.False(fixture.Item(walls).IsCurrentDrawingLayer);
+    }
+
     private sealed class Fixture : IDisposable
     {
         public CadToolboxTestContext Context { get; } = new();

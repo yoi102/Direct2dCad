@@ -1,6 +1,7 @@
 using Direct2dCad.Commands;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
+using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor;
@@ -123,6 +124,56 @@ internal static class FillStyleCatalog
             if (!factory.CreatedAny && isUnchanged?.Invoke(fillStyleId) == true)
                 return CadDocumentChangeSet.Empty;
             return editor.ExecuteInBatch(new SetEntityFillStyleCommand(entityIds, fillStyleId), batchId);
+        });
+    }
+
+    public static void ApplyHatchParameters(
+        CadEditor editor,
+        IReadOnlyCollection<EntityId> entityIds,
+        double hatchScale,
+        double hatchAngleRadians)
+    {
+        ArgumentNullException.ThrowIfNull(editor);
+        ArgumentNullException.ThrowIfNull(entityIds);
+        if (entityIds.Count == 0 || !double.IsFinite(hatchScale) || hatchScale <= 0 || !double.IsFinite(hatchAngleRadians))
+            return;
+
+        var firstId = entityIds.First();
+        if (!editor.Document.TryGetEntity(firstId, out var firstEntity) || firstEntity is null ||
+            firstEntity.GetFillStyleId() is not { } currentStyleId ||
+            !editor.Document.Styles.TryGetValue(currentStyleId, out var style) ||
+            style is not CadHatchFillStyle hatch)
+        {
+            return;
+        }
+
+        if (Math.Abs(hatch.HatchScale - hatchScale) <= 1e-9 && Math.Abs(hatch.HatchAngle - hatchAngleRadians) <= 1e-9)
+            return;
+
+        var batchId = Guid.NewGuid();
+        editor.DocumentCommands.ExecuteAtomicBatch(batchId, () =>
+        {
+            var factory = new CommandFillStyleFactory(editor, batchId);
+            var patternName = editor.Document.HatchPatterns.TryGetValue(hatch.PatternId, out var pattern)
+                ? pattern.Name
+                : "Hatch";
+            var targetId = FindHatchFillStyle(
+                               editor.Document,
+                               hatch.PatternId,
+                               hatch.ForegroundColor,
+                               hatchScale,
+                               hatchAngleRadians,
+                               hatch.HatchOrigin,
+                               hatch.IsAnnotative) ??
+                           factory.CreateHatchFillStyle(
+                               $"{CreateHatchFillStyleName(patternName, hatch.ForegroundColor)} ({hatchScale:G4}x {hatchAngleRadians * 180.0 / Math.PI:G4}°)",
+                               hatch.PatternId,
+                               hatch.ForegroundColor,
+                               hatchScale,
+                               hatchAngleRadians,
+                               hatch.HatchOrigin,
+                               hatch.IsAnnotative);
+            return editor.ExecuteInBatch(new SetEntityFillStyleCommand(entityIds, targetId), batchId);
         });
     }
 

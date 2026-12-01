@@ -36,6 +36,8 @@ public partial class LayersView : UserControl
     private void AttachLayerMenu()
     {
         var menu = new ContextMenu();
+        var setCurrent = CadListContextMenu.Item(menu, "SetAsCurrentLayer");
+        menu.Items.Add(new Separator());
         var add = CadListContextMenu.Item(menu, "AddLayer");
         var delete = CadListContextMenu.Item(menu, "DeleteLayer");
         menu.Items.Add(new Separator());
@@ -60,6 +62,8 @@ public partial class LayersView : UserControl
         {
             var vm = DataContext as LayersToolboxViewModel;
             var layer = selected as LayerItemViewModel;
+            CadListContextMenu.Target(setCurrent, layer?.SetAsCurrentCommand);
+            setCurrent.IsEnabled = vm?.HasDocument == true && layer is not null && vm.Layers.Contains(layer) && !layer.IsCurrentDrawingLayer;
             CadListContextMenu.Target(add, vm?.AddLayerCommand);
             CadListContextMenu.Target(delete, vm?.DeleteSelectedLayerCommand);
             CadListContextMenu.Target(up, vm?.MoveSelectedLayerUpCommand);

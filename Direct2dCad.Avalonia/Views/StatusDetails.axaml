@@ -4,7 +4,17 @@
   <Button.Flyout><Flyout Placement="TopEdgeAlignedRight"><StackPanel Width="280" Spacing="10">
    <TextBlock Text="{local:Loc ViewDetails}" FontWeight="SemiBold" />
    <Grid ColumnDefinitions="*,96"><TextBlock Text="{local:Loc PolarAngle}" VerticalAlignment="Center" /><controls:CadPropertyNumberBox Grid.Column="1" Value="{Binding CadDocumentViewModel.PolarIncrementDegrees, Mode=TwoWay}" Minimum="0.1" Maximum="180" /></Grid>
-   <WrapPanel><CheckBox Content="{local:Loc SnapPerpendicular}" IsChecked="{Binding CadDocumentViewModel.IsPerpendicularSnapEnabled, Mode=TwoWay}" Margin="0,0,12,0" /><CheckBox Content="{local:Loc SnapTangent}" IsChecked="{Binding CadDocumentViewModel.IsTangentSnapEnabled, Mode=TwoWay}" /></WrapPanel>
+   <Grid ColumnDefinitions="*,96"><TextBlock Text="{local:Loc SnapTolerance}" VerticalAlignment="Center" /><controls:CadPropertyNumberBox Grid.Column="1" Value="{Binding CadDocumentViewModel.ObjectSnapTolerance, Mode=TwoWay}" Minimum="2" Maximum="30" FormatString="F0" /></Grid>
+   <UniformGrid Columns="2">
+    <CheckBox Content="{local:Loc SnapEndpoint}" IsChecked="{Binding CadDocumentViewModel.IsEndpointSnapEnabled, Mode=TwoWay}" Margin="0,2,8,2" />
+    <CheckBox Content="{local:Loc SnapMidpoint}" IsChecked="{Binding CadDocumentViewModel.IsMidpointSnapEnabled, Mode=TwoWay}" Margin="0,2,0,2" />
+    <CheckBox Content="{local:Loc SnapCenter}" IsChecked="{Binding CadDocumentViewModel.IsCenterSnapEnabled, Mode=TwoWay}" Margin="0,2,8,2" />
+    <CheckBox Content="{local:Loc SnapIntersection}" IsChecked="{Binding CadDocumentViewModel.IsIntersectionSnapEnabled, Mode=TwoWay}" Margin="0,2,0,2" />
+    <CheckBox Content="{local:Loc SnapPerpendicular}" IsChecked="{Binding CadDocumentViewModel.IsPerpendicularSnapEnabled, Mode=TwoWay}" Margin="0,2,8,2" />
+    <CheckBox Content="{local:Loc SnapTangent}" IsChecked="{Binding CadDocumentViewModel.IsTangentSnapEnabled, Mode=TwoWay}" Margin="0,2,0,2" />
+    <CheckBox Content="{local:Loc SnapQuadrant}" IsChecked="{Binding CadDocumentViewModel.IsQuadrantSnapEnabled, Mode=TwoWay}" Margin="0,2,8,2" />
+    <CheckBox Content="{local:Loc SnapNearest}" IsChecked="{Binding CadDocumentViewModel.IsNearestSnapEnabled, Mode=TwoWay}" Margin="0,2,0,2" />
+   </UniformGrid>
    <TextBlock Text="{local:Loc OriginMarker}" /><ComboBox ItemsSource="{x:Static local:EnumValues.ViewModelCadOriginDisplayType}" SelectedItem="{Binding ViewModelCadOriginDisplayType, Mode=TwoWay}"><ComboBox.ItemTemplate><DataTemplate x:DataType="en:ViewModelCadOriginDisplayType"><controls:CadEnumText Value="{Binding .}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
    <TextBlock Text="{local:Loc SnapMarker}" /><ComboBox ItemsSource="{x:Static local:EnumValues.ViewModelCadSnapMarkerType}" SelectedItem="{Binding ViewModelCadSnapMarkerType, Mode=TwoWay}"><ComboBox.ItemTemplate><DataTemplate x:DataType="en:ViewModelCadSnapMarkerType"><controls:CadEnumText Value="{Binding .}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
    <TextBlock Text="{local:Loc Background}" /><ColorPicker Color="{Binding ViewModelCadBackgroundColor, Mode=TwoWay, Converter={x:Static local:CadColorConverter.Instance}}" />

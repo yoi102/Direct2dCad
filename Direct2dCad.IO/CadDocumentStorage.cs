@@ -234,12 +234,13 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
         var payload = reader.ReadBytes(entry.PayloadLength);
         if (payload.Length != entry.PayloadLength)
             throw new EndOfStreamException($"Unexpected end of section: {entry.Kind}");
-        var options = LoadLimits.Secure(GetMessagePackOptions(entry.Compression));
-        new CadDocumentLoadLimits.DecodeBudget(LoadLimits, CancellationToken.None).Validate(payload, options);
+        var decoded = new CadDocumentLoadLimits.DecodeBudget(LoadLimits, CancellationToken.None)
+            .Validate(payload, GetMessagePackOptions(entry.Compression), captureUncompressed: entry.Compression != CadCompressionKind.None);
+        var options = LoadLimits.Secure(NoCompressionOptions);
         return CadSectionMigrationRegistry.ReadCurrent<TSection>(
             entry.Kind,
             entry.Version,
-            payload,
+            decoded ?? payload,
             options);
     }
 
@@ -273,15 +274,29 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
         CadDocumentLoadLimits limits, CancellationToken cancellationToken = default)
     {
         var budget = new CadDocumentLoadLimits.DecodeBudget(limits, cancellationToken);
-        foreach (var payload in payloads.Values.Where(p => Enum.IsDefined(p.Entry.Kind)))
+        var decodedPayloads = new Dictionary<CadSectionKind, SerializedSectionPayload>(payloads.Count);
+        foreach (var (kind, payload) in payloads)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            budget.Validate(payload.Payload, GetMessagePackOptions(payload.Entry.Compression));
+            if (!Enum.IsDefined(kind))
+            {
+                decodedPayloads[kind] = payload;
+                continue;
+            }
+            var uncompressed = budget.Validate(
+                payload.Payload,
+                GetMessagePackOptions(payload.Entry.Compression),
+                captureUncompressed: payload.Entry.Compression != CadCompressionKind.None);
+            decodedPayloads[kind] = uncompressed is null
+                ? payload
+                : new SerializedSectionPayload(
+                    payload.Entry with { Compression = CadCompressionKind.None },
+                    uncompressed);
         }
         var notices = new List<string>();
-        if (payloads.Keys.Any(kind => !Enum.IsDefined(kind)))
+        if (decodedPayloads.Keys.Any(kind => !Enum.IsDefined(kind)))
             notices.Add("This drawing contains sections not supported by this version.");
-        payloads = SkipNewerSections(payloads, notices);
+        payloads = SkipNewerSections(decodedPayloads, notices);
         var documentInfo = ReadRequiredSection<CadDocumentSection>(payloads, limits, CadSectionKind.Document);
         var settings = ReadRequiredSection<CadSettingsSection>(payloads, limits, CadSectionKind.Settings);
         var layers = ReadRequiredSection<CadLayerSection>(payloads, limits, CadSectionKind.Layers);

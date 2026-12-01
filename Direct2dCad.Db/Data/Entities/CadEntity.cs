@@ -5,6 +5,8 @@ namespace Direct2dCad.Db.Data.Entities;
 
 public abstract class CadEntity : IEquatable<CadEntity>
 {
+    private CadDocument? _ownerDocument;
+
     public EntityId Id { get; }
     public string Name { get; private set; }
     public LayerId LayerId { get; private set; }
@@ -77,9 +79,25 @@ public abstract class CadEntity : IEquatable<CadEntity>
 
     internal void SetZIndex(int zIndex) => ZIndex = zIndex;
 
-    internal void Erase() => IsErased = true;
+    internal void AttachDocument(CadDocument? document) => _ownerDocument = document;
 
-    internal void Restore() => IsErased = false;
+    internal void Erase()
+    {
+        if (IsErased)
+            return;
+
+        IsErased = true;
+        _ownerDocument?.OnEntityErasedChanged(this, isErased: true);
+    }
+
+    internal void Restore()
+    {
+        if (!IsErased)
+            return;
+
+        IsErased = false;
+        _ownerDocument?.OnEntityErasedChanged(this, isErased: false);
+    }
 
     internal void ChangeLayerInternal(LayerId layerId) => LayerId = layerId;
 

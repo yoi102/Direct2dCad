@@ -1461,6 +1461,62 @@
   <data name="SnapIntersection" xml:space="preserve"><value>交点</value></data>
   <data name="SnapPerpendicular" xml:space="preserve"><value>垂線</value></data>
   <data name="SnapTangent" xml:space="preserve"><value>接点</value></data>
+  <data name="SnapQuadrant" xml:space="preserve"><value>四半円点</value></data>
+  <data name="SnapNearest" xml:space="preserve"><value>近接点</value></data>
+  <data name="SnapTolerance" xml:space="preserve"><value>スナップ許容値 (px)</value></data>
+  <data name="CurrentLayer" xml:space="preserve"><value>現在の画層</value></data>
+  <data name="SetAsCurrentLayer" xml:space="preserve"><value>現在の画層に設定</value></data>
+  <data name="UndoPreviousPoint" xml:space="preserve"><value>前の点を取り消す</value></data>
+  <data name="ZoomIn" xml:space="preserve"><value>拡大</value></data>
+  <data name="ZoomOut" xml:space="preserve"><value>縮小</value></data>
+  <data name="ZoomSelection" xml:space="preserve"><value>選択範囲にズーム</value></data>
+  <data name="SelectionCountFormat" xml:space="preserve"><value>{0} 個選択</value></data>
+  <data name="Move" xml:space="preserve"><value>移動</value></data>
+  <data name="Copy" xml:space="preserve"><value>複写</value></data>
+  <data name="Rotate" xml:space="preserve"><value>回転</value></data>
+  <data name="Scale" xml:space="preserve"><value>尺度変更</value></data>
+  <data name="Mirror" xml:space="preserve"><value>鏡像</value></data>
+  <data name="KeepSource" xml:space="preserve"><value>元図形を保持</value></data>
+  <data name="ScaleFactor" xml:space="preserve"><value>尺度</value></data>
+  <data name="TransformSelectObjects" xml:space="preserve"><value>変換する図形を選択し、Enter を押してください</value></data>
+  <data name="TransformBasePoint" xml:space="preserve"><value>基点を指定してください</value></data>
+  <data name="TransformMoveDestination" xml:space="preserve"><value>移動先の点を指定してください</value></data>
+  <data name="TransformCopyDestination" xml:space="preserve"><value>複写先の点を指定してください（Enter で終了）</value></data>
+  <data name="TransformRotateAngle" xml:space="preserve"><value>回転角度を入力するか点を指定してください</value></data>
+  <data name="TransformScaleFactor" xml:space="preserve"><value>尺度を入力するか参照点を指定してください</value></data>
+  <data name="TransformMirrorFirst" xml:space="preserve"><value>対称軸の 1 点目を指定してください</value></data>
+  <data name="TransformMirrorSecond" xml:space="preserve"><value>対称軸の 2 点目を指定してください</value></data>
+  <data name="MeasureFirstPoint" xml:space="preserve"><value>計測の始点を指定してください</value></data>
+  <data name="MeasureNextPoint" xml:space="preserve"><value>次の点を指定してください（Enter で記録してリセット）</value></data>
+  <data name="MeasureResultFormat" xml:space="preserve"><value>距離={0}  ΔX={1}  ΔY={2}  角度={3}°</value></data>
+  <data name="MeasureAreaFormat" xml:space="preserve"><value>合計={0}  面積={1}</value></data>
+  <data name="EditAxisDegenerate" xml:space="preserve"><value>対称軸の 2 点は異なる位置を指定してください。</value></data>
+  <data name="L10nHelpMOVE" xml:space="preserve"><value>基点と移動先を指定して選択図形を移動します。</value></data>
+  <data name="L10nHelpCOPYOBJ" xml:space="preserve"><value>基点を指定して選択図形を対話的に複写します。</value></data>
+  <data name="L10nHelpROTATE" xml:space="preserve"><value>基点を中心に選択図形を回転します。</value></data>
+  <data name="L10nHelpSCALE" xml:space="preserve"><value>基点を中心に選択図形を尺度変更します。</value></data>
+  <data name="L10nHelpMIRROR" xml:space="preserve"><value>2 点で指定した対称軸で選択図形を鏡像します。</value></data>
+  <data name="L10nHelpMEASURE" xml:space="preserve"><value>距離・角度・面積を対話的に計測します。</value></data>
+  <data name="Explode" xml:space="preserve"><value>分解</value></data>
+  <data name="Purge" xml:space="preserve"><value>未使用項目を削除</value></data>
+  <data name="MatchProperties" xml:space="preserve"><value>プロパティコピー</value></data>
+  <data name="KeepInserting" xml:space="preserve"><value>連続挿入</value></data>
+  <data name="HatchScale" xml:space="preserve"><value>ハッチング尺度</value></data>
+  <data name="HatchAngle" xml:space="preserve"><value>ハッチング角度</value></data>
+  <data name="SelectAllResults" xml:space="preserve"><value>結果をすべて選択</value></data>
+  <data name="ExplodedFormat" xml:space="preserve"><value>{0} 個のオブジェクトを {1} 個の図形に分解しました。</value></data>
+  <data name="NothingToExplode" xml:space="preserve"><value>分解するブロック参照・ポリライン・長方形・複合パス・リージョンを選択してください。</value></data>
+  <data name="PurgedFormat" xml:space="preserve"><value>未使用項目を {0} 件削除しました（ブロック:{1}, 画層:{2}, スタイル:{3}, パターン:{4}, 線種:{5}）。</value></data>
+  <data name="NothingToPurge" xml:space="preserve"><value>削除できる未使用のブロック・画層・スタイル・ハッチング・線種はありません。</value></data>
+  <data name="MatchSelectSource" xml:space="preserve"><value>プロパティのコピー元図形を選択してください</value></data>
+  <data name="MatchSelectTarget" xml:space="preserve"><value>適用先の図形をクリックしてください（R でコピー元を再選択、Esc で終了）</value></data>
+  <data name="L10nCommandExplodeEntities" xml:space="preserve"><value>図形を分解</value></data>
+  <data name="L10nCommandPurgeUnused" xml:space="preserve"><value>未使用項目を削除</value></data>
+  <data name="L10nCommandMatchProperties" xml:space="preserve"><value>プロパティコピー</value></data>
+  <data name="L10nHelpEXPLODE" xml:space="preserve"><value>選択したブロック参照・ポリライン・長方形・複合パス・リージョンを分解します。</value></data>
+  <data name="L10nHelpPURGE" xml:space="preserve"><value>未使用のブロック・空画層・スタイル・ハッチングパターン・線種を削除します。</value></data>
+  <data name="L10nHelpMATCHPROP" xml:space="preserve"><value>コピー元図形の画層・線・塗りつぶしプロパティを他の図形に適用します。</value></data>
+  <data name="L10nHelpINSERT" xml:space="preserve"><value>指定した名前のブロックを対話的に挿入します。</value></data>
   <data name="SwitchCandidate" xml:space="preserve"><value>候補を切り替え</value></data>
   <data name="NewDrawingSettings" xml:space="preserve"><value>新規図形の設定</value></data>
   <data name="SelectedEntitySettings" xml:space="preserve"><value>選択した図形</value></data>
@@ -2821,5 +2877,35 @@
   </data>
   <data name="ShortcutCloseDocument" xml:space="preserve">
     <value>現在の図面を閉じる</value>
+  </data>
+  <data name="Unlock" xml:space="preserve">
+    <value>ロック解除</value>
+  </data>
+  <data name="Export" xml:space="preserve">
+    <value>エクスポート</value>
+  </data>
+  <data name="ExportSvg" xml:space="preserve">
+    <value>SVG エクスポート</value>
+  </data>
+  <data name="ExportPdf" xml:space="preserve">
+    <value>PDF エクスポート</value>
+  </data>
+  <data name="ExportPng" xml:space="preserve">
+    <value>PNG エクスポート</value>
+  </data>
+  <data name="L10nFileFilterSvg" xml:space="preserve">
+    <value>SVG ベクター画像</value>
+  </data>
+  <data name="L10nFileFilterPdf" xml:space="preserve">
+    <value>PDF ファイル</value>
+  </data>
+  <data name="L10nFileFilterPng" xml:space="preserve">
+    <value>PNG 画像</value>
+  </data>
+  <data name="ExportedFormat" xml:space="preserve">
+    <value>エクスポート完了: {0}</value>
+  </data>
+  <data name="L10nErrorExportImageUnavailable" xml:space="preserve">
+    <value>このホストではオフスクリーン PNG エクスポートを利用できません。</value>
   </data>
 </root>

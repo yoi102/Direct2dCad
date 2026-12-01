@@ -52,6 +52,7 @@ public sealed class CadSelectionRegion
     private readonly CadDocument _document;
     private readonly CadPointD[] _region;
     private readonly CadRectD _regionBounds;
+    private readonly bool _isAxisAlignedBox;
     private readonly CadHitTestOptions _options;
     private readonly double _flatness;
     private readonly HashSet<BlockId> _visited = [];
@@ -71,6 +72,7 @@ public sealed class CadSelectionRegion
         _document = document;
         _region = region.ToArray();
         _regionBounds = _region.Aggregate(CadRectD.Empty, static (bounds, point) => bounds.ExpandToInclude(point));
+        _isAxisAlignedBox = IsAxisAlignedRectangle(_region, _regionBounds);
         _options = options;
         // A tenth of a pixel: curve flattening never moves a decision by a visible amount.
         _flatness = 0.1 / Math.Max(options.ViewportZoom, double.Epsilon);
@@ -183,10 +185,6 @@ public sealed class CadSelectionRegion
         if (CadEdgeGeometry.TryGetArea(entity, transform, out var area))
             return AreaContained(area, padding) ? Containment.Inside : Containment.Outside;
 
-        var primitives = Collect(entity, transform);
-        if (primitives.Count == 0)
-            return Containment.Empty;
-
         var bounds = WorldBounds(entity, transform);
         if (!bounds.IsEmpty)
         {
@@ -195,6 +193,10 @@ public sealed class CadSelectionRegion
             if (!bounds.Intersects(_regionBounds))
                 return Containment.Outside;
         }
+
+        var primitives = Collect(entity, transform);
+        if (primitives.Count == 0)
+            return Containment.Empty;
 
         foreach (var primitive in primitives)
         {
@@ -622,6 +624,8 @@ public sealed class CadSelectionRegion
             return false;
         if (!_regionBounds.Contains(rect))
             return false;
+        if (_isAxisAlignedBox)
+            return true;
         var corners = CadEdgeGeometry.Corners(rect);
         for (var i = 0; i < corners.Length; i++)
         {
@@ -636,6 +640,12 @@ public sealed class CadSelectionRegion
     {
         if (rect.IsEmpty)
             return double.PositiveInfinity;
+        if (_isAxisAlignedBox)
+        {
+            var dx = Math.Max(0, Math.Max(rect.MinX - _regionBounds.MaxX, _regionBounds.MinX - rect.MaxX));
+            var dy = Math.Max(0, Math.Max(rect.MinY - _regionBounds.MaxY, _regionBounds.MinY - rect.MaxY));
+            return Math.Sqrt(dx * dx + dy * dy);
+        }
 
         var corners = CadEdgeGeometry.Corners(rect);
         if (rect.Contains(_region[0]) || PointInRegion(corners[0]))
@@ -657,7 +667,29 @@ public sealed class CadSelectionRegion
     }
 
     private bool PointInRegion(CadPointD point) =>
-        _regionBounds.Contains(point) && PointInPolygon(point, _region);
+        _isAxisAlignedBox ? _regionBounds.Contains(point) : _regionBounds.Contains(point) && PointInPolygon(point, _region);
+
+    private static bool IsAxisAlignedRectangle(CadPointD[] region, CadRectD bounds)
+    {
+        if (region.Length != 4 || bounds.IsEmpty)
+            return false;
+        var cornerMask = 0;
+        for (var i = 0; i < 4; i++)
+        {
+            var p = region[i];
+            var next = region[(i + 1) & 3];
+            var onLeft = p.X == bounds.MinX;
+            var onRight = p.X == bounds.MaxX;
+            var onBottom = p.Y == bounds.MinY;
+            var onTop = p.Y == bounds.MaxY;
+            if ((!onLeft && !onRight) || (!onBottom && !onTop))
+                return false;
+            if (p.X != next.X && p.Y != next.Y)
+                return false;
+            cornerMask |= 1 << ((onRight ? 1 : 0) | (onTop ? 2 : 0));
+        }
+        return cornerMask == 0b1111;
+    }
 
     #endregion Region predicates
 

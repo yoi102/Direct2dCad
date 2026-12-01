@@ -121,6 +121,9 @@ public static class CadCommandDisplayNames
         ["Chamfer"] = LangKeys.L10nCommandChamfer,
         ["Join"] = LangKeys.L10nCommandJoin,
         ["Break"] = LangKeys.L10nCommandBreak,
+        ["Explode Entities"] = LangKeys.L10nCommandExplodeEntities,
+        ["Purge Unused"] = LangKeys.L10nCommandPurgeUnused,
+        ["Match Properties"] = LangKeys.L10nCommandMatchProperties,
         ["Command Batch"] = LangKeys.L10nCommandCommandBatch,
     };
 

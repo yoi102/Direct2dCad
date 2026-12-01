@@ -1,7 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:vm="clr-namespace:Direct2dCad.ViewModels;assembly=Direct2dCad.ViewModels"
  xmlns:layout="clr-namespace:Direct2dCad.ViewModels.Layouts;assembly=Direct2dCad.ViewModels"
- xmlns:local="clr-namespace:Direct2dCad.Avalonia" xmlns:controls="clr-namespace:Direct2dCad.Avalonia.Controls" x:Class="Direct2dCad.Avalonia.Views.EditorView" x:DataType="vm:EditorTabViewModel" x:CompileBindings="True">
+ xmlns:local="clr-namespace:Direct2dCad.Avalonia" xmlns:controls="clr-namespace:Direct2dCad.Avalonia.Controls" xmlns:gen="clr-namespace:Direct2dCad.Avalonia.Views.Generated" x:Class="Direct2dCad.Avalonia.Views.EditorView" x:DataType="vm:EditorTabViewModel" x:CompileBindings="True">
  <Grid RowDefinitions="Auto,*,Auto">
   <WrapPanel>
    <Border IsVisible="{Binding IsCompatibilityReadOnly}" Padding="8" BorderBrush="Orange" BorderThickness="1"><StackPanel Orientation="Horizontal" Spacing="8">
@@ -10,7 +10,10 @@
    </StackPanel></Border>
   </WrapPanel>
   <Grid Grid.Row="1" x:Name="CanvasSurface" ClipToBounds="True">
-   <Button HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Width="28" Height="28" Padding="5" Background="#80202429" BorderThickness="0" Command="{Binding FitToWindowCommand}" ToolTip.Tip="{local:Loc Fit}" ZIndex="2"><controls:CadIcon Kind="Fullscreen" Foreground="White" /></Button>
+   <Border x:Name="EditHudHost" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" MaxWidth="360" CornerRadius="4" Background="{DynamicResource MaterialBackgroundBrush}" BorderBrush="{DynamicResource MaterialDividerBrush}" BorderThickness="1" ZIndex="3" IsVisible="{Binding CadDocumentViewModel.HasEditHudSurface}" IsEnabled="{Binding CadDocumentViewModel.CanUseEditHud}">
+    <gen:CadEditParametersView DataContext="{Binding CadDocumentViewModel}" />
+   </Border>
+   <Button x:Name="FitCanvasButton" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Width="28" Height="28" Padding="5" Background="#80202429" BorderThickness="0" Command="{Binding FitToWindowCommand}" ToolTip.Tip="{local:Loc Fit}" ZIndex="2"><controls:CadIcon Kind="Fullscreen" Foreground="White" /></Button>
    <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12" Spacing="6" Panel.ZIndex="2">
     <Border Background="#B0202429" Padding="8,4" IsHitTestVisible="False" IsVisible="{Binding CadDocumentViewModel.ShowFramesPerSecond}">
      <TextBlock Foreground="White" FontFamily="Consolas" AutomationProperties.AutomationId="RenderPerformanceText">
@@ -33,6 +36,7 @@
        <Border Background="{DynamicResource MaterialBackgroundBrush}" BorderBrush="{DynamicResource CadRibbonAccentBrush}" BorderThickness="1" CornerRadius="2" Padding="3,0">
         <StackPanel Orientation="Horizontal" Spacing="3"><TextBlock Text="{Binding Prefix}" VerticalAlignment="Center" />
          <TextBox Width="70" MinHeight="24" Height="24" Padding="2,0" BorderThickness="0" Background="Transparent" FontSize="12" Text="{Binding Text, Mode=TwoWay}" AutomationProperties.AutomationId="{Binding AutomationId}" ToolTip.Tip="{Binding Label}" ToolTip.ShowDelay="900" ToolTip.Placement="Top" GotFocus="FieldFocused" LostFocus="FieldLostFocus" />
+         <TextBlock Text="°" VerticalAlignment="Center" Opacity="0.7" IsVisible="{Binding IsAngle}" />
          <controls:CadIcon Kind="Lock" Width="10" Height="10" IsVisible="{Binding IsLocked}" />
         </StackPanel>
        </Border>

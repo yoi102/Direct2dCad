@@ -1461,6 +1461,62 @@
   <data name="SnapIntersection" xml:space="preserve"><value>交点</value></data>
   <data name="SnapPerpendicular" xml:space="preserve"><value>垂足</value></data>
   <data name="SnapTangent" xml:space="preserve"><value>切点</value></data>
+  <data name="SnapQuadrant" xml:space="preserve"><value>象限点</value></data>
+  <data name="SnapNearest" xml:space="preserve"><value>最近点</value></data>
+  <data name="SnapTolerance" xml:space="preserve"><value>捕捉容差 (px)</value></data>
+  <data name="CurrentLayer" xml:space="preserve"><value>当前图层</value></data>
+  <data name="SetAsCurrentLayer" xml:space="preserve"><value>设为当前图层</value></data>
+  <data name="UndoPreviousPoint" xml:space="preserve"><value>撤回上一点</value></data>
+  <data name="ZoomIn" xml:space="preserve"><value>放大</value></data>
+  <data name="ZoomOut" xml:space="preserve"><value>缩小</value></data>
+  <data name="ZoomSelection" xml:space="preserve"><value>缩放到选择集</value></data>
+  <data name="SelectionCountFormat" xml:space="preserve"><value>已选 {0} 个</value></data>
+  <data name="Move" xml:space="preserve"><value>移动</value></data>
+  <data name="Copy" xml:space="preserve"><value>复制对象</value></data>
+  <data name="Rotate" xml:space="preserve"><value>旋转</value></data>
+  <data name="Scale" xml:space="preserve"><value>缩放</value></data>
+  <data name="Mirror" xml:space="preserve"><value>镜像</value></data>
+  <data name="KeepSource" xml:space="preserve"><value>保留源对象</value></data>
+  <data name="ScaleFactor" xml:space="preserve"><value>比例因子</value></data>
+  <data name="TransformSelectObjects" xml:space="preserve"><value>选择要变换的对象，然后按 Enter</value></data>
+  <data name="TransformBasePoint" xml:space="preserve"><value>指定基点</value></data>
+  <data name="TransformMoveDestination" xml:space="preserve"><value>指定目标点</value></data>
+  <data name="TransformCopyDestination" xml:space="preserve"><value>指定复制目标点（按 Enter 完成）</value></data>
+  <data name="TransformRotateAngle" xml:space="preserve"><value>指定旋转角度或拾取点</value></data>
+  <data name="TransformScaleFactor" xml:space="preserve"><value>指定比例因子或拾取参考点</value></data>
+  <data name="TransformMirrorFirst" xml:space="preserve"><value>指定镜像线第一点</value></data>
+  <data name="TransformMirrorSecond" xml:space="preserve"><value>指定镜像线第二点</value></data>
+  <data name="MeasureFirstPoint" xml:space="preserve"><value>指定测量起点</value></data>
+  <data name="MeasureNextPoint" xml:space="preserve"><value>指定下一点（按 Enter 记录并重置）</value></data>
+  <data name="MeasureResultFormat" xml:space="preserve"><value>距离={0}  ΔX={1}  ΔY={2}  角度={3}°</value></data>
+  <data name="MeasureAreaFormat" xml:space="preserve"><value>总长={0}  面积={1}</value></data>
+  <data name="EditAxisDegenerate" xml:space="preserve"><value>镜像线的两个端点不能重合。</value></data>
+  <data name="L10nHelpMOVE" xml:space="preserve"><value>按基点和位移移动所选对象。</value></data>
+  <data name="L10nHelpCOPYOBJ" xml:space="preserve"><value>按基点交互复制所选对象。</value></data>
+  <data name="L10nHelpROTATE" xml:space="preserve"><value>绕基点旋转所选对象。</value></data>
+  <data name="L10nHelpSCALE" xml:space="preserve"><value>以基点为中心缩放所选对象。</value></data>
+  <data name="L10nHelpMIRROR" xml:space="preserve"><value>沿两点定义的对称轴镜像所选对象。</value></data>
+  <data name="L10nHelpMEASURE" xml:space="preserve"><value>交互测量距离、角度与面积。</value></data>
+  <data name="Explode" xml:space="preserve"><value>分解</value></data>
+  <data name="Purge" xml:space="preserve"><value>清理未使用项</value></data>
+  <data name="MatchProperties" xml:space="preserve"><value>特性匹配</value></data>
+  <data name="KeepInserting" xml:space="preserve"><value>连续插入</value></data>
+  <data name="HatchScale" xml:space="preserve"><value>填充比例</value></data>
+  <data name="HatchAngle" xml:space="preserve"><value>填充角度</value></data>
+  <data name="SelectAllResults" xml:space="preserve"><value>全选结果</value></data>
+  <data name="ExplodedFormat" xml:space="preserve"><value>已将 {0} 个对象分解为 {1} 个实体。</value></data>
+  <data name="NothingToExplode" xml:space="preserve"><value>请选择块参照、多段线、矩形、复合路径或面域以分解。</value></data>
+  <data name="PurgedFormat" xml:space="preserve"><value>已清理 {0} 个未使用项（块：{1}，图层：{2}，样式：{3}，填充图案：{4}，线型：{5}）。</value></data>
+  <data name="NothingToPurge" xml:space="preserve"><value>没有可清理的未使用块、图层、样式、填充图案或线型。</value></data>
+  <data name="MatchSelectSource" xml:space="preserve"><value>选择源对象以复制特性</value></data>
+  <data name="MatchSelectTarget" xml:space="preserve"><value>点击目标对象应用特性（按 R 重选源对象，按 Esc 完成）</value></data>
+  <data name="L10nCommandExplodeEntities" xml:space="preserve"><value>分解实体</value></data>
+  <data name="L10nCommandPurgeUnused" xml:space="preserve"><value>清理未使用项</value></data>
+  <data name="L10nCommandMatchProperties" xml:space="preserve"><value>特性匹配</value></data>
+  <data name="L10nHelpEXPLODE" xml:space="preserve"><value>将所选块参照、多段线、矩形、复合路径或面域分解为基本图元。</value></data>
+  <data name="L10nHelpPURGE" xml:space="preserve"><value>清理未使用的块定义、空图层、样式、填充图案与线型。</value></data>
+  <data name="L10nHelpMATCHPROP" xml:space="preserve"><value>将源对象的图层、线型和填充特性复制到目标对象。</value></data>
+  <data name="L10nHelpINSERT" xml:space="preserve"><value>按块名启动交互式块插入模式。</value></data>
   <data name="SwitchCandidate" xml:space="preserve"><value>切换捕捉候选</value></data>
   <data name="NewDrawingSettings" xml:space="preserve"><value>新建图形设置</value></data>
   <data name="SelectedEntitySettings" xml:space="preserve"><value>已选实体</value></data>
@@ -2821,5 +2877,35 @@
   </data>
   <data name="ShortcutCloseDocument" xml:space="preserve">
     <value>关闭当前图纸</value>
+  </data>
+  <data name="Unlock" xml:space="preserve">
+    <value>解锁</value>
+  </data>
+  <data name="Export" xml:space="preserve">
+    <value>导出</value>
+  </data>
+  <data name="ExportSvg" xml:space="preserve">
+    <value>导出 SVG</value>
+  </data>
+  <data name="ExportPdf" xml:space="preserve">
+    <value>导出 PDF</value>
+  </data>
+  <data name="ExportPng" xml:space="preserve">
+    <value>导出 PNG</value>
+  </data>
+  <data name="L10nFileFilterSvg" xml:space="preserve">
+    <value>SVG 矢量图</value>
+  </data>
+  <data name="L10nFileFilterPdf" xml:space="preserve">
+    <value>PDF 文件</value>
+  </data>
+  <data name="L10nFileFilterPng" xml:space="preserve">
+    <value>PNG 图像</value>
+  </data>
+  <data name="ExportedFormat" xml:space="preserve">
+    <value>已导出：{0}</value>
+  </data>
+  <data name="L10nErrorExportImageUnavailable" xml:space="preserve">
+    <value>当前宿主不支持离屏 PNG 导出。</value>
   </data>
 </root>

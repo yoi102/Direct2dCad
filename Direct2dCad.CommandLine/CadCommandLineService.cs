@@ -67,7 +67,7 @@ public sealed class CadCommandLineService : ICadCommandLineService
             "CIRCLE" => new[] { "RADIUS", "DIAMETER", "2P", "3P" },
             "ARC" => ["3P", "CSE", "SED", "SER", "CONTINUE"],
             "ELLIPSE" => ["CENTER", "AXIS", "ARC"],
-            "ZOOM" => ["EXTENTS"],
+            "ZOOM" => ["EXTENTS", "PREVIOUS", "OBJECT"],
             "HELP" => ListedCommands.Select(c => c.Name).ToArray(),
             _ => []
         };
@@ -157,6 +157,16 @@ public sealed class CadCommandLineService : ICadCommandLineService
         RegisterMode("TEXT", "T", "TEXT", "Enter text drawing mode.", CadCommandLineDrawingMode.Text);
         RegisterMode("ORIGIN", "OR", "ORIGIN", "Enter origin placement mode.", CadCommandLineDrawingMode.SetOrigin);
         RegisterMode("MVIEW", "MV", "MVIEW", "Create and adjust a paper-space model viewport.", CadCommandLineDrawingMode.LayoutViewport);
+        RegisterMode("MOVE", "M", "MOVE", "Move selected objects by base point and displacement.", CadCommandLineDrawingMode.Move);
+        RegisterMode("COPYOBJ", "CP, DUPLICATE", "COPYOBJ", "Copy selected objects interactively by base point.", CadCommandLineDrawingMode.Copy);
+        RegisterMode("ROTATE", "RO", "ROTATE", "Rotate selected objects around a base point.", CadCommandLineDrawingMode.Rotate);
+        RegisterMode("SCALE", "SC", "SCALE", "Scale selected objects about a base point.", CadCommandLineDrawingMode.Scale);
+        RegisterMode("MIRROR", "MI", "MIRROR", "Mirror selected objects across a two-point axis.", CadCommandLineDrawingMode.Mirror);
+        RegisterMode("MATCHPROP", "MA", "MATCHPROP", "Copy layer, stroke, and fill properties from one entity to others.", CadCommandLineDrawingMode.MatchProperties);
+        RegisterMode("MEASURE", "DI, DIST", "MEASURE", "Measure distances, angles, and areas interactively.", CadCommandLineDrawingMode.Measure);
+        Register("EXPLODE", "X", "EXPLODE", "Explode selected blocks, polylines, rectangles, paths, or regions.", ExecuteExplode);
+        Register("PURGE", "PU", "PURGE", "Remove unused blocks, layers, styles, hatch patterns, and line types.", ExecutePurge);
+        Register("INSERT", "I", "INSERT <block>", "Begin interactive insertion for a named block definition.", ExecuteInsert);
         RegisterMode("DIMLINEAR", "DIM", "DIMLINEAR", "Create a horizontal dimension.", CadCommandLineDrawingMode.DimLinearX);
         RegisterMode("DIMVERTICAL", "", "DIMVERTICAL", "Create a vertical dimension.", CadCommandLineDrawingMode.DimLinearY);
         RegisterMode("DIMALIGNED", "", "DIMALIGNED", "Create an aligned dimension.", CadCommandLineDrawingMode.DimAligned);
@@ -185,7 +195,7 @@ public sealed class CadCommandLineService : ICadCommandLineService
     {
         _registry.Register(new DelegateCommandLineHandler(
             new CadCommandLineDescriptor(name, aliases, syntax, description, isHidden),
-            request => request.Arguments.Count > (name is "HELP" or "ZOOM" or "CIRCLE" or "ARC" or "ELLIPSE" ? 1 : 0)
+            request => request.Arguments.Count > (name is "HELP" or "ZOOM" or "CIRCLE" or "ARC" or "ELLIPSE" or "INSERT" ? 1 : 0)
                 ? Usage(syntax) : execute(request)));
     }
 
@@ -247,7 +257,46 @@ public sealed class CadCommandLineService : ICadCommandLineService
             return ExecuteFit(request);
         }
 
+        var option = CadCommandLineSyntax.NormalizeCommandName(request.Arguments[0]);
+        if (option is "P" or "PREV" or "PREVIOUS")
+        {
+            return request.Context.ZoomPrevious()
+                ? Success(CadUiText.Get(LangKeys.L10nTerminalViewFitted))
+                : Failure(CadUiText.Get(LangKeys.L10nTerminalNothingToUndo));
+        }
+        if (option is "O" or "OBJ" or "OBJECT" or "S" or "SEL" or "SELECTION")
+        {
+            return request.Context.ZoomToSelection()
+                ? Success(CadUiText.Get(LangKeys.L10nTerminalViewFitted))
+                : Failure(CadUiText.Get(LangKeys.L10nTerminalNothingSelected));
+        }
+
         return Usage("ZOOM EXTENTS");
+    }
+
+    private static CadCommandLineResult ExecuteExplode(CadCommandLineRequest request)
+    {
+        var result = request.Context.ExplodeSelection();
+        return !string.IsNullOrEmpty(result)
+            ? Success(result)
+            : Failure(CadUiText.Get("NothingToExplode"));
+    }
+
+    private static CadCommandLineResult ExecutePurge(CadCommandLineRequest request)
+    {
+        var result = request.Context.PurgeUnused();
+        return !string.IsNullOrEmpty(result)
+            ? Success(result)
+            : Failure(CadUiText.Get("NothingToPurge"));
+    }
+
+    private static CadCommandLineResult ExecuteInsert(CadCommandLineRequest request)
+    {
+        if (request.Arguments.Count == 0 || string.IsNullOrWhiteSpace(request.Arguments[0]))
+            return Usage("INSERT <block>");
+        return request.Context.BeginBlockInsertionByName(request.Arguments[0])
+            ? Success(CadUiText.Format(LangKeys.L10nTerminalModeActiveFormat, ModeName(CadCommandLineDrawingMode.InsertBlock)))
+            : Failure($"Block not found: {request.Arguments[0]}");
     }
 
     private static CadCommandLineResult ExecuteErase(CadCommandLineRequest request)

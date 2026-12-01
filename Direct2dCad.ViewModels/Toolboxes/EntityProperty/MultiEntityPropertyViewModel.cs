@@ -22,12 +22,19 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
         IEnumerable<EntityId> entityIds)
     {
         _documentViewModel = documentViewModel ?? throw new ArgumentNullException(nameof(documentViewModel));
-        _entityIds = entityIds?.Distinct().OrderBy(id => id.Value).ToArray()
-            ?? throw new ArgumentNullException(nameof(entityIds));
-        if (_entityIds.Length < 2)
+        ArgumentNullException.ThrowIfNull(entityIds);
+        var idSet = new HashSet<EntityId>();
+        var uniqueIds = new List<EntityId>();
+        foreach (var id in entityIds)
+        {
+            if (idSet.Add(id))
+                uniqueIds.Add(id);
+        }
+        if (uniqueIds.Count < 2)
             throw new ArgumentException("Multi-entity properties require at least two entities.", nameof(entityIds));
 
-        _entityIdSet = _entityIds.ToHashSet();
+        _entityIds = uniqueIds.ToArray();
+        _entityIdSet = idSet;
 
         RefreshFromEntities();
         CadUiText.Track(this, static model => model.OnLanguageChanged());
@@ -197,26 +204,159 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
         {
             if (changes is { } kinds && TryRefreshPropertyGroups(entities, kinds))
                 return;
-            IsEditable = entities.All(entity =>
-                CadEntityAccessPolicy.IsEditable(_documentViewModel.CadEditor.Document, entity));
-            IsSameType = entities.All(entity => entity.GetType() == entities[0].GetType());
-            EntityTypeName = IsSameType
-                ? GetEntityTypeDisplayName(entities[0].GetType())
+
+            var document = _documentViewModel.CadEditor.Document;
+            var first = entities[0];
+            var firstType = first.GetType();
+            var firstLayerId = first.LayerId;
+            var firstZIndex = first.ZIndex;
+            var firstVisible = first.IsVisible;
+
+            var isEditable = CadEntityAccessPolicy.IsEditable(document, first);
+            var isSameType = true;
+            var sameLayer = true;
+            var sameZIndex = true;
+            var sameVisibility = true;
+            var supportsStrokeAppearance = CadEntityCapabilities.SupportsGraphicStyle(first);
+            var supportsStrokeStyle = CadEntityCapabilities.SupportsStrokeStyle(first);
+            var supportsStartEndCaps = supportsStrokeStyle && CadEntityCapabilities.SupportsStartEndCaps(first);
+            var supportsLineJoin = supportsStrokeStyle && CadEntityCapabilities.SupportsLineJoin(first);
+            var supportsOpacity = CadEntityCapabilities.SupportsOpacity(first);
+            var firstOpacity = supportsOpacity ? ResolveOpacity(first) : 0;
+            var sameOpacity = supportsOpacity;
+            var supportsFill = CadEntityCapabilities.SupportsFill(first);
+
+            var supportsByBlock = false;
+            var anyByBlock = false;
+            var firstColorSource = first.ColorSource;
+            var sameColorSource = true;
+            var firstStrokeColor = default(CadColor);
+            var sameStrokeColor = true;
+            var firstUseLayerLineWeight = first.UseLayerLineWeight;
+            var sameUseLayerLineWeight = true;
+            var firstLineWeight = 0d;
+            var sameLineWeight = true;
+            if (supportsStrokeAppearance)
+            {
+                supportsByBlock = document.TryGetBlock(first.OwnerBlockId, out var firstOwnerBlock) &&
+                                  firstOwnerBlock is { IsSystem: false };
+                anyByBlock = firstColorSource == CadColorSource.ByBlock;
+                firstStrokeColor = ResolveStrokeColor(first);
+                firstLineWeight = ResolveLineWeight(first).Value;
+            }
+
+            var firstStrokeStyle = first.StrokeStyle;
+            var sameStartCap = supportsStrokeStyle;
+            var sameEndCap = supportsStrokeStyle;
+            var sameDashCap = supportsStrokeStyle;
+            var sameDashStyle = supportsStrokeStyle;
+            var sameLineJoin = supportsStrokeStyle;
+
+            for (var i = 1; i < entities.Count; i++)
+            {
+                var entity = entities[i];
+                if (isEditable && !CadEntityAccessPolicy.IsEditable(document, entity))
+                    isEditable = false;
+                if (isSameType && entity.GetType() != firstType)
+                    isSameType = false;
+                if (sameLayer && !entity.LayerId.Equals(firstLayerId))
+                    sameLayer = false;
+                if (sameZIndex && entity.ZIndex != firstZIndex)
+                    sameZIndex = false;
+                if (sameVisibility && entity.IsVisible != firstVisible)
+                    sameVisibility = false;
+
+                if (supportsStrokeAppearance)
+                {
+                    if (!CadEntityCapabilities.SupportsGraphicStyle(entity))
+                    {
+                        supportsStrokeAppearance = false;
+                    }
+                    else
+                    {
+                        if (supportsByBlock &&
+                            (!document.TryGetBlock(entity.OwnerBlockId, out var ownerBlock) || ownerBlock is not { IsSystem: false }))
+                            supportsByBlock = false;
+                        if (!anyByBlock && entity.ColorSource == CadColorSource.ByBlock)
+                            anyByBlock = true;
+                        if (sameColorSource && entity.ColorSource != firstColorSource)
+                            sameColorSource = false;
+                        if (sameStrokeColor && ResolveStrokeColor(entity) != firstStrokeColor)
+                            sameStrokeColor = false;
+                        if (sameUseLayerLineWeight && entity.UseLayerLineWeight != firstUseLayerLineWeight)
+                            sameUseLayerLineWeight = false;
+                        if (sameLineWeight && !ResolveLineWeight(entity).Value.Equals(firstLineWeight))
+                            sameLineWeight = false;
+                    }
+                }
+
+                if (supportsStrokeStyle)
+                {
+                    if (!CadEntityCapabilities.SupportsStrokeStyle(entity))
+                    {
+                        supportsStrokeStyle = false;
+                        supportsStartEndCaps = false;
+                        supportsLineJoin = false;
+                    }
+                    else
+                    {
+                        if (supportsStartEndCaps && !CadEntityCapabilities.SupportsStartEndCaps(entity))
+                            supportsStartEndCaps = false;
+                        if (supportsLineJoin && !CadEntityCapabilities.SupportsLineJoin(entity))
+                            supportsLineJoin = false;
+                        var style = entity.StrokeStyle;
+                        if (sameStartCap && style.StartCap != firstStrokeStyle.StartCap)
+                            sameStartCap = false;
+                        if (sameEndCap && style.EndCap != firstStrokeStyle.EndCap)
+                            sameEndCap = false;
+                        if (sameDashCap && style.DashCap != firstStrokeStyle.DashCap)
+                            sameDashCap = false;
+                        if (sameDashStyle && style.DashStyle != firstStrokeStyle.DashStyle)
+                            sameDashStyle = false;
+                        if (sameLineJoin && style.LineJoin != firstStrokeStyle.LineJoin)
+                            sameLineJoin = false;
+                    }
+                }
+
+                if (supportsOpacity)
+                {
+                    if (!CadEntityCapabilities.SupportsOpacity(entity))
+                        supportsOpacity = false;
+                    else if (sameOpacity && !ResolveOpacity(entity).Equals(firstOpacity))
+                        sameOpacity = false;
+                }
+
+                if (supportsFill && !CadEntityCapabilities.SupportsFill(entity))
+                    supportsFill = false;
+
+                if (!isEditable && !isSameType && !sameLayer && !sameZIndex && !sameVisibility &&
+                    !supportsStrokeAppearance && !supportsStrokeStyle && !supportsOpacity && !supportsFill)
+                    break;
+            }
+
+            IsEditable = isEditable;
+            IsSameType = isSameType;
+            EntityTypeName = isSameType
+                ? GetEntityTypeDisplayName(firstType)
                 : GetLocalizedText("MultipleEntityTypes", "Multiple entity types");
 
-            RefreshLayerOptions(entities);
-            ZIndex = GetCommonValue(entities, entity => entity.ZIndex);
-            HasMixedZIndex = ZIndex is null;
-            IsVisible = GetCommonValue(entities, entity => entity.IsVisible);
-            HasMixedVisibility = IsVisible is null;
+            ApplyLayerOptions(document, sameLayer ? firstLayerId : null);
+            ZIndex = sameZIndex ? firstZIndex : null;
+            HasMixedZIndex = !sameZIndex;
+            IsVisible = sameVisibility ? firstVisible : null;
+            HasMixedVisibility = !sameVisibility;
 
-            SupportsStrokeAppearance = entities.All(CadEntityCapabilities.SupportsGraphicStyle);
-            SupportsStrokeStyle = entities.All(CadEntityCapabilities.SupportsStrokeStyle);
-            SupportsStartEndCaps = SupportsStrokeStyle && entities.All(CadEntityCapabilities.SupportsStartEndCaps);
-            SupportsLineJoin = SupportsStrokeStyle && entities.All(CadEntityCapabilities.SupportsLineJoin);
-            if (SupportsStrokeAppearance)
+            SupportsStrokeAppearance = supportsStrokeAppearance;
+            SupportsStrokeStyle = supportsStrokeStyle;
+            SupportsStartEndCaps = supportsStartEndCaps;
+            SupportsLineJoin = supportsLineJoin;
+            if (supportsStrokeAppearance)
             {
-                RefreshStrokeAppearanceProperties(entities);
+                ApplyColorSourceProperties(supportsByBlock || anyByBlock, sameColorSource ? firstColorSource : null);
+                StrokeColor = firstStrokeColor;
+                HasMixedStrokeColor = !sameStrokeColor;
+                UseByLayerLineWeight = sameUseLayerLineWeight ? firstUseLayerLineWeight : null;
+                LineWeight = sameLineWeight ? firstLineWeight : null;
             }
             else
             {
@@ -229,11 +369,17 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
                 LineWeight = null;
             }
 
-            SupportsOpacity = entities.All(CadEntityCapabilities.SupportsOpacity);
-            Opacity = SupportsOpacity ? GetCommonValue(entities, ResolveOpacity) : null;
+            SupportsOpacity = supportsOpacity;
+            Opacity = supportsOpacity && sameOpacity ? firstOpacity : null;
 
-            RefreshFillProperties(entities);
-            RefreshStrokeStyleProperties(entities);
+            ApplyFillProperties(entities, supportsFill);
+            ApplyStrokeStyleProperties(
+                supportsStrokeStyle,
+                sameStartCap ? firstStrokeStyle.StartCap : null,
+                sameEndCap ? firstStrokeStyle.EndCap : null,
+                sameDashCap ? firstStrokeStyle.DashCap : null,
+                sameDashStyle ? firstStrokeStyle.DashStyle : null,
+                sameLineJoin ? firstStrokeStyle.LineJoin : null);
         }
         finally
         {
@@ -426,10 +572,8 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
         return _entities;
     }
 
-    private void RefreshLayerOptions(IReadOnlyList<CadEntity> entities)
+    private void ApplyLayerOptions(CadDocument document, LayerId? commonLayerId)
     {
-        var document = _documentViewModel.CadEditor.Document;
-        var commonLayerId = GetCommonValue(entities, entity => entity.LayerId);
         LayerOptions = document.Layers.Values
             .Where(layer => commonLayerId == layer.Id ||
                             CadEntityAccessPolicy.CanAddToLayer(document, layer.Id))
@@ -446,7 +590,21 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
 
     private void RefreshFillProperties(IReadOnlyList<CadEntity> entities)
     {
-        SupportsFill = entities.All(CadEntityCapabilities.SupportsFill);
+        var supportsFill = true;
+        for (var i = 0; i < entities.Count; i++)
+        {
+            if (!CadEntityCapabilities.SupportsFill(entities[i]))
+            {
+                supportsFill = false;
+                break;
+            }
+        }
+        ApplyFillProperties(entities, supportsFill);
+    }
+
+    private void ApplyFillProperties(IReadOnlyList<CadEntity> entities, bool supportsFill)
+    {
+        SupportsFill = supportsFill;
         if (!SupportsFill)
         {
             FillStyleOptions = [];
@@ -458,33 +616,88 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
 
         var document = _documentViewModel.CadEditor.Document;
         FillStyleOptions = FillStyleCatalog.BuildFillStyleOptions(document);
-        var firstOption = FillStyleCatalog.FindFillStyleOption(document, FillStyleOptions, entities[0].GetFillStyleId());
-        SelectedFillStyleOption = entities.Skip(1).All(entity => Equals(firstOption,
-            FillStyleCatalog.FindFillStyleOption(document, FillStyleOptions, entity.GetFillStyleId())))
-            ? firstOption
-            : null;
-        HasMixedFillStyle = SelectedFillStyleOption is null;
+        var styleCache = new Dictionary<StyleId, (FillStyleOption? Option, CadColor Color)>();
+        (FillStyleOption? Option, CadColor Color) ResolveFill(StyleId? styleId)
+        {
+            if (styleId is { } id && styleCache.TryGetValue(id, out var cached))
+                return cached;
+            var entry = (
+                FillStyleCatalog.FindFillStyleOption(document, FillStyleOptions, styleId),
+                FillStyleCatalog.ResolveFillColor(document, styleId, FillStyleCatalog.DefaultFillColor));
+            if (styleId is { } key)
+                styleCache[key] = entry;
+            return entry;
+        }
 
-        FillColor = FillStyleCatalog.ResolveFillColor(document, entities[0].GetFillStyleId(), FillStyleCatalog.DefaultFillColor);
-        HasMixedFillColor = entities.Skip(1).Any(entity =>
-            FillStyleCatalog.ResolveFillColor(document, entity.GetFillStyleId(), FillStyleCatalog.DefaultFillColor) != FillColor);
+        var firstStyleId = entities[0].GetFillStyleId();
+        var (firstOption, firstColor) = ResolveFill(firstStyleId);
+        var sameFillStyle = true;
+        var sameFillColor = true;
+        for (var i = 1; i < entities.Count; i++)
+        {
+            var styleId = entities[i].GetFillStyleId();
+            if (Nullable.Equals(styleId, firstStyleId))
+                continue;
+            var (option, color) = ResolveFill(styleId);
+            if (sameFillStyle && !Equals(firstOption, option))
+                sameFillStyle = false;
+            if (sameFillColor && color != firstColor)
+                sameFillColor = false;
+            if (!sameFillStyle && !sameFillColor)
+                break;
+        }
+
+        SelectedFillStyleOption = sameFillStyle ? firstOption : null;
+        HasMixedFillStyle = SelectedFillStyleOption is null;
+        FillColor = firstColor;
+        HasMixedFillColor = !sameFillColor;
     }
 
     private void RefreshStrokeAppearanceProperties(IReadOnlyList<CadEntity> entities)
     {
-        RefreshColorSourceProperties(entities);
-        StrokeColor = ResolveStrokeColor(entities[0]);
-        HasMixedStrokeColor = entities.Skip(1).Any(entity => ResolveStrokeColor(entity) != StrokeColor);
-        UseByLayerLineWeight = GetCommonValue(entities, entity => entity.UseLayerLineWeight);
-        LineWeight = GetCommonValue(entities, entity => ResolveLineWeight(entity).Value);
+        var document = _documentViewModel.CadEditor.Document;
+        var first = entities[0];
+        var supportsByBlock = document.TryGetBlock(first.OwnerBlockId, out var firstOwnerBlock) &&
+                              firstOwnerBlock is { IsSystem: false };
+        var anyByBlock = first.ColorSource == CadColorSource.ByBlock;
+        var firstSource = first.ColorSource;
+        var sameSource = true;
+        var firstStrokeColor = ResolveStrokeColor(first);
+        var sameStrokeColor = true;
+        var firstUseLayerLineWeight = first.UseLayerLineWeight;
+        var sameUseLayerLineWeight = true;
+        var firstLineWeight = ResolveLineWeight(first).Value;
+        var sameLineWeight = true;
+
+        for (var i = 1; i < entities.Count; i++)
+        {
+            var entity = entities[i];
+            if (supportsByBlock &&
+                (!document.TryGetBlock(entity.OwnerBlockId, out var ownerBlock) || ownerBlock is not { IsSystem: false }))
+                supportsByBlock = false;
+            if (!anyByBlock && entity.ColorSource == CadColorSource.ByBlock)
+                anyByBlock = true;
+            if (sameSource && entity.ColorSource != firstSource)
+                sameSource = false;
+            if (sameStrokeColor && ResolveStrokeColor(entity) != firstStrokeColor)
+                sameStrokeColor = false;
+            if (sameUseLayerLineWeight && entity.UseLayerLineWeight != firstUseLayerLineWeight)
+                sameUseLayerLineWeight = false;
+            if (sameLineWeight && !ResolveLineWeight(entity).Value.Equals(firstLineWeight))
+                sameLineWeight = false;
+            if (!supportsByBlock && anyByBlock && !sameSource && !sameStrokeColor && !sameUseLayerLineWeight && !sameLineWeight)
+                break;
+        }
+
+        ApplyColorSourceProperties(supportsByBlock || anyByBlock, sameSource ? firstSource : null);
+        StrokeColor = firstStrokeColor;
+        HasMixedStrokeColor = !sameStrokeColor;
+        UseByLayerLineWeight = sameUseLayerLineWeight ? firstUseLayerLineWeight : null;
+        LineWeight = sameLineWeight ? firstLineWeight : null;
     }
 
-    private void RefreshColorSourceProperties(IReadOnlyList<CadEntity> entities)
+    private void ApplyColorSourceProperties(bool includeByBlock, CadColorSource? commonSource)
     {
-        var document = _documentViewModel.CadEditor.Document;
-        var supportsByBlock = entities.All(entity =>
-            document.TryGetBlock(entity.OwnerBlockId, out var ownerBlock) &&
-            ownerBlock is { IsSystem: false });
         var options = new List<EntityColorSourceOption>
         {
             new EntityColorSourceOption(
@@ -494,7 +707,7 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
                 CadColorSource.Explicit,
                 GetLocalizedText("Explicit", "Explicit"))
         };
-        if (supportsByBlock || entities.Any(entity => entity.ColorSource == CadColorSource.ByBlock))
+        if (includeByBlock)
         {
             options.Add(new EntityColorSourceOption(
                 CadColorSource.ByBlock,
@@ -502,10 +715,6 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
         }
 
         ColorSourceOptions = options;
-        var firstSource = entities[0].ColorSource;
-        CadColorSource? commonSource = entities.Skip(1).All(entity => entity.ColorSource == firstSource)
-            ? firstSource
-            : null;
         SelectedColorSourceOption = commonSource is { } source
             ? ColorSourceOptions.FirstOrDefault(option => option.Value == source)
             : null;
@@ -519,6 +728,47 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
     {
         if (!SupportsStrokeStyle)
         {
+            ApplyStrokeStyleProperties(false, null, null, null, null, null);
+            return;
+        }
+
+        var first = entities[0].StrokeStyle;
+        var sameStartCap = true;
+        var sameEndCap = true;
+        var sameDashCap = true;
+        var sameDashStyle = true;
+        var sameLineJoin = true;
+        for (var i = 1; i < entities.Count; i++)
+        {
+            var style = entities[i].StrokeStyle;
+            if (sameStartCap && style.StartCap != first.StartCap) sameStartCap = false;
+            if (sameEndCap && style.EndCap != first.EndCap) sameEndCap = false;
+            if (sameDashCap && style.DashCap != first.DashCap) sameDashCap = false;
+            if (sameDashStyle && style.DashStyle != first.DashStyle) sameDashStyle = false;
+            if (sameLineJoin && style.LineJoin != first.LineJoin) sameLineJoin = false;
+            if (!sameStartCap && !sameEndCap && !sameDashCap && !sameDashStyle && !sameLineJoin)
+                break;
+        }
+
+        ApplyStrokeStyleProperties(
+            true,
+            sameStartCap ? first.StartCap : null,
+            sameEndCap ? first.EndCap : null,
+            sameDashCap ? first.DashCap : null,
+            sameDashStyle ? first.DashStyle : null,
+            sameLineJoin ? first.LineJoin : null);
+    }
+
+    private void ApplyStrokeStyleProperties(
+        bool supportsStrokeStyle,
+        CadStrokeCap? startCap,
+        CadStrokeCap? endCap,
+        CadStrokeCap? dashCap,
+        CadStrokeDashStyle? dashStyle,
+        CadStrokeLineJoin? lineJoin)
+    {
+        if (!supportsStrokeStyle)
+        {
             SelectedStartCapOption = null;
             SelectedEndCapOption = null;
             SelectedDashCapOption = null;
@@ -527,31 +777,11 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
             return;
         }
 
-        SelectedStartCapOption = FindCommonOption(
-            entities,
-            entity => entity.StrokeStyle.StartCap,
-            StrokeCapOptions,
-            option => option.Value);
-        SelectedEndCapOption = FindCommonOption(
-            entities,
-            entity => entity.StrokeStyle.EndCap,
-            StrokeCapOptions,
-            option => option.Value);
-        SelectedDashCapOption = FindCommonOption(
-            entities,
-            entity => entity.StrokeStyle.DashCap,
-            StrokeCapOptions,
-            option => option.Value);
-        SelectedDashStyleOption = FindCommonOption(
-            entities,
-            entity => entity.StrokeStyle.DashStyle,
-            StrokeDashStyleOptions,
-            option => option.Value);
-        SelectedLineJoinOption = FindCommonOption(
-            entities,
-            entity => entity.StrokeStyle.LineJoin,
-            StrokeLineJoinOptions,
-            option => option.Value);
+        SelectedStartCapOption = startCap is { } sc ? StrokeCapOptions.FirstOrDefault(o => o.Value == sc) : null;
+        SelectedEndCapOption = endCap is { } ec ? StrokeCapOptions.FirstOrDefault(o => o.Value == ec) : null;
+        SelectedDashCapOption = dashCap is { } dc ? StrokeCapOptions.FirstOrDefault(o => o.Value == dc) : null;
+        SelectedDashStyleOption = dashStyle is { } ds ? StrokeDashStyleOptions.FirstOrDefault(o => o.Value == ds) : null;
+        SelectedLineJoinOption = lineJoin is { } lj ? StrokeLineJoinOptions.FirstOrDefault(o => o.Value == lj) : null;
     }
 
     private void UpdateStrokeStyles(
@@ -613,26 +843,16 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
         _ => 1
     };
 
-    private static TOption? FindCommonOption<TValue, TOption>(
-        IReadOnlyList<CadEntity> entities,
-        Func<CadEntity, TValue> selector,
-        IReadOnlyList<TOption> options,
-        Func<TOption, TValue> optionSelector)
-        where TOption : class
-    {
-        var value = selector(entities[0]);
-        if (entities.Skip(1).Any(entity => !EqualityComparer<TValue>.Default.Equals(selector(entity), value)))
-            return null;
-
-        return options.FirstOrDefault(option =>
-            EqualityComparer<TValue>.Default.Equals(optionSelector(option), value));
-    }
-
     private static T? GetCommonValue<T>(IReadOnlyList<CadEntity> entities, Func<CadEntity, T> selector)
         where T : struct, IEquatable<T>
     {
         var first = selector(entities[0]);
-        return entities.Skip(1).All(entity => selector(entity).Equals(first)) ? first : null;
+        for (var i = 1; i < entities.Count; i++)
+        {
+            if (!selector(entities[i]).Equals(first))
+                return null;
+        }
+        return first;
     }
 
     private static string GetEntityTypeDisplayName(Type entityType)

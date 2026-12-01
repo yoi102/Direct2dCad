@@ -382,6 +382,7 @@ public sealed class LocalizationReviewTests
             context.ViewModel.DocumentExplorer.RefreshDocuments();
             context.ViewModel.Blocks.Attach(document);
             context.ViewModel.Layers.Attach(document);
+            context.ViewModel.EntitySearch.IsOpen = true;
             context.ViewModel.EntitySearch.Attach(document);
             var blockDefProps = new BlockDefinitionPropertyViewModel(document, blockId, context.Context.Platform);
             document.SelectEntities([blockRef]);

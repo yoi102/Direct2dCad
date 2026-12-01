@@ -54,6 +54,26 @@ public partial class CadDocumentViewModel
             if (double.IsFinite(value) && value is > 0 and <= 180) SetSnapping(CadEditor.Document.ViewSettings.Snap with { PolarIncrementDegrees = value });
         }
     }
+    public bool IsEndpointSnapEnabled
+    {
+        get => (CadEditor.Document.ViewSettings.Snap.Modes & CadObjectSnapModes.Endpoint) != 0;
+        set => SetSnapMode(CadObjectSnapModes.Endpoint, value);
+    }
+    public bool IsMidpointSnapEnabled
+    {
+        get => (CadEditor.Document.ViewSettings.Snap.Modes & CadObjectSnapModes.Midpoint) != 0;
+        set => SetSnapMode(CadObjectSnapModes.Midpoint, value);
+    }
+    public bool IsCenterSnapEnabled
+    {
+        get => (CadEditor.Document.ViewSettings.Snap.Modes & CadObjectSnapModes.Center) != 0;
+        set => SetSnapMode(CadObjectSnapModes.Center, value);
+    }
+    public bool IsIntersectionSnapEnabled
+    {
+        get => (CadEditor.Document.ViewSettings.Snap.Modes & CadObjectSnapModes.Intersection) != 0;
+        set => SetSnapMode(CadObjectSnapModes.Intersection, value);
+    }
     public bool IsPerpendicularSnapEnabled
     {
         get => (CadEditor.Document.ViewSettings.Snap.Modes & CadObjectSnapModes.Perpendicular) != 0;
@@ -64,9 +84,42 @@ public partial class CadDocumentViewModel
         get => (CadEditor.Document.ViewSettings.Snap.Modes & CadObjectSnapModes.Tangent) != 0;
         set => SetSnapMode(CadObjectSnapModes.Tangent, value);
     }
+    public bool IsQuadrantSnapEnabled
+    {
+        get => (CadEditor.Document.ViewSettings.Snap.Modes & CadObjectSnapModes.Quadrant) != 0;
+        set => SetSnapMode(CadObjectSnapModes.Quadrant, value);
+    }
+    public bool IsNearestSnapEnabled
+    {
+        get => (CadEditor.Document.ViewSettings.Snap.Modes & CadObjectSnapModes.Nearest) != 0;
+        set => SetSnapMode(CadObjectSnapModes.Nearest, value);
+    }
+    public double ObjectSnapTolerance
+    {
+        get => CadEditor.Document.ViewSettings.Snap.ScreenTolerance;
+        set
+        {
+            if (double.IsFinite(value) && value is >= 2 and <= 30)
+                SetSnapping(CadEditor.Document.ViewSettings.Snap with { ScreenTolerance = value });
+        }
+    }
     public string SnapCandidateDisplay => _objectSnap.Current is { } candidate ? CadUiText.Get("Snap" + candidate.Kind) : "";
     public bool HasSnapCandidates => _objectSnap.Candidates.Count > 1;
+    public string SnapCandidateStatusText
+    {
+        get
+        {
+            var label = SnapCandidateDisplay;
+            if (string.IsNullOrEmpty(label))
+                return string.Empty;
+            if (!HasSnapCandidates)
+                return label;
+            var gesture = Services.Input.CadShortcuts.GetDisplayGesture("dynamic.NextSnapCandidate");
+            return string.IsNullOrEmpty(gesture) ? label : $"{label} ({gesture})";
+        }
+    }
     public bool HasActiveDrawingTool => CadCanvasToolMode != CadCanvasToolMode.Select;
+    public bool CanFinishCurrentStep => CanCompletePointSequence || CanAdvanceEdit || CanAdvanceTransform || CanFinishMeasure;
     public string CurrentToolNameDisplay => CadUiText.Get(IsGripEditing ? "GripEdit" : CadCanvasToolMode.ToString());
     public bool CanEditDocument => !CadEditor.Document.IsReadOnly;
     public string PropertyContext => CadEditor.Selection.EntityIds.Count switch
@@ -76,7 +129,8 @@ public partial class CadDocumentViewModel
         _ => CadUiText.Get(LangKeys.MultipleEntitySettings)
     };
 
-    public CadPointD? DrawingAnchor => _dimensionAnchors.LastOrDefault()?.Point ?? _drawingState.PendingPolylinePoints.LastOrDefaultNullable() ??
+    public CadPointD? DrawingAnchor => _measurePoints.LastOrDefaultNullable() ?? _transformBasePoint ??
+        _dimensionAnchors.LastOrDefault()?.Point ?? _drawingState.PendingPolylinePoints.LastOrDefaultNullable() ??
         _drawingState.PendingPolygonPoints.LastOrDefaultNullable() ?? _drawingState.PendingSplinePoints.LastOrDefaultNullable() ??
         _drawingState.PendingEllipsePoints.LastOrDefaultNullable() ?? _drawingState.PendingCircleSecondPoint ??
         _drawingState.PendingArcStartPoint ?? _drawingState.PendingWorldPoint;
@@ -91,6 +145,9 @@ public partial class CadDocumentViewModel
         if (IsBooleanTool) return BooleanPrompt;
         if (IsDimensionTool) return DimensionPrompt;
         if (IsCurveEditTool) return EditPrompt;
+        if (IsTransformTool) return TransformPrompt;
+        if (IsMeasureTool) return MeasurePrompt;
+        if (IsMatchPropertiesTool) return MatchPropertiesPrompt;
         if (CadCanvasToolMode == CadCanvasToolMode.Select) return CadUiText.Get(LangKeys.SelectPrompt);
         var detailed = DetailedDrawingStep();
         if (detailed is not null)
@@ -160,7 +217,7 @@ public partial class CadDocumentViewModel
 
     [RelayCommand] private void FinishStep() => CompleteCurrentDrawing();
     [RelayCommand] private void CancelStep() => Escape();
-    [RelayCommand] private void CycleSnapCandidate() { _objectSnap.Cycle(); OnPropertyChanged(nameof(SnapCandidateDisplay)); RequestOverlayRender(); }
+    [RelayCommand] private void CycleSnapCandidate() { _objectSnap.Cycle(); OnPropertyChanged(nameof(SnapCandidateDisplay)); OnPropertyChanged(nameof(SnapCandidateStatusText)); RequestOverlayRender(); }
 
     private void SetSnapMode(CadObjectSnapModes mode, bool enabled) => SetSnapping(CadEditor.Document.ViewSettings.Snap with
     { Modes = enabled ? CadEditor.Document.ViewSettings.Snap.Modes | mode : CadEditor.Document.ViewSettings.Snap.Modes & ~mode });
@@ -176,13 +233,25 @@ public partial class CadDocumentViewModel
     {
         OnPropertyChanged(nameof(CanUndoCurrentDrawingStep));
         OnPropertyChanged(nameof(CanCompletePointSequence));
+        OnPropertyChanged(nameof(CanFinishCurrentStep));
         OnPropertyChanged(nameof(CanActivateDoubleClickObjectOrSpace));
         RefreshDynamicInput();
         RefreshDimensionContext();
         NotifyEditUx();
+        UnlockSelectedEntitiesCommand.NotifyCanExecuteChanged();
         foreach (var name in new[]
         {
             nameof(IsCurveEditTool),
+            nameof(IsTransformTool),
+            nameof(IsMeasureTool),
+            nameof(IsMatchPropertiesTool),
+            nameof(CanExplodeSelection),
+            nameof(HasLockedSelectedEntities),
+            nameof(HasEditHudSurface),
+            nameof(HasEditSelection),
+            nameof(HasMirrorParameters),
+            nameof(MeasureSummaryText),
+            nameof(HasMeasureSummary),
             nameof(HasDistanceParameter),
             nameof(HasChamferParameter),
             nameof(HasRectArrayParameters),
@@ -201,10 +270,18 @@ public partial class CadDocumentViewModel
             nameof(IsOrthoEnabled),
             nameof(IsPolarEnabled),
             nameof(PolarIncrementDegrees),
+            nameof(IsEndpointSnapEnabled),
+            nameof(IsMidpointSnapEnabled),
+            nameof(IsCenterSnapEnabled),
+            nameof(IsIntersectionSnapEnabled),
             nameof(IsPerpendicularSnapEnabled),
             nameof(IsTangentSnapEnabled),
+            nameof(IsQuadrantSnapEnabled),
+            nameof(IsNearestSnapEnabled),
+            nameof(ObjectSnapTolerance),
             nameof(SnapCandidateDisplay),
-            nameof(HasSnapCandidates)
+            nameof(HasSnapCandidates),
+            nameof(SnapCandidateStatusText)
         }) OnPropertyChanged(name);
         PublishCurrentStepPrompt();
     }

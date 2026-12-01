@@ -25,7 +25,7 @@ public sealed class CadDynamicInputField : ObservableObject
         "Length" => "L:",
         "Width" => "W:",
         "Height" => "H:",
-        "GripScale" => "S:",
+        "GripScale" or "Scale" => "S:",
         "AxisX" or "EditSpacingX" => "X:",
         "AxisY" or "EditSpacingY" => "Y:",
         "EditRadius" => "R:",
@@ -79,6 +79,7 @@ public sealed class CadDynamicInputField : ObservableObject
             "EditSpacingY" => "ArraySpacingY",
             "EditCount" => "ArrayCount",
             "EditSweep" => "ArraySweep",
+            "Scale" => "ScaleFactor",
             _ => key
         }) + (IsAngle ? " (°)" : "");
         _changed = changed;
@@ -100,7 +101,7 @@ public sealed class CadDynamicInputField : ObservableObject
 
 public partial class CadDocumentViewModel
 {
-    private enum DynamicInputKind { None, Coordinates, Polar, Radius, Diameter, Rectangle, Curve, EditParameters, Grip }
+    private enum DynamicInputKind { None, Coordinates, Polar, Radius, Diameter, Rectangle, Curve, EditParameters, Grip, TransformAngle, TransformScale }
     private (CadCanvasToolMode Mode, DynamicInputKind Kind, CadPointD? Anchor, int Phase, CadUnit Unit, string Culture)? _dynamicInputStep;
     private DynamicInputKind _dynamicInputKind;
     private CadPointD _dynamicInputPointer;
@@ -109,9 +110,8 @@ public partial class CadDocumentViewModel
     private bool _isDynamicInputInteracting;
     public ObservableCollection<CadDynamicInputField> DynamicInputFields { get; } = [];
     [ObservableProperty] public partial string DynamicInputError { get; private set; } = "";
-    public bool HasDynamicInput => CanEditDocument && (_gripDrag.IsActive || HasActiveDrawingTool &&
-        CadCanvasToolMode is not (CadCanvasToolMode.InsertBlock or CadCanvasToolMode.LayoutViewport) && !IsPastePreviewActive && !IsBooleanTool &&
-        (!IsCurveEditTool || GetEditDynamicInputKeys().Length > 0));
+    public bool HasDynamicInput => (CanEditDocument || IsMeasureTool) && (_gripDrag.IsActive || IsPastePreviewActive || HasActiveDrawingTool &&
+        !IsBooleanTool && !IsMatchPropertiesTool && (!IsCurveEditTool || GetEditDynamicInputKeys().Length > 0) && (!IsTransformTool || _transformReady));
     public string DynamicInputHint => CadUiText.Get("DynamicInputHint");
     public string DynamicInputUnit => CadUnitConversion.GetSymbol(DocumentUnit);
     public (CadPointD? Anchor, CadPointD Point, CadPointD XCorner, CadPointD YCorner) DynamicInputScreenGeometry
@@ -135,6 +135,19 @@ public partial class CadDocumentViewModel
         if (!HasDynamicInput) return DynamicInputKind.None;
         if (_gripDrag.IsActive) return DynamicInputKind.Grip;
         if (IsCurveEditTool) return DynamicInputKind.EditParameters;
+        if (IsTransformTool)
+        {
+            if (!_transformReady) return DynamicInputKind.None;
+            if (_transformBasePoint is null) return DynamicInputKind.Coordinates;
+            return CadCanvasToolMode switch
+            {
+                CadCanvasToolMode.Rotate => DynamicInputKind.TransformAngle,
+                CadCanvasToolMode.Scale => DynamicInputKind.TransformScale,
+                _ => DynamicInputKind.Polar
+            };
+        }
+        if (IsMeasureTool)
+            return _measurePoints.Count == 0 ? DynamicInputKind.Coordinates : DynamicInputKind.Polar;
         if (GetCurveDynamicInputKeys().Length > 0) return DynamicInputKind.Curve;
         if (IsDimensionTool)
         {
@@ -163,7 +176,7 @@ public partial class CadDocumentViewModel
     {
         var kind = GetDynamicInputKind();
         var step = (CadCanvasToolMode, kind, DynamicInputAnchor,
-            _dimensionAnchors.Count + _drawingState.PendingEllipsePoints.Count +
+            _dimensionAnchors.Count + _drawingState.PendingEllipsePoints.Count + _measurePoints.Count + TransformDynamicPhase +
             (_drawingState.PendingArcStartPoint is null ? 0 : 1) + (_drawingState.PendingCircleSecondPoint is null ? 0 : 1),
             DocumentUnit, CultureInfo.CurrentUICulture.Name);
         if (_dynamicInputStep != step)
@@ -184,6 +197,8 @@ public partial class CadDocumentViewModel
                 DynamicInputKind.Curve => GetCurveDynamicInputKeys(),
                 DynamicInputKind.EditParameters => GetEditDynamicInputKeys(),
                 DynamicInputKind.Grip => GetGripDynamicInputKeys(),
+                DynamicInputKind.TransformAngle => ["Angle"],
+                DynamicInputKind.TransformScale => ["Scale"],
                 _ => []
             };
             foreach (var key in keys) DynamicInputFields.Add(new(key, OnDynamicInputChanged));
@@ -209,6 +224,8 @@ public partial class CadDocumentViewModel
             DynamicInputKind.Curve => GetCurveDynamicInputValues(_drawingState, _dynamicInputPointer),
             DynamicInputKind.EditParameters => GetEditDynamicInputValues(),
             DynamicInputKind.Grip => GetGripDynamicInputValues(_dynamicInputPointer),
+            DynamicInputKind.TransformAngle => [ResolveCurrentTransformAngleDegrees(_dynamicInputPointer)],
+            DynamicInputKind.TransformScale => [ResolveCurrentTransformScaleFactor(_dynamicInputPointer)],
             _ => []
         };
     }
@@ -303,6 +320,16 @@ public partial class CadDocumentViewModel
             case DynamicInputKind.Grip:
                 if (!TryResolveGripDynamicInput(values, out point)) return false;
                 break;
+            case DynamicInputKind.TransformAngle:
+                var transformRadians = values[0] * Math.PI / 180.0;
+                var transformRadius = Math.Max(delta.Length, 10.0);
+                point = anchor + new CadVectorD(Math.Cos(transformRadians), Math.Sin(transformRadians)) * transformRadius;
+                break;
+            case DynamicInputKind.TransformScale:
+                if (values[0] <= 0) return false;
+                var scaleDirection = delta.Length > 1e-9 ? delta.Normalize() : CadVectorD.UnitX;
+                point = anchor + scaleDirection * (values[0] * Math.Max(_transformScaleReference, 1e-6));
+                break;
         }
         return double.IsFinite(point.X) && double.IsFinite(point.Y);
     }
@@ -350,6 +377,23 @@ public partial class CadDocumentViewModel
         {
             DynamicInputError = EditParametersValid ? "" : EditFeedback;
             return EditParametersValid;
+        }
+        if (_dynamicInputKind is DynamicInputKind.TransformAngle or DynamicInputKind.TransformScale)
+        {
+            if (!TryGetDynamicInputPoint(out _))
+            {
+                DynamicInputError = CadUiText.Get("InvalidDynamicInput");
+                return false;
+            }
+            var rawText = DynamicInputFields.Count > 0 ? DynamicInputFields[0].Text : "";
+            if (!double.TryParse(rawText, NumberStyles.Float, CultureInfo.InvariantCulture, out var scalar) || !double.IsFinite(scalar))
+            {
+                DynamicInputError = CadUiText.Get("InvalidDynamicInput");
+                return false;
+            }
+            var transformOk = TrySubmitTransformScalar(scalar);
+            DynamicInputError = transformOk ? "" : StepInputError;
+            return transformOk;
         }
         if (!HasDynamicInput || !TryGetDynamicInputPoint(out var point))
         {

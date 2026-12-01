@@ -27,6 +27,11 @@ public sealed class ToolSurfaceCoverageTests
                 "ArcStartEndRadius" or "ArcThreePoint" => "add_arc",
                 "Break" or "Chamfer" or "Extend" or "Fillet" or "Join" or "Offset" or "Trim" => "edit_curves",
                 "PolarArray" or "RectArray" => "array_entities",
+                "Move" => "move_entities",
+                "Copy" => "duplicate_entities",
+                "Rotate" or "Scale" or "Mirror" => "transform_entities",
+                "Measure" => "measure_geometry",
+                "MatchProperties" => "set_entity_stroke_style",
                 "DimAligned" or "DimAngular" or "DimDiameter" or "DimLinearX" or "DimLinearY" or "DimRadius" or "Leader" => "add_dimension",
                 _ => throw new InvalidOperationException($"AI coverage is missing for drawing mode {mode}.")
             };

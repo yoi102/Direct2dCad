@@ -40,10 +40,17 @@ public partial class CadDocumentViewModel
             AddBlockInsertionPreview(items, snappedMouseWorld);
             AddDrawingPreview(items, inputWorld);
             AddDimensionPreview(items, inputWorld);
+            AddTransformPreview(items, inputWorld);
+            AddMeasurePreview(items, inputWorld);
             if (_currentMousePoint is not null) AddSnapMarker(items, snappedMouseWorld);
             AddLayoutViewportCreationPreview(items, mousePoint);
         }
         AddEditPreview(items, _dynamicInputPointer);
+        if (_currentMousePoint is null && IsTransformTool)
+            AddTransformPreview(items, _dynamicInputPointer);
+        if (_currentMousePoint is null && IsMeasureTool)
+            AddMeasurePreview(items, _dynamicInputPointer);
+        AddMatchPropertiesPreview(items);
         AddBooleanPreview(items);
         AddDimensionAnchorMarkers(items);
         return items;

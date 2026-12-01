@@ -10,12 +10,17 @@ internal class FileDialogService : IFileDialogService
         var dialog = new OpenFileDialog { Filter = CadFileDialogFilters.ToWpfFilter(CadFileDialogFilters.Dxf), DefaultExt = ".dxf" };
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
-    public string? ExportDxfFile(string fileName)
+    public string? ExportDxfFile(string fileName) => ExportFile(CadFileDialogFilters.Dxf, ".dxf", fileName);
+    public string? ExportSvgFile(string fileName) => ExportFile(CadFileDialogFilters.Svg, ".svg", fileName);
+    public string? ExportPdfFile(string fileName) => ExportFile(CadFileDialogFilters.Pdf, ".pdf", fileName);
+    public string? ExportPngFile(string fileName) => ExportFile(CadFileDialogFilters.Png, ".png", fileName);
+
+    private static string? ExportFile(CadFileDialogFilter filter, string defaultExt, string fileName)
     {
         var dialog = new SaveFileDialog
         {
-            Filter = CadFileDialogFilters.ToWpfFilter(CadFileDialogFilters.Dxf),
-            DefaultExt = ".dxf",
+            Filter = CadFileDialogFilters.ToWpfFilter(filter),
+            DefaultExt = defaultExt,
             AddExtension = true,
             FileName = fileName,
             OverwritePrompt = false

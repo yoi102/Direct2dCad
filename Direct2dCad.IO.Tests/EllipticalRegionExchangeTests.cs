@@ -121,8 +121,10 @@ public sealed class EllipticalRegionExchangeTests
             Assert.Equal(region.Contours.SelectMany(c => c.Edges).Where(e => e.IsEllipse)
                 .Sum(e => Math.Abs(e.Sweep) >= Math.PI * 2 - 1e-10 ? 2 : 1), ellipseHatchEdges);
             var imported = await storage.ImportAsync(path);
-            Assert.Single(imported.Unsupported); Assert.Equal(1, imported.Unsupported["HATCH"]);
-            var edges = imported.Document.Entities.Values.SelectMany(CadPlanarCurves.Get).ToArray();
+            Assert.Empty(imported.Unsupported);
+            var importedRegion = Assert.Single(imported.Document.Entities.Values.OfType<CadRegion>());
+            Assert.Equal(region.Area, importedRegion.Area, 5);
+            var edges = imported.Document.Entities.Values.OfType<Curve>().Where(c => c is not CadRegion).SelectMany(CadPlanarCurves.Get).ToArray();
             var expected = region.Contours.SelectMany(c => c.Edges).ToArray();
             Assert.Equal(expected.Length, edges.Length);
             foreach (var edge in expected)

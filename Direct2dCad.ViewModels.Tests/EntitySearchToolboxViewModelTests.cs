@@ -14,6 +14,7 @@ public sealed class EntitySearchToolboxViewModelTests
         using var fixture = new CadToolboxTestContext();
         var editor = fixture.Document.CadEditor;
         editor.Execute(new AddLineCommand(CadPointD.Origin, new CadPointD(10, 0)));
+        fixture.Search.IsOpen = true;
         fixture.Search.Attach(fixture.Document);
         var original = Assert.Single(fixture.Search.Results);
         var notifications = 0;
@@ -33,6 +34,7 @@ public sealed class EntitySearchToolboxViewModelTests
     public void DetachedEditorChangesAndUndoRedoRefreshOncePerVersion()
     {
         using var fixture = new CadToolboxTestContext();
+        fixture.Search.IsOpen = true;
         fixture.Search.Attach(fixture.Document);
         var notifications = 0;
         fixture.Search.Results.CollectionChanged += (_, _) => notifications++;
@@ -59,6 +61,7 @@ public sealed class EntitySearchToolboxViewModelTests
         using var fixture = new CadToolboxTestContext();
         var editor = fixture.Document.CadEditor;
         editor.Execute(new AddLineCommand(CadPointD.Origin, new CadPointD(10, 0)));
+        fixture.Search.IsOpen = true;
         fixture.Search.Attach(fixture.Document);
         editor.ActiveOwnerBlockId = BlockId.PaperSpace;
         fixture.Publish();
@@ -78,6 +81,7 @@ public sealed class EntitySearchToolboxViewModelTests
         var editor = fixture.Document.CadEditor;
         var add = new AddLineCommand(CadPointD.Origin, new CadPointD(10, 0));
         editor.Execute(add);
+        fixture.Search.IsOpen = true;
         fixture.Search.Attach(fixture.Document);
         fixture.Search.SelectedLayerFilter = fixture.Search.LayerFilters.Single(x => x.LayerId == LayerId.Default);
         fixture.Search.SelectedTypeFilter = fixture.Search.TypeFilters.Single(x => x.TypeKey == "Line");
@@ -101,6 +105,7 @@ public sealed class EntitySearchToolboxViewModelTests
         first.Document.CadEditor.Execute(new AddLineCommand(CadPointD.Origin, new CadPointD(10, 0)));
         second.Document.CadEditor.Execute(new AddCircleCommand(CadPointD.Origin, 5));
         Assert.Equal(first.Document.CadEditor.DocumentChangeVersion, second.Document.CadEditor.DocumentChangeVersion);
+        first.Search.IsOpen = true;
         first.Search.Attach(first.Document);
         Assert.Equal("Line", Assert.Single(first.Search.Results).EntityType);
         first.Search.Attach(second.Document);
@@ -116,6 +121,7 @@ public sealed class EntitySearchToolboxViewModelTests
         editor.Execute(new AddLineCommand(CadPointD.Origin, new CadPointD(10, 0)));
         var viewport = editor.Document.GetLayout(LayoutId.Default).Viewports[0];
         document.ActivateLayout(LayoutId.Default);
+        fixture.Search.IsOpen = true;
         fixture.Search.Attach(document);
         Assert.Empty(fixture.Search.Results);
         document.ActivateLayoutViewport(viewport.Id);
@@ -144,6 +150,7 @@ public sealed class EntitySearchToolboxViewModelTests
         using var fixture = new CadToolboxTestContext();
         var editor = fixture.Document.CadEditor;
         editor.Execute(new AddLineCommand(CadPointD.Origin, new CadPointD(10, 0)));
+        fixture.Search.IsOpen = true;
         fixture.Search.Attach(fixture.Document);
         var original = Assert.Single(fixture.Search.Results);
         fixture.Search.RefreshCommand.Execute(null);
@@ -159,6 +166,28 @@ public sealed class EntitySearchToolboxViewModelTests
         fixture.Publish();
         Assert.Empty(fixture.Search.Results);
         Assert.False(fixture.Search.HasDocument);
+    }
+
+    [Fact]
+    public void ClosedSearchToolboxDefersRefreshUntilOpened()
+    {
+        using var fixture = new CadToolboxTestContext();
+        Assert.False(fixture.Search.IsOpen);
+        var editor = fixture.Document.CadEditor;
+        editor.Execute(new AddLineCommand(CadPointD.Origin, new CadPointD(10, 0)));
+        fixture.Search.Attach(fixture.Document);
+        Assert.Empty(fixture.Search.Results);
+
+        var notifications = 0;
+        fixture.Search.Results.CollectionChanged += (_, _) => notifications++;
+        editor.Execute(new AddCircleCommand(CadPointD.Origin, 5));
+        fixture.Publish();
+        Assert.Empty(fixture.Search.Results);
+        Assert.Equal(0, notifications);
+
+        fixture.Search.IsOpen = true;
+        Assert.Equal(2, fixture.Search.Results.Count);
+        Assert.Equal(1, notifications);
     }
 
 }

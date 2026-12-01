@@ -18,6 +18,8 @@ public interface IEntitySettingsPropertySectionViewModel
 {
     int ZIndex { get; set; }
     bool IsVisible { get; set; }
+    bool SupportsEntityLock => false;
+    bool IsLocked { get => false; set { } }
     bool SupportsGeometryOrientation => false;
     double GeometryRotationDegrees { get => 0; set { } }
     bool HasCurveMeasurement => false;
@@ -32,6 +34,9 @@ public interface IFillPropertySectionViewModel
     bool FillControlsEnabled { get; }
     CadColor FillColor { get; set; }
     bool FillColorControlsEnabled { get; }
+    bool HasHatchFill => false;
+    double HatchScale { get => 1.0; set { } }
+    double HatchAngleDegrees { get => 0.0; set { } }
 }
 
 public interface IStrokeAppearancePropertySectionViewModel

@@ -21,6 +21,64 @@ public abstract class EntityPropertyViewModel : ObservableObject,
     private bool _isPasteLayerSelection;
     private CadDocumentViewModel? _layerDocumentViewModel;
     private EntityId? _layerEntityId;
+    public bool SupportsEntityLock => OrientationEntity is not null;
+    public bool IsLocked
+    {
+        get => OrientationEntity?.IsLocked ?? false;
+        set
+        {
+            if (OrientationEntity is not { } entity || entity.IsLocked == value || _layerDocumentViewModel is not { } vm)
+                return;
+            if (vm.CadEditor.Document.IsReadOnly)
+                return;
+            vm.CadEditor.SetEntityLocked(entity.Id, value);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool HasHatchFill => GetCurrentHatchFillStyle() is not null;
+    public double HatchScale
+    {
+        get => GetCurrentHatchFillStyle()?.HatchScale ?? 1.0;
+        set
+        {
+            if (!double.IsFinite(value) || value <= 0 || !IsEditable || _layerEntityId is not { } id || _layerDocumentViewModel is not { } vm)
+                return;
+            var current = GetCurrentHatchFillStyle();
+            if (current is null || Math.Abs(current.HatchScale - value) <= 1e-9)
+                return;
+            FillStyleCatalog.ApplyHatchParameters(vm.CadEditor, [id], value, current.HatchAngle);
+            OnPropertyChanged();
+        }
+    }
+    public double HatchAngleDegrees
+    {
+        get => (GetCurrentHatchFillStyle()?.HatchAngle ?? 0.0) * 180.0 / Math.PI;
+        set
+        {
+            if (!double.IsFinite(value) || !IsEditable || _layerEntityId is not { } id || _layerDocumentViewModel is not { } vm)
+                return;
+            var current = GetCurrentHatchFillStyle();
+            var radians = value * Math.PI / 180.0;
+            if (current is null || Math.Abs(current.HatchAngle - radians) <= 1e-9)
+                return;
+            FillStyleCatalog.ApplyHatchParameters(vm.CadEditor, [id], current.HatchScale, radians);
+            OnPropertyChanged();
+        }
+    }
+
+    private Direct2dCad.Db.Data.Styles.FillStyles.CadHatchFillStyle? GetCurrentHatchFillStyle()
+    {
+        if (OrientationEntity is not { } entity ||
+            entity.GetFillStyleId() is not { } fillStyleId ||
+            _layerDocumentViewModel is not { } vm ||
+            !vm.CadEditor.Document.Styles.TryGetValue(fillStyleId, out var style))
+        {
+            return null;
+        }
+        return style as Direct2dCad.Db.Data.Styles.FillStyles.CadHatchFillStyle;
+    }
+
     public bool SupportsGeometryOrientation => OrientationEntity is CadEllipse or CadEllipseArc or CadRectangle;
     private CadEntity? OrientationEntity =>
         _layerEntityId is { } id && _layerDocumentViewModel?.CadEditor.Document.TryGetEntity(id, out var entity) == true ? entity : null;
@@ -261,6 +319,11 @@ public abstract class EntityPropertyViewModel : ObservableObject,
         _layerDocumentViewModel = documentViewModel;
         _layerEntityId = entity.Id;
         RefreshMeasurement();
+        OnPropertyChanged(nameof(SupportsEntityLock));
+        OnPropertyChanged(nameof(IsLocked));
+        OnPropertyChanged(nameof(HasHatchFill));
+        OnPropertyChanged(nameof(HatchScale));
+        OnPropertyChanged(nameof(HatchAngleDegrees));
         OnPropertyChanged(nameof(SupportsGeometryOrientation));
         OnPropertyChanged(nameof(GeometryRotationDegrees));
         _isDrawingLayerSelection = false;

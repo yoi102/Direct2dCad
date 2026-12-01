@@ -27,6 +27,9 @@ public partial class TransientBlockInsertionPropertyViewModel : EntityPropertyVi
     [ObservableProperty]
     public partial double ScaleY { get; set; } = 1.0;
 
+    [ObservableProperty]
+    public partial bool KeepInserting { get; set; }
+
     public void RefreshFromDocument()
     {
         _isRefreshing = true;
@@ -41,6 +44,7 @@ public partial class TransientBlockInsertionPropertyViewModel : EntityPropertyVi
             RotationDegrees = _documentViewModel.BlockInsertionRotationDegrees;
             ScaleX = _documentViewModel.BlockInsertionScaleX;
             ScaleY = _documentViewModel.BlockInsertionScaleY;
+            KeepInserting = _documentViewModel.KeepInsertingBlock;
         }
         finally
         {
@@ -51,6 +55,11 @@ public partial class TransientBlockInsertionPropertyViewModel : EntityPropertyVi
     partial void OnRotationDegreesChanged(double value) => CommitTransform();
     partial void OnScaleXChanged(double value) => CommitTransform();
     partial void OnScaleYChanged(double value) => CommitTransform();
+    partial void OnKeepInsertingChanged(bool value)
+    {
+        if (!_isRefreshing)
+            _documentViewModel.KeepInsertingBlock = value;
+    }
 
     private void CommitTransform()
     {

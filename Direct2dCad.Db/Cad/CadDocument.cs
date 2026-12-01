@@ -17,8 +17,10 @@ public sealed partial class CadDocument : IEquatable<CadDocument>
     private readonly Dictionary<BlockId, CadBlockDefinition> _blocks = [];
     private readonly Dictionary<EntityId, CadEntity> _entities = [];
     private readonly Dictionary<LayerId, HashSet<EntityId>> _entityIdsByLayer = [];
+    private readonly Dictionary<LayerId, int> _liveEntityCountByLayer = [];
     private readonly HashSet<EntityId> _blockReferenceIds = [];
     private readonly Dictionary<BlockId, HashSet<EntityId>> _blockReferenceIdsByDefinition = [];
+    private readonly Dictionary<BlockId, int> _liveBlockReferenceCountByDefinition = [];
     private readonly Dictionary<StyleId, CadStyle> _styles = [];
     private readonly Dictionary<HatchPatternId, CadHatchPatternDefinition> _hatchPatterns = [];
     private readonly Dictionary<LineTypeId, CadLineTypeDefinition> _lineTypes = [];

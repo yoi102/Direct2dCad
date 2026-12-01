@@ -106,6 +106,13 @@ internal static class CadRadialMenuActionIconCatalog
         CadRadialMenuAction.BooleanUnion => "CadBooleanUnionIconTemplate",
         CadRadialMenuAction.BooleanIntersection => "CadBooleanIntersectionIconTemplate",
         CadRadialMenuAction.BooleanDifference => "CadBooleanDifferenceIconTemplate",
+        CadRadialMenuAction.Move => "CadMoveIconTemplate",
+        CadRadialMenuAction.Copy => "CadCopyIconTemplate",
+        CadRadialMenuAction.Rotate => "CadRotateIconTemplate",
+        CadRadialMenuAction.Scale => "CadScaleIconTemplate",
+        CadRadialMenuAction.Mirror => "CadMirrorIconTemplate",
+        CadRadialMenuAction.Measure => "CadMeasureIconTemplate",
+        CadRadialMenuAction.MatchProperties => "CadMatchPropertiesIconTemplate",
         _ => null
     };
 

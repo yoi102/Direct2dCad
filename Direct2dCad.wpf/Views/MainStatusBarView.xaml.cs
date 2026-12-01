@@ -45,9 +45,9 @@ public partial class MainStatusBarView : UserControl
 
     private void ViewSettingsPanel_OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && e.OriginalSource == PolarAngleInput)
+        if (e.Key == Key.Enter && e.OriginalSource is TextBox input && (input == PolarAngleInput || input == SnapToleranceInput))
         {
-            PolarAngleInput.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+            input.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
             e.Handled = true;
         }
         else if (e.Key == Key.Escape)

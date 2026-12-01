@@ -59,7 +59,7 @@ public sealed record CadDocumentLoadLimits
         private long _decoded, _embedded, _values;
         internal long Values => _values;
         internal long DecodedBytes => _decoded;
-        public void Validate(byte[] payload, MessagePackSerializerOptions options)
+        public byte[]? Validate(byte[] payload, MessagePackSerializerOptions options, bool captureUncompressed = false)
         {
             var remaining = limits.MaximumDecodedBytes - _decoded;
             if (remaining < 0)
@@ -69,7 +69,7 @@ public sealed record CadDocumentLoadLimits
             try
             {
                 stamp = MessagePackSerializer.Deserialize<Stamp>(payload,
-                    limits.Secure(options, sectionLimit).WithResolver(new StampResolver(this)), token);
+                    limits.Secure(options, sectionLimit).WithResolver(new StampResolver(this, captureUncompressed)), token);
             }
             catch (MessagePackSerializationException error) when (error.InnerException is InvalidDataException inner)
             {
@@ -89,6 +89,7 @@ public sealed record CadDocumentLoadLimits
             _decoded = checked(_decoded + stamp.Bytes);
             if (_decoded > limits.MaximumDecodedBytes)
                 throw Exceeded(nameof(MaximumDecodedBytes), limits.MaximumDecodedBytes, "decompressed bytes");
+            return stamp.UncompressedBytes;
         }
         private void Scan(ref MessagePackReader reader, int depth)
         {
@@ -124,22 +125,29 @@ public sealed record CadDocumentLoadLimits
             if (count > limits.MaximumCollectionItems)
                 throw Exceeded(nameof(MaximumCollectionItems), limits.MaximumCollectionItems, "items in one collection");
         }
-        internal readonly record struct Stamp(long Bytes);
-        private sealed class StampResolver(DecodeBudget budget) : IFormatterResolver
+        internal readonly record struct Stamp(long Bytes, byte[]? UncompressedBytes);
+        private sealed class StampResolver(DecodeBudget budget, bool captureUncompressed) : IFormatterResolver
         {
             public IMessagePackFormatter<T>? GetFormatter<T>() => typeof(T) == typeof(Stamp)
-                ? (IMessagePackFormatter<T>)(object)new StampFormatter(budget) : null;
+                ? (IMessagePackFormatter<T>)(object)new StampFormatter(budget, captureUncompressed) : null;
         }
         [ExcludeFormatterFromSourceGeneratedResolver]
-        internal sealed class StampFormatter(DecodeBudget budget) : IMessagePackFormatter<Stamp>
+        internal sealed class StampFormatter(DecodeBudget budget, bool captureUncompressed) : IMessagePackFormatter<Stamp>
         {
             public void Serialize(ref MessagePackWriter writer, Stamp value, MessagePackSerializerOptions options) => throw new NotSupportedException();
             public Stamp Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options)
             {
+                var sequence = reader.Sequence;
                 var start = reader.Consumed;
                 budget.Scan(ref reader, 0);
                 if (!reader.End) throw new InvalidDataException("Trailing data in a drawing section.");
-                return new(reader.Consumed - start);
+                byte[]? captured = null;
+                if (captureUncompressed)
+                {
+                    captured = new byte[sequence.Length];
+                    System.Buffers.BuffersExtensions.CopyTo(sequence, captured);
+                }
+                return new(reader.Consumed - start, captured);
             }
         }
     }

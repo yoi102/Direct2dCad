@@ -1,3 +1,4 @@
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
@@ -11,6 +12,9 @@ namespace Direct2dCad.ViewModels;
 
 public partial class CadDocumentViewModel
 {
+    [ObservableProperty]
+    public partial bool KeepInsertingBlock { get; set; }
+
     public CadCanvasInteractionResult BeginBlockInsertion(
         BlockId definitionBlockId,
         double rotationRadians = 0,
@@ -115,12 +119,15 @@ public partial class CadDocumentViewModel
         OnPropertyChanged(nameof(EditingBlockName));
     }
 
-    private void CommitBlockInsertion(CadPointD screen)
+    private void CommitBlockInsertion(CadPointD screen) =>
+        CommitBlockInsertionAtWorld(ScreenToWorld(screen, snapToGrid: true));
+
+    private bool CommitBlockInsertionAtWorld(CadPointD position)
     {
         if (_insertBlockDefinitionId is not { } definitionBlockId ||
             !EnsureLayerAcceptsEntities(DrawingLayerId))
         {
-            return;
+            return false;
         }
 
         // Undo or another tool can remove the definition while the insertion waits for a click.
@@ -128,10 +135,9 @@ public partial class CadDocumentViewModel
         {
             SetToolMode(CadCanvasToolMode.Select);
             RaiseInteractionStateChanged();
-            return;
+            return false;
         }
 
-        var position = ScreenToWorld(screen, snapToGrid: true);
         EntityId entityId;
         try
         {
@@ -149,12 +155,20 @@ public partial class CadDocumentViewModel
             // For example a block inserted into itself while it is being edited. The command
             // leaves the document unchanged; tell the user instead of failing the click.
             _snackbarService.Enqueue(ex.Message, level: CadMessageLevel.Error);
-            return;
+            return false;
         }
 
         CadEditor.Selection.Replace([entityId]);
+        if (KeepInsertingBlock)
+        {
+            ClearDynamicInputLocks();
+            RaiseInteractionStateChanged();
+            RequestOverlayRender(updateHandleScene: true);
+            return true;
+        }
         SetToolMode(CadCanvasToolMode.Select);
         RaiseInteractionStateChanged();
+        return true;
     }
 
     private void AddBlockInsertionPreview(List<CadTransientItem> items, CadPointD position)

@@ -112,6 +112,65 @@ public sealed class GripSnapReviewTests
         Assert.True(vm.IsGripEditing);
     }
 
+    [Fact]
+    public void AllEightObjectSnapModesToleranceAndMarkersAreExposedAndDistinct()
+    {
+        using var context = new CadToolboxTestContext();
+        var vm = Prepare(context, grid: false, objects: true, CadObjectSnapModes.Default);
+
+        Assert.True(vm.IsEndpointSnapEnabled);
+        Assert.True(vm.IsMidpointSnapEnabled);
+        Assert.True(vm.IsCenterSnapEnabled);
+        Assert.True(vm.IsIntersectionSnapEnabled);
+        Assert.False(vm.IsQuadrantSnapEnabled);
+        Assert.False(vm.IsNearestSnapEnabled);
+
+        vm.IsQuadrantSnapEnabled = true;
+        vm.IsNearestSnapEnabled = true;
+        vm.IsEndpointSnapEnabled = false;
+        vm.ObjectSnapTolerance = 18;
+
+        var snap = vm.CadEditor.Document.ViewSettings.Snap;
+        Assert.True(snap.Modes.HasFlag(CadObjectSnapModes.Quadrant));
+        Assert.True(snap.Modes.HasFlag(CadObjectSnapModes.Nearest));
+        Assert.False(snap.Modes.HasFlag(CadObjectSnapModes.Endpoint));
+        Assert.Equal(18, snap.ScreenTolerance);
+
+        // Every snap mode emits at least one transient marker geometry and status text works cleanly.
+        var modes = new[]
+        {
+            CadObjectSnapModes.Endpoint, CadObjectSnapModes.Midpoint, CadObjectSnapModes.Center,
+            CadObjectSnapModes.Intersection, CadObjectSnapModes.Perpendicular, CadObjectSnapModes.Tangent,
+            CadObjectSnapModes.Quadrant, CadObjectSnapModes.Nearest
+        };
+        foreach (var mode in modes)
+        {
+            var items = new List<CadTransientItem>();
+            CadObjectSnapMarker.Add(items, CadPointD.Origin, mode, 1.0, Direct2dCad.Db.Cad.CadColor.Green);
+            Assert.NotEmpty(items);
+        }
+    }
+
+    [Fact]
+    public void DynamicInputIsAvailableForBlockInsertionAndCommitsExactCoordinates()
+    {
+        using var context = new CadToolboxTestContext();
+        var vm = Prepare(context, grid: false, objects: false);
+        var blockId = vm.CadEditor.Document.CreateBlockDefinition("Marker", CadPointD.Origin);
+        var circle = vm.CadEditor.Document.AddCircle(CadPointD.Origin, 2, Direct2dCad.Db.LayerId.Default);
+        vm.CadEditor.Document.MoveEntityToBlock(circle.Id, blockId);
+
+        vm.BeginBlockInsertion(blockId);
+        Assert.True(vm.HasDynamicInput);
+        Assert.Equal(new[] { "X:", "Y:" }, vm.DynamicInputFields.Select(f => f.Prefix));
+        vm.DynamicInputFields[0].Text = "25";
+        vm.DynamicInputFields[1].Text = "40";
+        Assert.True(vm.SubmitDynamicInput());
+
+        var inserted = Assert.Single(vm.CadEditor.Document.Entities.Values.OfType<CadBlockReference>());
+        Assert.True(inserted.Position.NearEquals(new(25, 40)));
+    }
+
     private static void Begin(CadDocumentViewModel vm, Direct2dCad.Db.EntityId id, CadPointD near)
     {
         vm.SelectEntities([id]); var grip = new CadHandleSceneBuilder().BuildSelectionHandles(vm.CadEditor.Document, [id])

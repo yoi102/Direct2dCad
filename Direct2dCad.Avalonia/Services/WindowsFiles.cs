@@ -15,6 +15,9 @@ internal sealed partial class FileDialogs(IMainWindowAccessor windows) : IFileDi
     public string? OpenImageFile() => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Images, CadFileDialogFilters.AllFiles), "", false);
     public string? OpenDxfFile() => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Dxf), "", false);
     public string? ExportDxfFile(string name) => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Dxf), name, true, "dxf", overwritePrompt: false);
+    public string? ExportSvgFile(string name) => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Svg), name, true, "svg", overwritePrompt: false);
+    public string? ExportPdfFile(string name) => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Pdf), name, true, "pdf", overwritePrompt: false);
+    public string? ExportPngFile(string name) => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Png), name, true, "png", overwritePrompt: false);
     private string? Choose(string filter, string name, bool save, string extension = "", bool overwritePrompt = true)
     {
         const int maxFileChars = 32768;

@@ -85,6 +85,8 @@ public sealed class PasteEntitiesCommand : ICadCommand
                     _createdEntityIds.Add(created.Id);
                 }
             }
+            if (context.HasDeferredBlockReferences)
+                document.RefreshAffectedBlockReferenceBounds(context.DeferredBlockReferenceIds);
             context.RebindDimensions();
         }
         catch
@@ -231,7 +233,7 @@ public sealed class PasteEntitiesCommand : ICadCommand
                 Anchors = dimension.Definition.Anchors.Select(a => a with { Point = a.Point + delta, Reference = null }).ToArray(),
                 Placement = dimension.Definition.Placement + delta
             }, layerId, ownerBlockId),
-            CadBlockReferenceClipboardSnapshot blockReference => document.AddBlockReference(
+            CadBlockReferenceClipboardSnapshot blockReference => context.AddDeferredBlockReference(
                 context.ResolveBlockDefinition(blockReference.SourceDefinitionBlockId),
                 blockReference.Position + delta,
                 layerId,
@@ -451,8 +453,38 @@ public sealed class PasteEntitiesCommand : ICadCommand
         public List<CadStyle> CreatedStyles { get; } = [];
         public List<CadHatchPatternDefinition> CreatedHatchPatterns { get; } = [];
         public List<CadLineTypeDefinition> CreatedLineTypes { get; } = [];
+        private readonly List<EntityId> _deferredBlockReferenceIds = [];
         private readonly Dictionary<EntityId, CadEntity> _copies = [];
         private readonly List<(CadDimension Dimension, CadDimensionDefinition Source)> _dimensions = [];
+
+        public bool HasDeferredBlockReferences => _deferredBlockReferenceIds.Count > 0;
+        public IReadOnlyList<EntityId> DeferredBlockReferenceIds => _deferredBlockReferenceIds;
+
+        public CadBlockReference AddDeferredBlockReference(
+            BlockId definitionBlockId,
+            CadPointD position,
+            LayerId layerId,
+            StyleId? graphicStyleId,
+            double rotationRadians,
+            double scaleX,
+            double scaleY,
+            string name,
+            BlockId ownerBlockId)
+        {
+            var reference = Document.AddBlockReference(
+                definitionBlockId,
+                position,
+                layerId,
+                graphicStyleId,
+                rotationRadians,
+                scaleX,
+                scaleY,
+                name,
+                ownerBlockId,
+                refreshBounds: false);
+            _deferredBlockReferenceIds.Add(reference.Id);
+            return reference;
+        }
 
         public void TrackCreatedEntity(CadEntity created) => _createdEntityIds.Add(created.Id);
 

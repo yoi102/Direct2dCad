@@ -1690,6 +1690,62 @@
   <data name="SnapIntersection" xml:space="preserve"><value>Intersection</value></data>
   <data name="SnapPerpendicular" xml:space="preserve"><value>Perpendicular</value></data>
   <data name="SnapTangent" xml:space="preserve"><value>Tangent</value></data>
+  <data name="SnapQuadrant" xml:space="preserve"><value>Quadrant</value></data>
+  <data name="SnapNearest" xml:space="preserve"><value>Nearest</value></data>
+  <data name="SnapTolerance" xml:space="preserve"><value>Snap tolerance (px)</value></data>
+  <data name="CurrentLayer" xml:space="preserve"><value>Current layer</value></data>
+  <data name="SetAsCurrentLayer" xml:space="preserve"><value>Set as current layer</value></data>
+  <data name="UndoPreviousPoint" xml:space="preserve"><value>Undo previous point</value></data>
+  <data name="ZoomIn" xml:space="preserve"><value>Zoom in</value></data>
+  <data name="ZoomOut" xml:space="preserve"><value>Zoom out</value></data>
+  <data name="ZoomSelection" xml:space="preserve"><value>Zoom to selection</value></data>
+  <data name="SelectionCountFormat" xml:space="preserve"><value>{0} selected</value></data>
+  <data name="Move" xml:space="preserve"><value>Move</value></data>
+  <data name="Copy" xml:space="preserve"><value>Copy objects</value></data>
+  <data name="Rotate" xml:space="preserve"><value>Rotate</value></data>
+  <data name="Scale" xml:space="preserve"><value>Scale</value></data>
+  <data name="Mirror" xml:space="preserve"><value>Mirror</value></data>
+  <data name="KeepSource" xml:space="preserve"><value>Keep source</value></data>
+  <data name="ScaleFactor" xml:space="preserve"><value>Scale factor</value></data>
+  <data name="TransformSelectObjects" xml:space="preserve"><value>Select objects to transform, then press Enter</value></data>
+  <data name="TransformBasePoint" xml:space="preserve"><value>Specify base point</value></data>
+  <data name="TransformMoveDestination" xml:space="preserve"><value>Specify destination point</value></data>
+  <data name="TransformCopyDestination" xml:space="preserve"><value>Specify copy destination (Enter to finish)</value></data>
+  <data name="TransformRotateAngle" xml:space="preserve"><value>Specify rotation angle or pick point</value></data>
+  <data name="TransformScaleFactor" xml:space="preserve"><value>Specify scale factor or pick reference point</value></data>
+  <data name="TransformMirrorFirst" xml:space="preserve"><value>Specify first point of mirror line</value></data>
+  <data name="TransformMirrorSecond" xml:space="preserve"><value>Specify second point of mirror line</value></data>
+  <data name="MeasureFirstPoint" xml:space="preserve"><value>Specify first point to measure</value></data>
+  <data name="MeasureNextPoint" xml:space="preserve"><value>Specify next point (Enter to log &amp; reset)</value></data>
+  <data name="MeasureResultFormat" xml:space="preserve"><value>D={0}  ΔX={1}  ΔY={2}  ∠={3}°</value></data>
+  <data name="MeasureAreaFormat" xml:space="preserve"><value>Total={0}  Area={1}</value></data>
+  <data name="EditAxisDegenerate" xml:space="preserve"><value>Mirror axis points must be distinct.</value></data>
+  <data name="L10nHelpMOVE" xml:space="preserve"><value>Move selected objects by base point and displacement.</value></data>
+  <data name="L10nHelpCOPYOBJ" xml:space="preserve"><value>Copy selected objects interactively by base point.</value></data>
+  <data name="L10nHelpROTATE" xml:space="preserve"><value>Rotate selected objects around a base point.</value></data>
+  <data name="L10nHelpSCALE" xml:space="preserve"><value>Scale selected objects about a base point.</value></data>
+  <data name="L10nHelpMIRROR" xml:space="preserve"><value>Mirror selected objects across a two-point axis.</value></data>
+  <data name="L10nHelpMEASURE" xml:space="preserve"><value>Measure distances, angles, and areas interactively.</value></data>
+  <data name="Explode" xml:space="preserve"><value>Explode</value></data>
+  <data name="Purge" xml:space="preserve"><value>Purge unused</value></data>
+  <data name="MatchProperties" xml:space="preserve"><value>Match properties</value></data>
+  <data name="KeepInserting" xml:space="preserve"><value>Keep inserting</value></data>
+  <data name="HatchScale" xml:space="preserve"><value>Hatch scale</value></data>
+  <data name="HatchAngle" xml:space="preserve"><value>Hatch angle</value></data>
+  <data name="SelectAllResults" xml:space="preserve"><value>Select all results</value></data>
+  <data name="ExplodedFormat" xml:space="preserve"><value>Exploded {0} object(s) into {1} entity(s).</value></data>
+  <data name="NothingToExplode" xml:space="preserve"><value>Select a block reference, polyline, rectangle, path, or region to explode.</value></data>
+  <data name="PurgedFormat" xml:space="preserve"><value>Purged {0} unused item(s) (blocks: {1}, layers: {2}, styles: {3}, patterns: {4}, line types: {5}).</value></data>
+  <data name="NothingToPurge" xml:space="preserve"><value>No unused blocks, layers, styles, hatch patterns, or line types to purge.</value></data>
+  <data name="MatchSelectSource" xml:space="preserve"><value>Select source object to copy properties from</value></data>
+  <data name="MatchSelectTarget" xml:space="preserve"><value>Click target objects to apply properties (R to pick new source, Esc to finish)</value></data>
+  <data name="L10nCommandExplodeEntities" xml:space="preserve"><value>Explode Entities</value></data>
+  <data name="L10nCommandPurgeUnused" xml:space="preserve"><value>Purge Unused</value></data>
+  <data name="L10nCommandMatchProperties" xml:space="preserve"><value>Match Properties</value></data>
+  <data name="L10nHelpEXPLODE" xml:space="preserve"><value>Explode selected blocks, polylines, rectangles, paths, or regions.</value></data>
+  <data name="L10nHelpPURGE" xml:space="preserve"><value>Remove unused blocks, layers, styles, hatch patterns, and line types.</value></data>
+  <data name="L10nHelpMATCHPROP" xml:space="preserve"><value>Copy layer, stroke, and fill properties from one entity to others.</value></data>
+  <data name="L10nHelpINSERT" xml:space="preserve"><value>Begin interactive insertion for a named block definition.</value></data>
   <data name="SwitchCandidate" xml:space="preserve"><value>Cycle snap candidate</value></data>
   <data name="NewDrawingSettings" xml:space="preserve"><value>New entity settings</value></data>
   <data name="SelectedEntitySettings" xml:space="preserve"><value>Selected entity</value></data>
@@ -3050,5 +3106,35 @@
   </data>
   <data name="ShortcutCloseDocument" xml:space="preserve">
     <value>Close Active Drawing</value>
+  </data>
+  <data name="Unlock" xml:space="preserve">
+    <value>Unlock</value>
+  </data>
+  <data name="Export" xml:space="preserve">
+    <value>Export</value>
+  </data>
+  <data name="ExportSvg" xml:space="preserve">
+    <value>Export SVG</value>
+  </data>
+  <data name="ExportPdf" xml:space="preserve">
+    <value>Export PDF</value>
+  </data>
+  <data name="ExportPng" xml:space="preserve">
+    <value>Export PNG</value>
+  </data>
+  <data name="L10nFileFilterSvg" xml:space="preserve">
+    <value>SVG Vector Image</value>
+  </data>
+  <data name="L10nFileFilterPdf" xml:space="preserve">
+    <value>PDF File</value>
+  </data>
+  <data name="L10nFileFilterPng" xml:space="preserve">
+    <value>PNG Image</value>
+  </data>
+  <data name="ExportedFormat" xml:space="preserve">
+    <value>Exported: {0}</value>
+  </data>
+  <data name="L10nErrorExportImageUnavailable" xml:space="preserve">
+    <value>Offscreen PNG export is not available in this host.</value>
   </data>
 </root>

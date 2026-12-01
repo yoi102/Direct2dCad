@@ -4,6 +4,7 @@
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="/Direct2dCad;component/Views/Toolboxes/EntityProperty/PropertyInspectorCommonStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="Bool" />
         </ResourceDictionary>
     </UserControl.Resources>
     <Expander Style="{DynamicResource PropertySection}" Header="{I18N {x:Static r:LangKeys.Fill}}" IsExpanded="False" Margin="0,0,0,4" AutomationProperties.AutomationId="EntityFillSettings">
@@ -15,11 +16,17 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <TextBlock Style="{StaticResource PropertyLabel}" Grid.Row="0" Grid.Column="0" Text="{I18N {x:Static r:LangKeys.Fill}}" VerticalAlignment="Center" TextWrapping="Wrap" />
             <ComboBox Style="{DynamicResource PropertyChoiceEditor}" Grid.Row="0" Grid.Column="1" ItemsSource="{Binding ViewModel.FillStyleOptions, ElementName=Root, Mode=OneWay}" SelectedItem="{Binding ViewModel.SelectedFillStyleOption, ElementName=Root, Mode=TwoWay}" IsEnabled="{Binding ViewModel.FillControlsEnabled, ElementName=Root, Mode=OneWay}" DisplayMemberPath="Name" Margin="0,0,0,4" />
             <TextBlock Style="{StaticResource PropertyLabel}" Grid.Row="1" Grid.Column="0" Text="{I18N {x:Static r:LangKeys.FillColor}}" VerticalAlignment="Center" TextWrapping="Wrap" />
             <mah:ColorPicker Style="{StaticResource PropertyColorEditor}" Grid.Row="1" Grid.Column="1" mah:TextBoxHelper.AutoWatermark="True" mah:TextBoxHelper.ClearTextButton="True" AdvancedTabHeader="{I18N {x:Static r:LangKeys.ColorPickerAdvanced}}" ColorPalettesTabHeader="{I18N {x:Static r:LangKeys.ColorPickerPalettes}}" AvailableColorPaletteHeader="{I18N {x:Static r:LangKeys.ColorPickerAvailableColors}}" RecentColorPaletteHeader="{I18N {x:Static r:LangKeys.ColorPickerRecentColors}}" StandardColorPaletteHeader="{I18N {x:Static r:LangKeys.ColorPickerStandardColors}}" AddToRecentColorsTrigger="SelectedColorChanged" IsEnabled="{Binding ViewModel.FillColorControlsEnabled, ElementName=Root, Mode=OneWay}" SelectedColor="{Binding ViewModel.FillColor, ElementName=Root, Mode=TwoWay, Converter={x:Static cv:CadColorToMediaColorConverter.Instance}}" />
+            <TextBlock Style="{StaticResource PropertyLabel}" Grid.Row="2" Grid.Column="0" Margin="0,4,0,0" Text="{I18N {x:Static r:LangKeys.HatchScale}}" VerticalAlignment="Center" TextWrapping="Wrap" Visibility="{Binding ViewModel.HasHatchFill, ElementName=Root, Converter={StaticResource Bool}}" />
+            <mah:NumericUpDown Style="{DynamicResource PropertyNumericEditor}" Grid.Row="2" Grid.Column="1" Margin="0,4,0,0" AutomationProperties.AutomationId="HatchScaleInput" AutomationProperties.Name="{I18N {x:Static r:LangKeys.HatchScale}}" Minimum="0.01" Maximum="10000" Interval="0.25" StringFormat="F2" Value="{Binding ViewModel.HatchScale, ElementName=Root, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Visibility="{Binding ViewModel.HasHatchFill, ElementName=Root, Converter={StaticResource Bool}}" />
+            <TextBlock Style="{StaticResource PropertyLabel}" Grid.Row="3" Grid.Column="0" Margin="0,4,0,0" Text="{I18N {x:Static r:LangKeys.HatchAngle}}" VerticalAlignment="Center" TextWrapping="Wrap" Visibility="{Binding ViewModel.HasHatchFill, ElementName=Root, Converter={StaticResource Bool}}" />
+            <mah:NumericUpDown Style="{DynamicResource PropertyNumericEditor}" Grid.Row="3" Grid.Column="1" Margin="0,4,0,0" AutomationProperties.AutomationId="HatchAngleInput" AutomationProperties.Name="{I18N {x:Static r:LangKeys.HatchAngle}}" Minimum="-360" Maximum="360" Interval="15" StringFormat="F1" Value="{Binding ViewModel.HatchAngleDegrees, ElementName=Root, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Visibility="{Binding ViewModel.HasHatchFill, ElementName=Root, Converter={StaticResource Bool}}" />
         </Grid>
     </Expander>
 </UserControl>

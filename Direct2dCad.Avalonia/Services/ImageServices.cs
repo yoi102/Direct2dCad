@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Direct2dCad.AI.Contracts;
 using Direct2dCad.Application.Platform;
 using Direct2dCad.Application.Tools;
+using Direct2dCad.IO.Imaging;
 using Direct2dCad.Rendering.Direct2D.Hosting;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.Windows.Interop;
@@ -93,6 +94,22 @@ internal sealed class ViewCaptureService : ICadViewCaptureService
             if (!ReferenceEquals(current, initial))
                 current.Dispose();
         }
+    }
+
+    public Task<byte[]> RenderHighResPngAsync(CadViewCaptureRequest request, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Width is < 1 or > 4096 || request.Height is < 1 or > 4096)
+            throw new ArgumentOutOfRangeException(nameof(request));
+        return Task.Run(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            var frame = Direct2DOffscreenRenderer.Render(
+                request.Document, request.Viewport, request.Options, request.Width, request.Height, request.OleDrawCallback);
+            token.ThrowIfCancellationRequested();
+            return CadPngWriter.EncodeBgra32(
+                frame.Pixels, frame.PixelWidth, frame.PixelHeight, frame.Stride, premultipliedAlpha: true);
+        }, token);
     }
 }
 internal sealed partial class AiFileImportService(IImageImportService images, IMainWindowAccessor windows) : IAiFileImportService

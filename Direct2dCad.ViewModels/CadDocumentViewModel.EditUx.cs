@@ -9,29 +9,40 @@ public partial class CadDocumentViewModel
 {
     private bool _editParameterInputValid = true;
     private string _editPreviewNotice = "";
-    public string EditInstruction => CadUiText.Get(EditPromptKey);
+    public bool CanUseEditHud => CanEditDocument || IsMeasureTool;
+    public string EditInstruction => IsTransformTool ? TransformInstruction : IsMeasureTool ? MeasureInstruction : IsMatchPropertiesTool ? MatchPropertiesInstruction : CadUiText.Get(EditPromptKey);
     public string EditDistanceLabel => CadUiText.Get(CadCanvasToolMode == CadCanvasToolMode.Fillet ? "Radius" : "DistanceParameter");
-    public string EditSelectionDisplay => $"{CadUiText.Get("Selected")}: {_editTargets.Count}";
+    public string EditSelectionDisplay => IsTransformTool
+        ? $"{CadUiText.Get("Selected")}: {_transformTargets.Count}"
+        : $"{CadUiText.Get("Selected")}: {_editTargets.Count}";
     public string EditReselectText => CadUiText.Get("EditReselect");
     public string EditKeyboardHint => CadUiText.Get("EditKeyboardHint");
-    public string EditActionText => CadUiText.Get(CadCanvasToolMode switch
-    {
-        CadCanvasToolMode.Trim or CadCanvasToolMode.Extend or CadCanvasToolMode.RectArray or CadCanvasToolMode.PolarArray when !_editReady => "EditNext",
-        CadCanvasToolMode.Break => "EditSingleBreak",
-        CadCanvasToolMode.Offset or CadCanvasToolMode.Trim or CadCanvasToolMode.Extend => "FinishOperation",
-        _ => "Confirm"
-    });
-    public bool CanAdvanceEdit => IsCurveEditTool && CanEditDocument && EditParametersValid && (CadCanvasToolMode switch
-    {
-        CadCanvasToolMode.Offset => true,
-        CadCanvasToolMode.Trim or CadCanvasToolMode.Extend => _editReady || _editTargets.Count > 0,
-        CadCanvasToolMode.Fillet or CadCanvasToolMode.Chamfer => _editTargets.Count >= (EditWholePolyline ? 1 : 2),
-        CadCanvasToolMode.Join => _editTargets.Count >= 2,
-        CadCanvasToolMode.Break => _editBreakPoint is not null,
-        CadCanvasToolMode.RectArray => _editTargets.Count > 0,
-        CadCanvasToolMode.PolarArray => _editTargets.Count > 0,
-        _ => false
-    });
+    public string EditActionLabel => EditActionText;
+    public string EditActionText => CadUiText.Get(
+        IsTransformTool ? (!_transformReady ? "EditNext" : "FinishOperation") :
+        IsMeasureTool || IsMatchPropertiesTool ? "FinishOperation" :
+        CadCanvasToolMode switch
+        {
+            CadCanvasToolMode.Trim or CadCanvasToolMode.Extend or CadCanvasToolMode.RectArray or CadCanvasToolMode.PolarArray when !_editReady => "EditNext",
+            CadCanvasToolMode.Break => "EditSingleBreak",
+            CadCanvasToolMode.Offset or CadCanvasToolMode.Trim or CadCanvasToolMode.Extend => "FinishOperation",
+            _ => "Confirm"
+        });
+    public bool CanAdvanceEdit =>
+        IsTransformTool ? CanAdvanceTransform :
+        IsMeasureTool ? CanFinishMeasure :
+        IsMatchPropertiesTool ? true :
+        IsCurveEditTool && CanEditDocument && EditParametersValid && (CadCanvasToolMode switch
+        {
+            CadCanvasToolMode.Offset => true,
+            CadCanvasToolMode.Trim or CadCanvasToolMode.Extend => _editReady || _editTargets.Count > 0,
+            CadCanvasToolMode.Fillet or CadCanvasToolMode.Chamfer => _editTargets.Count >= (EditWholePolyline ? 1 : 2),
+            CadCanvasToolMode.Join => _editTargets.Count >= 2,
+            CadCanvasToolMode.Break => _editBreakPoint is not null,
+            CadCanvasToolMode.RectArray => _editTargets.Count > 0,
+            CadCanvasToolMode.PolarArray => _editTargets.Count > 0,
+            _ => false
+        });
     public string EditFeedback => CadCanvasToolMode == CadCanvasToolMode.Offset && !IsOffsetDistanceLocked &&
         _editParameterInputValid && Millimetres(EditDistance) <= CadGeometryTolerance.Absolute && string.IsNullOrEmpty(StepInputError) ? "" :
         !EditParametersValid ? CadUiText.Get(HasRectArrayParameters || HasPolarArrayParameters ? "EditInvalidArrayParameters" : "EditInvalidParameters") :
@@ -61,16 +72,20 @@ public partial class CadDocumentViewModel
     {
         foreach (var name in new[]
         {
+            nameof(CanUseEditHud),
             nameof(EditInstruction),
             nameof(EditDistanceLabel),
             nameof(EditSelectionDisplay),
             nameof(EditReselectText),
             nameof(EditKeyboardHint),
+            nameof(EditActionLabel),
             nameof(EditActionText),
             nameof(CanAdvanceEdit),
+            nameof(CanFinishCurrentStep),
             nameof(EditFeedback)
         })
             OnPropertyChanged(name);
+        AdvanceEditCommand.NotifyCanExecuteChanged();
     }
     private void EditParametersChanged()
     {
@@ -119,9 +134,39 @@ public partial class CadDocumentViewModel
         RequestOverlayRender();
     }
 
+    [RelayCommand(CanExecute = nameof(CanAdvanceEdit))]
+    private void AdvanceEdit() => CompleteCurrentDrawing();
+
     [RelayCommand]
     private void ReselectEditObjects()
     {
+        if (IsTransformTool)
+        {
+            ClearTransformInteraction();
+            CadEditor.Selection.Clear();
+            StepInputError = "";
+            EditErrorDetail = "";
+            NotifyDrawingUx();
+            RequestOverlayRender(updateHandleScene: true);
+            return;
+        }
+        if (IsMeasureTool)
+        {
+            ClearMeasureInteraction();
+            StepInputError = "";
+            NotifyDrawingUx();
+            RequestOverlayRender();
+            return;
+        }
+        if (IsMatchPropertiesTool)
+        {
+            ClearMatchPropertiesInteraction();
+            CadEditor.Selection.Clear();
+            StepInputError = "";
+            NotifyDrawingUx();
+            RequestOverlayRender(updateHandleScene: true);
+            return;
+        }
         var valid = _editParameterInputValid;
         var distanceLocked = _offsetDistanceLockedByParameter;
         ClearEditInteraction(); _editParameterInputValid = valid;

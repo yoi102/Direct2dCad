@@ -45,13 +45,21 @@ public partial class CadDocumentViewModel
                 return isRepeat ? CadCanvasInteractionResult.HandledOnly : CancelInteraction(endPointerGesture);
             case CadShortcutAction.Confirm:
                 // The canvas owns Enter even with nothing to confirm, so it cannot activate a control behind it.
-                return !isRepeat && TryConfirmInteraction(out var confirmed)
-                    ? confirmed with { Handled = true } : CadCanvasInteractionResult.HandledOnly;
+                if (isRepeat) return CadCanvasInteractionResult.HandledOnly;
+                if (TryConfirmInteraction(out var confirmed)) return confirmed with { Handled = true };
+                return TryRepeatLastTool(out var repeated) ? repeated : CadCanvasInteractionResult.HandledOnly;
+            case CadShortcutAction.ZoomIn:
+                return ZoomByFactor(KeyboardZoomFactor);
+            case CadShortcutAction.ZoomOut:
+                return ZoomByFactor(1.0 / KeyboardZoomFactor);
+            case CadShortcutAction.ZoomSelection:
+                if (isRepeat) return CadCanvasInteractionResult.HandledOnly;
+                return ZoomToSelection() is { Handled: true } zoomed ? zoomed : CadCanvasInteractionResult.HandledOnly;
             case CadShortcutAction.PreviousPoint:
                 return UndoCurrentDrawingStep();
             case CadShortcutAction.Reselect:
-                // R is only a gesture while a curve edit tool collects its objects.
-                if (!IsCurveEditTool) return CadCanvasInteractionResult.NotHandled;
+                // R is only a gesture while a curve edit, transform, measure, or match tool is active.
+                if (!IsCurveEditTool && !IsTransformTool && !IsMeasureTool && !IsMatchPropertiesTool) return CadCanvasInteractionResult.NotHandled;
                 ReselectEditObjectsCommand.Execute(null);
                 return CadCanvasInteractionResult.HandledOnly;
             case CadShortcutAction.Delete:
@@ -101,7 +109,7 @@ public partial class CadDocumentViewModel
                     return CadCanvasInteractionResult.NotHandled;
                 if (isRepeat)
                     return CadCanvasInteractionResult.HandledOnly;
-                if (!CanEditDocument && mode != CadCanvasToolMode.Select)
+                if (!CanEditDocument && mode is not (CadCanvasToolMode.Select or CadCanvasToolMode.Measure))
                     return CadCanvasInteractionResult.HandledOnly;
                 endPointerGesture?.Invoke();
                 return SetToolMode(mode);
@@ -143,7 +151,7 @@ public partial class CadDocumentViewModel
     public bool TryConfirmInteraction(out CadCanvasInteractionResult result)
     {
         result = CadCanvasInteractionResult.NotHandled;
-        if (!CanEditDocument || !HasActiveDrawingTool && !IsGripEditing && !IsPastePreviewActive) return false;
+        if ((!CanEditDocument && !IsMeasureTool) || !HasActiveDrawingTool && !IsGripEditing && !IsPastePreviewActive) return false;
         result = CompleteCurrentDrawing();
         return true;
     }

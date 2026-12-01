@@ -1,5 +1,7 @@
+using Direct2dCad.Commands.Clipboard;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
+using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Commands;
@@ -129,10 +131,18 @@ public sealed class MirrorEntitiesCommand : ICadCommand
     private readonly EntityId[] _entityIds;
     private readonly CadPointD _axisPoint;
     private readonly double _axisAngleRadians;
+    private readonly bool _keepSource;
+    private readonly BlockId _ownerBlockId;
     // Mirroring again is not bit-exact in floating point; undo restores this instead.
     private CadEntityGeometrySnapshot? _before;
+    private PasteEntitiesCommand? _pasteCommand;
 
-    public MirrorEntitiesCommand(IEnumerable<EntityId> entityIds, CadPointD axisPoint, double axisAngleRadians)
+    public MirrorEntitiesCommand(
+        IEnumerable<EntityId> entityIds,
+        CadPointD axisPoint,
+        double axisAngleRadians,
+        bool keepSource = false,
+        BlockId? ownerBlockId = null)
     {
         _entityIds = entityIds?.Distinct().ToArray() ?? throw new ArgumentNullException(nameof(entityIds));
         if (_entityIds.Length == 0)
@@ -141,17 +151,25 @@ public sealed class MirrorEntitiesCommand : ICadCommand
         _axisAngleRadians = double.IsFinite(axisAngleRadians)
             ? axisAngleRadians
             : throw new ArgumentOutOfRangeException(nameof(axisAngleRadians));
+        _keepSource = keepSource;
+        _ownerBlockId = ownerBlockId ?? BlockId.ModelSpace;
     }
 
     public string Name => "Mirror Entities";
 
+    public IReadOnlyList<EntityId> CreatedEntityIds => _pasteCommand?.CreatedEntityIds ?? [];
+
     public CadDocumentChangeSet Execute(CadDocument document)
     {
+        ArgumentNullException.ThrowIfNull(document);
+        if (_keepSource)
+            return ExecuteKeepSource(document);
+
         Validate(document);
         var before = CadEntityGeometrySnapshot.Capture(document, _entityIds);
         try
         {
-            Apply(document);
+            Apply(document, _entityIds);
         }
         catch
         {
@@ -160,16 +178,57 @@ public sealed class MirrorEntitiesCommand : ICadCommand
         }
 
         _before = before.Compact(document, _entityIds, default);
-        return ChangeSet(document);
+        return ChangeSet(document, _entityIds);
     }
 
     public CadDocumentChangeSet Undo(CadDocument document)
     {
+        ArgumentNullException.ThrowIfNull(document);
+        if (_keepSource)
+            return _pasteCommand?.Undo(document) ?? CadDocumentChangeSet.Empty;
+
         if (_before is null)
             return CadDocumentChangeSet.Empty;
 
         _before.Restore(document, _entityIds);
-        return ChangeSet(document);
+        return ChangeSet(document, _entityIds);
+    }
+
+    private CadDocumentChangeSet ExecuteKeepSource(CadDocument document)
+    {
+        if (_pasteCommand is not null)
+            return _pasteCommand.Execute(document);
+
+        var liveSources = new List<CadEntity>(_entityIds.Length);
+        foreach (var id in _entityIds)
+        {
+            var entity = document.GetEntity(id);
+            if (entity.IsErased)
+                throw new InvalidOperationException($"Entity is erased: {id}");
+            CadEntityAccessPolicy.EnsureCanAddToLayer(document, entity.LayerId);
+            CadEntityTransform.ValidateMirror(entity, _axisAngleRadians);
+            liveSources.Add(entity);
+        }
+        CadTransformFiniteGuard.EnsureMirror(Name, liveSources, _axisPoint, _axisAngleRadians);
+
+        var snapshot = CadClipboardSnapshotFactory.Create(document, _entityIds);
+        if (snapshot is null)
+            return CadDocumentChangeSet.Empty;
+
+        var paste = new PasteEntitiesCommand(snapshot, CadVectorD.Zero, targetLayerId: null, ownerBlockId: _ownerBlockId);
+        var pastedChanges = paste.Execute(document);
+        try
+        {
+            Apply(document, paste.CreatedEntityIds);
+        }
+        catch
+        {
+            paste.Undo(document);
+            throw;
+        }
+
+        _pasteCommand = paste;
+        return CadDocumentChangeSet.Combine([pastedChanges, ChangeSet(document, paste.CreatedEntityIds)]);
     }
 
     private void Validate(CadDocument document)
@@ -180,15 +239,15 @@ public sealed class MirrorEntitiesCommand : ICadCommand
         CadTransformFiniteGuard.EnsureMirror(Name, _entityIds.Select(document.GetEntity), _axisPoint, _axisAngleRadians);
     }
 
-    private void Apply(CadDocument document)
+    private void Apply(CadDocument document, IEnumerable<EntityId> ids)
     {
-        foreach (var id in _entityIds)
+        foreach (var id in ids)
             CadEntityTransform.Mirror(document.GetEntity(id), _axisPoint, _axisAngleRadians);
     }
 
-    private CadDocumentChangeSet ChangeSet(CadDocument document)
+    private static CadDocumentChangeSet ChangeSet(CadDocument document, IReadOnlyList<EntityId> ids)
     {
-        return CadCommandGeometryChanges.Resolve(document, _entityIds,
+        return CadCommandGeometryChanges.Resolve(document, ids,
             CadEntityChangeKind.Geometry | CadEntityChangeKind.Rotation);
     }
 }

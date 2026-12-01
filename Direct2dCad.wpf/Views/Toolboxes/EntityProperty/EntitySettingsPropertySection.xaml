@@ -28,11 +28,13 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <TextBlock Style="{StaticResource PropertyLabel}" Grid.Row="2" Grid.Column="0" Text="{I18N {x:Static r:LangKeys.DrawOrder}}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                    <mah:NumericUpDown Style="{DynamicResource PropertyNumericEditor}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.DrawOrder}}" Grid.Row="2" Grid.Column="1" Value="{Binding ViewModel.ZIndex, ElementName=Root, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" StringFormat="F0" Interval="1" Margin="0,0,0,4" />
+                    <TextBlock Style="{StaticResource PropertyLabel}" Grid.Row="3" Grid.Column="0" Text="{I18N {x:Static r:LangKeys.DrawOrder}}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    <mah:NumericUpDown Style="{DynamicResource PropertyNumericEditor}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.DrawOrder}}" Grid.Row="3" Grid.Column="1" Value="{Binding ViewModel.ZIndex, ElementName=Root, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" StringFormat="F0" Interval="1" Margin="0,0,0,4" />
                     <CheckBox Style="{DynamicResource PropertyCheckBox}" FontSize="12" MinHeight="24" Grid.Row="1" Grid.ColumnSpan="2" Content="{I18N {x:Static r:LangKeys.Visible}}" IsChecked="{Binding ViewModel.IsVisible, ElementName=Root, Mode=TwoWay}" />
-                    <TextBlock Grid.Row="3" Grid.ColumnSpan="2" Margin="0,6" Text="{Binding ViewModel.CurveMeasurementDisplay, ElementName=Root}" ToolTip="{Binding ViewModel.CurveMeasurementDetail, ElementName=Root}" TextWrapping="Wrap" Visibility="{Binding ViewModel.HasCurveMeasurement, ElementName=Root, Converter={StaticResource Bool}}" />
+                    <CheckBox Style="{DynamicResource PropertyCheckBox}" FontSize="12" MinHeight="24" Grid.Row="2" Grid.ColumnSpan="2" AutomationProperties.AutomationId="EntityLockedCheckBox" Content="{I18N {x:Static r:LangKeys.Locked}}" IsChecked="{Binding ViewModel.IsLocked, ElementName=Root, Mode=TwoWay}" Visibility="{Binding ViewModel.SupportsEntityLock, ElementName=Root, Converter={StaticResource Bool}}" />
+                    <TextBlock Grid.Row="4" Grid.ColumnSpan="2" Margin="0,6" Text="{Binding ViewModel.CurveMeasurementDisplay, ElementName=Root}" ToolTip="{Binding ViewModel.CurveMeasurementDetail, ElementName=Root}" TextWrapping="Wrap" Visibility="{Binding ViewModel.HasCurveMeasurement, ElementName=Root, Converter={StaticResource Bool}}" />
                     <Grid Grid.Row="0" Grid.ColumnSpan="2" Margin="0,0,0,4">
                         <Grid.Style>
                             <Style TargetType="Grid">

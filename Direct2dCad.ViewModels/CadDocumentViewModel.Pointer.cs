@@ -58,7 +58,12 @@ public partial class CadDocumentViewModel
         {
             var toggleSelection = modifiers.HasFlag(CadCanvasInputModifiers.Shift);
             if (!toggleSelection && TryBeginGripDrag(screen))
+            {
+                // Remember the press so a press-drag-release commits on release; a plain click keeps
+                // the click-move-click workflow (and its Tab dynamic input).
+                _gripPressScreen = screen;
                 return new CadCanvasInteractionResult(true, CaptureMouse: true, Cursor: CadCanvasCursorKind.Hand);
+            }
 
             _selectionDrag.Begin(
                 _screenToWorld(screen),
@@ -157,7 +162,17 @@ public partial class CadDocumentViewModel
         }
 
         if (button == CadCanvasPointerButton.Left && _gripDrag.IsActive)
+        {
+            var press = _gripPressScreen;
+            _gripPressScreen = null;
+            if (press is { } start &&
+                Math.Abs(screen.X - start.X) + Math.Abs(screen.Y - start.Y) >= GripDragCommitThreshold &&
+                !HasLockedDynamicInput)
+            {
+                return CommitActiveGripDrag(screen);
+            }
             return KeepActiveGripDragAfterRelease(screen);
+        }
 
         if (CadCanvasToolMode == CadCanvasToolMode.Select &&
             button == CadCanvasPointerButton.Left &&
@@ -329,9 +344,10 @@ public partial class CadDocumentViewModel
     private void HandleDrawingClick(CadPointD screen)
     {
         // Entity picking uses the raw pointer, as does the edit preview. Only
-        // geometric point steps opt into snapping inside the edit workflow.
-        var world = ScreenToWorld(screen, snapToGrid: !IsCurveEditTool && !IsBooleanTool);
-        if (HasDynamicInput && HasLockedDynamicInput && !IsCurveEditTool)
+        // geometric point steps opt into snapping inside the edit/transform workflow.
+        var usesRawPick = IsCurveEditTool || IsBooleanTool || IsMatchPropertiesTool || IsTransformTool && !_transformReady;
+        var world = ScreenToWorld(screen, snapToGrid: !usesRawPick);
+        if (HasDynamicInput && HasLockedDynamicInput && !IsCurveEditTool && !IsMatchPropertiesTool && !(IsTransformTool && !_transformReady))
         {
             UpdateDynamicInputPointer(world);
             SubmitDynamicInput();
@@ -356,6 +372,12 @@ public partial class CadDocumentViewModel
             _lastCommandLineInputPoint = new(world.X, world.Y);
             return true;
         }
+        if (CadCanvasToolMode == CadCanvasToolMode.InsertBlock)
+        {
+            if (!CommitBlockInsertionAtWorld(world)) return false;
+            _lastCommandLineInputPoint = new(world.X, world.Y);
+            return true;
+        }
         if (CadCanvasToolMode == CadCanvasToolMode.Select)
         {
             StepInputError = "Start a drawing command or paste preview before entering a point.";
@@ -375,6 +397,20 @@ public partial class CadDocumentViewModel
             _lastCommandLineInputPoint = new CadCommandLinePoint(world.X, world.Y);
             return true;
         }
+        if (IsTransformTool)
+        {
+            if (!HandleTransformPoint(world, explicitInput)) return false;
+            if (_transformBasePoint is { } bp) _lastCommandLineInputPoint = new CadCommandLinePoint(bp.X, bp.Y);
+            return true;
+        }
+        if (IsMeasureTool)
+        {
+            if (!HandleMeasurePoint(world)) return false;
+            _lastCommandLineInputPoint = new CadCommandLinePoint(world.X, world.Y);
+            return true;
+        }
+        if (IsMatchPropertiesTool)
+            return HandleMatchPropertiesPoint(world);
         if (!EnsureLayerAcceptsEntities(DrawingLayerId))
             return false;
 

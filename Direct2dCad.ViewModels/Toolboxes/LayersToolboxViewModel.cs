@@ -22,6 +22,8 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
     private readonly ISnackbarService _snackbarService;
     private Editor.CadEditor? _lastRefreshedEditor;
     private long _lastRefreshVersion = -1;
+    private LayerId? _lastDrawingLayerId;
+    private bool _isSyncingCurrentLayer;
 
     public LayersToolboxViewModel(
         IToolboxLayoutSettingsStore toolboxLayoutSettingsStore,
@@ -47,6 +49,54 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
 
     [ObservableProperty]
     public partial LayerItemViewModel? SelectedLayer { get; set; }
+
+    [ObservableProperty]
+    public partial LayerItemViewModel? CurrentDrawingLayer { get; set; }
+
+    partial void OnCurrentDrawingLayerChanged(LayerItemViewModel? value)
+    {
+        if (_isSyncingCurrentLayer || value is null || _documentViewModel is null)
+            return;
+
+        SetCurrentLayer(value);
+    }
+
+    [RelayCommand]
+    private void SetCurrentLayer(LayerItemViewModel? layer)
+    {
+        var target = layer ?? SelectedLayer;
+        if (target is null || _documentViewModel is null || !Layers.Contains(target))
+            return;
+        if (!GuardEditable(target.LayerId))
+            return;
+
+        _documentViewModel.DrawingLayerId = target.LayerId;
+        SyncCurrentDrawingLayer();
+    }
+
+    private void SyncCurrentDrawingLayer()
+    {
+        var drawingLayerId = _documentViewModel?.DrawingLayerId;
+        _lastDrawingLayerId = drawingLayerId;
+        LayerItemViewModel? current = null;
+        foreach (var item in Layers)
+        {
+            var isCurrent = drawingLayerId is { } id && item.LayerId.Equals(id);
+            item.SetIsCurrentDrawingLayer(isCurrent);
+            if (isCurrent)
+                current = item;
+        }
+
+        _isSyncingCurrentLayer = true;
+        try
+        {
+            CurrentDrawingLayer = current;
+        }
+        finally
+        {
+            _isSyncingCurrentLayer = false;
+        }
+    }
 
     public void Attach(CadDocumentViewModel? documentViewModel)
     {
@@ -327,10 +377,15 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
     private void RefreshLayers(LayerId? selectedLayerId = null)
     {
         var editor = _documentViewModel?.CadEditor;
+        var drawingLayerId = _documentViewModel?.DrawingLayerId;
         if (ReferenceEquals(editor, _lastRefreshedEditor) &&
             (editor?.LayerChangeVersion ?? 0) == _lastRefreshVersion &&
             (selectedLayerId is null || SelectedLayer?.LayerId == selectedLayerId))
+        {
+            if (_lastDrawingLayerId != drawingLayerId)
+                SyncCurrentDrawingLayer();
             return;
+        }
 
         var sameEditor = ReferenceEquals(editor, _lastRefreshedEditor);
         selectedLayerId ??= sameEditor ? SelectedLayer?.LayerId : null;
@@ -363,6 +418,7 @@ public partial class LayersToolboxViewModel : CadToolboxViewModelBase, IDisposab
         SelectedLayer = selectedLayerId is { } layerId
             ? Layers.FirstOrDefault(x => x.LayerId.Equals(layerId)) ?? Layers.FirstOrDefault()
             : Layers.FirstOrDefault();
+        SyncCurrentDrawingLayer();
 
         AddLayerCommand.NotifyCanExecuteChanged();
         DeleteSelectedLayerCommand.NotifyCanExecuteChanged();
@@ -491,6 +547,14 @@ public sealed partial class LayerItemViewModel : ObservableObject
 
     [ObservableProperty]
     public partial int EntityCount { get; private set; }
+
+    [ObservableProperty]
+    public partial bool IsCurrentDrawingLayer { get; private set; }
+
+    [RelayCommand]
+    private void SetAsCurrent() => _owner.SetCurrentLayerCommand.Execute(this);
+
+    internal void SetIsCurrentDrawingLayer(bool value) => IsCurrentDrawingLayer = value;
 
     public void RefreshFromLayer(CadLayer layer, int priority, int entityCount)
     {
