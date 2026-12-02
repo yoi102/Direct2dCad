@@ -260,6 +260,10 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
     internal EntityId[] ResolveEntityIdsForTool(JsonElement arguments, bool allowSelectionFallback) =>
         ResolveEntityIds(arguments, allowSelectionFallback);
 
+    /// <summary>Explicit IDs from another array property than entity_ids, validated like entity_ids.</summary>
+    internal EntityId[] ResolveEntityIdsForTool(JsonElement arguments, string propertyName) =>
+        ResolveEntityIds(arguments, allowSelectionFallback: false, propertyName);
+
     internal LayerId ResolveLayerForTool(string name) => ResolveLayer(name);
 
     internal CadEntity GetEntityForTool(EntityId id)
@@ -368,7 +372,7 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
 
             For complete entity counts or type inventories, call get_entity_statistics without a type filter. For counts constrained by names, states, styles, geometry, content, or bounds, call list_entities and use total_matches. list_entities is paged detail data, so never treat its returned entities as the whole document. Use get_view_settings before changing grid, snap, origin, background, precision, or display-unit settings. Use manage_grid_presets for named grid preset lifecycle. Use set_viewport for fit, zoom, pan, center, or entity/bounds fitting. Use measure_geometry for distances, angles, lengths, areas, intersections, nearest points, projections, and chords; its coordinates and lengths are canonical millimetres, and sampled curve operations report approximate=true. Geometry tool coordinates remain canonical millimetres regardless of the display unit. Prefer inspecting entities before changing existing ones. Keep replies concise and summarize created or changed entity IDs. The active drawing layer is '{{ResolveLayerName(session.DrawingLayerId)}}'. The visible world bounds are {{FormatRect(viewport)}}. Each mutating tool call creates an independent undo step.
 
-            Selection fallback is intentionally limited: move_entities, transform_entities, delete_entities, create_block, and duplicate_entities may use the current selection when entity_ids is omitted. Property, fill, stroke, layer-change, geometry, and specific-property tools require explicit entity_ids. delete_entities additionally requires confirm=true; delete_layer requires delete_entities=true and confirm=true because it removes the layer's entities. For common appearance, color and graphic_style are mutually exclusive. By-layer color and line weight are resolved from the entity layer; query results include resolved appearance when available. For fill mode style, supply style; solid and hatch may use their documented defaults, while hatch pattern defaults to ANSI31. Read get_entity_geometry before changing unknown geometry and include entity_type when possible.
+            Selection fallback is intentionally limited: move_entities, transform_entities, delete_entities, create_block, and duplicate_entities may use the current selection when entity_ids is omitted. Property, fill, stroke, layer-change, geometry, and specific-property tools require explicit entity_ids. delete_entities additionally requires confirm=true; delete_layer requires delete_entities=true and confirm=true because it removes the layer's entities. For common appearance, color and graphic_style are mutually exclusive. By-layer color and line weight are resolved from the entity layer; query results include resolved appearance when available. For fill mode style, supply style; solid and hatch may use their documented defaults. Hatch arguments left out keep an entity's current hatch values, and the pattern otherwise defaults to ANSI31. Read get_entity_geometry before changing unknown geometry and include entity_type when possible.
             """;
     }
 
@@ -444,6 +448,12 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
         var ids = ResolveEntityIds(arguments, allowSelectionFallback: true);
         var delta = new CadVectorD(RequiredDouble(arguments, "delta_x"), RequiredDouble(arguments, "delta_y"));
         CadTransformFiniteGuard.EnsureTranslation("move_entities", ids.Select(GetEntityForTool), delta);
+        // A zero move changes nothing: no undo step, and the result says so.
+        if (delta.X == 0 && delta.Y == 0)
+        {
+            session.SelectEntities(ids);
+            return Success(new { moved_entity_ids = ids.Select(id => id.Value).ToArray(), changed = false });
+        }
         var command = new MoveEntitiesCommand(ids, delta);
         session.CadEditor.ExecuteInBatch(command, batchId);
         session.SelectEntities(ids);
@@ -568,14 +578,14 @@ public sealed partial class CadDocumentToolExecutor(ICadToolDocumentSession sess
             : layerId.Value.ToString(CultureInfo.InvariantCulture);
     }
 
-    private EntityId[] ResolveEntityIds(JsonElement arguments, bool allowSelectionFallback)
+    private EntityId[] ResolveEntityIds(JsonElement arguments, bool allowSelectionFallback, string propertyName = "entity_ids")
     {
-        if (arguments.TryGetProperty("entity_ids", out var idsElement) && idsElement.ValueKind == JsonValueKind.Array)
+        if (arguments.TryGetProperty(propertyName, out var idsElement) && idsElement.ValueKind == JsonValueKind.Array)
         {
             var ids = idsElement.EnumerateArray()
                 .Select(item => item.TryGetInt64(out var value)
                     ? new EntityId(value)
-                    : throw new ArgumentException("entity_ids must contain integer IDs."))
+                    : throw new ArgumentException($"{propertyName} must contain integer IDs."))
                 .Distinct()
                 .ToArray();
             if (ids.Length > 0)

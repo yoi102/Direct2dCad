@@ -39,10 +39,10 @@ Add a line in CAD world coordinates.
 parameters sha256: 241A7701B00A3C7D3632DE3A9F16F99B0EBE894E23F119F3BB301901C646498C
 ## add_circle
 Add a circle in CAD world coordinates.
-parameters sha256: 549E0DB082B5994726BDE4B39602F3A83D054A63B5E43CBD9D067CA59CA9ED96
+parameters sha256: 3639B6D4A685D048408948825C3DBFD359C95586093707644F975ADE6C41647F
 ## add_rectangle
 Add an axis-aligned rectangle in CAD world coordinates.
-parameters sha256: 33C9357844E9B55F1E3D7FAE98F5B46C6C1D8A79342BEF90B9E0389D8EE92F44
+parameters sha256: 9CF19DC176B8B9B77E15A1A291A9F7E8C3D98B4563B4EF9A12421B89A5AD8237
 ## add_text
 Add TrueType text in CAD world coordinates. Rotation is in degrees.
 parameters sha256: 16F9027EF234D92F54DFC6B045241824C3B21AE04CA5738582FE9F6C167C874C
@@ -51,22 +51,22 @@ Add CAD stroke-based ShapeText. Rotation and oblique angle are in degrees.
 parameters sha256: 1EF79BAC30B9385724C615A1B04480AA8B877F6BA70609766EBC4BC4B90E7C9A
 ## add_polyline
 Add a polyline from two or more CAD world-coordinate points.
-parameters sha256: 34DFF6D036DCB0C1A230B787FF92A82286FEFD3DB2598F481657BD1018706A60
+parameters sha256: 49C0EE81822676103F26A36A8AAF29B65EA222F5792C5EC3D7F1EA835633DCAF
 ## add_arc
 Add a circular arc. Angles are counter-clockwise degrees; sweep may be negative.
 parameters sha256: 89B9FA59AD5231996AFFD557A989AABAA5E3ADC169F921AB02EF40BFCCDFD653
 ## add_ellipse
 Add an axis-aligned ellipse in CAD world coordinates.
-parameters sha256: EBDDFC6F3576A451B11C549DB0DB49D5A65469F4A67496D631832D8C416FFB1E
+parameters sha256: 1BB83DD8A64BBC8AD7326C9FA47F3E4178BF34D9A680CDE8FA8C06A938F07366
 ## add_ellipse_arc
 Add an elliptical arc. Angles are counter-clockwise degrees; sweep may be negative.
 parameters sha256: DE9D1E423CC6C2C1EFD8231DB487D63A067715EF5E9C8D09763962385174E9CF
 ## add_polygon
 Add a closed polygon from three or more CAD world-coordinate vertices.
-parameters sha256: 7E26891EBF412000759E0573DA8DFF07FA5FAAF1AD3500A930A529D19D9F872D
+parameters sha256: 0A96BAD4D7D05738FBB960728C3422341AA554D98A8912358AB816C347DACB3A
 ## add_spline
 Add a NURBS from fit_points, or from control_points with optional degree, knots and weights. Do not supply both point definitions.
-parameters sha256: CCFBDC94F6180009DB02B49272C510BECEE529D7821A057E55EB169D182B77FE
+parameters sha256: 4A40D64B1B2A0DE11B68B132D31495E7176EAB2E5A33CF111F37D2B6C3BA4C0E
 ## select_entities
 Replace the current selection with the supplied entity IDs.
 parameters sha256: B211D944BEF7CA1F5699A742D44DFC23D34F9D9AE8F43AF8D63C62F889D5AC6D
@@ -127,6 +127,15 @@ parameters sha256: 76E69D76523E5EA55FCF0751DBB001B7CD6F9465FA3C9D1C8575D425587BB
 ## export_dxf
 Export a snapshot to a separate DXF. Returns losses without writing until allow_loss is true; existing files require overwrite=true.
 parameters sha256: 6B67A88E0AC2E69FC7BEDD8B8195A4E957D1CDBE7B7355372A4A153411A8DA5D
+## export_svg
+Export a snapshot of the active space (model space, or the active layout's sheet) to a separate vector SVG file, as Export SVG does. Existing files require overwrite=true; expected_sha256 restricts that.
+parameters sha256: 560C6BF34B411245810A75E8B2655CD84972BEBA17C7900AEE6D96BE16C9E629
+## export_pdf
+Export a snapshot of the active space (model space, or the active layout's sheet) to a separate vector PDF file, as Export PDF does. Existing files require overwrite=true; expected_sha256 restricts that.
+parameters sha256: 4147F0280ECECB21BABCF4D40C7EE1AFC578E3A2FFABA047DD892528E9DE676E
+## export_png
+Render a snapshot of the active space (visible model content, or the active layout's paper) to a separate PNG image, as Export PNG does. Requires a rendering host and returns not_available without one. Existing files require overwrite=true; expected_sha256 restricts that.
+parameters sha256: 74C44365F9C8EC1F57F30D2D30830FB1686A42D3BC51C1616E3A41DA8F3F9D9C
 ## activate_document
 Activate an open CAD document.
 parameters sha256: 468BC1B6D6FA94F870A437C9441CDE9C1DF9A23549ED5BCF1596C47423323439
@@ -176,11 +185,20 @@ parameters sha256: 263AE4D785BBB259849BCC3B37EDDEE100FC6C3E95A18076026B1198A2E09
 Replace one entity's exact geometry with an undoable command. Supply the geometry fields for its type; an omitted rectangle corner radius, spline closed flag or shape-text factor keeps its current value.
 parameters sha256: C22364E4A3C617B83009E2B5AA2C074159B36F564799F49C851CA67EA5DB3416
 ## transform_entities
-Move, rotate, uniformly scale, or mirror entities as one undoable document batch.
-parameters sha256: 83E6856EDACB4FC520AF70E4B260898C549BC26BDBA14B0B35EF3AC08E91FE21
+Move, rotate, uniformly scale, or mirror entities as one undoable document batch. Mirror with keep_source=true keeps the originals and adds mirrored copies.
+parameters sha256: 312B7974BD39D8AB95B41EBACAB23D269046D1937127C6915CA9BF782E8AA030
 ## duplicate_entities
 Duplicate entities in the current editing space with a world-coordinate offset.
 parameters sha256: 1EFFDF3D3BF5A2142962671BAC4B178CFDABAB7535601FDE2FD9173CCDC2D4B8
+## explode_entities
+Explode block references, polylines, rectangles, composite paths and regions into their parts as one undoable step. Other entities in entity_ids are skipped and reported. Locked entities or layers fail without edits.
+parameters sha256: 55398D71F2C30280F1A2CA2D0047DB0358721A52B0B0FDF7E04311D561976980
+## purge_unused
+Remove unused user blocks, empty non-default layers, unused styles, hatch patterns and line types as one undoable step, as the Purge command does. Keeps the drawing layer, the block being edited and the styles new entities use. Requires confirm=true; returns counts per kind.
+parameters sha256: A3FB7558C06D944D78BDAB2BEC1E3102D76E5A0600F2C33432B9F426F0394C72
+## match_properties
+Copy layer, color source, graphic style, line weight, stroke style, fill, text style and opacity from one source entity onto target entities as one undoable step, as Match Properties does. Locked targets fail without edits.
+parameters sha256: 69EC0E72F39656A37A1049084F7C95509D614AFF0D0E02C4B8C7B20D87D232FA
 ## set_entity_specific_properties
 Set undoable type-specific properties. Supports text content/font/inversion, shape font, image or OLE opacity, and BlockReference definition. Omitted properties are preserved.
 parameters sha256: F0989FC1D1AB49C1ACB863D286986297C0ABDDD90BF49C53647B46636D4607FD
@@ -260,8 +278,8 @@ parameters sha256: 3243A5B0D427F8C31D756DF476F96A0C228DDD9E872B6FE23D5E3A1F4A35C
 Set undoable common entity properties in one document batch. color and graphic_style are mutually exclusive; use one or the other.
 parameters sha256: 31334542AF0EE127B3C101A469AB5DD5A7A3362FDC5611AF5B01E3977BC380AF
 ## set_entity_fill
-Set no fill, an existing fill style, solid fill, hatch fill, or gradient fill on fill-capable entities.
-parameters sha256: 9AA48FD5AD31FA44E542B1263338C122F6052D559835B40B6FBFD513D6746107
+Set no fill, an existing fill style, solid fill, hatch fill, or gradient fill on fill-capable entities. Hatch arguments left out keep each entity's current hatch values and fill colour.
+parameters sha256: 63B3308D538C39D719FDFC2CA07EADF76E68B115B4BCEA0BD8DD225E00786BA4
 ## set_entity_stroke_style
 Set one or more stroke cap, dash, or join properties while preserving omitted values. Query stroke_style capability first; start/end caps and line_join are entity-type dependent.
 parameters sha256: 55AFBE7941B0EA059C5F774FEEE05671B279834A88877E92C07E6099A92B7FC4

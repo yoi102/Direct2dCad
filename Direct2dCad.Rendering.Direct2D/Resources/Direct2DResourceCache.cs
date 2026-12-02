@@ -356,7 +356,7 @@ internal sealed class Direct2DResourceCache : IDisposable
                     continue;
                 var modelViewport = Direct2DLayoutRenderer.CreateModelViewport(viewport, modelView);
                 Collect(BlockId.ModelSpace, CadLayoutViewportMapper.PaperToModelBounds(modelView, paperBounds),
-                    modelViewport, Direct2DLayoutRenderer.CreateModelViewportOptions(options, modelView, paperBounds));
+                    modelViewport, Direct2DLayoutRenderer.CreateModelViewportOptions(options, layout, modelView, paperBounds));
             }
         }
         else
@@ -838,6 +838,11 @@ internal sealed class Direct2DResourceCache : IDisposable
                             bucket.FillBrushLease = _styleResources.AcquireBrush(fillColor);
                         break;
 
+                    case CadGradientFillStyle gradient when DeviceContext is not null:
+                        bucket.GradientFillStyle = gradient;
+                        bucket.GradientFillBrush = Direct2DGradientFillBrush.Create(DeviceContext, gradient, geometryEntity);
+                        break;
+
                     case CadHatchFillStyle hatch when document.TryGetHatchPattern(hatch.PatternId, out var pattern) &&
                                                       pattern is not null:
                         bucket.HatchFillStyle = hatch;
@@ -968,6 +973,8 @@ internal sealed class Direct2DResourceCache : IDisposable
     {
         KeyedResourceLease<ID2D1SolidColorBrush, CadColor>? fillBrushLease = null;
         KeyedResourceLease<ID2D1SolidColorBrush, CadColor>? hatchBrushLease = null;
+        CadGradientFillStyle? gradientFillStyle = null;
+        ID2D1Brush? gradientFillBrush = null;
         CadHatchFillStyle? hatchFillStyle = null;
         CadHatchPatternDefinition? hatchPattern = null;
         CadTransientHatchFill? hatchRenderData = null;
@@ -981,6 +988,12 @@ internal sealed class Direct2DResourceCache : IDisposable
                         var fillColor = gradient.Stops[0].Color;
                         if (!fillColor.IsTransparent)
                             fillBrushLease = _styleResources.AcquireBrush(fillColor);
+                        break;
+
+                    case CadGradientFillStyle gradient when DeviceContext is not null:
+                        gradientFillStyle = gradient;
+                        gradientFillBrush = Direct2DGradientFillBrush.Create(
+                            DeviceContext, gradient, bucket.LocalEntity ?? entity);
                         break;
 
                     case CadHatchFillStyle hatch
@@ -1004,13 +1017,17 @@ internal sealed class Direct2DResourceCache : IDisposable
         {
             fillBrushLease?.Dispose();
             hatchBrushLease?.Dispose();
+            gradientFillBrush?.Dispose();
             throw;
         }
 
         bucket.FillBrushLease?.Dispose();
         bucket.HatchBrushLease?.Dispose();
+        bucket.GradientFillBrush?.Dispose();
         bucket.FillBrushLease = fillBrushLease;
         bucket.HatchBrushLease = hatchBrushLease;
+        bucket.GradientFillStyle = gradientFillStyle;
+        bucket.GradientFillBrush = gradientFillBrush;
         bucket.HatchFillStyle = hatchFillStyle;
         bucket.HatchPattern = hatchPattern;
         bucket.HatchRenderData = hatchRenderData;
@@ -1042,17 +1059,28 @@ internal sealed class Direct2DResourceCache : IDisposable
         }
 
         ID2D1Geometry? geometry = null;
+        ID2D1Brush? gradientFillBrush = null;
         var geometryComplexity = 0;
         try
         {
             (geometry, geometryComplexity) = CreateGeometry(
                 geometryEntity,
                 bucket.HatchFillStyle is CadHatchFillStyle);
+            // A gradient is stretched over the entity's frame, which moved with its geometry.
+            if (bucket.GradientFillStyle is { } gradient && DeviceContext is not null)
+                gradientFillBrush = Direct2DGradientFillBrush.Create(DeviceContext, gradient, geometryEntity);
         }
         catch
         {
             geometry?.Dispose();
+            gradientFillBrush?.Dispose();
             throw;
+        }
+
+        if (bucket.GradientFillStyle is not null)
+        {
+            bucket.GradientFillBrush?.Dispose();
+            bucket.GradientFillBrush = gradientFillBrush;
         }
 
         bucket.GeometryRealizations?.Clear();
@@ -1455,7 +1483,10 @@ internal sealed class Direct2DResourceCache : IDisposable
         public ID2D1StrokeStyle? GraphicLineTypeStrokeStyle => GraphicLineTypeLease?.Resource;
         // Its stroke style depends on the drawn width; see Direct2DStyleResourceCache.GetLineTypeStrokeStyle.
         public CadLineTypeDefinition? GraphicLineType { get; set; }
-        public ID2D1Brush? FillBrush => FillBrushLease?.Resource;
+        public ID2D1Brush? FillBrush => FillBrushLease?.Resource ?? GradientFillBrush;
+        // A gradient brush belongs to this entity alone: it is stretched over the entity's frame.
+        public CadGradientFillStyle? GradientFillStyle { get; set; }
+        public ID2D1Brush? GradientFillBrush { get; set; }
         public ID2D1Brush? HatchBrush => HatchBrushLease?.Resource;
         public CadHatchFillStyle? HatchFillStyle { get; set; }
         public CadHatchPatternDefinition? HatchPattern { get; set; }
@@ -1499,6 +1530,7 @@ internal sealed class Direct2DResourceCache : IDisposable
             StrokeStyleLease?.Dispose();
             GraphicLineTypeLease?.Dispose();
             FillBrushLease?.Dispose();
+            GradientFillBrush?.Dispose();
             HatchBrushLease?.Dispose();
             TextLayout?.Dispose();
             TextFormatLease?.Dispose();
@@ -1517,6 +1549,8 @@ internal sealed class Direct2DResourceCache : IDisposable
             GraphicLineTypeLease = null;
             GraphicLineType = null;
             FillBrushLease = null;
+            GradientFillBrush = null;
+            GradientFillStyle = null;
             HatchBrushLease = null;
             HatchFillStyle = null;
             HatchPattern = null;

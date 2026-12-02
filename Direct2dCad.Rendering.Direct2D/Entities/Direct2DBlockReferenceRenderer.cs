@@ -977,6 +977,8 @@ internal sealed class Direct2DBlockReferenceRenderer(
             KeepStrokeWidthScreenConstant = source.KeepStrokeWidthScreenConstant,
             MinimumScreenStrokeWidth = source.MinimumScreenStrokeWidth,
             EntityLineWeightWorldScale = source.EntityLineWeightWorldScale,
+            // Inverted text knocks out in it (a layout's paper colour); recorded without it, it took the model's.
+            BackgroundColorOverride = source.BackgroundColorOverride,
             HiddenEntityIds = CadRenderOptions.NoHiddenEntities
         };
 

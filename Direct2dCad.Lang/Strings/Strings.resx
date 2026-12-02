@@ -532,6 +532,9 @@
     <value>Locked</value>
     <comment>Locked</comment>
   </data>
+  <data name="LockOnLockedLayer" xml:space="preserve">
+    <value>Entities on a locked or frozen layer cannot be locked.</value>
+  </data>
   <data name="Frozen" xml:space="preserve">
     <value>Frozen</value>
     <comment>Frozen</comment>
@@ -1715,6 +1718,10 @@
   <data name="TransformScaleFactor" xml:space="preserve"><value>Specify scale factor or pick reference point</value></data>
   <data name="TransformMirrorFirst" xml:space="preserve"><value>Specify first point of mirror line</value></data>
   <data name="TransformMirrorSecond" xml:space="preserve"><value>Specify second point of mirror line</value></data>
+  <data name="TransformMirrorAxisUnsupported" xml:space="preserve"><value>OLE objects can only be mirrored about a horizontal or vertical line. Specify another second point</value></data>
+  <data name="TransformObjectsLeftOutFormat" xml:space="preserve"><value>{0}: left out {1} selected object(s) that are locked, on a locked or frozen layer, or that this command cannot change.</value></data>
+  <data name="TransformNoUsableObjectsFormat" xml:space="preserve"><value>{0}: none of the {1} selected object(s) can be used; they are locked, on a locked or frozen layer, or this command cannot change them. Select other objects.</value></data>
+  <data name="TransformTargetsGoneFormat" xml:space="preserve"><value>{0} ended: its objects were erased or locked.</value></data>
   <data name="MeasureFirstPoint" xml:space="preserve"><value>Specify first point to measure</value></data>
   <data name="MeasureNextPoint" xml:space="preserve"><value>Specify next point (Enter to log &amp; reset)</value></data>
   <data name="MeasureResultFormat" xml:space="preserve"><value>D={0}  ΔX={1}  ΔY={2}  ∠={3}°</value></data>
@@ -1735,10 +1742,14 @@
   <data name="SelectAllResults" xml:space="preserve"><value>Select all results</value></data>
   <data name="ExplodedFormat" xml:space="preserve"><value>Exploded {0} object(s) into {1} entity(s).</value></data>
   <data name="NothingToExplode" xml:space="preserve"><value>Select a block reference, polyline, rectangle, path, or region to explode.</value></data>
+  <data name="ExplodeNonUniformBlock" xml:space="preserve"><value>Cannot explode a block reference scaled differently in X and Y.</value></data>
+  <data name="ExplodeMirroredBlock" xml:space="preserve"><value>Cannot explode a mirrored block reference that contains text, images or OLE objects.</value></data>
+  <data name="ExplodeFailed" xml:space="preserve"><value>Cannot explode the selection.</value></data>
   <data name="PurgedFormat" xml:space="preserve"><value>Purged {0} unused item(s) (blocks: {1}, layers: {2}, styles: {3}, patterns: {4}, line types: {5}).</value></data>
   <data name="NothingToPurge" xml:space="preserve"><value>No unused blocks, layers, styles, hatch patterns, or line types to purge.</value></data>
   <data name="MatchSelectSource" xml:space="preserve"><value>Select source object to copy properties from</value></data>
   <data name="MatchSelectTarget" xml:space="preserve"><value>Click target objects to apply properties (R to pick new source, Esc to finish)</value></data>
+  <data name="MatchSourceLayerLockedFormat" xml:space="preserve"><value>Layer {0} is locked or frozen, so the targets keep their own layer; every other property is matched.</value></data>
   <data name="L10nCommandExplodeEntities" xml:space="preserve"><value>Explode Entities</value></data>
   <data name="L10nCommandPurgeUnused" xml:space="preserve"><value>Purge Unused</value></data>
   <data name="L10nCommandMatchProperties" xml:space="preserve"><value>Match Properties</value></data>
@@ -1746,6 +1757,8 @@
   <data name="L10nHelpPURGE" xml:space="preserve"><value>Remove unused blocks, layers, styles, hatch patterns, and line types.</value></data>
   <data name="L10nHelpMATCHPROP" xml:space="preserve"><value>Copy layer, stroke, and fill properties from one entity to others.</value></data>
   <data name="L10nHelpINSERT" xml:space="preserve"><value>Begin interactive insertion for a named block definition.</value></data>
+  <data name="L10nHelpLOCK" xml:space="preserve"><value>Lock the selected entities so they cannot be edited.</value></data>
+  <data name="L10nHelpUNLOCK" xml:space="preserve"><value>Unlock the selected entities.</value></data>
   <data name="SwitchCandidate" xml:space="preserve"><value>Cycle snap candidate</value></data>
   <data name="NewDrawingSettings" xml:space="preserve"><value>New entity settings</value></data>
   <data name="SelectedEntitySettings" xml:space="preserve"><value>Selected entity</value></data>
@@ -1807,7 +1820,7 @@
   <data name="HelpUNDO" xml:space="preserve"><value>Undo the last document command.</value></data>
   <data name="HelpREDO" xml:space="preserve"><value>Redo the last undone document command.</value></data>
   <data name="HelpFIT" xml:space="preserve"><value>Fit visible content to the viewport.</value></data>
-  <data name="HelpZOOM" xml:space="preserve"><value>Zoom to drawing extents.</value></data>
+  <data name="HelpZOOM" xml:space="preserve"><value>EXTENTS (the default) zooms to the drawing extents, PREVIOUS returns to the previous view, OBJECT zooms to the selection.</value></data>
   <data name="HelpSELECT" xml:space="preserve"><value>Enter selection mode.</value></data>
   <data name="HelpSELECTALL" xml:space="preserve"><value>Select all selectable entities.</value></data>
   <data name="HelpERASE" xml:space="preserve"><value>Delete selected entities.</value></data>
@@ -1899,6 +1912,7 @@
 <data name="DxfUnitDescription" xml:space="preserve"><value>The file has no reliable unit. Choose the source unit. Import creates a new unsaved drawing.</value></data>
 <data name="ExportDxf" xml:space="preserve"><value>Export DXF</value></data>
 <data name="DxfLossDescription" xml:space="preserve"><value>The following content will be omitted or converted. The source drawing is preserved. Continue exporting?</value></data>
+<data name="VectorExportLossDescription" xml:space="preserve"><value>The file was exported, but the following content could not be drawn and was exported as its outline:</value></data>
 <data name="SaveCompressedCopy" xml:space="preserve"><value>Save compressed copy</value></data>
 <data name="HistoryBudget" xml:space="preserve"><value>Undo history budget (MiB)</value></data>
   <data name="DimensionArrowStyle" xml:space="preserve"><value>Arrow style</value></data>
@@ -2183,6 +2197,12 @@
   <data name="L10nTerminalViewFitted" xml:space="preserve">
     <value>View fitted to visible content.</value>
   </data>
+  <data name="L10nTerminalViewRestored" xml:space="preserve">
+    <value>Previous view restored.</value>
+  </data>
+  <data name="L10nTerminalNoPreviousView" xml:space="preserve">
+    <value>No previous view.</value>
+  </data>
   <data name="L10nTerminalSelectedFormat" xml:space="preserve">
     <value>Selected {0} entities.</value>
   </data>
@@ -2191,6 +2211,24 @@
   </data>
   <data name="L10nTerminalNothingSelected" xml:space="preserve">
     <value>Nothing is selected.</value>
+  </data>
+  <data name="L10nTerminalLockedFormat" xml:space="preserve">
+    <value>Locked {0} entities.</value>
+  </data>
+  <data name="L10nTerminalLockedSkippedFormat" xml:space="preserve">
+    <value>Locked {0} entities; {1} on locked or frozen layers were skipped.</value>
+  </data>
+  <data name="L10nTerminalUnlockedFormat" xml:space="preserve">
+    <value>Unlocked {0} entities.</value>
+  </data>
+  <data name="L10nTerminalAlreadyLocked" xml:space="preserve">
+    <value>The selected entities are already locked.</value>
+  </data>
+  <data name="L10nTerminalAlreadyUnlocked" xml:space="preserve">
+    <value>None of the selected entities is locked.</value>
+  </data>
+  <data name="L10nTerminalBlockNotFoundFormat" xml:space="preserve">
+    <value>Block not found: {0}</value>
   </data>
   <data name="L10nTerminalCopiedFormat" xml:space="preserve">
     <value>Copied {0}.</value>

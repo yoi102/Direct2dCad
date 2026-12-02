@@ -1,7 +1,9 @@
 using Direct2dCad.CommandLine;
 using Direct2dCad.Commands;
+using Direct2dCad.Db.Cad.Settings;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
+using Direct2dCad.Lang;
 using Direct2dCad.ViewModels.Enums;
 using Direct2dCad.ViewModels.Services.Input;
 
@@ -154,6 +156,156 @@ public sealed class TransformAndMeasureToolTests
         var lines = vm.CadEditor.Document.Entities.Values.OfType<CadLine>().Where(e => !e.IsErased).ToArray();
         Assert.Equal(2, lines.Length);
         Assert.Contains(lines, l => l.Start.NearEquals(new(-5, 0), 1e-6) && l.End.NearEquals(new(-15, 10), 1e-6));
+    }
+
+    [Fact]
+    public void MoveCommitsTheSnapPointThePointerShowsInsteadOfSnappingItAgain()
+    {
+        using var context = new CadToolboxTestContext();
+        var vm = Prepare(context);
+        vm.CadEditor.AddLine(new(0, 0), new(20, 0));
+        // Its endpoint lies inside the aperture around the line's midpoint but outside the one around the pointer:
+        // a second snap around (10, 0) would prefer it to the midpoint.
+        vm.CadEditor.AddLine(new(10, 0.5), new(10, 20));
+        var circle = vm.CadEditor.AddCircle(new(50, 50), 2);
+        vm.SetSnapping(vm.CadEditor.Document.ViewSettings.Snap with
+        {
+            ObjectsEnabled = true,
+            Modes = CadObjectSnapModes.Endpoint | CadObjectSnapModes.Midpoint | CadObjectSnapModes.Center
+        });
+        vm.SelectEntities([circle]);
+        vm.SetToolMode(CadCanvasToolMode.Move);
+        Click(vm, new(50, 50));
+
+        var pointer = vm.CadEditor.Viewport.WorldToScreen(new CadPointD(10, -0.8));
+        vm.PointerMove(pointer);
+        var shown = new CadPointD(vm.CurrentPointerWorldX, vm.CurrentPointerWorldY);
+        Assert.True(shown.NearEquals(new(10, 0), 1e-9));
+        vm.PointerDown(pointer, CadCanvasPointerButton.Left, false);
+
+        Assert.Equal(CadCanvasToolMode.Select, vm.CadCanvasToolMode);
+        Assert.True(((CadCircle)vm.CadEditor.Document.GetEntity(circle)).Center.NearEquals(shown, 1e-9));
+    }
+
+    [Fact]
+    public void TargetsChangedOutsideTheToolArePrunedAndTheToolEndsWhenNoneRemain()
+    {
+        using var context = new CadToolboxTestContext();
+        var vm = Prepare(context);
+        vm.AttachRenderResources();
+        var kept = vm.CadEditor.AddLine(new(0, 0), new(10, 0));
+        var erased = vm.CadEditor.AddLine(new(0, 5), new(10, 5));
+        vm.SelectEntities([kept, erased]);
+        vm.SetToolMode(CadCanvasToolMode.Move);
+        Click(vm, new(0, 0));
+
+        // An AI or MCP tool erases one target mid-operation: the preview and the commit drop it.
+        vm.CadEditor.DeleteEntities([erased]);
+        Assert.Equal(CadCanvasToolMode.Move, vm.CadCanvasToolMode);
+        Assert.Equal(kept, Assert.Single(vm.CadEditor.Selection.EntityIds));
+        vm.PointerMove(vm.CadEditor.Viewport.WorldToScreen(new CadPointD(3, 4)));
+        var group = Assert.Single(vm.CreateTransientItems().OfType<Direct2dCad.Rendering.Transient.CadTransientGroup>());
+        Assert.Equal(kept, Assert.IsType<Direct2dCad.Rendering.Transient.CadTransientEntityReference>(Assert.Single(group.Items)).EntityId);
+
+        // Locking the last target from the property panel ends the tool instead of failing every click.
+        vm.CadEditor.DocumentCommands.Execute(new SetEntityLockedCommand([kept], true));
+        Assert.Equal(CadCanvasToolMode.Select, vm.CadCanvasToolMode);
+        Assert.DoesNotContain(vm.CreateTransientItems(), item => item is Direct2dCad.Rendering.Transient.CadTransientGroup);
+        Assert.True(((CadLine)vm.CadEditor.Document.GetEntity(kept)).Start.NearEquals(new(0, 0)));
+    }
+
+    [Fact]
+    public void ADetachedCanvasRevalidatesTargetsBeforeTheNextClick()
+    {
+        using var context = new CadToolboxTestContext();
+        var vm = Prepare(context);
+        var kept = vm.CadEditor.AddLine(new(0, 0), new(10, 0));
+        var locked = vm.CadEditor.AddLine(new(0, 5), new(10, 5));
+        vm.SelectEntities([kept, locked]);
+        vm.SetToolMode(CadCanvasToolMode.Rotate);
+        Click(vm, new(0, 0));
+
+        vm.CadEditor.DocumentCommands.Execute(new SetEntityLockedCommand([locked], true));
+        Click(vm, new(0, 10));
+
+        Assert.Equal(CadCanvasToolMode.Select, vm.CadCanvasToolMode);
+        Assert.True(((CadLine)vm.CadEditor.Document.GetEntity(kept)).End.NearEquals(new(0, 10), 1e-6));
+        Assert.True(((CadLine)vm.CadEditor.Document.GetEntity(locked)).End.NearEquals(new(10, 5), 1e-6));
+    }
+
+    [Fact]
+    public void DeletingTheTargetsEndsTheTransformAndAnErasedMatchSourceIsAskedForAgain()
+    {
+        using var context = new CadToolboxTestContext();
+        var vm = Prepare(context);
+        var line = vm.CadEditor.AddLine(new(0, 0), new(10, 0));
+        vm.SelectEntities([line]);
+        vm.SetToolMode(CadCanvasToolMode.Scale);
+        Click(vm, new(0, 0));
+
+        Assert.True(vm.DeleteSelection().Handled);
+        Assert.Equal(CadCanvasToolMode.Select, vm.CadCanvasToolMode);
+
+        vm.Undo();
+        vm.AttachRenderResources();
+        vm.SelectEntities([line]);
+        vm.SetToolMode(CadCanvasToolMode.MatchProperties);
+        Assert.Equal(line, Assert.Single(vm.CadEditor.Selection.EntityIds));
+        vm.CadEditor.DeleteEntities([line]);
+        Assert.Equal(CadUiText.Get("MatchSelectSource"), vm.EditInstruction);
+    }
+
+    [Fact]
+    public void RotateLeavesOutObjectsItCannotRotateWithOneMessageAndRotatesTheRest()
+    {
+        using var context = new CadToolboxTestContext();
+        var vm = Prepare(context);
+        var line = vm.CadEditor.AddLine(new(0, 0), new(10, 0));
+        var ole = vm.CadEditor.AddOleObject(CadRectD.FromXYWH(20, 20, 10, 10), [1, 2, 3]);
+        var locked = vm.CadEditor.AddLine(new(0, 5), new(10, 5));
+        vm.CadEditor.DocumentCommands.Execute(new SetEntityLockedCommand([locked], true));
+        vm.SelectEntities([line, ole, locked]);
+        context.Platform.SnackbarMessages.Clear();
+
+        vm.SetToolMode(CadCanvasToolMode.Rotate);
+
+        Assert.Equal(line, Assert.Single(vm.CadEditor.Selection.EntityIds));
+        var message = Assert.Single(context.Platform.SnackbarMessages);
+        Assert.Contains("2", message.Content.ToString());
+        Click(vm, new(0, 0));
+        vm.PointerMove(vm.CadEditor.Viewport.WorldToScreen(new CadPointD(0, 10)));
+        var group = Assert.Single(vm.CreateTransientItems().OfType<Direct2dCad.Rendering.Transient.CadTransientGroup>());
+        Assert.Single(group.Items);
+        Click(vm, new(0, 10));
+
+        Assert.Equal(CadCanvasToolMode.Select, vm.CadCanvasToolMode);
+        Assert.True(((CadLine)vm.CadEditor.Document.GetEntity(line)).End.NearEquals(new(0, 10), 1e-6));
+        Assert.Equal(CadRectD.FromXYWH(20, 20, 10, 10), vm.CadEditor.Document.GetEntity(ole).Bounds);
+    }
+
+    [Fact]
+    public void RotateWithOnlyUnsupportedObjectsAsksForOthersAndMirrorRejectsAnObliqueAxisForOle()
+    {
+        using var context = new CadToolboxTestContext();
+        var vm = Prepare(context);
+        var ole = vm.CadEditor.AddOleObject(CadRectD.FromXYWH(20, 20, 10, 10), [1, 2, 3]);
+        vm.SelectEntities([ole]);
+        context.Platform.SnackbarMessages.Clear();
+
+        vm.SetToolMode(CadCanvasToolMode.Rotate);
+        Assert.Single(context.Platform.SnackbarMessages);
+        Assert.Empty(vm.CadEditor.Selection.EntityIds);
+        Assert.False(vm.CanAdvanceEdit);
+
+        vm.Escape();
+        vm.SelectEntities([ole]);
+        vm.SetToolMode(CadCanvasToolMode.Mirror);
+        Click(vm, new(0, 0));
+        Click(vm, new(10, 10));
+        Assert.Equal(CadCanvasToolMode.Mirror, vm.CadCanvasToolMode);
+        Assert.Equal(CadUiText.Get("TransformMirrorAxisUnsupported"), vm.StepInputError);
+        Click(vm, new(0, 10));
+        Assert.Equal(CadCanvasToolMode.Select, vm.CadCanvasToolMode);
     }
 
     [Fact]

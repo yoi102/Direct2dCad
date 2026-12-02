@@ -132,6 +132,13 @@ public partial class CadDocumentViewModel
     [RelayCommand]
     public void FitToWindow()
     {
+        var before = CaptureViewHistoryState();
+        FitViewToContent();
+        RecordViewChange(before);
+    }
+
+    private void FitViewToContent()
+    {
         if (CadEditor.Viewport.ViewWidth <= 1 || CadEditor.Viewport.ViewHeight <= 1)
         {
             _fitToWindowPending = true;
@@ -146,7 +153,7 @@ public partial class CadDocumentViewModel
 
             var (modelCenter, scale) = CadLayoutViewportFraming.FitModel(CadEditor.Document, activeViewport.Bounds);
             var target = CadLayoutViewportSnapshot.From(activeViewport) with { ModelCenter = modelCenter, Scale = scale };
-            CadEditor.SetLayoutViewport(activeLayout.Id, activeViewport.Id, target);
+            SetActiveLayoutViewportView(activeLayout, activeViewport, target);
             RequestRender();
             return;
         }
@@ -331,6 +338,9 @@ public partial class CadDocumentViewModel
         _selectionCycle.Clear();
         _gripDrag.Clear();
         _previewMouseWorld = null;
+        // Callers such as DeleteSelection change the document without a canvas that sees the change.
+        EnsureTransformTargetsCurrent();
+        PruneMatchPropertiesSource();
         OnPropertyChanged(nameof(IsGripEditing));
         _paste.Clear(clearClipboard);
         OnPropertyChanged(nameof(IsPastePreviewActive));

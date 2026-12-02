@@ -1,4 +1,5 @@
 using Direct2dCad.Db.Cad.Settings;
+using Direct2dCad.Lang;
 
 namespace Direct2dCad.CommandLine;
 
@@ -34,8 +35,14 @@ public interface ICadCommandLineContext
     bool ZoomToSelection() => false;
     int SelectAll();
     int DeleteSelection();
-    string? ExplodeSelection() => null;
-    string? PurgeUnused() => null;
+    /// <summary>True when the drawing cannot be edited; edit commands then say so instead of trying.</summary>
+    bool IsReadOnly => false;
+    /// <summary>Explodes the selection. The message says what was exploded, or why nothing was.</summary>
+    CadCommandLineResult ExplodeSelection() => new(false, CadUiText.Get("NothingToExplode"));
+    /// <summary>Removes unused items. The message says what was removed, or that nothing was unused.</summary>
+    CadCommandLineResult PurgeUnused() => new(false, CadUiText.Get("NothingToPurge"));
+    /// <summary>Locks or unlocks the selected entities in one undo step. The message says how many changed.</summary>
+    CadCommandLineResult SetSelectionLocked(bool isLocked) => new(false, CadUiText.Get(LangKeys.L10nTerminalNothingSelected));
     bool BeginBlockInsertionByName(string blockName) => false;
     CadCommandLineClipboardSummary? CopySelection();
     CadCommandLineClipboardSummary? BeginPaste();

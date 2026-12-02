@@ -1,5 +1,8 @@
+using Direct2dCad.CommandLine;
+using Direct2dCad.Db;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
+using Direct2dCad.Lang;
 using Direct2dCad.Rendering.Handles;
 using Direct2dCad.ViewModels.Enums;
 using Direct2dCad.ViewModels.Services.Input;
@@ -93,6 +96,140 @@ public sealed class NavigationReviewTests
         var screen = vm.CadEditor.Viewport.WorldToScreen(new CadPointD(1005, 1000));
         Assert.True(screen.NearEquals(new CadPointD(400, 300), 1e-6));
     }
+
+    [Fact]
+    public void KeyboardZoomAndFitWhileAdjustingANewLayoutViewportAreUndoneByEscape()
+    {
+        using var context = new CadToolboxTestContext(); var vm = Prepare(context);
+        vm.CadEditor.AddLine(new(0, 0), new(100, 50));
+        vm.ActivateLayout(LayoutId.Default);
+        var layout = vm.CadEditor.Document.GetLayout(LayoutId.Default);
+        var viewportCount = layout.Viewports.Count;
+        var history = vm.CadEditor.CreateDocumentHistorySnapshot();
+        var commandLine = (ICadCommandLineContext)vm;
+        var paper = layout.PaperBounds;
+
+        vm.BeginLayoutViewportCreation();
+        Assert.True(commandLine.SubmitDrawingPoint(new(paper.MinX + 10, paper.MinY + 10)));
+        Assert.True(commandLine.SubmitDrawingPoint(new(paper.MinX + 60, paper.MinY + 50)));
+        Assert.True(vm.IsLayoutViewportActive);
+        Assert.Equal(viewportCount + 1, layout.Viewports.Count);
+        Assert.True(vm.HandleShortcut(CadShortcutAction.ZoomIn, isRepeat: false).Handled);
+        Assert.True(vm.HandleShortcut(CadShortcutAction.FitToWindow, isRepeat: false).Handled);
+        Assert.True(vm.HandleShortcut(CadShortcutAction.ZoomOut, isRepeat: false).Handled);
+
+        vm.Escape();
+
+        Assert.Equal(viewportCount, layout.Viewports.Count);
+        Assert.True(vm.CadEditor.DocumentHistoryEquals(history));
+    }
+
+    [Fact]
+    public void ZoomPreviousRestoresTheLastViewNotTheLastSelection()
+    {
+        using var context = new CadToolboxTestContext(); var vm = Prepare(context);
+        var id = vm.CadEditor.AddLine(new(1000, 1000), new(1010, 1000));
+        var cli = new CadCommandLineService();
+        var initial = View(vm);
+
+        var none = cli.Execute("ZOOM P", vm);
+        Assert.False(none.Success);
+        Assert.Equal(CadUiText.Get("L10nTerminalNoPreviousView"), none.Message);
+        Assert.True(cli.Execute("ZOOM E", vm).Success);
+        Assert.NotEqual(initial, View(vm));
+        // A click selection lands in the editor history; the view history ignores it.
+        var screen = vm.CadEditor.Viewport.WorldToScreen(new CadPointD(1005, 1000));
+        vm.PointerMove(screen);
+        vm.PointerDown(screen, CadCanvasPointerButton.Left, false);
+        vm.PointerUp(screen, CadCanvasPointerButton.Left);
+        Assert.Equal(id, Assert.Single(vm.CadEditor.Selection.EntityIds));
+
+        var restored = cli.Execute("ZOOM P", vm);
+
+        Assert.True(restored.Success);
+        Assert.Equal(CadUiText.Get("L10nTerminalViewRestored"), restored.Message);
+        Assert.Equal(initial, View(vm));
+        Assert.Equal(id, Assert.Single(vm.CadEditor.Selection.EntityIds));
+        Assert.False(cli.Execute("ZOOM P", vm).Success);
+    }
+
+    [Fact]
+    public void ZoomPreviousStepsBackThroughZoomObjectPanAndOneEntryPerWheelOrKeyRun()
+    {
+        using var context = new CadToolboxTestContext(); var vm = Prepare(context);
+        var id = vm.CadEditor.AddLine(new(1000, 1000), new(1010, 1000));
+        var cli = new CadCommandLineService();
+        var initial = View(vm);
+        vm.SelectEntities([id]);
+        Assert.True(cli.Execute("ZOOM O", vm).Success);
+        var framed = View(vm);
+        Assert.NotEqual(initial, framed);
+
+        for (var i = 0; i < 3; i++)
+            vm.MouseWheel(new CadPointD(300, 200), 120);
+        Assert.True(vm.HandleShortcut(CadShortcutAction.ZoomIn, isRepeat: false).Handled);
+        var zoomed = View(vm);
+        vm.PointerDown(new CadPointD(400, 300), CadCanvasPointerButton.Middle, false);
+        vm.PointerMove(new CadPointD(450, 320));
+        vm.PointerUp(new CadPointD(450, 320), CadCanvasPointerButton.Middle);
+        Assert.NotEqual(zoomed, View(vm));
+
+        Assert.True(cli.Execute("ZOOM P", vm).Success);
+        Assert.Equal(zoomed, View(vm));
+        Assert.True(cli.Execute("ZOOM P", vm).Success);
+        Assert.Equal(framed, View(vm));
+        Assert.True(cli.Execute("ZOOM P", vm).Success);
+        Assert.Equal(initial, View(vm));
+        Assert.False(cli.Execute("ZOOM P", vm).Success);
+    }
+
+    [Fact]
+    public void ZoomPreviousKeepsSpacesApartAndRestoresALayoutViewportView()
+    {
+        using var context = new CadToolboxTestContext(); var vm = Prepare(context);
+        vm.CadEditor.AddLine(new(0, 0), new(100, 50));
+        var cli = new CadCommandLineService();
+        var model = View(vm);
+        vm.MouseWheel(new CadPointD(300, 200), 120);
+
+        // Opening a layout fits its paper; that fit starts from the model view and must not become its previous view.
+        vm.ActivateLayout(LayoutId.Default);
+        Assert.False(cli.Execute("ZOOM P", vm).Success);
+        var viewport = vm.CadEditor.Document.GetLayout(LayoutId.Default).Viewports[0];
+        vm.ActivateLayoutViewport(viewport.Id);
+        var before = (viewport.Scale, viewport.ModelCenter);
+        vm.MouseWheel(new CadPointD(300, 200), 240);
+        Assert.NotEqual(before, (viewport.Scale, viewport.ModelCenter));
+        Assert.True(cli.Execute("ZOOM P", vm).Success);
+        Assert.Equal(before, (viewport.Scale, viewport.ModelCenter));
+
+        vm.ActivateModelSpace();
+        Assert.True(cli.Execute("ZOOM P", vm).Success);
+        Assert.Equal(model, View(vm));
+    }
+
+    [Fact]
+    public void ALoadedDrawingStartsWithoutPreviousViews()
+    {
+        using var context = new CadToolboxTestContext(); var vm = Prepare(context);
+        using var tab = context.CreateEditorTab(new RecordingDialogService(), new RecordingFileDialogs(), new RecordingDocumentWriter());
+        var cli = new CadCommandLineService();
+        vm.MouseWheel(new CadPointD(300, 200), 120);
+
+        var document = Direct2dCad.Db.Cad.CadDocument.Create("Plan");
+        document.AddLine(new(0, 0), new(100, 50));
+        tab.Load(document, Path.Combine(Path.GetTempPath(), "plan.d2cad"));
+
+        // Neither the previous drawing's views nor the placeholder view the load fitted from come back.
+        Assert.False(cli.Execute("ZOOM P", vm).Success);
+        var fitted = View(vm);
+        vm.MouseWheel(new CadPointD(300, 200), 120);
+        Assert.True(cli.Execute("ZOOM P", vm).Success);
+        Assert.Equal(fitted, View(vm));
+    }
+
+    private static (double Zoom, CadPointD Offset) View(CadDocumentViewModel vm) =>
+        (vm.CadEditor.Viewport.Zoom, vm.CadEditor.Viewport.Offset);
 
     [Fact]
     public void DoubleClickingASelectedBlockReferenceOpensTheBlockEditor()

@@ -11,7 +11,7 @@ namespace Direct2dCad.Application.Tests.ToolFuzzing;
 /// <summary>
 /// A headless workspace for the tool fuzzer. Document IDs are deterministic, every file operation is
 /// confined to one sandbox directory, application settings live in memory only, and view capture,
-/// printing and image import are fakes. Reset reloads the seeded documents so each case starts from
+/// PNG rendering, printing and image import are fakes. Reset reloads the seeded documents so each case starts from
 /// the same drawing without paying for the seeding tool calls again.
 /// </summary>
 internal sealed class FuzzWorkspace : ICadToolWorkspace, IImageImportService, IDisposable
@@ -221,6 +221,15 @@ internal sealed class FuzzWorkspace : ICadToolWorkspace, IImageImportService, ID
         Find(documentId);
         PrintCount++;
         return Task.FromResult(true);
+    }
+
+    // A fake renderer, so export_png's destination checks and file write are fuzzed like the other exports.
+    public bool SupportsPngExport => true;
+
+    public Task<byte[]> RenderPngExportAsync(string documentId, CadDocument snapshot, CancellationToken cancellationToken)
+    {
+        Find(documentId);
+        return Task.FromResult<byte[]>([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
     }
 
     CadImageImportData IImageImportService.LoadFromFile(string filePath)

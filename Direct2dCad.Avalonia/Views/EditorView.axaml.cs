@@ -52,6 +52,10 @@ public partial class EditorView : UserControl, IDisposable
                 e.Handled = true;
             }
         }, RoutingStrategies.Bubble);
+        // Like WPF (CadEditParametersView.RequestCanvasFocus), a click on an edit-panel button or toggle hands the
+        // keyboard back to the canvas, so Enter does not click the button again and canvas keys reach the canvas.
+        // Click is raised before the button runs its command, so the command still executes.
+        EditHudHost.AddHandler(Button.ClickEvent, EditHudClicked);
         AddHandler(KeyDownEvent, DynamicKey, RoutingStrategies.Tunnel);
         AddHandler(TextInputEvent, TextEntry, RoutingStrategies.Tunnel);
         model.CadDocumentViewModel.PropertyChanged += DocumentChanged;
@@ -65,6 +69,11 @@ public partial class EditorView : UserControl, IDisposable
         RefreshContextMenuGestures();
         Direct2dCad.ViewModels.Services.Input.CadShortcuts.Changed += OnShortcutsChanged;
         Direct2dCad.Lang.CadUiText.Track(this, static view => view.PostRefreshShortcutTips());
+    }
+    private void EditHudClicked(object? sender, RoutedEventArgs e)
+    {
+        if (!_disposed)
+            Canvas.Focus();
     }
     private void OnShortcutsChanged(object? sender, EventArgs e) => PostRefreshShortcutTips();
     private void PostRefreshShortcutTips()

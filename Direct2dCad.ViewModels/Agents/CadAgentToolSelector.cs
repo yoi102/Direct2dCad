@@ -173,6 +173,18 @@ internal static class CadAgentToolSelector
             Add(["array_entities", "get_entity_geometry"]);
         if (ContainsAny(normalized, "dxf"))
             Add(["open_dxf", "export_dxf"]);
+        if (ContainsAny(normalized, "svg"))
+            Add(["export_svg"]);
+        if (ContainsAny(normalized, "pdf"))
+            Add(["export_pdf"]);
+        if (ContainsAny(normalized, "export png", "png export", "save as png", "导出png", "导出 png", "导出图片", "png画像", "png で書き出"))
+            priority.Add("export_png");
+        if (ContainsAny(normalized, "explode", "分解", "炸开"))
+            priority.Add("explode_entities");
+        if (ContainsAny(normalized, "purge", "清理", "未使用", "パージ"))
+            priority.Add("purge_unused");
+        if (ContainsAny(normalized, "match properties", "matchprop", "特性匹配", "匹配属性", "格式刷", "プロパティコピー", "プロパティの一致"))
+            Add(["match_properties", "get_entity_geometry"]);
 
         var isMeasurement = ContainsAny(normalized,
             "measure", "measurement", "distance", "perimeter", "area", "angle", "length",

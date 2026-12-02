@@ -1,3 +1,4 @@
+using System.Text;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles.FillStyles;
@@ -7,16 +8,109 @@ namespace Direct2dCad.IO.Dxf;
 
 public sealed partial class CadDxfStorage
 {
-    private static bool TryRegionSolidFill(CadDocument document, CadRegion region, out CadColor color)
+    /// <summary>
+    /// A region fill as HATCH holds it: SOLID without lines, or pattern lines as drawn, already multiplied by the scale,
+    /// turned by the angle, laid through the hatch origin and in drawing units, next to that scale and angle.
+    /// </summary>
+    private sealed record DxfHatchFill(CadColor Color, string Name, double Scale, double AngleDegrees, IReadOnlyList<DxfHatchLine> Lines)
     {
-        if (region.FillStyleId is { } id && document.TryGetStyle(id, out var style) &&
-            style is CadGradientFillStyle { IsSolid: true } fill)
+        public bool IsSolid => Lines.Count == 0;
+    }
+    private sealed record DxfHatchLine(double AngleDegrees, CadPointD Base, CadVectorD Offset, IReadOnlyList<double> Dashes);
+
+    /// <summary>The fill of <paramref name="region"/> in drawing units (<paramref name="factor"/> per millimetre), unless DXF cannot hold it.</summary>
+    private static bool TryRegionFill(CadDocument document, CadRegion region, double factor, out DxfHatchFill fill)
+    {
+        fill = null!;
+        if (region.FillStyleId is not { } id || !document.TryGetStyle(id, out var style))
+            return false;
+        if (style is CadGradientFillStyle { IsSolid: true } solid)
         {
-            color = fill.Stops[0].Color;
+            fill = new(solid.Stops[0].Color, "SOLID", 1, 0, []);
             return true;
         }
-        color = default;
-        return false;
+        if (style is not CadHatchFillStyle hatch || !document.TryGetHatchPattern(hatch.PatternId, out var pattern) || pattern is not { Lines.Count: > 0 })
+            return false;
+        // The renderer applies the style's scale and angle (radians) to the pattern's lines and lays them from the top left
+        // of the bounds plus HatchOrigin (Direct2DHatchRenderer); HATCH stores the lines with all of that applied.
+        var origin = new CadPointD(region.Bounds.MinX + hatch.HatchOrigin.X, region.Bounds.MaxY + hatch.HatchOrigin.Y);
+        var cos = Math.Cos(hatch.HatchAngle);
+        var sin = Math.Sin(hatch.HatchAngle);
+        var scale = hatch.HatchScale * factor;
+        CadVectorD Place(CadVectorD v) => new((v.X * cos - v.Y * sin) * scale, (v.X * sin + v.Y * cos) * scale);
+        // Degrees from radians carry noise (30 becomes 29.999999999999996) that would otherwise be written as is.
+        static double Degrees(double value) => Math.Round(value, 9);
+        var angle = hatch.HatchAngle * 180 / Math.PI;
+        fill = new(
+            hatch.ForegroundColor,
+            PatternName(pattern.Name),
+            hatch.HatchScale,
+            Degrees(angle),
+            pattern.Lines.Select(line => new DxfHatchLine(
+                Degrees(line.Angle + angle),
+                new CadPointD(origin.X * factor, origin.Y * factor) + Place(line.Origin - CadPointD.Origin),
+                Place(line.Offset),
+                line.DashPattern.Select(dash => dash * scale).ToArray())).ToArray());
+        return true;
+    }
+
+    /// <summary>
+    /// The pattern name written to HATCH. Imported patterns get their name back without the "DXF-" the import put in
+    /// front; characters AutoCAD does not take in a pattern name become underscores, and SOLID, which means a solid fill, is
+    /// avoided.
+    /// </summary>
+    private static string PatternName(string name)
+    {
+        if (name.StartsWith("DXF-", StringComparison.OrdinalIgnoreCase) && name.Length > 4)
+            name = name[4..];
+        var builder = new StringBuilder(name.Length);
+        foreach (var c in name.Trim())
+            builder.Append(char.IsLetterOrDigit(c) || c is '_' or '-' or '$' ? c : '_');
+        var clean = builder.Length == 0 ? "PATTERN" : builder.ToString();
+        return Encode(clean.Equals("SOLID", StringComparison.OrdinalIgnoreCase) ? clean + "_" : clean);
+    }
+
+    /// <summary>The HATCH groups between the common entity groups and the boundary count.</summary>
+    private static void WriteHatchStart(DxfHatchFill fill, Action<int, object> pair)
+    {
+        pair(10, 0d);
+        pair(20, 0d);
+        pair(30, 0d);
+        pair(210, 0d);
+        pair(220, 0d);
+        pair(230, 1d);
+        pair(2, fill.Name);
+        pair(70, fill.IsSolid ? 1 : 0);
+        pair(71, 0);
+    }
+
+    /// <summary>
+    /// The HATCH groups after the boundary loops. Style 0 evaluates the loops by even-odd nesting. A pattern is written as
+    /// custom (76 = 2): its lines are this drawing's, which may differ from a predefined pattern of the same name.
+    /// </summary>
+    private static void WriteHatchEnd(DxfHatchFill fill, Action<int, object> pair)
+    {
+        pair(75, 0);
+        pair(76, fill.IsSolid ? 1 : 2);
+        if (!fill.IsSolid)
+        {
+            pair(52, fill.AngleDegrees);
+            pair(41, fill.Scale);
+            pair(77, 0);
+            pair(78, fill.Lines.Count);
+            foreach (var line in fill.Lines)
+            {
+                pair(53, line.AngleDegrees);
+                pair(43, line.Base.X);
+                pair(44, line.Base.Y);
+                pair(45, line.Offset.X);
+                pair(46, line.Offset.Y);
+                pair(79, line.Dashes.Count);
+                foreach (var dash in line.Dashes)
+                    pair(49, dash);
+            }
+        }
+        pair(98, 0);
     }
 
     private static IReadOnlyList<(CadPointD Point, double Bulge)> RegionVertices(CadRegionContour contour, CancellationToken token)
@@ -74,7 +168,7 @@ public sealed partial class CadDxfStorage
     }
 
     private static void WriteEllipticalRegion(CadRegion region, double factor,
-        CadColor? solidFill, Action<int, object> pair, Action<CadEntity, string, CadColor?> common,
+        DxfHatchFill? fill, Action<int, object> pair, Action<CadEntity, string, CadColor?> common,
         CancellationToken token)
     {
         void Point(CadPointD point, int code = 10)
@@ -110,17 +204,10 @@ public sealed partial class CadDxfStorage
             pair(51, counterclockwise ? b : 360 - a);
             pair(73, counterclockwise ? 1 : 0);
         }
-        if (solidFill is { } color)
+        if (fill is not null)
         {
-            common(region, "HATCH", color);
-            Point(default);
-            pair(30, 0);
-            pair(210, 0);
-            pair(220, 0);
-            pair(230, 1);
-            pair(2, "SOLID");
-            pair(70, 1);
-            pair(71, 0);
+            common(region, "HATCH", fill.Color);
+            WriteHatchStart(fill, pair);
             pair(91, region.Contours.Count);
             foreach (var contour in region.Contours)
             {
@@ -166,9 +253,7 @@ public sealed partial class CadDxfStorage
                 }
                 pair(97, 0);
             }
-            pair(75, 0);
-            pair(76, 1);
-            pair(98, 0);
+            WriteHatchEnd(fill, pair);
         }
         foreach (var edge in region.Contours.SelectMany(c => c.Edges))
         {

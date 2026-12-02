@@ -6,6 +6,7 @@ namespace Direct2dCad.CommandLine;
 
 public sealed class CadCommandLineService : ICadCommandLineService
 {
+    private const string ZoomSyntax = "ZOOM [EXTENTS|PREVIOUS|OBJECT]";
     private readonly CadCommandLineRegistry _registry = new();
 
     public CadCommandLineService(IEnumerable<ICadCommandLineHandler>? handlers = null)
@@ -121,7 +122,9 @@ public sealed class CadCommandLineService : ICadCommandLineService
                 : Failure(request.Context.DrawingInputError ?? Direct2dCad.Lang.CadUiText.Get("DrawingNoStepToUndo")));
         Register("REDO", "", "REDO", "Redo the last undone document command.", ExecuteRedo);
         Register("FIT", "ZE", "FIT", "Fit visible content to the viewport.", ExecuteFit);
-        Register("ZOOM", "Z", "ZOOM EXTENTS", "Zoom to drawing extents.", ExecuteZoom);
+        Register("ZOOM", "Z", ZoomSyntax,
+            "EXTENTS (the default) zooms to the drawing extents, PREVIOUS returns to the previous view, OBJECT zooms to the selection.",
+            ExecuteZoom);
         RegisterMode("SELECT", "S", "SELECT", "Enter selection mode.", CadCommandLineDrawingMode.Select);
         Register("SELECTALL", "ALL", "SELECTALL", "Select all selectable entities.", request =>
             Success(CadUiText.Format(LangKeys.L10nTerminalSelectedFormat, request.Context.SelectAll())));
@@ -167,6 +170,8 @@ public sealed class CadCommandLineService : ICadCommandLineService
         Register("EXPLODE", "X", "EXPLODE", "Explode selected blocks, polylines, rectangles, paths, or regions.", ExecuteExplode);
         Register("PURGE", "PU", "PURGE", "Remove unused blocks, layers, styles, hatch patterns, and line types.", ExecutePurge);
         Register("INSERT", "I", "INSERT <block>", "Begin interactive insertion for a named block definition.", ExecuteInsert);
+        Register("LOCK", "", "LOCK", "Lock the selected entities so they cannot be edited.", request => ExecuteLock(request, true));
+        Register("UNLOCK", "", "UNLOCK", "Unlock the selected entities.", request => ExecuteLock(request, false));
         RegisterMode("DIMLINEAR", "DIM", "DIMLINEAR", "Create a horizontal dimension.", CadCommandLineDrawingMode.DimLinearX);
         RegisterMode("DIMVERTICAL", "", "DIMVERTICAL", "Create a vertical dimension.", CadCommandLineDrawingMode.DimLinearY);
         RegisterMode("DIMALIGNED", "", "DIMALIGNED", "Create an aligned dimension.", CadCommandLineDrawingMode.DimAligned);
@@ -261,8 +266,8 @@ public sealed class CadCommandLineService : ICadCommandLineService
         if (option is "P" or "PREV" or "PREVIOUS")
         {
             return request.Context.ZoomPrevious()
-                ? Success(CadUiText.Get(LangKeys.L10nTerminalViewFitted))
-                : Failure(CadUiText.Get(LangKeys.L10nTerminalNothingToUndo));
+                ? Success(CadUiText.Get(LangKeys.L10nTerminalViewRestored))
+                : Failure(CadUiText.Get(LangKeys.L10nTerminalNoPreviousView));
         }
         if (option is "O" or "OBJ" or "OBJECT" or "S" or "SEL" or "SELECTION")
         {
@@ -271,33 +276,31 @@ public sealed class CadCommandLineService : ICadCommandLineService
                 : Failure(CadUiText.Get(LangKeys.L10nTerminalNothingSelected));
         }
 
-        return Usage("ZOOM EXTENTS");
+        return Usage(ZoomSyntax);
     }
 
-    private static CadCommandLineResult ExecuteExplode(CadCommandLineRequest request)
-    {
-        var result = request.Context.ExplodeSelection();
-        return !string.IsNullOrEmpty(result)
-            ? Success(result)
-            : Failure(CadUiText.Get("NothingToExplode"));
-    }
+    // Edits report in the command line only, like ERASE; the context says what happened or why nothing did.
+    private static CadCommandLineResult ExecuteExplode(CadCommandLineRequest request) =>
+        request.Context.IsReadOnly ? ReadOnly() : request.Context.ExplodeSelection();
 
-    private static CadCommandLineResult ExecutePurge(CadCommandLineRequest request)
-    {
-        var result = request.Context.PurgeUnused();
-        return !string.IsNullOrEmpty(result)
-            ? Success(result)
-            : Failure(CadUiText.Get("NothingToPurge"));
-    }
+    private static CadCommandLineResult ExecutePurge(CadCommandLineRequest request) =>
+        request.Context.IsReadOnly ? ReadOnly() : request.Context.PurgeUnused();
+
+    private static CadCommandLineResult ExecuteLock(CadCommandLineRequest request, bool isLocked) =>
+        request.Context.IsReadOnly ? ReadOnly() : request.Context.SetSelectionLocked(isLocked);
 
     private static CadCommandLineResult ExecuteInsert(CadCommandLineRequest request)
     {
         if (request.Arguments.Count == 0 || string.IsNullOrWhiteSpace(request.Arguments[0]))
             return Usage("INSERT <block>");
+        if (request.Context.IsReadOnly)
+            return ReadOnly();
         return request.Context.BeginBlockInsertionByName(request.Arguments[0])
             ? Success(CadUiText.Format(LangKeys.L10nTerminalModeActiveFormat, ModeName(CadCommandLineDrawingMode.InsertBlock)))
-            : Failure($"Block not found: {request.Arguments[0]}");
+            : Failure(CadUiText.Format(LangKeys.L10nTerminalBlockNotFoundFormat, request.Arguments[0]));
     }
+
+    private static CadCommandLineResult ReadOnly() => Failure(CadUiText.Get(LangKeys.CompatibilityReadOnly));
 
     private static CadCommandLineResult ExecuteErase(CadCommandLineRequest request)
     {

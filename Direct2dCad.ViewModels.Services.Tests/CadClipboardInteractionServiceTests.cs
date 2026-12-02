@@ -3,6 +3,7 @@ using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles;
+using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor;
 using Direct2dCad.Rendering.Transient;
@@ -128,6 +129,29 @@ public sealed class CadClipboardInteractionServiceTests
         items.Clear();
         service.AddPastePreview(items, snapshot, isPastePreviewActive: true, CadPointD.Origin, hiddenLayer);
         Assert.Empty(items);
+    }
+
+    [Fact]
+    public void PastePreviewCarriesAGradientOfSeveralColours()
+    {
+        // Only one-colour gradients reached the paste preview, so a gradient-filled shape showed no fill until pasted.
+        var source = CadDocument.Create("Source");
+        CadGradientStop[] stops = [new(0, CadColor.Red), new(1, CadColor.Blue)];
+        var fill = source.CreateGradientFillStyle("Gradient", CadGradientKind.Linear, stops, gradientAngle: 0.5);
+        var rectangle = source.AddRectangle(CadRectD.FromXYWH(0, 0, 20, 10), fillStyleId: fill);
+        var snapshot = Assert.IsType<CadClipboardSnapshot>(CadClipboardSnapshotFactory.Create(source, [rectangle.Id]));
+        var service = new CadClipboardInteractionService(new CadEditor(source));
+        var items = new List<CadTransientItem>();
+
+        service.AddPastePreview(items, snapshot, isPastePreviewActive: true, snapshot.BasePoint, LayerId.Default);
+
+        // A rectangle previews inside a group that carries its rotation.
+        var style = Assert.IsType<CadTransientRectangle>(Assert.Single(Assert.IsType<CadTransientGroup>(Assert.Single(items)).Items)).Style;
+        Assert.Null(style.FillColor);
+        var gradient = Assert.IsType<CadTransientGradientFill>(style.GradientFill);
+        Assert.Equal(CadGradientKind.Linear, gradient.Kind);
+        Assert.Equal(stops, gradient.Stops);
+        Assert.Equal(0.5, gradient.GradientAngle);
     }
 
     private static (CadDocument Source, CadClipboardSnapshot Snapshot, LineTypeId Hidden) CreateHiddenLineSnapshot()

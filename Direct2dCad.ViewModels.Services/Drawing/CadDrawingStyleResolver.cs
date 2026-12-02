@@ -1,12 +1,16 @@
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
+using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Rendering.Transient;
 using Direct2dCad.ViewModels.Services.Styling;
 
 namespace Direct2dCad.ViewModels.Services.Drawing;
+
+/// <summary>The explicit-colour graphic style (ByLayer weight, continuous) a drawn entity needs.</summary>
+internal readonly record struct CadDrawingGraphicStyle(string Name, CadColor StrokeColor);
 
 internal readonly struct CadDrawingStyleResolver(
     CadDocument document,
@@ -32,9 +36,9 @@ internal readonly struct CadDrawingStyleResolver(
         return previewStyleService.CreateDrawingAuxiliaryStyle(ResolveLineStrokeColor());
     }
 
-    public StyleId? ResolveLineGraphicStyleId()
+    public CadDrawingGraphicStyle? ResolveLineGraphicStyle()
     {
-        return ResolveGraphicStyleId("Line", defaults.LineStrokeColor, defaults.LineUseLayerColor);
+        return ResolveGraphicStyle("Line", defaults.LineStrokeColor, defaults.LineUseLayerColor);
     }
 
     public CadLineWeight ResolveLineLineWeight()
@@ -51,9 +55,9 @@ internal readonly struct CadDrawingStyleResolver(
             defaults.PolylineStrokeStyle);
     }
 
-    public StyleId? ResolvePolylineGraphicStyleId()
+    public CadDrawingGraphicStyle? ResolvePolylineGraphicStyle()
     {
-        return ResolveGraphicStyleId("Polyline", defaults.PolylineStrokeColor, defaults.PolylineUseLayerColor);
+        return ResolveGraphicStyle("Polyline", defaults.PolylineStrokeColor, defaults.PolylineUseLayerColor);
     }
 
     public StyleId? ResolvePolylineFillStyleId()
@@ -91,9 +95,9 @@ internal readonly struct CadDrawingStyleResolver(
             ResolvePolygonStrokeColor());
     }
 
-    public StyleId? ResolvePolygonGraphicStyleId()
+    public CadDrawingGraphicStyle? ResolvePolygonGraphicStyle()
     {
-        return ResolveGraphicStyleId("Polygon", defaults.PolygonStrokeColor, defaults.PolygonUseLayerColor);
+        return ResolveGraphicStyle("Polygon", defaults.PolygonStrokeColor, defaults.PolygonUseLayerColor);
     }
 
     public StyleId? ResolvePolygonFillStyleId()
@@ -120,9 +124,9 @@ internal readonly struct CadDrawingStyleResolver(
         return previewStyleService.CreateDrawingAuxiliaryStyle(ResolveSplineStrokeColor());
     }
 
-    public StyleId? ResolveSplineGraphicStyleId()
+    public CadDrawingGraphicStyle? ResolveSplineGraphicStyle()
     {
-        return ResolveGraphicStyleId("Spline", defaults.SplineStrokeColor, defaults.SplineUseLayerColor);
+        return ResolveGraphicStyle("Spline", defaults.SplineStrokeColor, defaults.SplineUseLayerColor);
     }
 
     public StyleId? ResolveSplineFillStyleId()
@@ -145,9 +149,9 @@ internal readonly struct CadDrawingStyleResolver(
         return CreatePreviewStyle(ResolveArcStrokeColor(), ResolveArcLineWeight(), strokeStyle: defaults.ArcStrokeStyle);
     }
 
-    public StyleId? ResolveArcGraphicStyleId()
+    public CadDrawingGraphicStyle? ResolveArcGraphicStyle()
     {
-        return ResolveGraphicStyleId("Arc", defaults.ArcStrokeColor, defaults.ArcUseLayerColor);
+        return ResolveGraphicStyle("Arc", defaults.ArcStrokeColor, defaults.ArcUseLayerColor);
     }
 
     public CadLineWeight ResolveArcLineWeight()
@@ -164,9 +168,9 @@ internal readonly struct CadDrawingStyleResolver(
             defaults.CircleStrokeStyle);
     }
 
-    public StyleId? ResolveCircleGraphicStyleId()
+    public CadDrawingGraphicStyle? ResolveCircleGraphicStyle()
     {
-        return ResolveGraphicStyleId("Circle", defaults.CircleStrokeColor, defaults.CircleUseLayerColor);
+        return ResolveGraphicStyle("Circle", defaults.CircleStrokeColor, defaults.CircleUseLayerColor);
     }
 
     public StyleId? ResolveCircleFillStyleId()
@@ -188,9 +192,9 @@ internal readonly struct CadDrawingStyleResolver(
             defaults.EllipseStrokeStyle);
     }
 
-    public StyleId? ResolveEllipseGraphicStyleId()
+    public CadDrawingGraphicStyle? ResolveEllipseGraphicStyle()
     {
-        return ResolveGraphicStyleId("Ellipse", defaults.EllipseStrokeColor, defaults.EllipseUseLayerColor);
+        return ResolveGraphicStyle("Ellipse", defaults.EllipseStrokeColor, defaults.EllipseUseLayerColor);
     }
 
     public StyleId? ResolveEllipseFillStyleId()
@@ -212,9 +216,9 @@ internal readonly struct CadDrawingStyleResolver(
             defaults.RectangleStrokeStyle);
     }
 
-    public StyleId? ResolveRectangleGraphicStyleId()
+    public CadDrawingGraphicStyle? ResolveRectangleGraphicStyle()
     {
-        return ResolveGraphicStyleId("Rectangle", defaults.RectangleStrokeColor, defaults.RectangleUseLayerColor);
+        return ResolveGraphicStyle("Rectangle", defaults.RectangleStrokeColor, defaults.RectangleUseLayerColor);
     }
 
     public StyleId? ResolveRectangleFillStyleId()
@@ -242,9 +246,9 @@ internal readonly struct CadDrawingStyleResolver(
         return CreatePreviewStyle(ResolveTextStrokeColor(), ResolveTextLineWeight());
     }
 
-    public StyleId? ResolveTextGraphicStyleId()
+    public CadDrawingGraphicStyle? ResolveTextGraphicStyle()
     {
-        return ResolveGraphicStyleId("Text", defaults.TextStrokeColor, defaults.TextUseLayerColor);
+        return ResolveGraphicStyle("Text", defaults.TextStrokeColor, defaults.TextUseLayerColor);
     }
 
     public CadLineWeight ResolveTextLineWeight()
@@ -303,16 +307,35 @@ internal readonly struct CadDrawingStyleResolver(
         return useLayerColor ? ResolveDefaultStrokeColor() : strokeColor;
     }
 
-    private StyleId? ResolveGraphicStyleId(string label, CadColor strokeColor, bool useLayerColor)
+    /// <summary>
+    /// An existing style the drawing tool made earlier with the same name and look, so drawing in one colour
+    /// shares one style the way paste maps a copied style onto an equal one; null when there is none.
+    /// </summary>
+    public StyleId? FindGraphicStyleId(CadDrawingGraphicStyle style)
+    {
+        foreach (var candidate in document.Styles.Values)
+        {
+            if (candidate is CadGraphicStyle graphic &&
+                string.Equals(graphic.Name, style.Name, StringComparison.Ordinal) &&
+                graphic.StrokeColor == style.StrokeColor &&
+                graphic.LineWeight.IsByLayer &&
+                graphic.LineTypeId == LineTypeId.Continuous)
+            {
+                return graphic.Id;
+            }
+        }
+        return null;
+    }
+
+    // Only describes the style: the entity creator adds it in the entity's own undo step, and previews never do.
+    private static CadDrawingGraphicStyle? ResolveGraphicStyle(string label, CadColor strokeColor, bool useLayerColor)
     {
         if (useLayerColor)
             return null;
 
-        return document.CreateGraphicStyle(
+        return new CadDrawingGraphicStyle(
             $"{label} stroke {strokeColor.A:X2}{strokeColor.R:X2}{strokeColor.G:X2}{strokeColor.B:X2}",
-            strokeColor,
-            CadLineWeight.ByLayer,
-            LineTypeId.Continuous);
+            strokeColor);
     }
 
     private StyleId? ResolveFillStyleId(StyleId? fillStyleId)

@@ -33,6 +33,13 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
     /// print pages so their recorded strokes stay exactly as before.
     /// </summary>
     public bool DeviceSpaceLineStrokesEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Set while drawing a vector page for print or XPS (see Direct2DVectorPage). The Direct2D print control
+    /// rasterizes what XPS cannot express (the Copy blend, a text layout clip under a rotated or slanted
+    /// transform), so those draws take an equivalent vector form there. Screen drawing never sets it.
+    /// </summary>
+    public bool IsVectorOutput { get; set; }
     private bool _disposed;
 
     public Direct2DStyleResourceCache()

@@ -14,6 +14,7 @@ public sealed partial class CadWorkspaceToolExecutor
         tools.AddRange(WorkspaceToolDefinitions());
         AddRegionAndEmbeddedObjectToolDefinitions(tools);
         tools.AddRange(CadGeometryTools.ToolDefinitions);
+        AddEntityOperationToolDefinitions(tools);
         tools.Add(CadEntitySpecificPropertyTools.ToolDefinition);
         tools.Add(Tool("set_ole_object_data", "Replace persisted OLE storage bytes as one undoable entity update.",
             ObjectSchema(new Dictionary<string, object>
@@ -98,7 +99,8 @@ public sealed partial class CadWorkspaceToolExecutor
                 ["entity_ids"],
                 not: MutuallyExclusive("color", "graphic_style"),
                 allOf: [AtLeastOneRequired("layer", "name", "color_source", "color", "line_weight", "graphic_style", "z_index", "visible", "locked")])));
-        tools.Add(Tool("set_entity_fill", "Set no fill, an existing fill style, solid fill, hatch fill, or gradient fill on fill-capable entities.",
+        tools.Add(Tool("set_entity_fill", "Set no fill, an existing fill style, solid fill, hatch fill, or gradient fill on fill-capable entities. " +
+                "Hatch arguments left out keep each entity's current hatch values and fill colour.",
             ObjectSchema(
                 FillSchema(includeEntityIds: true),
                 ["entity_ids", "mode"],
@@ -369,6 +371,9 @@ public sealed partial class CadWorkspaceToolExecutor
             },
                 ["file_path"],
                 allOf: OverwriteRequirements()));
+        yield return ExportTool("export_svg", CadWorkspaceToolPrompts.ToolDescriptions.ExportSvg, "Absolute SVG destination");
+        yield return ExportTool("export_pdf", CadWorkspaceToolPrompts.ToolDescriptions.ExportPdf, "Absolute PDF destination");
+        yield return ExportTool("export_png", CadWorkspaceToolPrompts.ToolDescriptions.ExportPng, "Absolute PNG destination");
         yield return Tool("activate_document", "Activate an open CAD document.",
             ObjectSchema(new Dictionary<string, object> { ["document_id"] = DocumentIdSchema() }, ["document_id"]));
         yield return Tool("rename_document", "Rename an open CAD document. This changes document metadata, not drawing command history.",
@@ -397,6 +402,16 @@ public sealed partial class CadWorkspaceToolExecutor
             }, allOf: OverwriteRequirements()));
         foreach (var definition in WorkspaceOperationsToolDefinitions()) yield return definition;
     }
+
+    // export_svg, export_pdf and export_png take export_dxf's destination arguments; they have no losses to allow.
+    private static AiToolDefinition ExportTool(string name, string description, string destination) =>
+        Tool(name, description, ObjectSchema(new Dictionary<string, object>
+        {
+            ["file_path"] = StringSchema(destination),
+            ["document_id"] = DocumentIdSchema(),
+            ["overwrite"] = new { type = "boolean" },
+            ["expected_sha256"] = StringSchema("Expected existing destination SHA-256. Requires overwrite=true.")
+        }, ["file_path"], allOf: OverwriteRequirements()));
 
     private static Dictionary<string, object> CommonPropertySchema(bool includeEntityIds)
     {
@@ -436,7 +451,7 @@ public sealed partial class CadWorkspaceToolExecutor
         properties["mode"] = EnumSchema("none", "style", "solid", "hatch", "gradient");
         properties["style"] = StringSchema("Existing fill style name or ID when mode is style");
         properties["color"] = StringSchema("Solid or hatch foreground color");
-        properties["pattern"] = StringSchema("Hatch pattern name or ID; defaults to ANSI31");
+        properties["pattern"] = StringSchema("Hatch pattern name or ID; defaults to the entity's current hatch pattern, else ANSI31");
         properties["scale"] = new { type = "number", exclusiveMinimum = 0.0 };
         properties["angle_degrees"] = new { type = "number" };
         properties["origin_x"] = new { type = "number" };

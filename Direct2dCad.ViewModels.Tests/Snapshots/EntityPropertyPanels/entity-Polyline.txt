@@ -22,6 +22,7 @@ LineWeightControlsEnabled = False
 AddVertexAfterSelectedCommand = <command>
 RemoveSelectedVertexCommand = <command>
 SupportsEntityLock = True
+CanChangeEntityLock = True
 IsLocked = False
 HasHatchFill = False
 HatchScale = 1

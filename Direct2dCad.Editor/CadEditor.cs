@@ -806,9 +806,18 @@ public sealed class CadEditor
     public PurgeDocumentCommand PurgeUnused(
         BlockId? protectedBlockId = null,
         LayerId? protectedLayerId = null,
-        IEnumerable<StyleId>? protectedStyleIds = null)
+        IEnumerable<StyleId>? protectedStyleIds = null) =>
+        PurgeUnused(new PurgeDocumentCommand(protectedBlockId, protectedLayerId, protectedStyleIds));
+
+    /// <param name="protection">
+    /// What must stay although nothing uses it yet, asked again on every redo: it can change after an undo (the
+    /// drawing defaults, the current layer, the block being edited).
+    /// </param>
+    public PurgeDocumentCommand PurgeUnused(Func<PurgeProtection> protection) =>
+        PurgeUnused(new PurgeDocumentCommand(protection));
+
+    private PurgeDocumentCommand PurgeUnused(PurgeDocumentCommand command)
     {
-        var command = new PurgeDocumentCommand(protectedBlockId, protectedLayerId, protectedStyleIds);
         // A purge that finds nothing is not run: it would still be an undo step, mark a saved drawing modified and drop
         // the redo history. The returned command then reports zero purged items.
         if (!command.FindsNothingToPurge(Document))

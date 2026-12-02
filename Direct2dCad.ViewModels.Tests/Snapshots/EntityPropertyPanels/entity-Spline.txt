@@ -34,6 +34,7 @@ ApplyUniformKnotsCommand = <command>
 AddControlPointCommand = <command>
 RemoveControlPointCommand = <command>
 SupportsEntityLock = True
+CanChangeEntityLock = True
 IsLocked = False
 HasHatchFill = False
 HatchScale = 1

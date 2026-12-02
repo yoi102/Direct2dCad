@@ -407,4 +407,60 @@ public sealed class ToolFuzzRegressionTests : IDisposable
         var linked = await Call("manage_grid_presets", """{"operation":"create","name":"Linked","spacing_x_millimeters":5,"link_axes":true}""");
         Assert.True(Succeeded(linked), Error(linked));
     }
+
+    [Theory]
+    [InlineData("transform_entities", """{"entity_ids":[ID],"operation":"scale","pivot_x":-127.03,"pivot_y":-112.94,"factor":1}""")]
+    [InlineData("transform_entities", """{"entity_ids":[ID],"operation":"move","delta_x":0,"delta_y":0}""")]
+    [InlineData("transform_entities", """{"entity_ids":[ID],"operation":"rotate","pivot_x":3,"pivot_y":4,"angle_degrees":0}""")]
+    [InlineData("move_entities", """{"entity_ids":[ID],"delta_x":0,"delta_y":0}""")]
+    public async Task AnIdentityTransformAddsNoUndoStepAndSaysSo(string tool, string template)
+    {
+        // Found by the long fuzz run: a scale by 1 recorded an undo step that changed nothing.
+        var circle = Alpha.CadEditor.Document.Entities.Values.OfType<CadCircle>()
+            .First(entity => !entity.IsErased && entity.OwnerBlockId == BlockId.ModelSpace &&
+                Direct2dCad.Db.Cad.CadEntityAccessPolicy.IsEditable(Alpha.CadEditor.Document, entity));
+        var history = Alpha.CadEditor.DocumentCommands.CreateUndoHistorySnapshot();
+
+        var result = await Call(tool, template.Replace("ID", circle.Id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
+        Assert.True(Succeeded(result), Error(result));
+        Assert.True(ToolFuzzRunner.SaysNoChange(result));
+        Assert.True(Alpha.CadEditor.DocumentCommands.UndoHistoryEquals(history));
+    }
+
+    [Fact]
+    public async Task ACompositePathOfManySplineSegmentsIsCreatedWithinOneMeasurementBudget()
+    {
+        // Found by the long fuzz run: measuring the new path's length gave every spline segment its own million-node
+        // subdivision budget, so 300 spline segments took about a minute. The bound is generous; the fix takes well under it.
+        var segment = """{"type":"spline","fit_points":[{"x":219.25,"y":125.95},{"x":-11.37,"y":207.59},{"x":-89.16,"y":195.62}]}""";
+        var arguments = $$"""{"start":{"x":23.23,"y":54.45},"closed":false,"segments":[{{string.Join(",", Enumerable.Repeat(segment, 300))}}]}""";
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var created = await Call("add_composite_path", arguments);
+
+        Assert.True(Succeeded(created), Error(created));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(15), $"took {watch.Elapsed.TotalSeconds:0.0} s");
+        var path = (CadCompositePath)Alpha.CadEditor.Document.GetEntity(new EntityId(CreatedId(created)));
+        Assert.True(double.IsFinite(path.Length) && path.Length > 0);
+    }
+
+    [Fact]
+    public async Task AnUndoneEntityLeavesTheHeadlessSelection()
+    {
+        // Found by the long fuzz run: after undoing a mirror copy the copy stayed selected, so get_document_summary
+        // listed an erased entity and a selection-fallback call failed with "Entity not found".
+        var line = await Call("add_line", """{"x1":0,"y1":0,"x2":10,"y2":0}""");
+        Assert.True(Succeeded(line), Error(line));
+        var mirrored = await Call("transform_entities", $$"""{"entity_ids":[{{CreatedId(line)}}],"operation":"mirror","axis_x":0,"axis_y":0,"axis_angle_degrees":90,"keep_source":true}""");
+        Assert.True(Succeeded(mirrored), Error(mirrored));
+        var copy = mirrored.GetProperty("result").GetProperty("result").GetProperty("created_entity_ids")[0].GetInt64();
+        Assert.Contains(new EntityId(copy), Alpha.CadEditor.Selection.EntityIds);
+
+        Assert.True(Succeeded(await Call("undo", "{}")));
+
+        Assert.DoesNotContain(new EntityId(copy), Alpha.CadEditor.Selection.EntityIds);
+        var summary = await Call("get_document_summary", "{}");
+        Assert.DoesNotContain(copy, summary.GetProperty("result").GetProperty("selected_entity_ids").EnumerateArray().Select(id => id.GetInt64()));
+    }
 }

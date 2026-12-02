@@ -8,7 +8,7 @@ public enum AgentToolApprovalKind
 {
     // close_document with on_unsaved=discard.
     DiscardUnsavedChanges,
-    // save_document, close_document, export_dxf or save_compatible_copy with overwrite=true.
+    // save_document, close_document, export_dxf/svg/pdf/png or save_compatible_copy with overwrite=true.
     OverwriteFile,
     // save_compatible_copy reloads the open tab from a copy that may have lost unsupported content,
     // which also replaces its undo history.
@@ -68,7 +68,7 @@ public static class AgentToolApprovalPolicy
                     (IsTrue(arguments, "overwrite") || IsFalse(arguments, "interactive") || !HasNonEmptyString(arguments, "file_path")))
                     kinds.Add(AgentToolApprovalKind.OverwriteFile);
                 break;
-            case "export_dxf":
+            case "export_dxf" or "export_svg" or "export_pdf" or "export_png":
                 if (IsTrue(arguments, "overwrite") || IsFalse(arguments, "interactive"))
                     kinds.Add(AgentToolApprovalKind.OverwriteFile);
                 break;

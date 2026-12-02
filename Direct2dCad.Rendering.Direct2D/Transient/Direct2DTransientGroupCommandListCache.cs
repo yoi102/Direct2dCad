@@ -461,7 +461,8 @@ internal sealed class Direct2DTransientGroupCommandListCache(
         TransformScaleMultiplier = source.TransformScaleMultiplier,
         KeepStrokeWidthScreenConstant = source.KeepStrokeWidthScreenConstant,
         MinimumScreenStrokeWidth = source.MinimumScreenStrokeWidth,
-        EntityLineWeightWorldScale = source.EntityLineWeightWorldScale
+        EntityLineWeightWorldScale = source.EntityLineWeightWorldScale,
+        BackgroundColorOverride = source.BackgroundColorOverride
     };
 
     private static double ResolveTransformScaleMultiplier(double value) =>
@@ -486,7 +487,8 @@ internal sealed class Direct2DTransientGroupCommandListCache(
         long EntityLineWeightWorldScaleBits,
         CadMatrixD RecordingTransform,
         long TextPixelPhaseXBits,
-        long TextPixelPhaseYBits)
+        long TextPixelPhaseYBits,
+        CadColor? BackgroundColorOverride)
     {
         public static TransientGroupProfileKey Create(
             CadRenderOptions options,
@@ -509,7 +511,8 @@ internal sealed class Direct2DTransientGroupCommandListCache(
                 BitConverter.DoubleToInt64Bits(options.EntityLineWeightWorldScale),
                 CreateGroupLinearTransform(groupTransform),
                 containsText ? PixelPhaseBits(recordingTransform.OffsetX) : 0,
-                containsText ? PixelPhaseBits(recordingTransform.OffsetY) : 0);
+                containsText ? PixelPhaseBits(recordingTransform.OffsetY) : 0,
+                options.BackgroundColorOverride);
         }
 
         // DirectWrite snaps glyph baselines while recording. Reuse integer pixel

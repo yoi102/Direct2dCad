@@ -19,6 +19,7 @@ public interface IEntitySettingsPropertySectionViewModel
     int ZIndex { get; set; }
     bool IsVisible { get; set; }
     bool SupportsEntityLock => false;
+    bool CanChangeEntityLock => false;
     bool IsLocked { get => false; set { } }
     bool SupportsGeometryOrientation => false;
     double GeometryRotationDegrees { get => 0; set { } }

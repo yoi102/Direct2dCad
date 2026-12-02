@@ -19,6 +19,7 @@ FillColorControlsEnabled = False
 FillControlsEnabled = True
 LineWeightControlsEnabled = False
 SupportsEntityLock = True
+CanChangeEntityLock = True
 IsLocked = False
 HasHatchFill = False
 HatchScale = 1

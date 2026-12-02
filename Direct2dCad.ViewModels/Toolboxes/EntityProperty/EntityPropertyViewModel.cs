@@ -22,6 +22,11 @@ public abstract class EntityPropertyViewModel : ObservableObject,
     private CadDocumentViewModel? _layerDocumentViewModel;
     private EntityId? _layerEntityId;
     public bool SupportsEntityLock => OrientationEntity is not null;
+
+    /// <summary>False in a read-only drawing, and for an unlocked entity on a locked or frozen layer, which the lock command refuses.</summary>
+    public bool CanChangeEntityLock =>
+        OrientationEntity is { } entity && _layerDocumentViewModel is { } vm && CanChangeLock(vm.CadEditor.Document, entity);
+
     public bool IsLocked
     {
         get => OrientationEntity?.IsLocked ?? false;
@@ -29,12 +34,29 @@ public abstract class EntityPropertyViewModel : ObservableObject,
         {
             if (OrientationEntity is not { } entity || entity.IsLocked == value || _layerDocumentViewModel is not { } vm)
                 return;
-            if (vm.CadEditor.Document.IsReadOnly)
-                return;
-            vm.CadEditor.SetEntityLocked(entity.Id, value);
+            var document = vm.CadEditor.Document;
+            if (document.IsReadOnly)
+                vm.ReportPropertyError(Direct2dCad.Lang.CadUiText.Get(Direct2dCad.Lang.LangKeys.CompatibilityReadOnly));
+            else if (!CanChangeLock(document, entity))
+                vm.ReportPropertyError(Direct2dCad.Lang.CadUiText.Get(Direct2dCad.Lang.LangKeys.LockOnLockedLayer));
+            else
+            {
+                try
+                {
+                    vm.CadEditor.SetEntityLocked(entity.Id, value);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    vm.ReportPropertyError(ex.Message);
+                }
+            }
+            // The binding already shows the requested value; a refused change must show the model's again.
             OnPropertyChanged();
         }
     }
+
+    private static bool CanChangeLock(CadDocument document, CadEntity entity) =>
+        CadDocumentViewModel.CanChangeEntityLock(document, entity);
 
     public bool HasHatchFill => GetCurrentHatchFillStyle() is not null;
     public double HatchScale
@@ -47,7 +69,7 @@ public abstract class EntityPropertyViewModel : ObservableObject,
             var current = GetCurrentHatchFillStyle();
             if (current is null || Math.Abs(current.HatchScale - value) <= 1e-9)
                 return;
-            FillStyleCatalog.ApplyHatchParameters(vm.CadEditor, [id], value, current.HatchAngle);
+            FillStyleCatalog.ApplyHatchParameters(vm.CadEditor, [id], value, current.HatchAngle, vm.DrawingDefaults.StyleIds);
             OnPropertyChanged();
         }
     }
@@ -62,7 +84,7 @@ public abstract class EntityPropertyViewModel : ObservableObject,
             var radians = value * Math.PI / 180.0;
             if (current is null || Math.Abs(current.HatchAngle - radians) <= 1e-9)
                 return;
-            FillStyleCatalog.ApplyHatchParameters(vm.CadEditor, [id], current.HatchScale, radians);
+            FillStyleCatalog.ApplyHatchParameters(vm.CadEditor, [id], current.HatchScale, radians, vm.DrawingDefaults.StyleIds);
             OnPropertyChanged();
         }
     }
@@ -321,6 +343,7 @@ public abstract class EntityPropertyViewModel : ObservableObject,
         RefreshMeasurement();
         OnPropertyChanged(nameof(SupportsEntityLock));
         OnPropertyChanged(nameof(IsLocked));
+        OnPropertyChanged(nameof(CanChangeEntityLock));
         OnPropertyChanged(nameof(HasHatchFill));
         OnPropertyChanged(nameof(HatchScale));
         OnPropertyChanged(nameof(HatchAngleDegrees));

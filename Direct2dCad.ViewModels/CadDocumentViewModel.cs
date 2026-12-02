@@ -337,6 +337,7 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
         CadEditor.CommandActivity += OnCommandActivity;
         _viewportInitialization.ResetInitialView();
         _spaceViewportState.Reset();
+        ResetViewHistory();
         _preferredLayoutViewports.Clear();
         ActiveLayoutViewportId = null;
         ActiveLayoutId = null;

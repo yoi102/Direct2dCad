@@ -864,10 +864,19 @@ internal sealed class Direct2DOleRenderer(
         CadViewport Viewport,
         Matrix3x2 Transform);
 
-    private static (int Width, int Height) ResolveRenderSize(ID2D1DeviceContext context, float width, float height)
+    /// <summary>
+    /// Pixels per DIP that OLE objects are rasterized at, or 0 for the target's own (its DPI). A print page sets the
+    /// printer's resolution, as WPF print does (CadVectorPrintRenderer.DrawOle): its DIPs are 1/96 inch on paper,
+    /// so the target's 96 DPI printed OLE content at 96 DPI whatever resolution was chosen.
+    /// </summary>
+    internal double RasterPixelScale { get; set; }
+
+    private (int Width, int Height) ResolveRenderSize(ID2D1DeviceContext context, float width, float height)
     {
         // Destinations are in DIPs; ask the OLE server for the physical pixels they cover.
-        var pixelScale = (float)Hosting.ImageSourceDirect2DResource.GetPixelScale(context);
+        var pixelScale = RasterPixelScale > 0 && double.IsFinite(RasterPixelScale)
+            ? (float)RasterPixelScale
+            : (float)Hosting.ImageSourceDirect2DResource.GetPixelScale(context);
         width *= pixelScale;
         height *= pixelScale;
         var pixelWidth = Math.Max(1, (int)Math.Min(Math.Ceiling(Math.Max(width, 1.0f)), int.MaxValue));

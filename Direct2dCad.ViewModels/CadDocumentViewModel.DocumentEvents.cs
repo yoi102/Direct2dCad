@@ -49,7 +49,13 @@ public partial class CadDocumentViewModel
             _dynamicInputStep = null;
             OnPropertyChanged(nameof(IsGripEditing));
         }
-        if (e.DocumentChanged) PruneEditTargets();
+        if (e.DocumentChanged)
+        {
+            // Any edit (property panel, command line, AI/MCP tool, undo) may erase or lock what a tool holds.
+            PruneEditTargets();
+            PruneTransformTargets();
+            PruneMatchPropertiesSource();
+        }
 
         if (e.DocumentChanged)
         {

@@ -5,6 +5,7 @@ using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Geometry;
+using Direct2dCad.Editor;
 using Direct2dCad.ViewModels.Services.Platform;
 
 namespace Direct2dCad.ViewModels.Toolboxes.EntityProperty;
@@ -340,8 +341,72 @@ public partial class TextPropertyViewModel : EntityPropertyViewModel,
             : "Meiryo";
     }
 
-    internal static StyleId? ResolveOrCreateFontStyle(CadDocument document, string fontFamily) =>
-        ResolveFontStyle(document, fontFamily, (name, family) => document.CreateTextStyle(name, family, textHeight: 1.0));
+    /// <summary>
+    /// The font style the text tool should draw with. It used to be created straight in the document, outside the
+    /// history: undo left it behind and every font tried added one. Now a missing style is created by a command, and
+    /// the style the tool used before is removed in the same undo step when nothing uses it, so undo restores exactly
+    /// the styles there were and trying fonts leaves at most the one in use.
+    /// </summary>
+    internal static StyleId? ApplyDrawingFontStyle(CadEditor editor, StyleId? previousStyleId, string fontFamily)
+    {
+        var document = editor.Document;
+        CreateTextStyleCommand? create = null;
+        var styleId = ResolveFontStyle(document, fontFamily, (name, family) =>
+        {
+            create = new CreateTextStyleCommand(name, family, textHeight: 1.0);
+            return default;
+        });
+        var remove = previousStyleId is { } previous && !Nullable.Equals(previous, styleId) &&
+                     document.TryGetStyle(previous, out var style) && style is CadTextStyle textStyle &&
+                     IsDrawingFontStyle(textStyle) && document.GetStyleReferenceCount(previous) == 0
+            ? new DeleteStyleCommand(previous)
+            : null;
+        if (create is null && remove is null)
+            return styleId;
+
+        var command = new ReplaceDrawingFontStyleCommand(create, remove);
+        editor.DocumentCommands.Execute(command);
+        return create?.CreatedStyleId ?? styleId;
+    }
+
+    // A style made for a font choice: named after its font, with the plain size and shape ResolveFontStyle looks for.
+    private static bool IsDrawingFontStyle(CadTextStyle style)
+    {
+        var baseName = $"Font - {style.FontFamily}";
+        return (string.Equals(style.Name, baseName, StringComparison.OrdinalIgnoreCase) ||
+                style.Name.StartsWith(baseName + " (", StringComparison.OrdinalIgnoreCase)) &&
+               Math.Abs(style.TextHeight - 1.0) <= Epsilon &&
+               Math.Abs(style.WidthFactor - 1.0) <= Epsilon &&
+               Math.Abs(style.ObliqueAngle) <= Epsilon &&
+               !style.IsBold &&
+               !style.IsItalic;
+    }
+
+    // One undo step, named after the style it creates (or removes when the new font needs none).
+    private sealed class ReplaceDrawingFontStyleCommand(CreateTextStyleCommand? create, DeleteStyleCommand? remove) : ICadCommand
+    {
+        public string Name => create?.Name ?? remove!.Name;
+
+        public CadDocumentChangeSet Execute(CadDocument document)
+        {
+            var removed = remove?.Execute(document) ?? CadDocumentChangeSet.Empty;
+            try
+            {
+                return create is null ? removed : CadDocumentChangeSet.Combine([removed, create.Execute(document)]);
+            }
+            catch
+            {
+                remove?.Undo(document);
+                throw;
+            }
+        }
+
+        public CadDocumentChangeSet Undo(CadDocument document)
+        {
+            var created = create?.Undo(document) ?? CadDocumentChangeSet.Empty;
+            return remove is null ? created : CadDocumentChangeSet.Combine([created, remove.Undo(document)]);
+        }
+    }
 
     // A missing font style is created by a command in the assignment's undo batch, so undo removes both.
     private void ApplyFontStyle(string fontFamily)
@@ -538,8 +603,16 @@ public partial class TransientTextPropertyViewModel : EntityPropertyViewModel,
             return;
         }
 
-        _documentViewModel.DrawingDefaults.TextStyleId =
-            TextPropertyViewModel.ResolveOrCreateFontStyle(document, fontFamily);
+        try
+        {
+            _documentViewModel.DrawingDefaults.TextStyleId = TextPropertyViewModel.ApplyDrawingFontStyle(
+                _documentViewModel.CadEditor, _documentViewModel.DrawingDefaults.TextStyleId, fontFamily);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // A read-only drawing, for example: the tool keeps its font.
+            _documentViewModel.ReportPropertyError(ex.Message);
+        }
         RefreshFromDocument();
     }
 

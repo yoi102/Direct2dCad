@@ -37,7 +37,7 @@ public sealed partial class CadDxfStorage
         private readonly Dictionary<string, (int Depth, long ExpandedInstances)> _blockStats = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<CadColor, StyleId> _explicitColorStyles = [];
         private readonly Dictionary<CadColor, StyleId> _solidFillStyles = [];
-        private readonly Dictionary<string, HatchPatternId> _hatchPatterns = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<HatchPatternId>> _hatchPatterns = new(StringComparer.OrdinalIgnoreCase);
         private int _imported;
 
         public DxfImporter(CadDxfLimits limits, Action<string>? afterEncodingDetected, CancellationToken token)
@@ -662,7 +662,7 @@ public sealed partial class CadDxfStorage
             }
             var hAlign = r.Integer(72);
             var vAlign = r.Integer(73);
-            var content = Decode(r.Get(1));
+            var content = TranslateControlCodes(Decode(r.Get(1)), _token);
             var height = r.Number(40) * _factor;
             var rotation = r.Number(50) * Math.PI / 180;
             var position = Point(r);
@@ -702,18 +702,31 @@ public sealed partial class CadDxfStorage
             foreach (var p in r.Values)
             {
                 if (p.Code == 3)
+                {
+                    _token.ThrowIfCancellationRequested();
                     raw.Append(p.Value);
+                }
             }
             raw.Append(r.Get(1));
-            var content = StripMTextFormatting(Decode(raw.ToString()));
+            var content = TranslateControlCodes(StripMTextFormatting(Decode(raw.ToString()), _token), _token);
             if (string.IsNullOrEmpty(content))
                 return null;
 
             var height = rawHeight * _factor;
+            // Group 50 and the direction vector 11/21 both give the rotation; the DXF reference says the last one wins.
+            var rotationGroup = -1;
+            var directionGroup = -1;
+            for (var i = 0; i < r.Values.Count; i++)
+            {
+                if (r.Values[i].Code == 50)
+                    rotationGroup = i;
+                else if (r.Values[i].Code is 11 or 21)
+                    directionGroup = i;
+            }
             double rotation;
-            if (r.Find(50) is not null)
+            if (rotationGroup > directionGroup)
                 rotation = r.Number(50) * Math.PI / 180;
-            else if (r.Find(11) is not null || r.Find(21) is not null)
+            else if (directionGroup >= 0)
             {
                 var dxVec = r.Number(11);
                 var dyVec = r.Number(21);
@@ -722,21 +735,24 @@ public sealed partial class CadDxfStorage
             else
                 rotation = 0;
 
-            var attachment = r.Integer(71, 1);
+            // Attachment 1-9 runs from top left to bottom right; any other value is read as the default, top left.
+            var attachment = r.Integer(71, 1) is var a and >= 1 and <= 9 ? a : 1;
             var lines = content.Split('\n');
             var longestLine = lines.Max(static line => line.Length);
             var approxWidth = longestLine * height * 0.6;
-            var totalHeight = height * Math.Max(1, lines.Length);
-            var dx = attachment switch
+            // The model anchors text at the bottom left of the whole block and stacks its lines upwards (CadText.TextBounds),
+            // so the attachment point is moved to that corner: a top row sits the whole block above it, a middle row half.
+            var blockHeight = height * TextLinePitch * lines.Length;
+            var dx = ((attachment - 1) % 3) switch
             {
-                2 or 5 or 8 => -approxWidth * 0.5,
-                3 or 6 or 9 => -approxWidth,
+                1 => -approxWidth * 0.5,
+                2 => -approxWidth,
                 _ => 0.0
             };
-            var dy = attachment switch
+            var dy = ((attachment - 1) / 3) switch
             {
-                1 or 2 or 3 => -height,
-                4 or 5 or 6 => -totalHeight * 0.5,
+                0 => -blockHeight,
+                1 => -blockHeight * 0.5,
                 _ => 0.0
             };
             var position = OffsetRotated(Point(r), dx, dy, rotation);
@@ -745,6 +761,10 @@ public sealed partial class CadDxfStorage
             return text;
         }
 
+        // Line pitch of imported text, in text heights. It has no text style, so the renderer lays it out in Meiryo
+        // (Direct2DTextServices), whose lines are 1.5 em apart at an em of CadText.FontSizeScale heights.
+        private const double TextLinePitch = 1.5 * CadText.FontSizeScale;
+
         private static CadPointD OffsetRotated(CadPointD origin, double dx, double dy, double rotation)
         {
             if (dx == 0 && dy == 0)
@@ -752,72 +772,6 @@ public sealed partial class CadDxfStorage
             var cos = Math.Cos(rotation);
             var sin = Math.Sin(rotation);
             return new CadPointD(origin.X + dx * cos - dy * sin, origin.Y + dx * sin + dy * cos);
-        }
-
-        internal static string StripMTextFormatting(string input)
-        {
-            if (string.IsNullOrEmpty(input))
-                return string.Empty;
-            var sb = new StringBuilder(input.Length);
-            for (var i = 0; i < input.Length; i++)
-            {
-                var c = input[i];
-                if (c is '{' or '}')
-                    continue;
-                if (c == '\\' && i + 1 < input.Length)
-                {
-                    var next = input[++i];
-                    switch (next)
-                    {
-                        case '\\':
-                        case '{':
-                        case '}':
-                            sb.Append(next);
-                            break;
-                        case 'P':
-                            sb.Append('\n');
-                            break;
-                        case '~':
-                            sb.Append(' ');
-                            break;
-                        case 'L':
-                        case 'l':
-                        case 'O':
-                        case 'o':
-                        case 'K':
-                        case 'k':
-                            break;
-                        case 'S':
-                            var stackEnd = input.IndexOf(';', i + 1);
-                            if (stackEnd >= 0)
-                            {
-                                sb.Append(input.Substring(i + 1, stackEnd - i - 1).Replace('^', '/').Replace('#', '/'));
-                                i = stackEnd;
-                            }
-                            break;
-                        case 'f':
-                        case 'F':
-                        case 'H':
-                        case 'C':
-                        case 'c':
-                        case 'W':
-                        case 'Q':
-                        case 'T':
-                        case 'A':
-                        case 'p':
-                            var codeEnd = input.IndexOf(';', i + 1);
-                            if (codeEnd >= 0)
-                                i = codeEnd;
-                            break;
-                        default:
-                            sb.Append(next);
-                            break;
-                    }
-                    continue;
-                }
-                sb.Append(c);
-            }
-            return sb.ToString();
         }
 
         private CadEntity? ReadHatch(Record r, LayerId layer)
@@ -997,45 +951,125 @@ public sealed partial class CadDxfStorage
 
             var patternName = Decode(r.Get(2, "SOLID")).Trim();
             var isSolid = r.Integer(70, 1) == 1 || patternName.Equals("SOLID", StringComparison.OrdinalIgnoreCase);
-            StyleId fillStyleId;
-            if (isSolid)
-            {
-                if (!_solidFillStyles.TryGetValue(fillColor, out fillStyleId))
-                {
-                    fillStyleId = _document.CreateSolidFillStyle(
-                        $"DXF-Fill-{fillColor.A:X2}{fillColor.R:X2}{fillColor.G:X2}{fillColor.B:X2}",
-                        fillColor);
-                    _solidFillStyles[fillColor] = fillStyleId;
-                }
-            }
-            else
-            {
-                var safeName = string.IsNullOrWhiteSpace(patternName) ? "ANSI31" : patternName;
-                if (!_hatchPatterns.TryGetValue(safeName, out var patternId))
-                {
-                    var lines = safeName.ToUpperInvariant() switch
-                    {
-                        "ANSI37" or "CROSS" or "NET" => CadHatchPatternLines.Grid(5),
-                        "HORIZ" or "LINE" => CadHatchPatternLines.Horizontal(5),
-                        "VERT" => CadHatchPatternLines.Vertical(5),
-                        _ => CadHatchPatternLines.Diagonal45(5)
-                    };
-                    patternId = _document.CreateHatchPattern($"DXF-{safeName}", lines);
-                    _hatchPatterns[safeName] = patternId;
-                }
-                var scale = r.Number(41, 1);
-                if (!(scale > 0))
-                    scale = 1;
-                var angle = r.Number(52, 0) * Math.PI / 180;
-                fillStyleId = _document.CreateHatchFillStyle(
-                    $"DXF-Hatch-{safeName}-{_imported}",
-                    patternId,
-                    fillColor,
-                    hatchScale: scale,
-                    hatchAngle: angle);
-            }
+            // The pattern is read in full first: a bad value then skips the hatch before anything is added to the document.
+            var pattern = isSolid ? null : ReadHatchPattern(new Record(r.Type, values.Slice(idx)), patternName);
+            var region = _document.AddRegion(contours, layer);
+            region.SetFillStyleInternal(pattern is null ? SolidFillStyle(fillColor) : HatchFillStyle(pattern, fillColor, region.Bounds));
+            return region;
+        }
 
-            return _document.AddRegion(contours, layer, fillStyleId: fillStyleId);
+        private StyleId SolidFillStyle(CadColor color)
+        {
+            if (!_solidFillStyles.TryGetValue(color, out var id))
+            {
+                id = _document.CreateSolidFillStyle($"DXF-Fill-{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}", color);
+                _solidFillStyles[color] = id;
+            }
+            return id;
+        }
+
+        /// <summary>A HATCH pattern in the model's terms: lines in the pattern's own frame, and where and how they are placed.</summary>
+        private sealed record ImportedHatchPattern(string Name, IReadOnlyList<CadHatchLineDefinition> Lines, double Scale, double Angle, CadPointD Origin);
+
+        /// <summary>
+        /// HATCH stores its pattern lines as drawn: in drawing units, already multiplied by the scale (group 41), turned by
+        /// the angle (group 52, degrees) and laid through the hatch origin. They are taken back to the pattern's own frame,
+        /// in millimetres, with the first line's base point as the origin, so that the fill style applies scale, angle and
+        /// origin once, as the renderer does. A HATCH without definition lines gets a pattern chosen by its name.
+        /// </summary>
+        private ImportedHatchPattern ReadHatchPattern(Record tail, string name)
+        {
+            name = name.Length == 0 ? "ANSI31" : name;
+            var scale = tail.Number(41, 1);
+            if (!(scale > 0))
+                scale = 1;
+            var angle = tail.Number(52) * Math.PI / 180;
+            var cos = Math.Cos(angle);
+            var sin = Math.Sin(angle);
+            double Local(double value) => double.IsFinite(value) ? value : throw new ArgumentException("HATCH pattern value is not finite.");
+            CadVectorD Unturn(CadVectorD v) => new(Local((v.X * cos + v.Y * sin) / scale), Local((v.Y * cos - v.X * sin) / scale));
+            var values = tail.Values;
+            var i = 0;
+            while (i < values.Count && values[i].Code != 78)
+                i++;
+            var count = i < values.Count ? tail.Integer(78) : 0;
+            var lines = new List<CadHatchLineDefinition>();
+            CadPointD? origin = null;
+            for (var read = 0; read < count && ++i < values.Count && values[i].Code == 53; read++)
+            {
+                _token.ThrowIfCancellationRequested();
+                var start = i;
+                while (i + 1 < values.Count && values[i + 1].Code is 43 or 44 or 45 or 46 or 79 or 49)
+                    i++;
+                var line = new Record(tail.Type, values.Slice(start, i + 1 - start));
+                var basePoint = new CadPointD(FiniteScaled(line.Number(43), _factor), FiniteScaled(line.Number(44), _factor));
+                origin ??= basePoint;
+                var offset = Unturn(new CadVectorD(FiniteScaled(line.Number(45), _factor), FiniteScaled(line.Number(46), _factor)));
+                // A line with no offset is a single line, which a repeating pattern cannot hold.
+                if (offset.Length <= CadGeometryTolerance.Absolute)
+                    continue;
+                var dashes = line.Values.Where(p => p.Code == 49).Select(p => Local(FiniteScaled(Parse(p, tail.Type), _factor) / scale)).ToArray();
+                lines.Add(new(
+                    // AutoCAD writes 75 for 45 + 30 as 74.99999999999999; the pattern keeps the angle it was defined with.
+                    Math.Round(line.Number(53) - tail.Number(52), 9),
+                    CadPointD.Origin + Unturn(basePoint - origin.Value),
+                    offset,
+                    dashes));
+            }
+            if (lines.Count > 0)
+                return new(name, lines, scale, angle, origin!.Value);
+            // Without definition lines the pattern is guessed from its name, in drawing units like real ones, through the origin.
+            var spacing = 5 * _factor;
+            var guessed = name.ToUpperInvariant() switch
+            {
+                "ANSI37" or "CROSS" or "NET" => CadHatchPatternLines.Grid(spacing),
+                "HORIZ" or "LINE" => CadHatchPatternLines.Horizontal(spacing),
+                "VERT" => CadHatchPatternLines.Vertical(spacing),
+                _ => CadHatchPatternLines.Diagonal45(spacing)
+            };
+            return new(name, guessed, scale, angle, CadPointD.Origin);
+        }
+
+        private StyleId HatchFillStyle(ImportedHatchPattern pattern, CadColor color, CadRectD bounds)
+        {
+            if (!_hatchPatterns.TryGetValue(pattern.Name, out var candidates))
+                _hatchPatterns[pattern.Name] = candidates = [];
+            var existing = candidates.Where(id => SameLines(_document.HatchPatterns[id].Lines, pattern.Lines)).Select(id => (HatchPatternId?)id);
+            if (existing.FirstOrDefault() is not { } patternId)
+            {
+                // One name can carry other lines, as user-defined (_USER) hatches of other spacings do; the names stay
+                // distinct so that tools picking a pattern by name are not left with an ambiguous one.
+                var name = candidates.Count == 0 ? $"DXF-{pattern.Name}" : $"DXF-{pattern.Name}-{candidates.Count + 1}";
+                patternId = _document.CreateHatchPattern(name, pattern.Lines);
+                candidates.Add(patternId);
+            }
+            // The renderer lays the pattern origin at the top left of the bounds plus HatchOrigin (Direct2DHatchRenderer.ResolveOrigin).
+            var origin = new CadPointD(pattern.Origin.X - bounds.MinX, pattern.Origin.Y - bounds.MaxY);
+            return _document.CreateHatchFillStyle(
+                $"DXF-Hatch-{pattern.Name}-{_imported}",
+                patternId,
+                color,
+                hatchScale: pattern.Scale,
+                hatchAngle: pattern.Angle,
+                hatchOrigin: double.IsFinite(origin.X) && double.IsFinite(origin.Y) ? origin : null);
+        }
+
+        // Hatches of one pattern at other scales or angles give back its lines up to rounding.
+        private static bool SameLines(IReadOnlyList<CadHatchLineDefinition> a, IReadOnlyList<CadHatchLineDefinition> b)
+        {
+            if (a.Count != b.Count)
+                return false;
+            for (var i = 0; i < a.Count; i++)
+            {
+                var tolerance = 1e-9 * Math.Max(1, a[i].Offset.Length);
+                if (Math.Abs(a[i].Angle - b[i].Angle) > 1e-9 ||
+                    a[i].Origin.DistanceTo(b[i].Origin) > tolerance ||
+                    (a[i].Offset - b[i].Offset).Length > tolerance ||
+                    a[i].DashPattern.Count != b[i].DashPattern.Count ||
+                    a[i].DashPattern.Where((dash, j) => Math.Abs(dash - b[i].DashPattern[j]) > tolerance).Any())
+                    return false;
+            }
+            return true;
         }
 
         private bool TryReadHatchCircularArcEdge(Record edgeRec, List<CadPlanarPrimitive> edges)
@@ -1159,5 +1193,135 @@ public sealed partial class CadDxfStorage
                 Count(_report, "Custom line type substituted");
             entity.SetStrokeStyle(entity.StrokeStyle with { DashStyle = dash });
         }
+    }
+
+    internal static string StripMTextFormatting(string input, CancellationToken token = default)
+    {
+        if (string.IsNullOrEmpty(input))
+            return string.Empty;
+        var sb = new StringBuilder(input.Length);
+        // The next ';' at or after a position, remembered so that codes missing their ';' do not each search to the end
+        // of the text again: chained codes made that quadratic. -1 once none is left, -2 before the first search.
+        var semicolon = -2;
+        int NextSemicolon(int from)
+        {
+            if (semicolon != -1 && semicolon < from)
+                semicolon = input.IndexOf(';', from);
+            return semicolon;
+        }
+        var steps = 0;
+        for (var i = 0; i < input.Length; i++)
+        {
+            if ((++steps & 0xFFF) == 0)
+                token.ThrowIfCancellationRequested();
+            var c = input[i];
+            if (c is '{' or '}')
+                continue;
+            if (c == '\\' && i + 1 < input.Length)
+            {
+                var next = input[++i];
+                switch (next)
+                {
+                    case '\\':
+                    case '{':
+                    case '}':
+                        sb.Append(next);
+                        break;
+                    case 'P':
+                        sb.Append('\n');
+                        break;
+                    case '~':
+                        sb.Append(' ');
+                        break;
+                    case 'L':
+                    case 'l':
+                    case 'O':
+                    case 'o':
+                    case 'K':
+                    case 'k':
+                        break;
+                    case 'S':
+                        var stackEnd = NextSemicolon(i + 1);
+                        if (stackEnd >= 0)
+                        {
+                            sb.Append(input.Substring(i + 1, stackEnd - i - 1).Replace('^', '/').Replace('#', '/'));
+                            i = stackEnd;
+                        }
+                        break;
+                    case 'f':
+                    case 'F':
+                    case 'H':
+                    case 'C':
+                    case 'c':
+                    case 'W':
+                    case 'Q':
+                    case 'T':
+                    case 'A':
+                    case 'p':
+                        var codeEnd = NextSemicolon(i + 1);
+                        if (codeEnd >= 0)
+                            i = codeEnd;
+                        break;
+                    default:
+                        sb.Append(next);
+                        break;
+                }
+                continue;
+            }
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Replaces the AutoCAD %% control codes TEXT and MTEXT store: %%c, %%d and %%p are the diameter, degree and
+    /// plus-minus signs, %%% a percent sign and %%nnn the character with that decimal code. The %%o, %%u and %%k
+    /// overline, underline and strike-through toggles have no counterpart and are dropped; any other %% is kept.
+    /// </summary>
+    internal static string TranslateControlCodes(string input, CancellationToken token = default)
+    {
+        var first = input.IndexOf("%%", StringComparison.Ordinal);
+        if (first < 0)
+            return input;
+        var sb = new StringBuilder(input.Length);
+        sb.Append(input, 0, first);
+        for (var i = first; i < input.Length; i++)
+        {
+            if ((i & 0xFFF) == 0)
+                token.ThrowIfCancellationRequested();
+            var c = input[i];
+            if (c != '%' || i + 2 >= input.Length || input[i + 1] != '%')
+            {
+                sb.Append(c);
+                continue;
+            }
+            var code = input[i + 2];
+            switch (code)
+            {
+                case 'c' or 'C':
+                    sb.Append('\u00D8');
+                    break;
+                case 'd' or 'D':
+                    sb.Append('\u00B0');
+                    break;
+                case 'p' or 'P':
+                    sb.Append('\u00B1');
+                    break;
+                case '%':
+                    sb.Append('%');
+                    break;
+                case 'o' or 'O' or 'u' or 'U' or 'k' or 'K':
+                    break;
+                case >= '0' and <= '9' when i + 4 < input.Length && char.IsAsciiDigit(input[i + 3]) && char.IsAsciiDigit(input[i + 4]):
+                    sb.Append((char)((code - '0') * 100 + (input[i + 3] - '0') * 10 + (input[i + 4] - '0')));
+                    i += 2;
+                    break;
+                default:
+                    sb.Append(c);
+                    continue;
+            }
+            i += 2;
+        }
+        return sb.ToString();
     }
 }

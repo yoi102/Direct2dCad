@@ -11,7 +11,7 @@ Hardening after 0.2.1: a review of rendering, files, editing, the AI assistant, 
 ### Added
 
 - Undo/redo invariant tests (random command sequences must undo and redo to exact snapshots), schema-driven fuzzing
-  of all 112 tools directly and over MCP, Stryker.NET mutation testing configurations under `mutation/` and
+  of all 118 tools directly and over MCP, Stryker.NET mutation testing configurations under `mutation/` and
   per-assembly line-coverage floors (`scripts/testing/coverage-floors.json`) checked in CI.
 - CI: job timeouts, hang and crash dumps for test runs (`Run-Regression.ps1 -BlameHangTimeout`), NuGet caching,
   per-pull-request cancellation, and failed tests and the coverage table in the job summary
@@ -24,6 +24,21 @@ Hardening after 0.2.1: a review of rendering, files, editing, the AI assistant, 
 - Start page with recent files, a sample drawing, drag-and-drop opening and an AI assistant setup walkthrough.
 - Accessibility improvements: Windows high-contrast palettes and >=4.5:1 status text contrast, screen-reader
   announcements, accessible button and canvas automation names, and `F6`/`Shift+F6` pane navigation in both hosts.
+- Interactive Move, Copy, Rotate, Scale and Mirror (keeping or replacing the source) and a Measure tool, on the
+  canvas, in the ribbon and context menu, and in the terminal (`MOVE`, `COPYOBJ`, `ROTATE`, `SCALE`, `MIRROR`,
+  `MEASURE`). Typed alone they start the tool; with values they still act at once.
+- Explode (`EXPLODE`), Purge (`PURGE`) and Match Properties (`MATCHPROP`); per-entity lock and unlock; hatch scale
+  and angle in the property panel; continuous block insertion; double-click to edit a block; all eight object snap
+  modes with their own markers; active drawing layer controls in the Layers toolbox and the status bar.
+- AI and MCP tools `explode_entities`, `purge_unused` (requires `confirm=true`), `match_properties`, `export_svg`,
+  `export_pdf` and `export_png` (same path, overwrite and approval rules as `export_dxf`; PNG needs a host renderer),
+  and `keep_source` for mirroring in `transform_entities`.
+- `ZOOM PREVIOUS` with a view history per space (model or block, each layout, each layout viewport) and `ZOOM OBJECT`.
+- SVG, vector PDF and PNG export of the space on screen, matching the screen and print: line weights, line types,
+  hidden and frozen layers, block layer inheritance, text size and alignment, hatch patterns, images and OLE objects.
+  PDF text keeps Latin-1 symbols and uses the standard Asian fonts for Chinese, Japanese and Korean.
+- DXF: the full 256-colour ACI palette, aligned TEXT, MTEXT with its attachment point, `%%c`/`%%d`/`%%p` symbols,
+  HATCH import with the file's own pattern lines, and export of pattern fills as HATCH.
 - This changelog.
 
 ### Changed
@@ -84,6 +99,59 @@ Hardening after 0.2.1: a review of rendering, files, editing, the AI assistant, 
   allocated 36 GB), purge scanned every entity once per style (21 s for 1,101 styles over 1M entities), and undo
   refreshed all block bounds once per restored block.
 - A purge that finds nothing no longer adds an undo step, marks the drawing modified or drops the redo history.
+- Move, Copy, Rotate, Scale and Mirror commit the point the snap marker shows (a click was snapped twice); objects
+  they cannot handle (locked, on locked layers, OLE objects for rotation) are left out before the preview with one
+  message; targets locked or erased elsewhere mid-operation are dropped instead of making every click fail.
+- Esc removes a new layout viewport after keyboard zoom or Fit while adjusting its view.
+- `ZOOM P` restores the previous view instead of undoing the last selection.
+- Entity search adds and removes results when text content, dimension text or block names change, and updates in
+  place on edits and keystrokes (1M entities: from about 0.3 s to a few milliseconds per keystroke).
+- Explode keeps what the block looked like: ByBlock colours take the reference's colour while keeping their own line
+  weight and type, the pieces take the reference's place in the draw order, and fills keep their angle, scale and
+  origin under the reference's rotation, scale and mirroring.
+- Purge removes the draw-order priority of the layers it deletes (restored on undo), is all-or-nothing, and checks
+  again on redo what is protected or in use.
+- Match Properties applies only what each target supports and, with a source on a locked layer, everything except the
+  layer; a failed keep-source mirror removes its copies; mirroring with keep-source needs only that the layer takes
+  the copy, like Copy.
+- Undoing Rename Style no longer fails when another style has the same name.
+- Changing a hatch's colour or pattern keeps its scale, angle and origin; hatches imported from DXF appear in the fill
+  list; stepping the hatch scale or angle reuses equal styles and removes the auto-named style it replaces in the same
+  undo step.
+- The Locked checkbox is disabled where it cannot apply and reports a refused change instead of showing a wrong state;
+  several entities can be locked at once; `LOCK` and `UNLOCK` commands.
+- `EXPLODE`, `PURGE` and `INSERT` in the terminal report the real reason when nothing happens (read-only drawing,
+  error); explode errors are localized; `ZOOM` help lists EXTENTS, PREVIOUS and OBJECT.
+- With 1M entities selected the property panel refreshes after an edit in well under a millisecond (was about 70 ms),
+  and adding a layer among 10,000 no longer takes 150 ms.
+- Choosing the text tool's font creates its text style as an undoable command.
+- Recolouring reuses an existing style of that colour and removes the auto-named colour style it replaces when nothing
+  (not even an erased entity) uses it, in the same undo step; picking colours one after another no longer leaves a
+  style per pick.
+- Drawing with an explicit colour creates its style in the same undo step as the entity (shared by later entities of
+  that colour), so undo no longer leaves styles behind.
+- Trim, fillet, break, region booleans, measurement and intersection snap find intersections of nearly touching long
+  curves again; window selection no longer picks entities that have no geometry.
+- Gradient fills with more than one colour are drawn on screen, in cached tiles and command lists, in blocks and on
+  Direct2D print pages; they had no fill at all. A gradient turns and mirrors with its shape or block reference, and
+  SVG and PDF export write real linear and radial gradients with every stop (PDF used the first colour only).
+- Previews while drawing and pasting show gradient fills of several colours; SVG and PDF export turn hatch patterns with
+  rotated rectangles and ellipses like the screen and print.
+- Inverted text in layouts knocks out in the paper colour instead of the model background colour.
+- Direct2D print pages (Avalonia print) draw line weights at their plotted width in millimetres at any page scaling,
+  rasterize OLE objects at the chosen print resolution, and WPF print turns hatches with rotated shapes like the screen.
+- WPF print reads gradient angles in radians and applies text styles' width factor and oblique angle like the screen;
+  Direct2D vector pages (Avalonia print) keep hatches and rotated, slanted or CJK text as vectors instead of images.
+- Avalonia shows the curve-edit panel once, over the canvas, and returns the keyboard to the canvas after its buttons,
+  like WPF; the status bar, view details and edit panel carry the same automation ids as WPF.
+- `set_entity_fill` with a hatch keeps the entity's pattern, colour, scale, angle, origin and annotative flag when
+  they are left out instead of resetting them; moves by zero, rotations by zero and scaling by one add no undo step;
+  measuring a composite path with many spline segments shares one step budget (64 s to about 1 s in the fuzz run).
+- DXF: MTEXT format stripping is linear and can be cancelled; HATCH pattern spacing follows the drawing units;
+  hatches with straight edges no longer write bulges that made AutoCAD reject the file.
+- SVG export no longer fails on control characters; PDF pages over 5.08 m use `/UserUnit` (PDF 1.6); PDF content is
+  compressed as it is written (1M entities: 2 GB allocated before, 165 MB after); SVG, PDF and PNG export the same
+  space; PNG bounds skip frozen layers.
 - SVG, PDF and PNG export errors no longer say that a DXF file could not be written.
 - Avalonia: the Search "select all results" and Layers "set as current" buttons and the fallback cursor badge show
   their icons.

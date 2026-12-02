@@ -2,6 +2,7 @@ using System.Text.Json;
 using Direct2dCad.Commands;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
+using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
@@ -20,18 +21,26 @@ public sealed partial class CadWorkspaceToolExecutor
         return style?.Id ?? throw new ArgumentException($"Graphic style not found: {value}");
     }
 
-    private static StyleId? ResolveFillStyle(CadDocumentToolExecutor executor, JsonElement arguments)
+    private static string FillMode(JsonElement arguments) =>
+        RequiredString(arguments, "mode").Replace("-", "_", StringComparison.Ordinal).ToLowerInvariant();
+
+    /// <param name="entity">
+    /// The entity the hatch is for: hatch arguments left out keep its current hatch values (and its current fill
+    /// colour) instead of the defaults, as changing one hatch property in the UI keeps the others.
+    /// </param>
+    private static StyleId? ResolveFillStyle(CadDocumentToolExecutor executor, JsonElement arguments, CadEntity? entity = null)
     {
         var document = executor.Session.CadEditor.Document;
-        var mode = RequiredString(arguments, "mode").Replace("-", "_", StringComparison.Ordinal).ToLowerInvariant();
+        var mode = FillMode(arguments);
         if (mode is "none" or "no_fill")
             return null;
         if (mode == "style")
             return ResolveExistingFillStyle(document, RequiredString(arguments, "style"));
 
+        var currentStyleId = mode == "hatch" ? entity?.GetFillStyleId() : null;
         var color = HasValue(arguments, "color")
             ? ParseColor(RequiredString(arguments, "color"))
-            : FillStyleCatalog.DefaultFillColor;
+            : FillStyleCatalog.ResolveFillColor(document, currentStyleId, FillStyleCatalog.DefaultFillColor);
         var options = FillStyleCatalog.BuildFillStyleOptions(document);
         if (mode == "solid")
         {
@@ -81,31 +90,46 @@ public sealed partial class CadWorkspaceToolExecutor
         if (mode != "hatch")
             throw new ArgumentException($"Unsupported fill mode: {mode}");
 
-        var requestedPattern = OptionalString(arguments, "pattern") ?? "ANSI31";
-        var pattern = ResolveHatchPattern(executor, document, options, requestedPattern, color);
-        var scale = OptionalPositive(arguments, "scale", 1.0);
-        var angle = CadAngles.ToRadians(OptionalFinite(arguments, "angle_degrees", 0.0));
+        var current = currentStyleId is { } styleId && document.TryGetStyle(styleId, out var currentStyle)
+            ? currentStyle as CadHatchFillStyle
+            : null;
+        var pattern = OptionalString(arguments, "pattern") is { } requestedPattern
+            ? ResolveHatchPattern(executor, document, options, requestedPattern, color)
+            : current is not null && document.HatchPatterns.TryGetValue(current.PatternId, out var currentPattern)
+                ? currentPattern
+                : ResolveHatchPattern(executor, document, options, "ANSI31", color);
+        var scale = OptionalPositive(arguments, "scale", current?.HatchScale ?? 1.0);
+        var angle = HasValue(arguments, "angle_degrees")
+            ? CadAngles.ToRadians(OptionalFinite(arguments, "angle_degrees", 0.0))
+            : current?.HatchAngle ?? 0.0;
         var origin = new CadPointD(
-            OptionalFinite(arguments, "origin_x", 0.0),
-            OptionalFinite(arguments, "origin_y", 0.0));
+            OptionalFinite(arguments, "origin_x", current?.HatchOrigin.X ?? 0.0),
+            OptionalFinite(arguments, "origin_y", current?.HatchOrigin.Y ?? 0.0));
+        // There is no annotative argument, so a hatch keeps its annotative scaling.
+        var annotative = current?.IsAnnotative ?? false;
 
-        var hatchStyle = document.Styles.Values.OfType<CadHatchFillStyle>().FirstOrDefault(style =>
+        bool Matches(CadHatchFillStyle style) =>
             style.PatternId.Equals(pattern.Id) &&
             style.ForegroundColor.Equals(color) &&
             style.HatchScale.Equals(scale) &&
             style.HatchAngle.Equals(angle) &&
             style.HatchOrigin.Equals(origin) &&
-            !style.IsAnnotative);
+            style.IsAnnotative == annotative;
+        // The entity's own style first: an identical copy elsewhere is no reason to switch styles.
+        if (current is not null && Matches(current))
+            return current.Id;
+        var hatchStyle = document.Styles.Values.OfType<CadHatchFillStyle>().FirstOrDefault(Matches);
         if (hatchStyle is not null)
             return hatchStyle.Id;
 
         var hatchCommand = CreateFillStyleCommand.Hatch(
-            $"{pattern.Name} {ColorText(color)} scale {scale:0.###} angle {angle:0.###}",
+            $"{pattern.Name} {ColorText(color)} scale {scale:0.###} angle {angle:0.###}{(annotative ? " annotative" : "")}",
             pattern.Id,
             color,
             scale,
             angle,
-            origin);
+            origin,
+            annotative);
         executor.ExecuteCommand(hatchCommand);
         return hatchCommand.CreatedStyleId;
     }

@@ -93,6 +93,20 @@ public sealed partial class Direct2DSceneRender : CadRender, ICadGeometryResourc
         set => _styleResources.DeviceSpaceLineStrokesEnabled = value;
     }
 
+    /// <summary>See <see cref="Direct2DStyleResourceCache.IsVectorOutput"/>.</summary>
+    internal bool IsVectorOutput
+    {
+        get => _styleResources.IsVectorOutput;
+        set => _styleResources.IsVectorOutput = value;
+    }
+
+    /// <summary>See <see cref="Direct2DOleRenderer.RasterPixelScale"/>.</summary>
+    internal double OleRasterPixelScale
+    {
+        get => _oleRenderer.RasterPixelScale;
+        set => _oleRenderer.RasterPixelScale = value;
+    }
+
     internal Direct2DSceneRender(CadRenderResourceBudget.DocumentLease? resourceDocument)
     {
         _ownsResourceDocument = resourceDocument is null;

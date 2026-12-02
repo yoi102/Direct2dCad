@@ -743,6 +743,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             KeepStrokeWidthScreenConstant = source.KeepStrokeWidthScreenConstant,
             MinimumScreenStrokeWidth = source.MinimumScreenStrokeWidth,
             EntityLineWeightWorldScale = source.EntityLineWeightWorldScale,
+            BackgroundColorOverride = source.BackgroundColorOverride,
             HiddenEntityIds = CadRenderOptions.NoHiddenEntities,
             DirtyWorldBounds = worldBounds.Inflate(TileGutterPixels / zoom),
             EntityBoundsQuery = source.EntityBoundsQuery,
@@ -1451,7 +1452,9 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         bool IsLevelOfDetailEnabled,
         bool KeepStrokeWidthScreenConstant,
         long MinimumScreenStrokeWidthBits,
-        long EntityLineWeightWorldScaleBits)
+        long EntityLineWeightWorldScaleBits,
+        // What inverted text knocks out in: a layout's paper colour, which can change while its tiles are kept.
+        CadColor? BackgroundColorOverride)
     {
         public double Zoom => BitConverter.Int64BitsToDouble(ZoomBits);
         public CadVectorD Origin => new(
@@ -1476,7 +1479,8 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                 options.IsLevelOfDetailEnabled,
                 options.KeepStrokeWidthScreenConstant,
                 BitConverter.DoubleToInt64Bits(options.MinimumScreenStrokeWidth),
-                BitConverter.DoubleToInt64Bits(options.EntityLineWeightWorldScale));
+                BitConverter.DoubleToInt64Bits(options.EntityLineWeightWorldScale),
+                options.BackgroundColorOverride);
         }
 
         /// <summary>
@@ -1525,7 +1529,8 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             IsLevelOfDetailEnabled == other.IsLevelOfDetailEnabled &&
             KeepStrokeWidthScreenConstant == other.KeepStrokeWidthScreenConstant &&
             MinimumScreenStrokeWidthBits == other.MinimumScreenStrokeWidthBits &&
-            EntityLineWeightWorldScaleBits == other.EntityLineWeightWorldScaleBits;
+            EntityLineWeightWorldScaleBits == other.EntityLineWeightWorldScaleBits &&
+            BackgroundColorOverride == other.BackgroundColorOverride;
 
         private static double ResolveTransformScaleMultiplier(double value) =>
             double.IsFinite(value) && value > double.Epsilon ? value : 1.0;

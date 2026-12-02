@@ -17,10 +17,11 @@ public static class CadPngWriter
         int width,
         int height,
         int stride,
-        bool premultipliedAlpha = true)
+        bool premultipliedAlpha = true,
+        bool bottomUp = false)
     {
-        using var stream = new MemoryStream(Math.Max(1024, width * height));
-        WriteBgra32(stream, bgraPixels, width, height, stride, premultipliedAlpha);
+        using var stream = new MemoryStream((int)Math.Clamp((long)width * height, 1024, 64L * 1024 * 1024));
+        WriteBgra32(stream, bgraPixels, width, height, stride, premultipliedAlpha, bottomUp);
         return stream.ToArray();
     }
 
@@ -30,7 +31,8 @@ public static class CadPngWriter
         int width,
         int height,
         int stride,
-        bool premultipliedAlpha = true)
+        bool premultipliedAlpha = true,
+        bool bottomUp = false)
     {
         ArgumentNullException.ThrowIfNull(output);
         if (width <= 0)
@@ -58,7 +60,7 @@ public static class CadPngWriter
 
         // IDAT: zlib-compressed scanlines with Sub filter (1)
         byte[] compressed;
-        using (var idatBuffer = new MemoryStream(Math.Max(1024, rowBytes * height / 4)))
+        using (var idatBuffer = new MemoryStream((int)Math.Clamp((long)rowBytes * height / 4, 1024, 64L * 1024 * 1024)))
         {
             using (var zlib = new ZLibStream(idatBuffer, CompressionLevel.Fastest, leaveOpen: true))
             {
@@ -68,7 +70,8 @@ public static class CadPngWriter
 
                 for (var y = 0; y < height; y++)
                 {
-                    var srcRow = bgraPixels.Slice(y * stride, rowBytes);
+                    // Bottom-up rows (CadImage pixels) are written top row first, as PNG stores them.
+                    var srcRow = bgraPixels.Slice((bottomUp ? height - 1 - y : y) * stride, rowBytes);
                     for (var x = 0; x < rowBytes; x += 4)
                     {
                         var b = srcRow[x];

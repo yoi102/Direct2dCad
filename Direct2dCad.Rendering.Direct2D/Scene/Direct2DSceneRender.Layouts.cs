@@ -29,6 +29,7 @@ public sealed partial class Direct2DSceneRender
                         context,
                         document,
                         paperViewport,
+                        layout,
                         layoutViewport,
                         handleScene,
                         transientScene,
@@ -58,6 +59,7 @@ public sealed partial class Direct2DSceneRender
                     context,
                     document,
                     paperViewport,
+                    layout,
                     layoutViewport,
                     handleScene: null,
                     transientScene: null,
@@ -78,6 +80,7 @@ public sealed partial class Direct2DSceneRender
         ID2D1DeviceContext context,
         CadDocument document,
         CadViewport paperViewport,
+        CadLayout layout,
         CadLayoutViewport layoutViewport,
         CadHandleScene? handleScene,
         CadTransientScene? transientScene,
@@ -91,6 +94,7 @@ public sealed partial class Direct2DSceneRender
         var modelViewport = Direct2DLayoutRenderer.CreateModelViewport(paperViewport, layoutViewport);
         var modelOptions = Direct2DLayoutRenderer.CreateModelViewportOptions(
             options,
+            layout,
             layoutViewport,
             paperRegion,
             drawGripHandles: isActiveViewport,

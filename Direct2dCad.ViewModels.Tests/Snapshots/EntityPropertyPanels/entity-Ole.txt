@@ -17,6 +17,7 @@ ZIndex = 0
 IsVisible = True
 Opacity = 1
 SupportsEntityLock = True
+CanChangeEntityLock = True
 IsLocked = False
 HasHatchFill = False
 HatchScale = 1

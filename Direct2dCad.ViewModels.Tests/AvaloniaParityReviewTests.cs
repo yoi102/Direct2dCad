@@ -170,6 +170,83 @@ public sealed class AvaloniaParityReviewTests
         Assert.True(missing.Length == 0, "CadIcon names without path data (add them to commonIcons in the generator):\n" + string.Join("\n", missing));
     }
 
+    [Fact]
+    public void CurveEditPanelIsHostedOnceOverTheCanvasLikeWpf()
+    {
+        // WPF hosts the Offset/Trim/Fillet/... panel once, over the canvas; its properties toolbox hosts only the
+        // annotation parameters. A second live copy in the Avalonia inspector also duplicated EditStepPrompt and
+        // EditFeedback for UI automation.
+        Assert.Contains("<local:CadEditParametersView", Source("Direct2dCad.wpf", "Views", "CadDocumentView.xaml"));
+        Assert.DoesNotContain("CadEditParametersView", Source("Direct2dCad.wpf", "Views", "Toolboxes", "EntityPropertiesToolboxView.xaml"));
+
+        var hosts = HandWrittenAvaloniaSources()
+            .Where(file => !file.Path.StartsWith("Diagnostics", StringComparison.Ordinal))
+            .SelectMany(file => Regex.Matches(file.Text, @"<\w+:CadEditParametersView\b|new\s+(?:[\w.]+\.)?CadEditParametersView\b").Select(_ => file.Path))
+            .ToArray();
+        Assert.Equal(new[] { Path.Combine("Views", "EditorView.axaml") }, hosts);
+        var editor = XElement.Load(Path.Combine(Root(), "Direct2dCad.Avalonia", "Views", "EditorView.axaml"));
+        var host = Assert.Single(editor.Descendants(), e => e.Name.LocalName == "CadEditParametersView").Parent!;
+        Assert.Equal("EditHudHost", (string?)host.Attribute(ElementName));
+        Assert.Equal("{Binding CadDocumentViewModel.HasEditHudSurface}", (string?)host.Attribute("IsVisible"));
+    }
+
+    [Fact]
+    public void CurveEditPanelClicksReturnTheKeyboardToTheCanvasLikeWpf()
+    {
+        // WPF: every panel button and toggle raises RequestCanvasFocus and the document view focuses the canvas, so
+        // Enter does not click the button again and single-key canvas shortcuts reach the canvas.
+        var wpfPanel = XElement.Load(Path.Combine(Root(), "Direct2dCad.wpf", "Views", "CadEditParametersView.xaml"));
+        var actions = wpfPanel.Descendants().Where(e => e.Name.LocalName is "Button" or "ToggleButton").ToArray();
+        Assert.True(actions.Length >= 6, $"Only {actions.Length} WPF edit-panel actions were found.");
+        Assert.All(actions, action => Assert.Equal("Action_OnClick", (string?)action.Attribute("Click")));
+        Assert.Contains("RequestCanvasFocus?.Invoke", Source("Direct2dCad.wpf", "Views", "CadEditParametersView.xaml.cs"));
+        Assert.Matches(@"EditParameters_OnRequestCanvasFocus\([^)]*\)\s*=>\s*cadCanvas\.Focus\(\)", Source("Direct2dCad.wpf", "Views", "CadDocumentView.xaml.cs"));
+
+        // Avalonia: the canvas host catches the bubbling Click of every generated button and check box.
+        var editor = Source("Direct2dCad.Avalonia", "Views", "EditorView.axaml.cs");
+        Assert.Matches(@"EditHudHost\.AddHandler\(Button\.ClickEvent,\s*EditHudClicked\)", editor);
+        Assert.Matches(@"void EditHudClicked\([^)]*\)\s*\{[^}]*\bCanvas\.Focus\(\);", editor);
+    }
+
+    [Fact]
+    public void StatusBarAndCurveEditPanelCarryEveryWpfAutomationId()
+    {
+        static HashSet<string> Ids(params string[] files) => files
+            .SelectMany(file => Regex.Matches(Source(file.Split('/')), @"AutomationProperties\.AutomationId=""(\w+)""|SetAutomationId\([^,]+,\s*""(\w+)""\)"))
+            .Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value)
+            .ToHashSet(StringComparer.Ordinal);
+        // The WPF details popup stays open until its close button; the Avalonia flyout closes on an outside click.
+        string[] noAvaloniaCounterpart = ["CloseViewSettingsButton"];
+
+        var wpfStatus = Ids("Direct2dCad.wpf/Views/MainStatusBarView.xaml");
+        Assert.True(wpfStatus.Count > 25, $"Only {wpfStatus.Count} WPF status bar ids were found.");
+        var statusMissing = wpfStatus.Except(noAvaloniaCounterpart)
+            .Except(Ids(
+                "Direct2dCad.Avalonia/MainWindow.axaml", "Direct2dCad.Avalonia/Views/StatusControls.axaml",
+                "Direct2dCad.Avalonia/Views/StatusDetails.axaml"))
+            .Order(StringComparer.Ordinal).ToArray();
+        Assert.True(statusMissing.Length == 0, "Status bar ids WPF sets but Avalonia lacks: " + string.Join(", ", statusMissing));
+
+        var wpfEdit = Ids("Direct2dCad.wpf/Views/CadEditParametersView.xaml");
+        Assert.Contains("EditAdvanceButton", wpfEdit);
+        var editMissing = wpfEdit.Except(Ids("Direct2dCad.Avalonia/Views/Generated/CadEditParametersView.axaml"))
+            .Order(StringComparer.Ordinal).ToArray();
+        Assert.True(editMissing.Length == 0, "Edit panel ids WPF sets but Avalonia lacks: " + string.Join(", ", editMissing));
+    }
+
+    /// <summary>The Avalonia host's own .cs and .axaml files, without build output and generated views.</summary>
+    private static IEnumerable<(string Path, string Text)> HandWrittenAvaloniaSources()
+    {
+        var client = Path.Combine(Root(), "Direct2dCad.Avalonia");
+        return Directory.EnumerateFiles(client, "*", SearchOption.AllDirectories)
+            .Where(f => f.EndsWith(".cs", StringComparison.Ordinal) || f.EndsWith(".axaml", StringComparison.Ordinal))
+            .Select(f => Path.GetRelativePath(client, f))
+            .Where(f => f.Split(Path.DirectorySeparatorChar) is var parts && parts[0] is not ("bin" or "obj") &&
+                !(parts.Length > 1 && parts[0] == "Views" && parts[1] == "Generated") && Path.GetFileName(f) != "GeneratedViews.cs")
+            .Order(StringComparer.Ordinal)
+            .Select(f => (f, File.ReadAllText(Path.Combine(client, f))));
+    }
+
     private static IEnumerable<(string Name, XElement Root)> GeneratedViews() =>
         Directory.EnumerateFiles(Path.Combine(Root(), "Direct2dCad.Avalonia", "Views", "Generated"), "*.axaml").Order(StringComparer.Ordinal)
             .Select(file => XElement.Load(file))

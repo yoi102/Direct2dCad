@@ -248,6 +248,9 @@ public sealed partial class HeadlessToolExecutionTests
         {
             ("get_file_revision", new { file_path = relative }),
             ("export_dxf", new { file_path = relative }),
+            ("export_svg", new { file_path = relative }),
+            ("export_pdf", new { file_path = relative }),
+            ("export_png", new { file_path = relative }),
             ("open_dxf", new { file_path = relative }),
             ("open_document", new { file_path = relative }),
             ("save_document", new { file_path = relative, interactive = false }),

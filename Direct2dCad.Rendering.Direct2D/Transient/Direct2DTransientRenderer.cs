@@ -234,21 +234,23 @@ internal sealed class Direct2DTransientRenderer(
         double radiusX, double radiusY, CadTransientStyle style, bool isLevelOfDetailEnabled)
     {
         var ellipse = new Ellipse(ToVector2(center), (float)radiusX, (float)radiusY);
+        var frame = CadRectD.FromCenter(center, radiusX * 2.0, radiusY * 2.0);
         if (HasHatchFill(style) && resourceCache.Factory is { } factory)
         {
             using var geometry = factory.CreateEllipseGeometry(ellipse);
             DrawFill(
                 context,
                 geometry,
-                CadRectD.FromCenter(center, radiusX * 2.0, radiusY * 2.0),
+                frame,
                 style,
                 viewport,
                 isLevelOfDetailEnabled);
         }
-        else if (style.FillColor is { IsTransparent: false } fillColor)
+        else
         {
-            var fillBrush = styleResources.GetBrush(context, fillColor);
-            context.FillEllipse(ellipse, fillBrush);
+            using var fill = ResolveFillBrush(context, style, frame);
+            if (fill.Brush is { } fillBrush)
+                context.FillEllipse(ellipse, fillBrush);
         }
 
         var brush = styleResources.GetBrush(context, style.StrokeColor);
@@ -278,10 +280,11 @@ internal sealed class Direct2DTransientRenderer(
                 using var geometry = factory.CreateRoundedRectangleGeometry(rounded);
                 DrawFill(context, geometry, bounds, style, viewport, isLevelOfDetailEnabled);
             }
-            else if (style.FillColor is { IsTransparent: false } fillColor)
+            else
             {
-                var fillBrush = styleResources.GetBrush(context, fillColor);
-                context.FillRoundedRectangle(rounded, fillBrush);
+                using var fill = ResolveFillBrush(context, style, bounds);
+                if (fill.Brush is { } fillBrush)
+                    context.FillRoundedRectangle(rounded, fillBrush);
             }
 
             var brush = styleResources.GetBrush(context, style.StrokeColor);
@@ -300,10 +303,11 @@ internal sealed class Direct2DTransientRenderer(
             using var geometry = rectangleFactory.CreateRectangleGeometry(rectangle);
             DrawFill(context, geometry, bounds, style, viewport, isLevelOfDetailEnabled);
         }
-        else if (style.FillColor is { IsTransparent: false } fillColor)
+        else
         {
-            var fillBrush = styleResources.GetBrush(context, fillColor);
-            context.FillRectangle(rectangle, fillBrush);
+            using var fill = ResolveFillBrush(context, style, bounds);
+            if (fill.Brush is { } fillBrush)
+                context.FillRectangle(rectangle, fillBrush);
         }
 
         var rectangleBrush = styleResources.GetBrush(context, style.StrokeColor);
@@ -440,10 +444,10 @@ internal sealed class Direct2DTransientRenderer(
         CadViewport viewport,
         bool isLevelOfDetailEnabled)
     {
-        if (style.FillColor is { IsTransparent: false } fillColor)
+        using (var fill = ResolveFillBrush(context, style, bounds))
         {
-            var fillBrush = styleResources.GetBrush(context, fillColor);
-            context.FillGeometry(geometry, fillBrush);
+            if (fill.Brush is { } fillBrush)
+                context.FillGeometry(geometry, fillBrush);
         }
 
         if (style.HatchFill is not { ForegroundColor.IsTransparent: false } hatchFill ||
@@ -470,7 +474,36 @@ internal sealed class Direct2DTransientRenderer(
     private static bool HasFill(CadTransientStyle style)
     {
         return style.FillColor is { IsTransparent: false } ||
+               style.GradientFill is { Stops.Count: > 0 } ||
                style.HatchFill is { ForegroundColor.IsTransparent: false, Lines.Count: > 0 };
+    }
+
+    /// <summary>
+    /// The brush that fills a preview shape whose frame (its bounds before any rotation, in the coordinates it is
+    /// drawn in) is <paramref name="frame"/>: a gradient laid out over the frame as committed entities lay theirs out
+    /// (Direct2DGradientFillBrush), else the solid fill colour. A gradient brush is made for this draw and released
+    /// after it; a command list being recorded keeps its own reference.
+    /// </summary>
+    private PreviewFillBrush ResolveFillBrush(ID2D1DeviceContext context, CadTransientStyle style, CadRectD frame)
+    {
+        if (style.GradientFill is { Stops.Count: > 0 } gradient &&
+            Direct2DGradientFillBrush.Create(context, gradient.Kind, gradient.Stops, gradient.GradientAngle, frame) is { } gradientBrush)
+        {
+            return new PreviewFillBrush(gradientBrush, Owned: true);
+        }
+
+        return style.FillColor is { IsTransparent: false } fillColor
+            ? new PreviewFillBrush(styleResources.GetBrush(context, fillColor), Owned: false)
+            : default;
+    }
+
+    private readonly record struct PreviewFillBrush(ID2D1Brush? Brush, bool Owned) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (Owned)
+                Brush?.Dispose();
+        }
     }
 
     private static bool HasHatchFill(CadTransientStyle style)

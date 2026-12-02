@@ -271,14 +271,15 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
 
     private static CadDocument LoadFromPayloads(
         IReadOnlyDictionary<CadSectionKind, SerializedSectionPayload> payloads,
-        CadDocumentLoadLimits limits, CancellationToken cancellationToken = default)
+        CadDocumentLoadLimits limits, CancellationToken cancellationToken = default, bool trustedPayloads = false)
     {
         var budget = new CadDocumentLoadLimits.DecodeBudget(limits, cancellationToken);
         var decodedPayloads = new Dictionary<CadSectionKind, SerializedSectionPayload>(payloads.Count);
         foreach (var (kind, payload) in payloads)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!Enum.IsDefined(kind))
+            // The decode budget guards against hostile files; a snapshot's bytes were just written from memory.
+            if (trustedPayloads || !Enum.IsDefined(kind))
             {
                 decodedPayloads[kind] = payload;
                 continue;
@@ -561,12 +562,11 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
     private static ISectionPayload Capture<TPayload>(CadSectionKind kind, TPayload payload) =>
         new SectionPayload<TPayload>(kind, payload);
 
-    private static SerializedSection Serialize<TPayload>(CadSectionKind kind, TPayload payload)
+    private static SerializedSection Serialize<TPayload>(CadSectionKind kind, TPayload payload, bool compress = true)
     {
-        return new SerializedSection(
-            kind,
-            CadCompressionKind.MessagePackLz4BlockArray,
-            MessagePackSerializer.Serialize(payload, Lz4Options));
+        return compress
+            ? new SerializedSection(kind, CadCompressionKind.MessagePackLz4BlockArray, MessagePackSerializer.Serialize(payload, Lz4Options))
+            : new SerializedSection(kind, CadCompressionKind.None, MessagePackSerializer.Serialize(payload, NoCompressionOptions));
     }
 
     private static MessagePackSerializerOptions GetMessagePackOptions(CadCompressionKind compression)
@@ -664,7 +664,7 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
     private interface ISectionPayload
     {
         object Value { get; }
-        SerializedSection Serialize();
+        SerializedSection Serialize(bool compress = true);
     }
 
     private sealed record SectionPayload<TPayload>(
@@ -672,8 +672,8 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
         TPayload Payload) : ISectionPayload
     {
         public object Value => Payload!;
-        public SerializedSection Serialize() =>
-            CadDocumentStorage.Serialize(Kind, Payload);
+        public SerializedSection Serialize(bool compress = true) =>
+            CadDocumentStorage.Serialize(Kind, Payload, compress);
     }
 
     private sealed record SerializedSectionPayload(

@@ -127,6 +127,28 @@ public sealed class UndoInvariantRegressionTests
         Assert.Equal(text, dimension.DisplayText);
     }
 
+    // Switching two entities of one layer to an explicit colour makes two styles of the same name. Renaming one and
+    // undoing the rename then threw "Style name already exists", leaving the undo stack stuck.
+    [Fact]
+    public void UndoingARenameBringsBackANameAnotherStyleShares()
+    {
+        var document = CadDocument.Create("Names");
+        var first = document.AddLine(CadPointD.Origin, new CadPointD(1, 0));
+        var second = document.AddLine(CadPointD.Origin, new CadPointD(0, 1));
+        new SetEntityColorSourceCommand([first.Id, second.Id], CadColorSource.Explicit).Execute(document);
+        var style = document.Styles[first.GraphicStyleId!.Value];
+        var sharedName = style.Name;
+        Assert.Equal(sharedName, document.Styles[second.GraphicStyleId!.Value].Name);
+        var rename = new RenameStyleCommand(style.Id, "Renamed");
+
+        rename.Execute(document);
+        rename.Undo(document);
+
+        Assert.Equal(sharedName, style.Name);
+        rename.Execute(document);
+        Assert.Equal("Renamed", style.Name);
+    }
+
     private static (CadEntity, ICadCommand, Func<object>) Setup<T>(T entity, Func<T, ICadCommand> command, Func<T, object> state)
         where T : CadEntity => (entity, command(entity), () => state(entity));
 }

@@ -16,6 +16,7 @@ IsVisible = True
 ColorControlsEnabled = False
 LineWeightControlsEnabled = False
 SupportsEntityLock = True
+CanChangeEntityLock = True
 IsLocked = False
 HasHatchFill = False
 HatchScale = 1

@@ -19,7 +19,9 @@ public sealed class RenameStyleCommand(StyleId styleId, string name) : ICadComma
     {
         if (_oldName is null)
             return CadDocumentChangeSet.Empty;
-        document.RenameStyle(styleId, _oldName);
+        // Put back exactly the old name, unchecked: style names may repeat (Create Graphic Style and Set Color Source
+        // allow it), and refusing the name the style already had would leave the undo stack stuck.
+        document.GetStyle<Direct2dCad.Db.Data.Styles.CadStyle>(styleId).Rename(_oldName);
         return CadDocumentChangeSet.Empty.WithTableChanges(CadDocumentTableChangeKind.Styles);
     }
 }

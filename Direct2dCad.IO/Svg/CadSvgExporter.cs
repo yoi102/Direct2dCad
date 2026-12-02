@@ -3,25 +3,33 @@ using System.Xml;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Data.Styles.FillStyles;
+using Direct2dCad.Db.Data.Text;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.IO.Export;
+using Direct2dCad.IO.Imaging;
 
 namespace Direct2dCad.IO.Svg;
 
 public sealed record CadSvgExportOptions(
     LayoutId? LayoutId = null,
     bool IncludeBackground = true,
-    double MarginMm = 5.0);
+    double MarginMm = 5.0)
+{
+    /// <summary>The space exported when <see cref="LayoutId"/> is null: model space, or a block being edited.</summary>
+    public BlockId OwnerBlockId { get; init; } = BlockId.ModelSpace;
+
+    /// <summary>Draws OLE content; without it, or when it fails, OLE objects are exported as their frame.</summary>
+    public CadExportOleRasterizer? OleRasterizer { get; init; }
+}
 
 /// <summary>
 /// Direct vector SVG 1.1 exporter supporting model space, paper-space layouts, clipped viewports,
-/// exact cubic curves, even-odd regions, hatch patterns, dimensions, and nested blocks.
+/// exact cubic curves, even-odd regions, hatch patterns, text, raster images, dimensions, and nested blocks.
 /// </summary>
 public sealed class CadSvgExporter
 {
-    public void Export(
+    public CadExportReport Export(
         CadDocument document,
         Stream output,
         CadSvgExportOptions? options = null,
@@ -41,13 +49,15 @@ public sealed class CadSvgExporter
             CloseOutput = false
         };
 
+        var report = new CadExportReport();
         using var writer = XmlWriter.Create(output, settings);
-        var state = new SvgExportState(document, writer, options, token);
+        var state = new SvgExportState(document, writer, options, report, token);
         state.WriteDocument();
         writer.Flush();
+        return report;
     }
 
-    public Task ExportToFileAsync(
+    public async Task<CadExportReport> ExportToFileAsync(
         CadDocument document,
         string path,
         CadSvgExportOptions? options = null,
@@ -55,24 +65,35 @@ public sealed class CadSvgExporter
         CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(document);
-        return CadExportGeometryHelper.WriteAtomicallyAsync(
+        CadExportReport? report = null;
+        await CadExportGeometryHelper.WriteAtomicallyAsync(
             path,
-            stream => Export(document, stream, options, token),
+            stream => report = Export(document, stream, options, token),
             expectedDestination,
-            token);
+            token).ConfigureAwait(false);
+        return report ?? new CadExportReport();
     }
 
     private sealed class SvgExportState(
         CadDocument document,
         XmlWriter writer,
         CadSvgExportOptions options,
+        CadExportReport report,
         CancellationToken token)
     {
+        private const string XlinkNamespace = "http://www.w3.org/1999/xlink";
+        private const int PathChunkLength = 16 * 1024;
+        private const double OleDotsPerInch = 200.0;
+        private const int MaximumOlePixels = 4096;
+
+        private readonly char[] _number = new char[CadExportGeometryHelper.NumberBufferLength];
+        private readonly PathBuffer _path = new();
+        private readonly PathBuffer _hatchPath = new();
+        private readonly Dictionary<BlockId, CadEntity[]> _orderedBlocks = [];
+        private readonly HashSet<BlockId> _activeBlocks = [];
         private int _defCounter;
-        private double _originX;
-        private double _maxY;
-        private double _widthMm;
-        private double _heightMm;
+        private CadMatrixD _toSvg = CadMatrixD.Identity;
+        private CadColor _paperColor = CadColor.White;
 
         public void WriteDocument()
         {
@@ -80,50 +101,55 @@ public sealed class CadSvgExporter
             if (options.LayoutId is { } layoutId && document.TryGetLayout(layoutId, out var foundLayout))
                 layout = foundLayout;
 
+            double widthMm;
+            double heightMm;
             if (layout is not null)
             {
-                _originX = 0;
-                _widthMm = Math.Max(1.0, layout.PaperWidth);
-                _heightMm = Math.Max(1.0, layout.PaperHeight);
-                _maxY = _heightMm;
+                widthMm = Math.Max(1.0, layout.PaperWidth);
+                heightMm = Math.Max(1.0, layout.PaperHeight);
+                _toSvg = new CadMatrixD(1, 0, 0, -1, 0, heightMm);
+                _paperColor = layout.PaperColor;
             }
             else
             {
-                var bounds = CadExportGeometryHelper.ComputeContentBounds(document, BlockId.ModelSpace);
+                var bounds = CadExportGeometryHelper.ComputeContentBounds(document, options.OwnerBlockId);
                 var margin = Math.Max(0.0, options.MarginMm);
                 if (bounds.IsEmpty)
                     bounds = CadRectD.FromXYWH(0, 0, 100, 100);
-                _originX = bounds.MinX - margin;
-                _widthMm = Math.Max(1.0, bounds.Width + margin * 2);
-                _heightMm = Math.Max(1.0, bounds.Height + margin * 2);
-                _maxY = bounds.MaxY + margin;
+                widthMm = Math.Max(1.0, bounds.Width + margin * 2);
+                heightMm = Math.Max(1.0, bounds.Height + margin * 2);
+                _toSvg = new CadMatrixD(1, 0, 0, -1, -(bounds.MinX - margin), bounds.MaxY + margin);
+                _paperColor = document.ViewSettings.BackgroundColor;
             }
 
             writer.WriteStartDocument();
             writer.WriteStartElement("svg", "http://www.w3.org/2000/svg");
+            writer.WriteAttributeString("xmlns", "xlink", null, XlinkNamespace);
             writer.WriteAttributeString("version", "1.1");
-            writer.WriteAttributeString("width", F(_widthMm) + "mm");
-            writer.WriteAttributeString("height", F(_heightMm) + "mm");
-            writer.WriteAttributeString("viewBox", $"0 0 {F(_widthMm)} {F(_heightMm)}");
+            WriteNumberAttribute("width", widthMm, "mm");
+            WriteNumberAttribute("height", heightMm, "mm");
+            writer.WriteStartAttribute("viewBox");
+            writer.WriteString("0 0 ");
+            WriteNumber(widthMm);
+            writer.WriteString(" ");
+            WriteNumber(heightMm);
+            writer.WriteEndAttribute();
 
             if (options.IncludeBackground)
             {
-                var bg = layout?.PaperColor ?? document.ViewSettings.BackgroundColor;
                 writer.WriteStartElement("rect");
                 writer.WriteAttributeString("x", "0");
                 writer.WriteAttributeString("y", "0");
-                writer.WriteAttributeString("width", F(_widthMm));
-                writer.WriteAttributeString("height", F(_heightMm));
-                writer.WriteAttributeString("fill", CadExportGeometryHelper.ToHexRgb(bg));
-                if (bg.A < 255)
-                    writer.WriteAttributeString("fill-opacity", F(bg.A / 255.0));
+                WriteNumberAttribute("width", widthMm);
+                WriteNumberAttribute("height", heightMm);
+                WriteColorAttributes("fill", "fill-opacity", _paperColor, 1.0);
                 writer.WriteEndElement();
             }
 
             if (layout is not null)
                 WriteLayout(layout);
             else
-                WriteBlockGroupedByLayer(BlockId.ModelSpace, CadMatrixD.Identity, null, 0);
+                WriteBlock(options.OwnerBlockId, CadMatrixD.Identity, null, 0, groupByLayer: true);
 
             writer.WriteEndElement();
             writer.WriteEndDocument();
@@ -140,14 +166,16 @@ public sealed class CadSvgExporter
                 writer.WriteStartElement("defs");
                 writer.WriteStartElement("clipPath");
                 writer.WriteAttributeString("id", clipId);
-                WriteSvgRect(vp.Bounds);
+                writer.WriteStartElement("rect");
+                WriteRectCoords(vp.Bounds);
+                writer.WriteEndElement();
                 writer.WriteEndElement();
                 writer.WriteEndElement();
 
                 writer.WriteStartElement("g");
                 writer.WriteAttributeString("clip-path", $"url(#{clipId})");
                 var vpMatrix = CadExportGeometryHelper.CreateLayoutViewportTransform(vp);
-                WriteBlockFlat(BlockId.ModelSpace, vpMatrix, null, 0);
+                WriteBlock(BlockId.ModelSpace, vpMatrix, null, 0, groupByLayer: false);
                 writer.WriteEndElement();
 
                 // Viewport frame border
@@ -159,287 +187,246 @@ public sealed class CadSvgExporter
                 writer.WriteEndElement();
             }
 
-            WriteBlockGroupedByLayer(layout.PaperSpaceBlockId, CadMatrixD.Identity, null, 0);
+            WriteBlock(layout.PaperSpaceBlockId, CadMatrixD.Identity, null, 0, groupByLayer: true);
         }
 
-        private void WriteBlockGroupedByLayer(BlockId blockId, CadMatrixD transform, CadColor? byBlockColor, int depth)
+        private CadEntity[] GetOrderedEntities(BlockId blockId)
         {
-            var entities = CadExportGeometryHelper.OrderEntities(document, blockId);
-            if (entities.Count == 0)
+            if (!_orderedBlocks.TryGetValue(blockId, out var entities))
+            {
+                entities = CadExportGeometryHelper.OrderEntities(document, blockId);
+                _orderedBlocks[blockId] = entities;
+            }
+            return entities;
+        }
+
+        private void WriteBlock(BlockId blockId, CadMatrixD transform, CadExportBlockStyle? blockStyle, int depth, bool groupByLayer)
+        {
+            // A block that contains itself (directly or through others) is drawn once, as print does.
+            if (!_activeBlocks.Add(blockId))
                 return;
-
-            LayerId? activeLayer = null;
-            foreach (var entity in entities)
+            try
             {
-                token.ThrowIfCancellationRequested();
-                if (activeLayer is null || !activeLayer.Value.Equals(entity.LayerId))
+                LayerId? activeLayer = null;
+                foreach (var entity in GetOrderedEntities(blockId))
                 {
-                    if (activeLayer is not null)
-                        writer.WriteEndElement();
-                    activeLayer = entity.LayerId;
-                    var layerName = document.TryGetLayer(entity.LayerId, out var layer) && layer is not null
-                        ? layer.Name
-                        : "0";
-                    writer.WriteStartElement("g");
-                    writer.WriteAttributeString("data-layer", layerName);
+                    token.ThrowIfCancellationRequested();
+                    if (groupByLayer)
+                    {
+                        if (!entity.IsVisible ||
+                            !document.TryGetLayer(entity.LayerId, out var layer) || layer is null ||
+                            !CadExportGeometryHelper.IsShown(layer))
+                        {
+                            continue;
+                        }
+                        if (activeLayer is null || !activeLayer.Value.Equals(entity.LayerId))
+                        {
+                            if (activeLayer is not null)
+                                writer.WriteEndElement();
+                            activeLayer = entity.LayerId;
+                            writer.WriteStartElement("g");
+                            writer.WriteAttributeString("data-layer", CadExportGeometryHelper.SanitizeXml(layer.Name));
+                        }
+                    }
+                    WriteEntity(entity, transform, blockStyle, depth);
                 }
-                WriteEntity(entity, transform, byBlockColor, depth);
+                if (activeLayer is not null)
+                    writer.WriteEndElement();
             }
-            if (activeLayer is not null)
-                writer.WriteEndElement();
-        }
-
-        private void WriteBlockFlat(BlockId blockId, CadMatrixD transform, CadColor? byBlockColor, int depth)
-        {
-            foreach (var entity in CadExportGeometryHelper.OrderEntities(document, blockId))
+            finally
             {
-                token.ThrowIfCancellationRequested();
-                WriteEntity(entity, transform, byBlockColor, depth);
+                _activeBlocks.Remove(blockId);
             }
         }
 
-        private void WriteEntity(CadEntity entity, CadMatrixD transform, CadColor? byBlockColor, int depth)
+        private void WriteEntity(CadEntity entity, CadMatrixD transform, CadExportBlockStyle? blockStyle, int depth)
         {
             if (entity is CadBlockReference blockRef)
             {
-                if (depth >= CadExportGeometryHelper.MaxBlockDepth)
+                if (depth >= CadExportGeometryHelper.MaxBlockDepth ||
+                    !CadExportGeometryHelper.TryResolveBlockStyle(document, blockRef, blockStyle, out var referenceStyle) ||
+                    !document.TryGetBlock(blockRef.DefinitionBlockId, out var def) || def is null)
+                {
                     return;
-                if (!document.TryGetBlock(blockRef.DefinitionBlockId, out var def) || def is null)
-                    return;
-                var refAppearance = CadExportGeometryHelper.ResolveAppearance(document, blockRef, byBlockColor, 1.0);
+                }
                 var childMatrix = CadBlockTransform.Create(def, blockRef) * transform;
-                WriteBlockFlat(def.Id, childMatrix, refAppearance.StrokeColor, depth + 1);
+                WriteBlock(def.Id, childMatrix, referenceStyle, depth + 1, groupByLayer: false);
                 return;
             }
 
-            var scaleHint = CadExportGeometryHelper.EstimateMatrixScale(transform);
-            var appearance = CadExportGeometryHelper.ResolveAppearance(document, entity, byBlockColor, scaleHint);
+            if (!CadExportGeometryHelper.TryResolveAppearance(document, entity, blockStyle, transform, out var appearance))
+                return;
 
             switch (entity)
             {
                 case CadLine line:
                     WriteLine(transform.TransformPoint(line.Start), transform.TransformPoint(line.End), appearance);
                     break;
-                case CadCircle circle:
-                    WritePathFromPrimitives([CadPlanarPrimitive.Arc(circle.Center, circle.Radius, 0, Math.PI * 2)], true, transform, appearance, circle.Bounds);
-                    break;
-                case CadArc arc:
-                    WritePathFromPrimitives([CadPlanarPrimitive.Arc(arc.Center, arc.Radius, arc.StartAngleRadians, arc.SweepAngleRadians)], false, transform, appearance, arc.Bounds);
-                    break;
-                case CadEllipse ellipse:
-                    WritePathFromPrimitives([CadPlanarPrimitive.EllipseArc(ellipse.Center, ellipse.RadiusX, ellipse.RadiusY, ellipse.RotationRadians, 0, Math.PI * 2)], true, transform, appearance, ellipse.Bounds);
-                    break;
-                case CadEllipseArc eArc:
-                    WritePathFromPrimitives([CadPlanarPrimitive.EllipseArc(eArc.Center, eArc.RadiusX, eArc.RadiusY, eArc.RotationRadians, eArc.StartAngleRadians, eArc.SweepAngleRadians)], false, transform, appearance, eArc.Bounds);
-                    break;
-                case CadRectangle rect:
-                    WritePathFromPrimitives(CadPlanarCurves.GetExplodablePrimitives(rect), true, transform, appearance, rect.Bounds);
-                    break;
-                case CadPolyline poly:
-                    WritePolyline(poly, transform, appearance);
-                    break;
-                case CadCompositePath path:
-                    WritePathFromPrimitives(CadPlanarCurves.Get(path), path.Closed, transform, appearance, path.Bounds);
-                    break;
-                case CadRegion region:
-                    WriteRegion(region, transform, appearance);
-                    break;
-                case CadSpline spline:
-                    WriteSpline(spline, transform, appearance);
-                    break;
                 case CadText text:
                     WriteText(text, transform, appearance);
                     break;
                 case CadShapeText shapeText:
-                    WriteStrokeSegments(shapeText.CreateStrokeSegments(), transform, appearance);
+                    WriteShapeText(shapeText, transform, appearance);
                     break;
                 case CadDimension dim:
-                    WriteStrokeSegments(dim.Strokes, transform, appearance);
+                    WriteStrokeSegments(dim.Strokes, transform, appearance.StrokeColor, appearance);
+                    break;
+                case CadImage image:
+                    WriteImage(image, transform, appearance);
+                    break;
+                case CadOleObject ole:
+                    WriteOle(ole, transform, appearance);
+                    break;
+                default:
+                    _path.Clear();
+                    if (AppendEntityPath(entity, transform, out var closed))
+                        WriteFilledStrokedPath(closed, entity, transform, appearance, evenOdd: entity is CadRegion);
                     break;
             }
         }
 
-        private void WriteLine(CadPointD a, CadPointD b, CadExportAppearance appearance)
+        private bool AppendEntityPath(CadEntity entity, CadMatrixD transform, out bool closed)
         {
-            writer.WriteStartElement("line");
-            writer.WriteAttributeString("x1", F(SvgX(a.X)));
-            writer.WriteAttributeString("y1", F(SvgY(a.Y)));
-            writer.WriteAttributeString("x2", F(SvgX(b.X)));
-            writer.WriteAttributeString("y2", F(SvgY(b.Y)));
-            WriteStrokeAttributes(appearance);
-            writer.WriteEndElement();
-        }
-
-        private void WritePolyline(CadPolyline poly, CadMatrixD transform, CadExportAppearance appearance)
-        {
-            if (poly.Points.Count < 2)
-                return;
-            var d = new StringBuilder();
-            for (var i = 0; i < poly.Points.Count; i++)
+            closed = false;
+            switch (entity)
             {
-                var pt = transform.TransformPoint(poly.Points[i]);
-                d.Append(i == 0 ? 'M' : 'L');
-                d.Append(F(SvgX(pt.X))).Append(' ').Append(F(SvgY(pt.Y))).Append(' ');
+                case CadCircle circle:
+                    closed = true;
+                    AppendPrimitives([CadPlanarPrimitive.Arc(circle.Center, circle.Radius, 0, Math.PI * 2)], true, transform);
+                    return true;
+                case CadArc arc:
+                    AppendPrimitives([CadPlanarPrimitive.Arc(arc.Center, arc.Radius, arc.StartAngleRadians, arc.SweepAngleRadians)], false, transform);
+                    return true;
+                case CadEllipse ellipse:
+                    closed = true;
+                    AppendPrimitives([CadPlanarPrimitive.EllipseArc(ellipse.Center, ellipse.RadiusX, ellipse.RadiusY, ellipse.RotationRadians, 0, Math.PI * 2)], true, transform);
+                    return true;
+                case CadEllipseArc eArc:
+                    AppendPrimitives([CadPlanarPrimitive.EllipseArc(eArc.Center, eArc.RadiusX, eArc.RadiusY, eArc.RotationRadians, eArc.StartAngleRadians, eArc.SweepAngleRadians)], false, transform);
+                    return true;
+                case CadRectangle rect:
+                    closed = true;
+                    return AppendPrimitives(CadPlanarCurves.GetExplodablePrimitives(rect), true, transform);
+                case CadPolyline poly:
+                    if (poly.Points.Count < 2)
+                        return false;
+                    closed = poly.Closed;
+                    for (var i = 0; i < poly.Points.Count; i++)
+                        AppendPoint(i == 0 ? 'M' : 'L', transform.TransformPoint(poly.Points[i]));
+                    if (poly.Closed)
+                        _path.Append('Z');
+                    return true;
+                case CadCompositePath path:
+                    closed = path.Closed;
+                    return AppendPrimitives(CadPlanarCurves.Get(path), path.Closed, transform);
+                case CadRegion region:
+                    closed = true;
+                    if (region.Contours.Count == 0)
+                        return false;
+                    foreach (var contour in region.Contours)
+                        AppendPrimitives(contour.Edges, closed: true, transform);
+                    return true;
+                case CadSpline spline:
+                    var beziers = spline.GetBezierSegments();
+                    if (beziers.Count == 0)
+                        return false;
+                    closed = spline.Closed;
+                    AppendPoint('M', transform.TransformPoint(beziers[0].Start));
+                    foreach (var seg in beziers)
+                    {
+                        AppendPoint('C', transform.TransformPoint(seg.Control1));
+                        AppendPoint(' ', transform.TransformPoint(seg.Control2));
+                        AppendPoint(' ', transform.TransformPoint(seg.End));
+                    }
+                    if (spline.Closed)
+                        _path.Append('Z');
+                    return true;
+                default:
+                    return false;
             }
-            if (poly.Closed)
-                d.Append('Z');
-            WriteFilledStrokedPath(d.ToString().TrimEnd(), poly.Closed, poly.Bounds, transform, appearance, evenOdd: false);
         }
 
-        private void WriteSpline(CadSpline spline, CadMatrixD transform, CadExportAppearance appearance)
-        {
-            var beziers = spline.GetBezierSegments();
-            if (beziers.Count == 0)
-                return;
-            var d = new StringBuilder();
-            var start = transform.TransformPoint(beziers[0].Start);
-            d.Append('M').Append(F(SvgX(start.X))).Append(' ').Append(F(SvgY(start.Y)));
-            foreach (var seg in beziers)
-            {
-                var p1 = transform.TransformPoint(seg.Control1);
-                var p2 = transform.TransformPoint(seg.Control2);
-                var p3 = transform.TransformPoint(seg.End);
-                d.Append(" C").Append(F(SvgX(p1.X))).Append(' ').Append(F(SvgY(p1.Y)))
-                    .Append(' ').Append(F(SvgX(p2.X))).Append(' ').Append(F(SvgY(p2.Y)))
-                    .Append(' ').Append(F(SvgX(p3.X))).Append(' ').Append(F(SvgY(p3.Y)));
-            }
-            if (spline.Closed)
-                d.Append('Z');
-            WriteFilledStrokedPath(d.ToString(), spline.Closed, spline.Bounds, transform, appearance, evenOdd: false);
-        }
-
-        private void WritePathFromPrimitives(
-            IReadOnlyList<CadPlanarPrimitive> primitives,
-            bool closed,
-            CadMatrixD transform,
-            CadExportAppearance appearance,
-            CadRectD localBounds)
+        private bool AppendPrimitives(IReadOnlyList<CadPlanarPrimitive> primitives, bool closed, CadMatrixD transform)
         {
             if (primitives.Count == 0)
-                return;
-            var d = new StringBuilder();
-            AppendPrimitivesPathData(d, primitives, closed, transform);
-            WriteFilledStrokedPath(d.ToString(), closed, localBounds, transform, appearance, evenOdd: false);
-        }
-
-        private void WriteRegion(CadRegion region, CadMatrixD transform, CadExportAppearance appearance)
-        {
-            if (region.Contours.Count == 0)
-                return;
-            var d = new StringBuilder();
-            foreach (var contour in region.Contours)
-            {
-                if (d.Length > 0)
-                    d.Append(' ');
-                AppendPrimitivesPathData(d, contour.Edges, closed: true, transform);
-            }
-            WriteFilledStrokedPath(d.ToString(), closed: true, region.Bounds, transform, appearance, evenOdd: true);
-        }
-
-        private void AppendPrimitivesPathData(
-            StringBuilder d,
-            IReadOnlyList<CadPlanarPrimitive> primitives,
-            bool closed,
-            CadMatrixD transform)
-        {
+                return false;
             var first = true;
             foreach (var prim in primitives)
             {
                 if (prim.IsLine)
                 {
-                    var p0 = transform.TransformPoint(prim.Start);
-                    var p1 = transform.TransformPoint(prim.End);
                     if (first)
-                    {
-                        d.Append('M').Append(F(SvgX(p0.X))).Append(' ').Append(F(SvgY(p0.Y)));
-                        first = false;
-                    }
-                    d.Append(" L").Append(F(SvgX(p1.X))).Append(' ').Append(F(SvgY(p1.Y)));
+                        AppendPoint('M', transform.TransformPoint(prim.Start));
+                    first = false;
+                    AppendPoint('L', transform.TransformPoint(prim.End));
+                    continue;
                 }
-                else
+                foreach (var c in CadExportGeometryHelper.ApproximatePrimitiveAsCubics(prim, transform))
                 {
-                    var cubics = CadExportGeometryHelper.ApproximatePrimitiveAsCubics(prim, transform);
-                    foreach (var c in cubics)
-                    {
-                        if (first)
-                        {
-                            d.Append('M').Append(F(SvgX(c.P0.X))).Append(' ').Append(F(SvgY(c.P0.Y)));
-                            first = false;
-                        }
-                        d.Append(" C").Append(F(SvgX(c.P1.X))).Append(' ').Append(F(SvgY(c.P1.Y)))
-                            .Append(' ').Append(F(SvgX(c.P2.X))).Append(' ').Append(F(SvgY(c.P2.Y)))
-                            .Append(' ').Append(F(SvgX(c.P3.X))).Append(' ').Append(F(SvgY(c.P3.Y)));
-                    }
+                    if (first)
+                        AppendPoint('M', c.P0);
+                    first = false;
+                    AppendPoint('C', c.P1);
+                    AppendPoint(' ', c.P2);
+                    AppendPoint(' ', c.P3);
                 }
             }
             if (closed)
-                d.Append('Z');
+                _path.Append('Z');
+            return true;
+        }
+
+        private void AppendPoint(char command, CadPointD point)
+        {
+            var svg = _toSvg.TransformPoint(point);
+            if (command != ' ' || _path.Length > 0)
+                _path.Append(command == ' ' ? ' ' : command);
+            _path.AppendNumber(svg.X);
+            _path.Append(' ');
+            _path.AppendNumber(svg.Y);
+        }
+
+        private void WriteLine(CadPointD a, CadPointD b, CadExportAppearance appearance)
+        {
+            var sa = _toSvg.TransformPoint(a);
+            var sb = _toSvg.TransformPoint(b);
+            writer.WriteStartElement("line");
+            WriteNumberAttribute("x1", sa.X);
+            WriteNumberAttribute("y1", sa.Y);
+            WriteNumberAttribute("x2", sb.X);
+            WriteNumberAttribute("y2", sb.Y);
+            WriteStrokeAttributes(appearance, appearance.StrokeColor);
+            writer.WriteEndElement();
         }
 
         private void WriteFilledStrokedPath(
-            string pathData,
             bool closed,
-            CadRectD localBounds,
+            CadEntity entity,
             CadMatrixD transform,
             CadExportAppearance appearance,
             bool evenOdd)
         {
-            if (string.IsNullOrEmpty(pathData))
+            if (_path.Length == 0)
                 return;
 
             string? gradientDefId = null;
             if (closed && appearance.GradientFill is { } gradient && gradient.Stops.Count > 0)
-                gradientDefId = WriteGradientDef(gradient);
+                gradientDefId = WriteGradientDef(gradient, CadGradientFillLayout.GetUnitSquareToOwner(entity) * transform * _toSvg);
 
-            // Clipped hatch fill lines (if hatch fill is active)
             if (closed && appearance.HatchFill is { } hatch &&
                 document.TryGetHatchPattern(hatch.PatternId, out var pattern) && pattern is not null)
             {
-                var clipId = NextDefId("hatch");
-                writer.WriteStartElement("defs");
-                writer.WriteStartElement("clipPath");
-                writer.WriteAttributeString("id", clipId);
-                writer.WriteStartElement("path");
-                writer.WriteAttributeString("d", pathData);
-                if (evenOdd)
-                    writer.WriteAttributeString("clip-rule", "evenodd");
-                writer.WriteEndElement();
-                writer.WriteEndElement();
-                writer.WriteEndElement();
-
-                var hatchSegments = CadExportGeometryHelper.BuildHatchPatternSegments(
-                    localBounds, pattern, hatch.HatchScale, hatch.HatchAngle);
-                if (hatchSegments.Count > 0)
-                {
-                    writer.WriteStartElement("g");
-                    writer.WriteAttributeString("clip-path", $"url(#{clipId})");
-                    var hatchPath = new StringBuilder();
-                    foreach (var (s, e) in hatchSegments)
-                    {
-                        var ts = transform.TransformPoint(s);
-                        var te = transform.TransformPoint(e);
-                        hatchPath.Append('M').Append(F(SvgX(ts.X))).Append(' ').Append(F(SvgY(ts.Y)))
-                            .Append(" L").Append(F(SvgX(te.X))).Append(' ').Append(F(SvgY(te.Y))).Append(' ');
-                    }
-                    writer.WriteStartElement("path");
-                    writer.WriteAttributeString("d", hatchPath.ToString().TrimEnd());
-                    writer.WriteAttributeString("fill", "none");
-                    writer.WriteAttributeString("stroke", CadExportGeometryHelper.ToHexRgb(hatch.ForegroundColor));
-                    writer.WriteAttributeString("stroke-width", F(Math.Max(0.08, appearance.StrokeWidthMm * 0.75)));
-                    if (hatch.ForegroundColor.A < 255)
-                        writer.WriteAttributeString("stroke-opacity", F(hatch.ForegroundColor.A / 255.0));
-                    writer.WriteEndElement();
-                    writer.WriteEndElement();
-                }
+                // In the entity's frame, as the screen and print lay it out: a rotated rectangle's or ellipse's
+                // pattern turns with it and is anchored at its own top-left corner.
+                WriteHatch(hatch, pattern, CadGradientFillLayout.GetFrameBounds(entity),
+                    CadGradientFillLayout.GetFrameToOwner(entity) * transform, evenOdd);
             }
 
             writer.WriteStartElement("path");
-            writer.WriteAttributeString("d", pathData);
+            WritePathAttribute();
             if (closed && appearance.SolidFillColor is { } solid)
             {
-                writer.WriteAttributeString("fill", CadExportGeometryHelper.ToHexRgb(solid));
-                if (solid.A < 255)
-                    writer.WriteAttributeString("fill-opacity", F(solid.A / 255.0));
+                WriteColorAttributes("fill", "fill-opacity", solid, 1.0);
                 if (evenOdd)
                     writer.WriteAttributeString("fill-rule", "evenodd");
             }
@@ -454,11 +441,93 @@ public sealed class CadSvgExporter
                 writer.WriteAttributeString("fill", "none");
             }
 
-            WriteStrokeAttributes(appearance);
+            WriteStrokeAttributes(appearance, appearance.StrokeColor);
             writer.WriteEndElement();
         }
 
-        private string WriteGradientDef(CadGradientFillStyle gradient)
+        private void WriteHatch(
+            CadHatchFillStyle hatch,
+            CadHatchPatternDefinition pattern,
+            CadRectD frameBounds,
+            CadMatrixD frameTransform,
+            bool evenOdd)
+        {
+            var families = CadExportGeometryHelper.BuildHatchFamilies(frameBounds, pattern, hatch);
+            if (families.Count == 0)
+                return;
+
+            var clipId = NextDefId("hatch");
+            writer.WriteStartElement("defs");
+            writer.WriteStartElement("clipPath");
+            writer.WriteAttributeString("id", clipId);
+            writer.WriteStartElement("path");
+            WritePathAttribute();
+            if (evenOdd)
+                writer.WriteAttributeString("clip-rule", "evenodd");
+            writer.WriteEndElement();
+            writer.WriteEndElement();
+            writer.WriteEndElement();
+
+            writer.WriteStartElement("g");
+            writer.WriteAttributeString("clip-path", $"url(#{clipId})");
+            var segments = _hatchPath;
+            foreach (var family in families)
+            {
+                token.ThrowIfCancellationRequested();
+                writer.WriteStartElement("path");
+                writer.WriteStartAttribute("d");
+                segments.Clear();
+                foreach (var (s, e) in family.Segments)
+                {
+                    var ts = _toSvg.TransformPoint(frameTransform.TransformPoint(s));
+                    var te = _toSvg.TransformPoint(frameTransform.TransformPoint(e));
+                    if (segments.Length > 0)
+                        segments.Append(' ');
+                    segments.Append('M');
+                    segments.AppendNumber(ts.X);
+                    segments.Append(' ');
+                    segments.AppendNumber(ts.Y);
+                    segments.Append('L');
+                    segments.AppendNumber(te.X);
+                    segments.Append(' ');
+                    segments.AppendNumber(te.Y);
+                    if (segments.Length > PathChunkLength)
+                    {
+                        writer.WriteChars(segments.Data, 0, segments.Length);
+                        segments.Clear();
+                        segments.Append(' ');
+                    }
+                }
+                if (segments.Length > 0)
+                    writer.WriteChars(segments.Data, 0, segments.Length);
+                writer.WriteEndAttribute();
+                writer.WriteAttributeString("fill", "none");
+                WriteColorAttributes("stroke", "stroke-opacity", hatch.ForegroundColor, 1.0);
+                WriteNumberAttribute("stroke-width", CadExportGeometryHelper.HatchStrokeWidthMm);
+                if (family.Dashes.Length > 0)
+                {
+                    var scaleAlong = TransformedLength(frameTransform, family.Direction);
+                    var dashes = CadExportGeometryHelper.ScaleHatchDashes(
+                        family.Dashes, scaleAlong, CadExportGeometryHelper.HatchStrokeWidthMm);
+                    WriteDashArray(dashes);
+                    if (family.Phase * scaleAlong > 1e-9)
+                        WriteNumberAttribute("stroke-dashoffset", family.Phase * scaleAlong);
+                }
+                writer.WriteEndElement();
+            }
+            writer.WriteEndElement();
+        }
+
+        private static double TransformedLength(CadMatrixD transform, CadVectorD direction)
+        {
+            var v = transform.TransformVector(direction);
+            return Math.Sqrt(v.X * v.X + v.Y * v.Y);
+        }
+
+        // Laid out in the unit square of CadGradientFillLayout, as the screen and print lay it out, and placed by
+        // unitSquareToSvg. objectBoundingBox used the bounding box of the transformed path, which did not turn with
+        // a rotated rectangle, ellipse or block reference.
+        private string WriteGradientDef(CadGradientFillStyle gradient, CadMatrixD unitSquareToSvg)
         {
             var id = NextDefId("grad");
             writer.WriteStartElement("defs");
@@ -466,26 +535,28 @@ public sealed class CadSvgExporter
             {
                 writer.WriteStartElement("radialGradient");
                 writer.WriteAttributeString("id", id);
+                writer.WriteAttributeString("gradientUnits", "userSpaceOnUse");
+                WriteNumberAttribute("cx", CadGradientFillLayout.RadialCenter.X);
+                WriteNumberAttribute("cy", CadGradientFillLayout.RadialCenter.Y);
+                WriteNumberAttribute("r", CadGradientFillLayout.RadialRadius);
             }
             else
             {
                 writer.WriteStartElement("linearGradient");
                 writer.WriteAttributeString("id", id);
-                var rad = gradient.GradientAngle;
-                var dx = Math.Cos(rad) * 0.5;
-                var dy = -Math.Sin(rad) * 0.5;
-                writer.WriteAttributeString("x1", F((0.5 - dx) * 100) + "%");
-                writer.WriteAttributeString("y1", F((0.5 - dy) * 100) + "%");
-                writer.WriteAttributeString("x2", F((0.5 + dx) * 100) + "%");
-                writer.WriteAttributeString("y2", F((0.5 + dy) * 100) + "%");
+                writer.WriteAttributeString("gradientUnits", "userSpaceOnUse");
+                var (start, end) = CadGradientFillLayout.GetLinearAxis(gradient);
+                WriteNumberAttribute("x1", start.X);
+                WriteNumberAttribute("y1", start.Y);
+                WriteNumberAttribute("x2", end.X);
+                WriteNumberAttribute("y2", end.Y);
             }
+            WriteMatrixAttribute("gradientTransform", unitSquareToSvg);
             foreach (var stop in gradient.Stops)
             {
                 writer.WriteStartElement("stop");
-                writer.WriteAttributeString("offset", F(stop.Offset * 100) + "%");
-                writer.WriteAttributeString("stop-color", CadExportGeometryHelper.ToHexRgb(stop.Color));
-                if (stop.Color.A < 255)
-                    writer.WriteAttributeString("stop-opacity", F(stop.Color.A / 255.0));
+                WriteNumberAttribute("offset", stop.Offset * 100, "%");
+                WriteColorAttributes("stop-color", "stop-opacity", stop.Color, 1.0);
                 writer.WriteEndElement();
             }
             writer.WriteEndElement();
@@ -495,80 +566,188 @@ public sealed class CadSvgExporter
 
         private void WriteText(CadText text, CadMatrixD transform, CadExportAppearance appearance)
         {
+            var color = appearance.StrokeColor;
+            if (text.IsInverted)
+            {
+                WriteFilledPolygon(text.InvertedBackgroundBounds, CadExportGeometryHelper.InvertedTextBackgroundToOwner(text) * transform, color);
+                color = _paperColor;
+            }
             if (string.IsNullOrEmpty(text.Text))
                 return;
-            var pos = transform.TransformPoint(text.Position);
-            var scale = CadExportGeometryHelper.EstimateMatrixScale(transform);
-            var fontSize = Math.Max(0.1, text.Height * scale);
-            var fontFamily = "sans-serif";
-            if (text.TextStyleId is { } tsId && document.TryGetStyle(tsId, out var styleObj) && styleObj is CadTextStyle ts)
-                fontFamily = ts.FontFamily;
 
-            var xAxis = transform.TransformPoint(new CadPointD(text.Position.X + Math.Cos(text.RotationRadians), text.Position.Y + Math.Sin(text.RotationRadians))) - pos;
-            var totalAngleDeg = -Math.Atan2(xAxis.Y, xAxis.X) * 180.0 / Math.PI;
-            var sx = SvgX(pos.X);
-            var sy = SvgY(pos.Y);
-
-            var lines = text.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-            writer.WriteStartElement("text");
-            writer.WriteAttributeString("x", F(sx));
-            writer.WriteAttributeString("y", F(sy));
-            writer.WriteAttributeString("font-family", fontFamily);
-            writer.WriteAttributeString("font-size", F(fontSize));
-            writer.WriteAttributeString("fill", CadExportGeometryHelper.ToHexRgb(appearance.StrokeColor));
-            if (appearance.StrokeColor.A < 255)
-                writer.WriteAttributeString("fill-opacity", F(appearance.StrokeColor.A / 255.0));
-            if (Math.Abs(totalAngleDeg) > 1e-4)
-                writer.WriteAttributeString("transform", $"rotate({F(totalAngleDeg)} {F(sx)} {F(sy)})");
-
-            if (lines.Length == 1)
+            var layout = CadExportGeometryHelper.LayoutText(document, text);
+            var fontFamily = FormatFontFamily(layout.FontFamily);
+            // SVG glyphs point down (y grows downwards); the layout's glyph space points up.
+            var flip = CadMatrixD.CreateScale(1, -1);
+            foreach (var line in layout.Lines)
             {
-                writer.WriteString(lines[0]);
+                if (line.Text.Length == 0)
+                    continue;
+                var matrix = flip * line.GlyphToOwner * transform * _toSvg;
+                writer.WriteStartElement("text");
+                writer.WriteAttributeString("xml", "space", null, "preserve");
+                WriteMatrixAttribute("transform", matrix);
+                writer.WriteAttributeString("font-family", fontFamily);
+                WriteNumberAttribute("font-size", layout.FontSize);
+                if (layout.IsBold)
+                    writer.WriteAttributeString("font-weight", "bold");
+                if (layout.IsItalic)
+                    writer.WriteAttributeString("font-style", "italic");
+                WriteColorAttributes("fill", "fill-opacity", color, 1.0);
+                writer.WriteString(CadExportGeometryHelper.SanitizeXml(line.Text));
+                writer.WriteEndElement();
             }
-            else
+        }
+
+        private static string FormatFontFamily(string family)
+        {
+            var name = CadExportGeometryHelper.SanitizeXml(family).Replace("'", "", StringComparison.Ordinal)
+                .Replace("\"", "", StringComparison.Ordinal).Trim();
+            return name.Length == 0 ? "sans-serif" : $"'{name}', sans-serif";
+        }
+
+        private void WriteShapeText(CadShapeText shapeText, CadMatrixD transform, CadExportAppearance appearance)
+        {
+            var color = appearance.StrokeColor;
+            if (shapeText.IsInverted)
             {
-                for (var i = 0; i < lines.Length; i++)
-                {
-                    writer.WriteStartElement("tspan");
-                    writer.WriteAttributeString("x", F(sx));
-                    if (i > 0)
-                        writer.WriteAttributeString("dy", F(fontSize * 1.25));
-                    writer.WriteString(lines[i]);
-                    writer.WriteEndElement();
-                }
+                WriteFilledPolygon(shapeText.InvertedBackgroundBounds, transform, color);
+                color = _paperColor;
             }
+            WriteStrokeSegments(shapeText.CreateStrokeSegments(), transform, color, appearance);
+        }
+
+        private void WriteFilledPolygon(CadRectD bounds, CadMatrixD transform, CadColor color)
+        {
+            if (bounds.IsEmpty)
+                return;
+            _path.Clear();
+            AppendPoint('M', transform.TransformPoint(new CadPointD(bounds.MinX, bounds.MinY)));
+            AppendPoint('L', transform.TransformPoint(new CadPointD(bounds.MaxX, bounds.MinY)));
+            AppendPoint('L', transform.TransformPoint(new CadPointD(bounds.MaxX, bounds.MaxY)));
+            AppendPoint('L', transform.TransformPoint(new CadPointD(bounds.MinX, bounds.MaxY)));
+            _path.Append('Z');
+            writer.WriteStartElement("path");
+            WritePathAttribute();
+            WriteColorAttributes("fill", "fill-opacity", color, 1.0);
+            writer.WriteEndElement();
+        }
+
+        private void WriteImage(CadImage image, CadMatrixD transform, CadExportAppearance appearance)
+        {
+            byte[] png;
+            try
+            {
+                // Image pixels are stored bottom row first (see CadVectorPrintRenderer.DrawImage).
+                png = CadPngWriter.EncodeBgra32(
+                    image.PixelMemory.Span, image.PixelWidth, image.PixelHeight, image.Stride,
+                    premultipliedAlpha: false, bottomUp: true);
+            }
+            catch (ArgumentException)
+            {
+                return;
+            }
+            WriteRaster(png, CadExportGeometryHelper.ImageUnitSquareToOwner(image.FrameBounds, image.RotationRadians) * transform, appearance.Opacity);
+        }
+
+        private void WriteOle(CadOleObject ole, CadMatrixD transform, CadExportAppearance appearance)
+        {
+            var unitToOwner = CadExportGeometryHelper.ImageUnitSquareToOwner(ole.Bounds, 0);
+            var raster = RasterizeOle(ole, unitToOwner * transform);
+            if (raster is not null)
+            {
+                var png = CadPngWriter.EncodeBgra32(
+                    raster.Pixels, raster.PixelWidth, raster.PixelHeight, raster.Stride, premultipliedAlpha: false);
+                WriteRaster(png, unitToOwner * transform, appearance.Opacity);
+                return;
+            }
+
+            // Without its content the frame keeps the object's place, and the report says what was replaced.
+            report.Add(CadExportReport.OleObjectKey);
+            _path.Clear();
+            AppendPrimitives(
+            [
+                CadPlanarPrimitive.Line(new(ole.Bounds.MinX, ole.Bounds.MinY), new(ole.Bounds.MaxX, ole.Bounds.MinY)),
+                CadPlanarPrimitive.Line(new(ole.Bounds.MaxX, ole.Bounds.MinY), new(ole.Bounds.MaxX, ole.Bounds.MaxY)),
+                CadPlanarPrimitive.Line(new(ole.Bounds.MaxX, ole.Bounds.MaxY), new(ole.Bounds.MinX, ole.Bounds.MaxY)),
+                CadPlanarPrimitive.Line(new(ole.Bounds.MinX, ole.Bounds.MaxY), new(ole.Bounds.MinX, ole.Bounds.MinY))
+            ], closed: true, transform);
+            writer.WriteStartElement("path");
+            WritePathAttribute();
+            writer.WriteAttributeString("fill", "none");
+            WriteStrokeAttributes(appearance, appearance.StrokeColor);
+            writer.WriteEndElement();
+        }
+
+        private CadExportRaster? RasterizeOle(CadOleObject ole, CadMatrixD unitToOutput)
+        {
+            if (options.OleRasterizer is not { } rasterize)
+                return null;
+            var widthMm = TransformedLength(unitToOutput, new CadVectorD(1, 0));
+            var heightMm = TransformedLength(unitToOutput, new CadVectorD(0, 1));
+            var pixelWidth = OlePixels(widthMm);
+            var pixelHeight = OlePixels(heightMm);
+            CadExportRaster? raster;
+            try
+            {
+                raster = rasterize(ole, pixelWidth, pixelHeight);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                return null;
+            }
+            return raster is { IsValid: true } ? raster : null;
+        }
+
+        private static int OlePixels(double lengthMm)
+        {
+            var pixels = lengthMm / 25.4 * OleDotsPerInch;
+            return double.IsFinite(pixels) ? (int)Math.Clamp(Math.Ceiling(pixels), 1, MaximumOlePixels) : 1;
+        }
+
+        private void WriteRaster(byte[] png, CadMatrixD unitToOwner, double opacity)
+        {
+            writer.WriteStartElement("image");
+            writer.WriteAttributeString("x", "0");
+            writer.WriteAttributeString("y", "0");
+            writer.WriteAttributeString("width", "1");
+            writer.WriteAttributeString("height", "1");
+            writer.WriteAttributeString("preserveAspectRatio", "none");
+            WriteMatrixAttribute("transform", unitToOwner * _toSvg);
+            if (opacity < 0.999)
+                WriteNumberAttribute("opacity", opacity);
+            writer.WriteStartAttribute("xlink", "href", XlinkNamespace);
+            writer.WriteString("data:image/png;base64,");
+            writer.WriteBase64(png, 0, png.Length);
+            writer.WriteEndAttribute();
             writer.WriteEndElement();
         }
 
         private void WriteStrokeSegments(
-            IReadOnlyList<Direct2dCad.Db.Data.Text.CadStrokeTextSegment> segments,
+            IReadOnlyList<CadStrokeTextSegment> segments,
             CadMatrixD transform,
+            CadColor color,
             CadExportAppearance appearance)
         {
             if (segments.Count == 0)
                 return;
-            var d = new StringBuilder(segments.Count * 24);
+            _path.Clear();
             foreach (var seg in segments)
             {
-                var p0 = transform.TransformPoint(seg.Start);
-                var p1 = transform.TransformPoint(seg.End);
-                d.Append('M').Append(F(SvgX(p0.X))).Append(' ').Append(F(SvgY(p0.Y)))
-                    .Append(" L").Append(F(SvgX(p1.X))).Append(' ').Append(F(SvgY(p1.Y))).Append(' ');
+                AppendPoint('M', transform.TransformPoint(seg.Start));
+                AppendPoint('L', transform.TransformPoint(seg.End));
             }
             writer.WriteStartElement("path");
-            writer.WriteAttributeString("d", d.ToString().TrimEnd());
+            WritePathAttribute();
             writer.WriteAttributeString("fill", "none");
-            WriteStrokeAttributes(appearance);
+            WriteStrokeAttributes(appearance, color);
             writer.WriteEndElement();
         }
 
-        private void WriteStrokeAttributes(CadExportAppearance appearance)
+        private void WriteStrokeAttributes(CadExportAppearance appearance, CadColor color)
         {
-            writer.WriteAttributeString("stroke", CadExportGeometryHelper.ToHexRgb(appearance.StrokeColor));
-            writer.WriteAttributeString("stroke-width", F(appearance.StrokeWidthMm));
-            var strokeAlpha = (appearance.StrokeColor.A / 255.0) * appearance.Opacity;
-            if (strokeAlpha < 0.999)
-                writer.WriteAttributeString("stroke-opacity", F(strokeAlpha));
+            WriteColorAttributes("stroke", "stroke-opacity", color, appearance.Opacity);
+            WriteNumberAttribute("stroke-width", appearance.StrokeWidthMm);
             writer.WriteAttributeString("stroke-linecap", appearance.StrokeCap switch
             {
                 CadStrokeCap.Round => "round",
@@ -582,31 +761,124 @@ public sealed class CadSvgExporter
                 _ => "miter"
             });
             if (appearance.DashPatternMm.Length > 0)
-            {
-                writer.WriteAttributeString(
-                    "stroke-dasharray",
-                    string.Join(" ", appearance.DashPatternMm.Select(static v => F(v))));
-            }
+                WriteDashArray(appearance.DashPatternMm);
         }
 
-        private void WriteSvgRect(CadRectD bounds)
+        private void WriteDashArray(double[] dashes)
         {
-            writer.WriteStartElement("rect");
-            WriteRectCoords(bounds);
-            writer.WriteEndElement();
+            writer.WriteStartAttribute("stroke-dasharray");
+            for (var i = 0; i < dashes.Length; i++)
+            {
+                if (i > 0)
+                    writer.WriteString(" ");
+                WriteNumber(dashes[i]);
+            }
+            writer.WriteEndAttribute();
+        }
+
+        private void WriteColorAttributes(string colorName, string opacityName, CadColor color, double opacity)
+        {
+            Span<char> hex = stackalloc char[7];
+            hex[0] = '#';
+            color.R.TryFormat(hex[1..3], out _, "X2");
+            color.G.TryFormat(hex[3..5], out _, "X2");
+            color.B.TryFormat(hex[5..7], out _, "X2");
+            hex.CopyTo(_number);
+            writer.WriteStartAttribute(colorName);
+            writer.WriteChars(_number, 0, 7);
+            writer.WriteEndAttribute();
+            var alpha = color.A / 255.0 * opacity;
+            if (alpha < 0.999)
+                WriteNumberAttribute(opacityName, alpha);
+        }
+
+        private void WriteMatrixAttribute(string name, CadMatrixD m)
+        {
+            writer.WriteStartAttribute(name);
+            writer.WriteString("matrix(");
+            WriteNumber(m.M11, precise: true);
+            writer.WriteString(" ");
+            WriteNumber(m.M12, precise: true);
+            writer.WriteString(" ");
+            WriteNumber(m.M21, precise: true);
+            writer.WriteString(" ");
+            WriteNumber(m.M22, precise: true);
+            writer.WriteString(" ");
+            WriteNumber(m.OffsetX);
+            writer.WriteString(" ");
+            WriteNumber(m.OffsetY);
+            writer.WriteString(")");
+            writer.WriteEndAttribute();
+        }
+
+        private void WritePathAttribute()
+        {
+            writer.WriteStartAttribute("d");
+            writer.WriteChars(_path.Data, 0, _path.Length);
+            writer.WriteEndAttribute();
+        }
+
+        private void WriteNumberAttribute(string name, double value, string? suffix = null)
+        {
+            writer.WriteStartAttribute(name);
+            WriteNumber(value);
+            if (suffix is not null)
+                writer.WriteString(suffix);
+            writer.WriteEndAttribute();
+        }
+
+        private void WriteNumber(double value, bool precise = false)
+        {
+            // Matrix factors keep more digits: 4 decimals of a cosine move long text by 1/10000 of its length.
+            if (precise && double.IsFinite(value) && Math.Abs(value) < 1e6)
+            {
+                value.TryFormat(_number, out var preciseLength, "0.########", System.Globalization.CultureInfo.InvariantCulture);
+                writer.WriteChars(_number, 0, preciseLength);
+                return;
+            }
+            var length = CadExportGeometryHelper.FormatNumber(value, _number);
+            writer.WriteChars(_number, 0, length);
         }
 
         private void WriteRectCoords(CadRectD bounds)
         {
-            writer.WriteAttributeString("x", F(SvgX(bounds.MinX)));
-            writer.WriteAttributeString("y", F(SvgY(bounds.MaxY)));
-            writer.WriteAttributeString("width", F(bounds.Width));
-            writer.WriteAttributeString("height", F(bounds.Height));
+            var topLeft = _toSvg.TransformPoint(new CadPointD(bounds.MinX, bounds.MaxY));
+            WriteNumberAttribute("x", topLeft.X);
+            WriteNumberAttribute("y", topLeft.Y);
+            WriteNumberAttribute("width", bounds.Width);
+            WriteNumberAttribute("height", bounds.Height);
         }
 
-        private double SvgX(double worldX) => worldX - _originX;
-        private double SvgY(double worldY) => _maxY - worldY;
         private string NextDefId(string prefix) => $"{prefix}{++_defCounter}";
-        private static string F(double value) => CadExportGeometryHelper.FormatNumber(value);
+    }
+
+    /// <summary>Path data built in place, so coordinates are formatted without a string each.</summary>
+    private sealed class PathBuffer
+    {
+        public char[] Data { get; private set; } = new char[1024];
+        public int Length { get; private set; }
+
+        public void Clear() => Length = 0;
+
+        public void Append(char c)
+        {
+            Ensure(1);
+            Data[Length++] = c;
+        }
+
+        public void AppendNumber(double value)
+        {
+            Ensure(CadExportGeometryHelper.NumberBufferLength);
+            Length += CadExportGeometryHelper.FormatNumber(value, Data.AsSpan(Length));
+        }
+
+        private void Ensure(int extra)
+        {
+            if (Length + extra <= Data.Length)
+                return;
+            var grown = new char[Math.Max(Data.Length * 2, Length + extra)];
+            Array.Copy(Data, grown, Length);
+            Data = grown;
+        }
     }
 }

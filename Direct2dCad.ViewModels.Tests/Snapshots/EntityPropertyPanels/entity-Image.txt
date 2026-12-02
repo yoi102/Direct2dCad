@@ -20,6 +20,7 @@ IsVisible = True
 Opacity = 1
 RotationDegrees = 0
 SupportsEntityLock = True
+CanChangeEntityLock = True
 IsLocked = False
 HasHatchFill = False
 HatchScale = 1

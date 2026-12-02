@@ -15,7 +15,8 @@ internal static class CadToolCatalog
         if (name is "undo" or "redo" or "undo_view" or "redo_view") return "history";
         if (name.Contains("dimension", StringComparison.Ordinal)) return "annotations";
         if (name.Contains("layout", StringComparison.Ordinal) || name is "activate_space" or "capture_view" or "print_document") return "presentation";
-        if (name.Contains("dxf", StringComparison.Ordinal)) return "exchange";
+        if (name.Contains("dxf", StringComparison.Ordinal) || name.StartsWith("export_", StringComparison.Ordinal)) return "exchange";
+        if (name == "purge_unused") return "organization";
         if (name.Contains("recovery", StringComparison.Ordinal)
             || name is "list_document_templates" or "save_compatible_copy" or "transfer_entities" or "get_file_revision") return "workspace";
         if (name.Contains("application_settings", StringComparison.Ordinal)) return "settings";
@@ -40,7 +41,8 @@ internal static class CadToolCatalog
             || name.Contains("hatch", StringComparison.Ordinal)
             || name.Contains("line_type", StringComparison.Ordinal)
             ||
-            name is "list_system_fonts" or "set_entity_common_properties" or "set_entity_fill" or "set_entity_specific_properties" or "set_ole_object_data")
+            name is "list_system_fonts" or "set_entity_common_properties" or "set_entity_fill" or "set_entity_specific_properties" or "set_ole_object_data"
+                or "match_properties")
             return "appearance";
         if (name is "get_entity_geometry"
             or "set_entity_geometry"
@@ -50,7 +52,8 @@ internal static class CadToolCatalog
             or "delete_entities"
             or "edit_curves"
             or "array_entities"
-            or "boolean_regions") return "geometry";
+            or "boolean_regions"
+            or "explode_entities") return "geometry";
         return "other";
     }
 }

@@ -185,13 +185,15 @@ public sealed class CadSelectionRegion
         if (CadEdgeGeometry.TryGetArea(entity, transform, out var area))
             return AreaContained(area, padding) ? Containment.Inside : Containment.Outside;
 
+        // Bounds can outlive the drawn geometry (a region without contours, a dimension without strokes), and
+        // an entity with nothing drawn is neither inside nor outside, as for crossing selection and picking.
         var bounds = WorldBounds(entity, transform);
         if (!bounds.IsEmpty)
         {
             if (RectContained(bounds.Inflate(padding)))
-                return Containment.Inside;
+                return HasEdges(entity) ? Containment.Inside : Containment.Empty;
             if (!bounds.Intersects(_regionBounds))
-                return Containment.Outside;
+                return HasEdges(entity) ? Containment.Outside : Containment.Empty;
         }
 
         var primitives = Collect(entity, transform);
@@ -309,6 +311,17 @@ public sealed class CadSelectionRegion
         CadEdgeGeometry.Collect(entity, transform, _primitives);
         return _primitives;
     }
+
+    /// <summary>
+    /// Whether <see cref="Collect"/> yields any edge, without collecting the common kinds that always have one
+    /// (the bounds fast path of a window test must stay cheap for long polylines).
+    /// </summary>
+    private bool HasEdges(CadEntity entity) => entity switch
+    {
+        CadLine or CadCircle or CadArc or CadEllipse or CadEllipseArc => true,
+        CadPolyline polyline => polyline.Points.Count >= 2,
+        _ => Collect(entity, CadMatrixD.Identity).Count > 0
+    };
 
     private static CadRectD WorldBounds(CadEntity entity, CadMatrixD transform) =>
         transform.IsIdentity || entity.Bounds.IsEmpty ? entity.Bounds : entity.Bounds.Transform(transform);

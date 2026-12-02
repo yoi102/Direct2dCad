@@ -308,8 +308,19 @@ internal readonly struct CadClipboardInteractionService(
             ResolvePreviewFillColor(item.FillStyle),
             HatchFill: ResolvePreviewHatchFill(item.FillStyle),
             StrokeStyle: strokeStyle,
-            LineType: lineType);
+            LineType: lineType,
+            GradientFill: ResolvePreviewGradientFill(item.FillStyle));
     }
+
+    /// <summary>
+    /// A gradient of several colours, drawn by the preview with the same layout as the pasted entity; a gradient of one
+    /// colour is a plain fill colour (ResolvePreviewFillColor).
+    /// </summary>
+    private static CadTransientGradientFill? ResolvePreviewGradientFill(CadStyleClipboardSnapshot? fillStyle) =>
+        fillStyle is CadGradientFillStyleClipboardSnapshot { Stops.Count: > 0 } gradient &&
+        !gradient.Stops.All(x => x.Color == gradient.Stops[0].Color)
+            ? new CadTransientGradientFill(gradient.GradientKind, gradient.Stops.ToArray(), gradient.GradientAngle)
+            : null;
 
     private static double ResolveStrokeWidth(
         CadClipboardEntityItem item,

@@ -29,6 +29,9 @@ public sealed class CadToolDocumentSession : ICadToolDocumentSession, IDisposabl
     public bool IsModelSpaceActive => ActiveLayoutId is null;
     public bool IsLayoutViewportActive => ActiveLayoutViewportId is not null;
     public bool IsPaperSpaceActive => ActiveLayoutId is not null && ActiveLayoutViewportId is null;
+    /// <summary>Styles purge_unused keeps although nothing uses them yet, like a desktop host's drawing defaults.</summary>
+    public IReadOnlyList<StyleId> PurgeProtectedStyleIds { get; set; } = [];
+    public CadToolPurgeProtection PurgeProtection => new(EditingBlockId, DrawingLayerId, PurgeProtectedStyleIds);
     public event EventHandler? RenderRequested;
 
     public void FitToWindow()
@@ -130,11 +133,31 @@ public sealed class CadToolDocumentSession : ICadToolDocumentSession, IDisposabl
 
     private void OnDocumentChanged(object? sender, CadDocumentChangeSet changes)
     {
+        PruneErasedSelection(changes);
         if (ActiveLayoutId is not { } id) return;
         if (!CadEditor.Document.TryGetLayout(id, out var layout) || layout is null)
             ActivateModelSpace();
         else if (ActiveLayoutViewportId is { } viewportId && !layout.Viewports.Any(v => v.Id == viewportId && v.IsVisible))
             ExitLayoutViewport();
+    }
+
+    /// <summary>
+    /// As the desktop session does (CadDocumentViewModel.PruneSelectionToFilter), an entity that an undo or an edit erases
+    /// leaves the selection; otherwise get_document_summary listed it and selection-fallback tools failed on it.
+    /// </summary>
+    private void PruneErasedSelection(CadDocumentChangeSet changes)
+    {
+        if (CadEditor.Selection.Count == 0) return;
+        var document = CadEditor.Document;
+        bool Gone(EntityId entityId) => !document.TryGetEntity(entityId, out var entity) || entity is null || entity.IsErased;
+        if (changes.AffectsDocumentStructure || changes.AffectsLayoutStructure)
+        {
+            CadEditor.Selection.RemoveWhere(Gone);
+            return;
+        }
+        foreach (var change in changes.EntityChanges)
+            if (CadEditor.Selection.Contains(change.EntityId) && Gone(change.EntityId))
+                CadEditor.Selection.Remove(change.EntityId);
     }
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(IsDisposed, this);

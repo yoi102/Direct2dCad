@@ -12,6 +12,15 @@ public sealed record CadTransientHatchFill(
     CadPointD HatchOrigin,
     IReadOnlyList<CadHatchLineDefinition> Lines);
 
+/// <summary>
+/// A gradient fill for a preview, laid out over the previewed shape's frame as committed entities lay theirs out
+/// (CadGradientFillLayout). <paramref name="GradientAngle"/> is in radians, as CadGradientFillStyle stores it.
+/// </summary>
+public sealed record CadTransientGradientFill(
+    CadGradientKind Kind,
+    IReadOnlyList<CadGradientStop> Stops,
+    double GradientAngle);
+
 public readonly record struct CadTransientStyle(
     CadColor StrokeColor,
     double StrokeWidth = 1.0,
@@ -21,7 +30,8 @@ public readonly record struct CadTransientStyle(
     double MinimumScreenStrokeWidth = 0.5,
     CadTransientHatchFill? HatchFill = null,
     CadStrokeStyle? StrokeStyle = null,
-    CadLineTypeDefinition? LineType = null)
+    CadLineTypeDefinition? LineType = null,
+    CadTransientGradientFill? GradientFill = null)
 {
     public static CadTransientStyle Construction { get; } = new(
         CadColor.FromArgb(230, 64, 196, 255),

@@ -63,33 +63,32 @@ public partial class CadDocumentViewModel
 
     void ICadCommandLineContext.FitToWindow() => FitToWindow();
 
-    bool ICadCommandLineContext.ZoomPrevious()
-    {
-        if (!CadEditor.EditorCommands.CanUndo)
-            return false;
-        CadEditor.UndoEditor();
-        RequestRender();
-        return true;
-    }
+    // The view history, not the editor history: that one also holds clicks and box selections.
+    bool ICadCommandLineContext.ZoomPrevious() => RestorePreviousView();
 
     bool ICadCommandLineContext.ZoomToSelection() => ZoomToSelection().Handled;
 
-    string? ICadCommandLineContext.ExplodeSelection()
+    bool ICadCommandLineContext.IsReadOnly => !CanEditDocument;
+
+    // The command line shows the outcome in its own output, so these edits do not also raise a snackbar.
+    CadCommandLineResult ICadCommandLineContext.ExplodeSelection()
     {
-        var (exploded, created) = ExplodeSelection();
-        return exploded > 0
-            ? string.Format(System.Globalization.CultureInfo.CurrentCulture, CadUiText.Get("ExplodedFormat"), exploded, created)
-            : null;
+        var message = "";
+        var (exploded, _) = ExplodeSelection((text, _) => message = text);
+        return new(exploded > 0, message);
     }
 
-    string? ICadCommandLineContext.PurgeUnused()
+    CadCommandLineResult ICadCommandLineContext.PurgeUnused()
     {
-        var command = PurgeUnused();
-        return command is { TotalPurgedCount: > 0 }
-            ? string.Format(System.Globalization.CultureInfo.CurrentCulture, CadUiText.Get("PurgedFormat"),
-                command.TotalPurgedCount, command.PurgedBlockCount, command.PurgedLayerCount,
-                command.PurgedStyleCount, command.PurgedHatchPatternCount, command.PurgedLineTypeCount)
-            : null;
+        var message = "";
+        var command = PurgeUnused((text, _) => message = text);
+        return new(command is { TotalPurgedCount: > 0 }, message);
+    }
+
+    CadCommandLineResult ICadCommandLineContext.SetSelectionLocked(bool isLocked)
+    {
+        var (succeeded, message) = SetSelectionLocked(isLocked);
+        return new(succeeded, message);
     }
 
     bool ICadCommandLineContext.BeginBlockInsertionByName(string blockName) => TryBeginBlockInsertionByName(blockName);

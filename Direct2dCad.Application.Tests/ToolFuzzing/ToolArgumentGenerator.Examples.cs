@@ -38,6 +38,7 @@ internal sealed partial class ToolArgumentGenerator
                 examples.Add(Json(new { entity_ids = new[] { line, circle }, operation = "move", delta_x = 5, delta_y = -3 }));
                 examples.Add(Json(new { entity_ids = new[] { circle }, operation = "scale", pivot_x = 0, pivot_y = 0, factor = 2 }));
                 examples.Add(Json(new { entity_ids = new[] { line }, operation = "rotate", pivot_x = 0, pivot_y = 0, angle_degrees = 30 }));
+                examples.Add(Json(new { entity_ids = new[] { line, circle }, operation = "mirror", axis_x = 0, axis_y = 0, axis_angle_degrees = 90, keep_source = true }));
                 break;
             case "set_entity_geometry" when line is not null && circle is not null:
                 examples.Add(Json(new { entity_id = line, start = new { x = 1, y = 1 }, end = new { x = 20, y = 5 } }));
@@ -72,6 +73,9 @@ internal sealed partial class ToolArgumentGenerator
                 break;
             case "set_entity_fill" when circle is not null:
                 examples.Add(Json(new { entity_ids = new[] { circle }, mode = "hatch", pattern = "Grid", color = "#000000" }));
+                // Omitted hatch arguments keep each entity's current values.
+                if (rectangle is not null)
+                    examples.Add(Json(new { entity_ids = new[] { circle, rectangle }, mode = "hatch", scale = 2 }));
                 break;
             case "edit_block":
                 examples.Add(Json(new { block = "Bolt" }));
@@ -84,6 +88,17 @@ internal sealed partial class ToolArgumentGenerator
                 break;
             case "set_view_settings":
                 examples.Add(Json(new { grid_snap_enabled = true }));
+                break;
+            case "explode_entities" when polyline is not null && rectangle is not null:
+                examples.Add(Json(new { entity_ids = new[] { polyline, rectangle } }));
+                if (Id("BlockReference") is { } reference)
+                    examples.Add(Json(new { entity_ids = new[] { reference, line ?? reference } }));
+                break;
+            case "match_properties" when line is not null && polyline is not null && circle is not null:
+                examples.Add(Json(new { source_entity_id = polyline, target_entity_ids = new[] { line, circle } }));
+                break;
+            case "purge_unused":
+                examples.Add(Json(new { confirm = true }));
                 break;
         }
         return examples.Where(example => IsSchemaValid(example));

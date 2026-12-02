@@ -36,7 +36,8 @@ internal static class CadWorkspaceToolPrompts
         "use save_document(interactive=false) with an explicit destination for new drawings, and " +
         "close_document(on_unsaved=save/discard/cancel). Inspect file_conflict.current_revision or " +
         "get_file_revision before explicitly authorizing overwrite, optionally with expected_sha256. " +
-        "save_compatible_copy requires allow_loss=true. get_application_settings and " +
+        "save_compatible_copy requires allow_loss=true. export_dxf, export_svg, export_pdf and export_png " +
+        "write the active space to a separate file under the same overwrite rules. get_application_settings and " +
         "set_application_settings cover general, rendering, interaction, radial-menu, shortcuts and MCP preferences. " +
         "Inspect get_application_settings.mcp_service for the actual listener state, endpoint and startup " +
         "error. MCP listener changes take effect after the response completes. Reconnect at the configured " +
@@ -106,6 +107,34 @@ internal static class CadWorkspaceToolPrompts
         public const string SaveCompatibleCopy =
             "Write a compatible copy at a separate path and switch this tab to it. Unsupported sections may be " +
             "lost. Requires allow_loss=true; replacing an existing destination also requires overwrite=true.";
+
+        public const string ExportSvg =
+            "Export a snapshot of the active space (model space, or the active layout's sheet) to a separate vector " +
+            "SVG file, as Export SVG does. Existing files require overwrite=true; expected_sha256 restricts that.";
+
+        public const string ExportPdf =
+            "Export a snapshot of the active space (model space, or the active layout's sheet) to a separate vector " +
+            "PDF file, as Export PDF does. Existing files require overwrite=true; expected_sha256 restricts that.";
+
+        public const string ExportPng =
+            "Render a snapshot of the active space (visible model content, or the active layout's paper) to a " +
+            "separate PNG image, as Export PNG does. Requires a rendering host and returns not_available without " +
+            "one. Existing files require overwrite=true; expected_sha256 restricts that.";
+
+        public const string ExplodeEntities =
+            "Explode block references, polylines, rectangles, composite paths and regions into their parts as " +
+            "one undoable step. Other entities in entity_ids are skipped and reported. Locked entities or layers " +
+            "fail without edits.";
+
+        public const string PurgeUnused =
+            "Remove unused user blocks, empty non-default layers, unused styles, hatch patterns and line types as " +
+            "one undoable step, as the Purge command does. Keeps the drawing layer, the block being edited and " +
+            "the styles new entities use. Requires confirm=true; returns counts per kind.";
+
+        public const string MatchProperties =
+            "Copy layer, color source, graphic style, line weight, stroke style, fill, text style and opacity " +
+            "from one source entity onto target entities as one undoable step, as Match Properties does. " +
+            "Locked targets fail without edits.";
 
         public const string TransferEntities =
             "Copy or cut/paste entities between open documents and their active editing spaces. Imports layers, " +

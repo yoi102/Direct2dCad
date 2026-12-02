@@ -21,6 +21,7 @@ public partial class CadDocumentViewModel
         _currentMousePoint = screen;
         UpdatePointerWorldStatus(screen);
         _selectionCycle.Clear();
+        EndViewHistoryZoomRun();
 
         if (forcePan || button is CadCanvasPointerButton.Middle or CadCanvasPointerButton.Right)
         {
@@ -193,25 +194,16 @@ public partial class CadDocumentViewModel
         // 1.1x per standard notch (120). High-resolution wheels and touchpads send many small deltas; a
         // fixed step per event made them zoom far too fast.
         var factor = Math.Pow(1.1, Math.Clamp(delta, -1200, 1200) / 120.0);
+        var before = CaptureViewHistoryState();
         if (TryGetActiveLayoutViewport(out var layout, out var layoutViewport))
         {
             if (layoutViewport.IsLocked || CadEditor.Document.IsReadOnly)
                 return CadCanvasInteractionResult.HandledOnly;
 
             var paperPoint = CadEditor.Viewport.ScreenToWorld(screen);
-            var target = CadLayoutViewportFraming.ZoomAbout(layoutViewport, paperPoint, factor);
-            if (_layoutViewportCreation.IsAdjustingView)
-            {
-                CadEditor.SetLayoutViewport(
-                    layout.Id,
-                    layoutViewport.Id,
-                    target,
-                    _layoutViewportCreation.BatchId);
-            }
-            else
-            {
-                CadEditor.SetLayoutViewport(layout.Id, layoutViewport.Id, target);
-            }
+            SetActiveLayoutViewportView(layout, layoutViewport,
+                CadLayoutViewportFraming.ZoomAbout(layoutViewport, paperPoint, factor));
+            RecordViewChange(before, zoomStep: true);
             UpdatePointerWorldStatus(screen);
             RequestRender();
             return CadCanvasInteractionResult.HandledOnly;
@@ -221,6 +213,7 @@ public partial class CadDocumentViewModel
             RenderSession.BeginViewportInteraction();
         _viewportInteractionRequiresHandleSceneUpdate = true;
         CadEditor.Execute(new ZoomViewportCommand(screen, factor));
+        RecordViewChange(before, zoomStep: true);
         UpdatePointerWorldStatus(screen);
         if (!RenderZoomInteractionPreview())
         {
@@ -273,6 +266,7 @@ public partial class CadDocumentViewModel
 
     private bool BeginPan(CadPointD screen)
     {
+        _viewHistoryPanStart = CaptureViewHistoryState();
         if (TryGetActiveLayoutViewport(out var layout, out var viewport))
         {
             if (!_layoutPan.Begin(CadEditor, layout.Id, viewport, screen,
@@ -294,11 +288,16 @@ public partial class CadDocumentViewModel
         var hadViewportPreview = RenderSession.IsViewportInteractionActive;
         var hasMoved = _pan.End();
         hasMoved |= _layoutPan.End();
+        var panStart = _viewHistoryPanStart;
+        _viewHistoryPanStart = null;
         RenderSession.EndViewportInteraction();
         _viewportInteractionRequiresHandleSceneUpdate = false;
         OnPropertyChanged(nameof(IsPanning));
         if (hasMoved)
+        {
+            RecordViewChange(panStart);
             PublishInteractionActivity("Pan View");
+        }
         if (hadViewportPreview && hasMoved)
             RequestRender(CadRenderInvalidation.Full, updateHandleScene: false);
     }
@@ -399,7 +398,7 @@ public partial class CadDocumentViewModel
         }
         if (IsTransformTool)
         {
-            if (!HandleTransformPoint(world, explicitInput)) return false;
+            if (!HandleTransformPoint(world)) return false;
             if (_transformBasePoint is { } bp) _lastCommandLineInputPoint = new CadCommandLinePoint(bp.X, bp.Y);
             return true;
         }
@@ -410,7 +409,11 @@ public partial class CadDocumentViewModel
             return true;
         }
         if (IsMatchPropertiesTool)
+        {
+            // A detached canvas does not see document changes; an erased source is chosen again.
+            if (PruneMatchPropertiesSource()) NotifyDrawingUx();
             return HandleMatchPropertiesPoint(world);
+        }
         if (!EnsureLayerAcceptsEntities(DrawingLayerId))
             return false;
 

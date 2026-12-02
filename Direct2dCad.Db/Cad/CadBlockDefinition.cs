@@ -164,6 +164,58 @@ public sealed class CadBlockDefinition : IEquatable<CadBlockDefinition>
         _entityIndices = null;
     }
 
+    /// <summary>
+    /// Moves entities of this block to directly after their anchor entity, in the order given, in one pass over the
+    /// draw order. Every id is checked first, so nothing moves unless all of them can.
+    /// </summary>
+    internal void PlaceEntitiesAfter(IReadOnlyDictionary<EntityId, IReadOnlyList<EntityId>> entitiesByAnchor)
+    {
+        var moving = new HashSet<EntityId>();
+        foreach (var (anchorId, entityIds) in entitiesByAnchor)
+        {
+            if (!_entityIdSet.Contains(anchorId))
+                throw new InvalidOperationException($"Anchor entity is not in block {Name}: {anchorId}");
+            foreach (var entityId in entityIds)
+            {
+                if (!_entityIdSet.Contains(entityId) || entitiesByAnchor.ContainsKey(entityId) || !moving.Add(entityId))
+                    throw new InvalidOperationException($"Entity cannot be placed in block {Name}: {entityId}");
+            }
+        }
+
+        if (moving.Count == 0)
+            return;
+
+        var ordered = new List<EntityId>(_entityIds.Count);
+        foreach (var entityId in _entityIds)
+        {
+            if (moving.Contains(entityId))
+                continue;
+            ordered.Add(entityId);
+            if (entitiesByAnchor.TryGetValue(entityId, out var following))
+                ordered.AddRange(following);
+        }
+        _entityIds.Clear();
+        _entityIds.AddRange(ordered);
+        _entityIndices = null;
+    }
+
+    /// <summary>Moves entities of this block to the end of the draw order, in the order given. All or nothing.</summary>
+    internal void MoveEntitiesToEnd(IReadOnlyList<EntityId> entityIds)
+    {
+        var moving = new HashSet<EntityId>();
+        foreach (var entityId in entityIds)
+        {
+            if (!_entityIdSet.Contains(entityId) || !moving.Add(entityId))
+                throw new InvalidOperationException($"Entity cannot be moved in block {Name}: {entityId}");
+        }
+
+        if (moving.Count == 0)
+            return;
+        _entityIds.RemoveAll(moving.Contains);
+        _entityIds.AddRange(entityIds);
+        _entityIndices = null;
+    }
+
     public bool Equals(CadBlockDefinition? other) => other is not null && Id.Equals(other.Id);
     public override bool Equals(object? obj) => obj is CadBlockDefinition other && Equals(other);
     public override int GetHashCode() => Id.GetHashCode();

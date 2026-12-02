@@ -172,10 +172,13 @@ public readonly record struct CadPlanarPrimitive(CadPointD Start, CadPointD End,
             return -(2 * Math.PI - delta) / absSweep;
         return delta / absSweep;
     }
+    /// <summary>How far past either end, as a fraction of the parameter range, <see cref="Contains"/> still accepts a point.</summary>
+    internal const double ParameterSlack = 1e-10;
+
     public bool Contains(CadPointD p)
     {
         var t = Parameter(p);
-        return t >= -1e-10 && t <= 1 + 1e-10;
+        return t >= -ParameterSlack && t <= 1 + ParameterSlack;
     }
     public static double PositiveAngle(double a) => (a % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
 }
@@ -185,7 +188,7 @@ public static class CadPlanarGeometry
     public static double Cross(CadVectorD a, CadVectorD b) => a.X * b.Y - a.Y * b.X;
     public static IReadOnlyList<CadPointD> Intersections(CadPlanarPrimitive a, CadPlanarPrimitive b, bool extendA = false, bool extendB = false)
     {
-        if (!extendA && !extendB && !BoundsMayIntersect(a.Bounds, b.Bounds))
+        if (!extendA && !extendB && !BoundsMayIntersect(a, b))
             return [];
         if (a.IsEllipse || b.IsEllipse)
             return CadConicIntersections.Intersections(a, b, extendA, extendB);
@@ -208,7 +211,7 @@ public static class CadPlanarGeometry
     {
         if (destination.IsEmpty)
             return 0;
-        if (!extendA && !extendB && !BoundsMayIntersect(a.Bounds, b.Bounds))
+        if (!extendA && !extendB && !BoundsMayIntersect(a, b))
             return 0;
         if (a.IsEllipse || b.IsEllipse)
         {
@@ -221,14 +224,35 @@ public static class CadPlanarGeometry
         return TryIntersectionsNonEllipse(a, b, destination, extendA, extendB);
     }
 
-    private static bool BoundsMayIntersect(CadRectD aBounds, CadRectD bBounds)
+    /// <summary>
+    /// False only when no point the full computation could return exists. Such a point can lie outside a
+    /// primitive's bounds by the end slack <see cref="CadPlanarPrimitive.Contains"/> accepts (a fraction of the
+    /// length, so it grows with long segments and large arcs) plus the solvers' geometry tolerance, which is
+    /// relative to radii and centres as well as to the bounds; pad by both.
+    /// </summary>
+    private static bool BoundsMayIntersect(CadPlanarPrimitive a, CadPlanarPrimitive b)
     {
-        var scale = Math.Max(
-            Math.Max(Math.Max(Math.Abs(aBounds.MinX), Math.Abs(aBounds.MaxX)), Math.Max(Math.Abs(aBounds.MinY), Math.Abs(aBounds.MaxY))),
-            Math.Max(Math.Max(Math.Abs(bBounds.MinX), Math.Abs(bBounds.MaxX)), Math.Max(Math.Abs(bBounds.MinY), Math.Abs(bBounds.MaxY))));
-        var pad = CadGeometryTolerance.For(scale) * 16.0;
+        var aBounds = a.Bounds;
+        var bBounds = b.Bounds;
+        var scale = Math.Max(ToleranceScale(a, aBounds), ToleranceScale(b, bBounds));
+        var pad = CadGeometryTolerance.For(scale) * 16.0 + EndSlack(a) + EndSlack(b);
         return aBounds.Inflate(pad).Intersects(bBounds);
     }
+
+    private static double ToleranceScale(CadPlanarPrimitive primitive, CadRectD bounds)
+    {
+        var scale = Math.Max(Math.Max(Math.Abs(bounds.MinX), Math.Abs(bounds.MaxX)), Math.Max(Math.Abs(bounds.MinY), Math.Abs(bounds.MaxY)));
+        return primitive.IsLine
+            ? scale
+            : Math.Max(scale, Math.Max(Math.Max(Math.Abs(primitive.Center.X), Math.Abs(primitive.Center.Y)),
+                Math.Max(primitive.RadiusX, primitive.RadiusY)));
+    }
+
+    // Distance along the curve that the parameter slack covers (an upper bound for arcs), doubled for rounding.
+    private static double EndSlack(CadPlanarPrimitive primitive) =>
+        2 * CadPlanarPrimitive.ParameterSlack * (primitive.IsLine
+            ? primitive.Start.DistanceTo(primitive.End)
+            : Math.Abs(primitive.Sweep) * Math.Max(primitive.RadiusX, primitive.RadiusY));
 
     private static int TryIntersectionsNonEllipse(
         CadPlanarPrimitive a,

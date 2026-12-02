@@ -480,42 +480,37 @@ public sealed partial class CadDxfStorage
         }
         private void Region(CadRegion region)
         {
+            var fill = TryRegionFill(_doc, region, _factor, out var regionFill) ? regionFill : null;
             if (region.Contours.Any(c => c.Edges.Any(p => p.IsEllipse)))
             {
-                WriteEllipticalRegion(region, _factor, TryRegionSolidFill(_doc, region, out var solid) ? solid : null, Pair, Common, _token);
+                WriteEllipticalRegion(region, _factor, fill, Pair, Common, _token);
                 return;
             }
             var boundaries = region.Contours.Select(c => RegionVertices(c, _token)).ToArray();
-            if (TryRegionSolidFill(_doc, region, out var color))
+            if (fill is not null)
             {
-                // Standard non-associative SOLID HATCH; style 0 evaluates all loops by even-odd nesting.
-                // Write the fill first so the independent stroked boundaries remain above it.
-                Common(region, "HATCH", color);
-                Point(default);
-                Pair(210, 0);
-                Pair(220, 0);
-                Pair(230, 1);
-                Pair(2, "SOLID");
-                Pair(70, 1);
-                Pair(71, 0);
+                // A non-associative HATCH, written first so the independent stroked boundaries remain above it.
+                Common(region, "HATCH", fill.Color);
+                WriteHatchStart(fill, Pair);
                 Pair(91, boundaries.Length);
                 foreach (var boundary in boundaries)
                 {
+                    // Bulges follow the vertices only when group 72 says so; AutoCAD rejects the file otherwise.
+                    var hasBulges = boundary.Any(v => v.Bulge != 0);
                     Pair(92, 2);
-                    Pair(72, boundary.Any(v => v.Bulge != 0) ? 1 : 0);
+                    Pair(72, hasBulges ? 1 : 0);
                     Pair(73, 1);
                     Pair(93, boundary.Count);
                     foreach (var v in boundary)
                     {
                         Pair(10, v.Point.X * _factor);
                         Pair(20, v.Point.Y * _factor);
-                        Pair(42, v.Bulge);
+                        if (hasBulges)
+                            Pair(42, v.Bulge);
                     }
                     Pair(97, 0);
                 }
-                Pair(75, 0);
-                Pair(76, 1);
-                Pair(98, 0);
+                WriteHatchEnd(fill, Pair);
             }
             foreach (var boundary in boundaries)
                 Polyline(region, boundary, true);
@@ -609,7 +604,7 @@ public sealed partial class CadDxfStorage
                     Common(e, "TEXT");
                     Point(t.Position);
                     Pair(40, t.Height * _factor);
-                    Pair(1, Encode(t.Text));
+                    Pair(1, Encode(EscapeControlCodes(t.Text)));
                     Pair(50, t.RotationRadians * 180 / Math.PI);
                     Pair(7, "Standard");
                     Pair(100, "AcDbText");

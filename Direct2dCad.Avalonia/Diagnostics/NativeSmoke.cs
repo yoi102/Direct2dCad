@@ -85,6 +85,7 @@ internal static partial class NativeSmoke
             await CheckFileRoundtripsAsync(run);
             await CheckOleAsync(run);
             CheckPropertyInspector(run);
+            await CheckEditPanelAndStatusIdsAsync(run);
             await CheckGroupedPropertyFormAsync(run);
             if (report.HeadlessWindowing)
                 await CheckExplicitColorSourceAsync(window, run.Vm, run.CircleId, report, Assert, output);

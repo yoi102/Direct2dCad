@@ -3,7 +3,6 @@ using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
-using Direct2dCad.Editor;
 
 namespace Direct2dCad.ViewModels.Toolboxes.EntityProperty;
 
@@ -117,7 +116,7 @@ public partial class CirclePropertyViewModel : EntityPropertyViewModel,
         if (_isRefreshing || !TryGetCircle(out var circle))
             return;
 
-        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel.CadEditor, EntityId, circle.FillStyleId, value, FillColor);
+        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel, EntityId, value, FillColor);
     }
 
     partial void OnFillColorChanged(CadColor value)
@@ -125,7 +124,7 @@ public partial class CirclePropertyViewModel : EntityPropertyViewModel,
         if (_isRefreshing || !SupportsFillColor(SelectedFillStyleOption) || !TryGetCircle(out var circle))
             return;
 
-        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel.CadEditor, EntityId, circle.FillStyleId, SelectedFillStyleOption, value);
+        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel, EntityId, SelectedFillStyleOption, value);
     }
 
     partial void OnStrokeColorChanged(CadColor value)
@@ -235,7 +234,7 @@ public partial class CirclePropertyViewModel : EntityPropertyViewModel,
 
     private void RefreshFillStyleOptions(StyleId? selectedStyleId)
     {
-        FillStyleOptions = BuildFillStyleOptions(_documentViewModel.CadEditor.Document);
+        FillStyleOptions = BuildFillStyleOptions(_documentViewModel.CadEditor.Document, selectedStyleId);
         OnPropertyChanged(nameof(FillStyleOptions));
         SelectedFillStyleOption = FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, selectedStyleId);
         OnPropertyChanged(nameof(FillColorControlsEnabled));
@@ -251,8 +250,9 @@ public partial class CirclePropertyViewModel : EntityPropertyViewModel,
         return ResolveEntityLineWeight(_documentViewModel.CadEditor.Document, circle, circle.GraphicStyleId);
     }
 
-    internal static IReadOnlyList<FillStyleOption> BuildFillStyleOptions(CadDocument document)
-        => FillStyleCatalog.BuildFillStyleOptions(document);
+    // The shown style's own hatch pattern is offered too when it is not a built-in one (a DXF pattern, for example).
+    internal static IReadOnlyList<FillStyleOption> BuildFillStyleOptions(CadDocument document, StyleId? shownStyleId)
+        => FillStyleCatalog.BuildFillStyleOptions(document, shownStyleId);
 
     internal static FillStyleOption? FindFillStyleOption(
         CadDocument document,
@@ -267,8 +267,9 @@ public partial class CirclePropertyViewModel : EntityPropertyViewModel,
         => FillStyleCatalog.ResolveFillStyleId(document, option, fillColor);
 
     // Missing styles are created by commands in the assignment's undo batch; see FillStyleCatalog.ApplyFillStyle.
-    internal static void ApplyFillStyle(CadEditor editor, EntityId entityId, StyleId? currentFillStyleId, FillStyleOption? option, CadColor fillColor)
-        => FillStyleCatalog.ApplyFillStyle(editor, [entityId], option, fillColor, id => Nullable.Equals(currentFillStyleId, id));
+    // The drawing defaults keep their fill styles although no entity uses them yet.
+    internal static void ApplyFillStyle(CadDocumentViewModel documentViewModel, EntityId entityId, FillStyleOption? option, CadColor fillColor)
+        => FillStyleCatalog.ApplyFillStyle(documentViewModel.CadEditor, [entityId], option, fillColor, documentViewModel.DrawingDefaults.StyleIds);
 
     internal static CadColor ResolveFillColor(CadDocument document, StyleId? styleId)
         => FillStyleCatalog.ResolveFillColor(document, styleId, FillStyleCatalog.DefaultFillColor);
@@ -441,7 +442,7 @@ public partial class TransientCirclePropertyViewModel : EntityPropertyViewModel,
 
     private void RefreshFillStyleOptions(StyleId? selectedStyleId)
     {
-        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document);
+        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, selectedStyleId);
         OnPropertyChanged(nameof(FillStyleOptions));
         SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, selectedStyleId);
         OnPropertyChanged(nameof(FillColorControlsEnabled));

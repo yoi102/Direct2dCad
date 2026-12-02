@@ -703,17 +703,20 @@ internal sealed class Direct2DEntityRenderer(
         context.Transform = CreateWorldRotationTransform(text.RotationRadians, text.Position, previousTransform);
         // The style's width factor and oblique angle, which the measured bounds include.
         var widthAndShear = Direct2DTextServices.ResolveWidthAndShear(document, text.TextStyleId);
+        // The print control rasterizes a layout clip under a rotated or slanted transform (rotated text, oblique
+        // styles, rotated layout viewports); vector output relies on the axis-aligned clip to the bounds alone.
+        var textOptions = styleResources.IsVectorOutput ? DrawTextOptions.None : DrawTextOptions.Clip;
         try
         {
             if (text.IsInverted)
             {
                 FillBounds(context, text.InvertedBackgroundBounds, strokeBrush);
                 var invertedBrush = styleResources.GetBrush(context, options.BackgroundColorOverride ?? document.ViewSettings.BackgroundColor);
-                DrawTextClipped(context, resources.TextLayout!, text.Position, text.TextBounds, invertedBrush, widthAndShear);
+                DrawTextClipped(context, resources.TextLayout!, text.Position, text.TextBounds, invertedBrush, widthAndShear, textOptions);
                 return;
             }
 
-            DrawTextClipped(context, resources.TextLayout!, text.Position, text.TextBounds, strokeBrush, widthAndShear);
+            DrawTextClipped(context, resources.TextLayout!, text.Position, text.TextBounds, strokeBrush, widthAndShear, textOptions);
         }
         finally
         {
@@ -761,7 +764,8 @@ internal sealed class Direct2DEntityRenderer(
             resourceCache.HatchTiles,
             statistics,
             styleResources.CanStrokeInDeviceSpace,
-            viewMarginPixels: styleResources.ViewMarginPixels);
+            viewMarginPixels: styleResources.ViewMarginPixels,
+            vectorOutput: styleResources.IsVectorOutput);
     }
 
     private static void FillBounds(ID2D1DeviceContext context, CadRectD bounds, ID2D1Brush brush)
@@ -776,7 +780,8 @@ internal sealed class Direct2DEntityRenderer(
         CadPointD origin,
         CadRectD bounds,
         ID2D1Brush brush,
-        (double WidthFactor, double Shear) widthAndShear)
+        (double WidthFactor, double Shear) widthAndShear,
+        DrawTextOptions textOptions)
     {
         if (bounds.IsEmpty)
             return;
@@ -795,7 +800,7 @@ internal sealed class Direct2DEntityRenderer(
                 ToVector2(origin),
                 layout,
                 brush,
-                DrawTextOptions.Clip);
+                textOptions);
         }
         finally
         {

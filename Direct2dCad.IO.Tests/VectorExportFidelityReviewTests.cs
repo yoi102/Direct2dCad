@@ -1,0 +1,505 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using Direct2dCad.Db;
+using Direct2dCad.Db.Cad;
+using Direct2dCad.Db.Data.Styles.FillStyles;
+using Direct2dCad.Db.Geometry;
+using Direct2dCad.IO.Pdf;
+using Direct2dCad.IO.Svg;
+
+namespace Direct2dCad.IO.Tests;
+
+/// <summary>
+/// SVG and PDF export draw what the screen and WPF print draw: text encodings and sizes, line weights, layers,
+/// images, hatch patterns, page sizes and memory. Each test names the behaviour it guards against.
+/// </summary>
+public sealed partial class VectorExportFidelityReviewTests
+{
+    private static readonly XNamespace Svg = "http://www.w3.org/2000/svg";
+
+    // ---- 1. PDF text encodings ----
+
+    [Fact]
+    public void PdfKeepsLatinOneCadSymbolsThroughWinAnsiEncoding()
+    {
+        // Every character outside 32-126 became '?', so a diameter, tolerance or angle lost its symbol.
+        var doc = CadDocument.Create("symbols");
+        doc.AddText("Ø50 ±0.1 30° ⌀8", new(0, 0), 5);
+
+        var pdf = ExportPdf(doc, culture: "en-US");
+        var content = pdf.PageContents()[0];
+
+        Assert.Contains("(Ø50 ±0.1 30° Ø8) Tj", content, StringComparison.Ordinal);
+        Assert.Contains(pdf.ObjectIds.Select(pdf.Body), b => b.Contains("/BaseFont /Helvetica /Encoding /WinAnsiEncoding", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PdfDrawsJapaneseTextWithAJapaneseCidFontAndUnicodeCodes()
+    {
+        var doc = CadDocument.Create("ja");
+        doc.AddText("平面図 ひらがな", new(0, 0), 5);
+
+        var pdf = ExportPdf(doc, culture: "en-US");
+        var content = pdf.PageContents()[0];
+
+        // UCS-2 codes in hex: Han and kana in one run with the Japanese font, the space in Helvetica.
+        Assert.Contains("<5E73976256F3> Tj", content, StringComparison.Ordinal);
+        Assert.Contains("<30723089304C306A> Tj", content, StringComparison.Ordinal);
+        var type0 = Assert.Single(pdf.ObjectIds.Select(pdf.Body), b => b.Contains("/Subtype /Type0", StringComparison.Ordinal));
+        Assert.Contains("/Encoding /UniJIS-UCS2-H", type0, StringComparison.Ordinal);
+        Assert.Contains("/BaseFont /KozMinPro-Regular-UniJIS-UCS2-H", type0, StringComparison.Ordinal);
+        AssertToUnicodeMapsCodesToThemselves(pdf, type0);
+        Assert.Contains(pdf.ObjectIds.Select(pdf.Body), b =>
+            b.Contains("/Subtype /CIDFontType0", StringComparison.Ordinal) &&
+            b.Contains("/Registry (Adobe) /Ordering (Japan1)", StringComparison.Ordinal));
+        Assert.DoesNotContain("?", ExtractLiteralStrings(content), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("zh-CN", "/UniGB-UCS2-H", "(GB1)")]
+    [InlineData("zh-TW", "/UniCNS-UCS2-H", "(CNS1)")]
+    [InlineData("ja-JP", "/UniJIS-UCS2-H", "(Japan1)")]
+    public void PdfDrawsHanOnlyTextWithTheUiLanguagesFont(string culture, string cmap, string ordering)
+    {
+        var doc = CadDocument.Create("han");
+        doc.AddText("图纸说明", new(0, 0), 5);
+
+        var pdf = ExportPdf(doc, culture);
+        Assert.Contains("<56FE7EB88BF4660E> Tj", pdf.PageContents()[0], StringComparison.Ordinal);
+        var type0 = Assert.Single(pdf.ObjectIds.Select(pdf.Body), b => b.Contains("/Subtype /Type0", StringComparison.Ordinal));
+        Assert.Contains($"/Encoding {cmap}", type0, StringComparison.Ordinal);
+        Assert.Contains(pdf.ObjectIds.Select(pdf.Body), b => b.Contains($"/Ordering {ordering}", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PdfDrawsKanaWithTheJapaneseFontAndHangulWithTheKoreanFontWhateverTheUiLanguage()
+    {
+        var doc = CadDocument.Create("scripts");
+        doc.AddText("カタカナ", new(0, 0), 5);
+        doc.AddText("한국어", new(0, 10), 5);
+
+        var pdf = ExportPdf(doc, "zh-CN");
+        var type0 = pdf.ObjectIds.Select(pdf.Body).Where(b => b.Contains("/Subtype /Type0", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, type0.Count);
+        Assert.Contains(type0, b => b.Contains("/UniJIS-UCS2-H", StringComparison.Ordinal));
+        Assert.Contains(type0, b => b.Contains("/UniKS-UCS2-H", StringComparison.Ordinal));
+        Assert.Contains("<D55CAD6DC5B4> Tj", pdf.PageContents()[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PdfWithTextImagesAndManyObjectsKeepsExactXrefOffsetsAndStreamLengths()
+    {
+        var doc = CreateRichDocument();
+        foreach (var compress in new[] { false, true })
+        {
+            using var stream = new MemoryStream();
+            new CadPdfExporter().Export(doc, stream, new CadPdfExportOptions(CompressStreams: compress));
+            var pdf = new PdfTestFile(stream.ToArray()); // validates the xref table and every stream length
+            Assert.Contains("Tj", pdf.PageContents()[0], StringComparison.Ordinal);
+        }
+    }
+
+    // ---- 2. Line weights on paper, line-type dashes in the drawing ----
+
+    [Fact]
+    public void LineWeightsInsideAScaledBlockStayConstantOnPaper()
+    {
+        // The width was multiplied by the insertion scale: a 0.25 mm line in a block inserted at 25.4 was 6.35 mm.
+        var doc = CadDocument.Create("block-weight");
+        var style = doc.CreateGraphicStyle("Thin", CadColor.Red, new CadLineWeight(0.25), LineTypeId.Continuous);
+        var block = doc.CreateBlockDefinition("Part", CadPointD.Origin);
+        var line = doc.AddLine(new(0, 0), new(1, 0), graphicStyleId: style);
+        doc.MoveEntityToBlock(line.Id, block);
+        doc.AddBlockReference(block, new(0, 0), scaleX: 25.4, scaleY: 25.4);
+
+        var svgLine = Assert.Single(ExportSvg(doc).Descendants(Svg + "line"));
+        Assert.Equal("0.25", (string?)svgLine.Attribute("stroke-width"));
+        Assert.Contains("0.7087 w ", ExportPdf(doc).PageContents()[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LineWeightsInAOneToHundredViewportStayConstantOnPaper()
+    {
+        // In a 1:100 viewport every line collapsed to the 0.05 mm minimum.
+        var doc = CadDocument.Create("viewport-weight");
+        var style = doc.CreateGraphicStyle("Wall", CadColor.Black, new CadLineWeight(0.5), LineTypeId.Continuous);
+        doc.AddLine(new(0, 0), new(5000, 0), graphicStyleId: style);
+        var layout = doc.CreateLayout("Sheet", 297, 210);
+        doc.AddLayoutViewport(layout, CadRectD.FromXYWH(10, 10, 270, 190), new CadPointD(2500, 0), 0.01);
+
+        // A new layout may already hold a default viewport; every viewport draws the line 0.5 mm wide.
+        var lines = ExportSvg(doc, new CadSvgExportOptions(LayoutId: layout)).Descendants(Svg + "line").ToList();
+        Assert.NotEmpty(lines);
+        Assert.All(lines, l => Assert.Equal("0.5", (string?)l.Attribute("stroke-width")));
+        Assert.DoesNotContain("0.1417 w ", ExportPdf(doc, options: new CadPdfExportOptions(LayoutId: layout, CompressStreams: false)).PageContents()[0], StringComparison.Ordinal);
+        Assert.Contains("1.4173 w ", ExportPdf(doc, options: new CadPdfExportOptions(LayoutId: layout, CompressStreams: false)).PageContents()[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LineTypeDashesScaleWithTheBlockLikePrint()
+    {
+        var doc = CadDocument.Create("dashes");
+        var lineType = doc.CreateLineType("Dash63", [6.0, -3.0]);
+        var style = doc.CreateGraphicStyle("Dashed", CadColor.Blue, new CadLineWeight(0.25), lineType);
+        var block = doc.CreateBlockDefinition("Dashed", CadPointD.Origin);
+        var line = doc.AddLine(new(0, 0), new(50, 0), graphicStyleId: style);
+        doc.MoveEntityToBlock(line.Id, block);
+        doc.AddBlockReference(block, new(0, 0), scaleX: 2, scaleY: 2);
+
+        var svgLine = Assert.Single(ExportSvg(doc).Descendants(Svg + "line"));
+        Assert.Equal("12 6", (string?)svgLine.Attribute("stroke-dasharray"));
+        Assert.Equal("0.25", (string?)svgLine.Attribute("stroke-width"));
+    }
+
+    // ---- 3. Layers ----
+
+    [Fact]
+    public void FrozenLayersAreNotExportedAndDoNotWidenTheSheet()
+    {
+        var doc = CadDocument.Create("frozen");
+        doc.AddLine(new(0, 0), new(10, 0));
+        var frozen = doc.CreateLayer("Frozen", CadColor.Green, new CadLineWeight(0.25));
+        doc.AddLine(new(0, 0), new(1000, 0), frozen);
+        doc.GetLayer(frozen).SetFrozen(true);
+
+        var svg = ExportSvg(doc);
+        Assert.Single(svg.Descendants(Svg + "line"));
+        Assert.Equal("20mm", (string?)svg.Root!.Attribute("width")); // 10 + 2 x 5 mm margin
+        Assert.DoesNotContain(svg.Descendants(Svg + "g"), g => (string?)g.Attribute("data-layer") == "Frozen");
+        Assert.Contains("/MediaBox [0 0 85.0394 ", ExportPdf(doc).Text, StringComparison.Ordinal); // 30 mm
+    }
+
+    [Fact]
+    public void EntitiesOnLayerZeroInsideABlockTakeTheReferencesLayer()
+    {
+        var doc = CadDocument.Create("layer0");
+        var red = doc.CreateLayer("Red", CadColor.FromRgb(200, 0, 0), new CadLineWeight(0.7));
+        var hidden = doc.CreateLayer("Hidden", CadColor.Green, new CadLineWeight(0.25));
+        doc.GetLayer(hidden).SetFrozen(true);
+        var block = doc.CreateBlockDefinition("Part", CadPointD.Origin);
+        var line = doc.AddLine(new(0, 0), new(10, 0));
+        doc.MoveEntityToBlock(line.Id, block);
+        doc.AddBlockReference(block, new(0, 0), red);
+        doc.AddBlockReference(block, new(0, 20), hidden);
+
+        var svgLine = Assert.Single(ExportSvg(doc).Descendants(Svg + "line"));
+        Assert.Equal("#C80000", (string?)svgLine.Attribute("stroke"));
+        Assert.Equal("0.7", (string?)svgLine.Attribute("stroke-width"));
+    }
+
+    [Fact]
+    public void ByLayerColourUsesTheLayersDefaultGraphicStyle()
+    {
+        var doc = CadDocument.Create("layer-style");
+        var style = doc.CreateGraphicStyle("Blue", CadColor.FromRgb(0, 0, 210), new CadLineWeight(0.25), LineTypeId.Continuous);
+        var layer = doc.CreateLayer("Styled", CadColor.Green, new CadLineWeight(0.25), style);
+        doc.AddLine(new(0, 0), new(10, 0), layer);
+
+        var svgLine = Assert.Single(ExportSvg(doc).Descendants(Svg + "line"));
+        Assert.Equal("#0000D2", (string?)svgLine.Attribute("stroke"));
+    }
+
+    // ---- 4. Text ----
+
+    [Fact]
+    public void TextUsesTheAppsFontSizeScale()
+    {
+        var doc = CadDocument.Create("text-size");
+        doc.AddText("Size", new(0, 0), 5);
+
+        var text = Assert.Single(ExportSvg(doc).Descendants(Svg + "text"));
+        Assert.Equal("3.9", (string?)text.Attribute("font-size")); // 5 x CadText.FontSizeScale
+        Assert.Contains("/F1 3.9 Tf", ExportPdf(doc).PageContents()[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MultiLineTextGrowsUpwardsFromItsPositionWithTheFirstLineOnTop()
+    {
+        // Lines were stacked downwards from Position; the model puts Position at the bottom-left of the block.
+        var doc = CadDocument.Create("multi-line");
+        doc.AddLine(new(-5, 0), new(-1, 0)); // marks Position's height
+        var text = doc.AddText("First\nSecond", new(0, 0), 4);
+        text.SetLocalBounds(CadRectD.FromLTRB(0, 0, 20, 9.36));
+
+        var svg = ExportSvg(doc);
+        var positionY = double.Parse((string)Assert.Single(svg.Descendants(Svg + "line")).Attribute("y1")!, CultureInfo.InvariantCulture);
+        var baselines = svg.Descendants(Svg + "text").ToDictionary(t => t.Value, t => SvgTextBaselineY(t));
+        Assert.True(baselines["First"] < baselines["Second"], "the first line is drawn above the second");
+        Assert.True(baselines["Second"] < positionY, "both lines are above Position");
+        Assert.True(baselines["First"] > positionY - 9.36, "the block stays within its measured height");
+    }
+
+    [Fact]
+    public void TextStyleWidthFactorAndObliqueAngleShapeTheGlyphs()
+    {
+        var doc = CadDocument.Create("text-style");
+        var style = doc.CreateTextStyle("Narrow", "Arial", 5, widthFactor: 0.6, obliqueAngle: 15 * Math.PI / 180);
+        doc.AddText("Narrow", new(0, 0), 5, textStyleId: style);
+
+        var matrix = SvgMatrix(Assert.Single(ExportSvg(doc).Descendants(Svg + "text")));
+        Assert.Equal(0.6, matrix[0], 4);
+        Assert.Equal(0.0, matrix[1], 4);
+        Assert.Equal(-Math.Tan(15 * Math.PI / 180), matrix[2], 4); // slanted to the right in SVG's downward y
+        Assert.Equal(1.0, matrix[3], 4);
+    }
+
+    // ---- 5. Images ----
+
+    [Fact]
+    public void SvgEmbedsRasterImagesAsPngWithTheTopRowFirst()
+    {
+        var doc = CadDocument.Create("image");
+        doc.AddImage(CadRectD.FromXYWH(0, 0, 40, 20), 2, 2, 8, TwoByTwoBottomRowRed());
+
+        var image = Assert.Single(ExportSvg(doc).Descendants(Svg + "image"));
+        var href = (string)image.Attribute(XName.Get("href", "http://www.w3.org/1999/xlink"))!;
+        Assert.StartsWith("data:image/png;base64,", href);
+        var png = Convert.FromBase64String(href["data:image/png;base64,".Length..]);
+        var rows = DecodePngRows(png, 2, 2);
+        Assert.Equal(new byte[] { 0, 0, 255, 255 }, rows[0][..4]); // top row: blue (CadImage row 1)
+        Assert.Equal(new byte[] { 255, 0, 0, 255 }, rows[1][..4]); // bottom row: red (CadImage row 0)
+    }
+
+    [Fact]
+    public void PdfEmbedsRasterImagesAsImageXObjectsWithASoftMaskForAlpha()
+    {
+        var doc = CadDocument.Create("image");
+        var pixels = TwoByTwoBottomRowRed();
+        pixels[3] = 128; // one half-transparent pixel
+        doc.AddImage(CadRectD.FromXYWH(0, 0, 40, 20), 2, 2, 8, pixels);
+
+        var pdf = ExportPdf(doc);
+        var imageId = Assert.Single(pdf.ObjectIds, id => pdf.Body(id).Contains("/ColorSpace /DeviceRGB", StringComparison.Ordinal));
+        Assert.Contains("/Subtype /Image /Width 2 /Height 2", pdf.Body(imageId), StringComparison.Ordinal);
+        Assert.Equal(new byte[] { 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 0, 0 }, pdf.StreamData(imageId)); // top row first
+        var maskId = int.Parse(Regex.Match(pdf.Body(imageId), @"/SMask (\d+) 0 R").Groups[1].Value, CultureInfo.InvariantCulture);
+        Assert.Equal(new byte[] { 255, 255, 128, 255 }, pdf.StreamData(maskId));
+        Assert.Matches($@"cm /Im{imageId} Do", pdf.PageContents()[0]);
+    }
+
+    // ---- 6. Hatch ----
+
+    [Fact]
+    public void HatchLinesAreAnchoredAtTheFillStylesOrigin()
+    {
+        // Lines ran through the drawing origin whatever HatchOrigin said.
+        var doc = CadDocument.Create("hatch-origin");
+        var pattern = doc.CreateHatchPattern("H", CadHatchPatternLines.Horizontal(10));
+        var fill = doc.CreateHatchFillStyle("H", pattern, CadColor.Red, hatchOrigin: new CadPointD(0, 3));
+        doc.AddRectangle(CadRectD.FromXYWH(0, 0, 40, 40), fillStyleId: fill);
+
+        var svg = ExportSvg(doc);
+        var (_, maxY) = SvgViewMapping(svg, worldMinX: 0, worldMaxY: 40);
+        var hatchPath = Assert.Single(svg.Descendants(Svg + "path"), p => (string?)p.Attribute("stroke") == "#FF0000");
+        var ys = PathPoints((string)hatchPath.Attribute("d")!).Select(p => maxY - p.Y).Distinct().ToList();
+        Assert.NotEmpty(ys);
+        // Anchored at the bounds' top-left corner plus the origin, as the screen does: y = 40 + 3 + 10k.
+        Assert.All(ys, y => Assert.Equal(3.0, PositiveModulo(y, 10.0), 6));
+    }
+
+    [Fact]
+    public void BrickHatchKeepsItsDashedJointsInsteadOfAGrid()
+    {
+        var doc = CadDocument.Create("brick");
+        var pattern = doc.CreateHatchPattern("Brick", CadHatchPatternLines.Brick(20, 10));
+        var fill = doc.CreateHatchFillStyle("Brick", pattern, CadColor.FromRgb(150, 60, 20));
+        doc.AddRectangle(CadRectD.FromXYWH(0, 0, 100, 60), fillStyleId: fill);
+
+        var hatchPaths = ExportSvg(doc).Descendants(Svg + "path").Where(p => (string?)p.Attribute("stroke") == "#963C14").ToList();
+        Assert.Equal(3, hatchPaths.Count);
+        Assert.Single(hatchPaths, p => p.Attribute("stroke-dasharray") is null); // the continuous courses
+        Assert.Equal(2, hatchPaths.Count(p => (string?)p.Attribute("stroke-dasharray") == "10 10")); // the joints
+
+        var pdfContent = ExportPdf(doc).PageContents()[0];
+        Assert.Equal(2, Regex.Count(pdfContent, @"\[28\.3465 28\.3465 \] 0 d"));
+    }
+
+    // ---- 7. SVG text the XML format cannot hold ----
+
+    [Fact]
+    public void SvgExportSurvivesControlCharactersAndLoneSurrogatesInTextAndLayerNames()
+    {
+        // XmlWriter threw on them and the whole export failed.
+        var doc = CadDocument.Create("bad-chars");
+        var layer = doc.CreateLayer("Layer\u0001A", CadColor.Red, new CadLineWeight(0.25));
+        doc.AddText("A\u0002B\uD800C", new(0, 0), 5, layerId: layer);
+
+        var svg = ExportSvg(doc);
+        Assert.Contains(svg.Descendants(Svg + "g"), g => (string?)g.Attribute("data-layer") == "LayerA");
+        Assert.Equal("AB�C", Assert.Single(svg.Descendants(Svg + "text")).Value);
+    }
+
+    // ---- 8. Very large model-space sheets ----
+
+    [Fact]
+    public void PdfPagesWiderThanTheTwoHundredInchLimitKeepTheirSizeThroughUserUnit()
+    {
+        var doc = CadDocument.Create("site-plan");
+        doc.AddRectangle(CadRectD.FromXYWH(0, 0, 6000, 1000)); // 6 m: 17,000 pt, beyond 14,400
+
+        var pdf = ExportPdf(doc);
+        Assert.StartsWith("%PDF-1.6\n", pdf.Text);
+        var page = Assert.Single(pdf.PageDictionaries());
+        var mediaBox = Regex.Match(page, @"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]");
+        var width = double.Parse(mediaBox.Groups[1].Value, CultureInfo.InvariantCulture);
+        var userUnit = double.Parse(Regex.Match(page, @"/UserUnit ([\d.]+)").Groups[1].Value, CultureInfo.InvariantCulture);
+        Assert.InRange(width, 3, 14400);
+        Assert.Equal(6020.0 * 72 / 25.4, width * userUnit, 1); // still 1:1 with the 10 mm margins
+    }
+
+    // ---- 9. Memory ----
+
+    [Fact]
+    public void PdfExportOfManyHatchedRegionsAllocatesAboutTheOutputNotSeveralCopiesOfIt()
+    {
+        // The content was built as a string, copied to bytes, compressed and copied twice more: about 267 MiB here.
+        var doc = CadDocument.Create("hatched");
+        var pattern = doc.CreateHatchPattern("Diag", CadHatchPatternLines.Diagonal45(4));
+        var fill = doc.CreateHatchFillStyle("Diag", pattern, CadColor.Red);
+        for (var i = 0; i < 1000; i++)
+            doc.AddCircle(new((i % 40) * 2000.0, i / 40 * 2000.0), 900, fillStyleId: fill);
+
+        var exporter = new CadPdfExporter();
+        exporter.Export(doc, Stream.Null); // warm up
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        exporter.Export(doc, Stream.Null);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.InRange(allocated, 0, 40L * 1024 * 1024); // measured: about 12 MiB, 267 MiB before
+    }
+
+    [Fact]
+    public void SvgExportFormatsCoordinatesWithoutAStringPerNumber()
+    {
+        var doc = CadDocument.Create("many");
+        for (var i = 0; i < 20_000; i++)
+            doc.AddPolyline([new(i, 0), new(i + 0.5, 3.25), new(i + 1, 0.125)]);
+
+        var exporter = new CadSvgExporter();
+        exporter.Export(doc, Stream.Null);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        exporter.Export(doc, Stream.Null);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.InRange(allocated, 0, 4L * 1024 * 1024); // measured: about 1 MiB, 16 MiB before
+    }
+
+    // ---- helpers ----
+
+    internal static XDocument ExportSvg(CadDocument doc, CadSvgExportOptions? options = null)
+    {
+        using var stream = new MemoryStream();
+        new CadSvgExporter().Export(doc, stream, options);
+        stream.Position = 0;
+        return XDocument.Load(stream);
+    }
+
+    internal static PdfTestFile ExportPdf(CadDocument doc, string culture = "ja-JP", CadPdfExportOptions? options = null)
+    {
+        var previous = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+        try
+        {
+            using var stream = new MemoryStream();
+            new CadPdfExporter().Export(doc, stream, options ?? new CadPdfExportOptions(CompressStreams: false));
+            return new PdfTestFile(stream.ToArray());
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previous;
+        }
+    }
+
+    private static CadDocument CreateRichDocument()
+    {
+        var doc = CadDocument.Create("rich");
+        doc.AddText("Bracket A", new(0, 0), 4);
+        doc.AddText("平面図 Ø20", new(0, 10), 4);
+        doc.AddImage(CadRectD.FromXYWH(50, 0, 20, 20), 2, 2, 8, TwoByTwoBottomRowRed());
+        var pattern = doc.CreateHatchPattern("Brick", CadHatchPatternLines.Brick(5, 2.5));
+        var fill = doc.CreateHatchFillStyle("Brick", pattern, CadColor.Red);
+        doc.AddRectangle(CadRectD.FromXYWH(80, 0, 30, 20), fillStyleId: fill);
+        doc.AddCircle(new(0, 40), 5, fillStyleId: doc.CreateSolidFillStyle("Half", CadColor.FromArgb(128, 0, 0, 255)));
+        return doc;
+    }
+
+    private static byte[] TwoByTwoBottomRowRed() =>
+    [
+        0, 0, 255, 255, 0, 0, 255, 255, // row 0 (bottom): red, BGRA
+        255, 0, 0, 255, 255, 0, 0, 255 // row 1 (top): blue
+    ];
+
+    private static List<byte[]> DecodePngRows(byte[] png, int width, int height)
+    {
+        Assert.Equal("IHDR", Encoding.ASCII.GetString(png, 12, 4));
+        var idatLength = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(33, 4));
+        Assert.Equal("IDAT", Encoding.ASCII.GetString(png, 37, 4));
+        using var zlib = new System.IO.Compression.ZLibStream(new MemoryStream(png, 41, idatLength), System.IO.Compression.CompressionMode.Decompress);
+        using var decoded = new MemoryStream();
+        zlib.CopyTo(decoded);
+        var data = decoded.ToArray();
+        var rows = new List<byte[]>();
+        for (var y = 0; y < height; y++)
+        {
+            var filter = data[y * (width * 4 + 1)];
+            Assert.Equal(1, filter); // Sub
+            var row = data.AsSpan(y * (width * 4 + 1) + 1, width * 4).ToArray();
+            for (var i = 4; i < row.Length; i++)
+                row[i] = unchecked((byte)(row[i] + row[i - 4]));
+            rows.Add(row);
+        }
+        return rows;
+    }
+
+    private static void AssertToUnicodeMapsCodesToThemselves(PdfTestFile pdf, string type0)
+    {
+        var toUnicode = int.Parse(Regex.Match(type0, @"/ToUnicode (\d+) 0 R").Groups[1].Value, CultureInfo.InvariantCulture);
+        var cmap = Encoding.ASCII.GetString(pdf.StreamData(toUnicode));
+        Assert.Contains("<5E00> <5EFF> <5E00>", cmap, StringComparison.Ordinal);
+        Assert.Contains("<3000> <30FF> <3000>", cmap, StringComparison.Ordinal);
+        Assert.DoesNotContain("<D800>", cmap, StringComparison.Ordinal);
+    }
+
+    private static string ExtractLiteralStrings(string content) =>
+        string.Concat(Regex.Matches(content, @"\((.*?)\) Tj").Select(m => m.Groups[1].Value));
+
+    internal static double[] SvgMatrix(XElement element)
+    {
+        var transform = (string)element.Attribute("transform")!;
+        var match = Regex.Match(transform, @"matrix\(([^)]*)\)");
+        Assert.True(match.Success, transform);
+        return match.Groups[1].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToArray();
+    }
+
+    private static double SvgTextBaselineY(XElement text) =>
+        text.Attribute("transform") is not null && text.Attribute("transform")!.Value.StartsWith("matrix", StringComparison.Ordinal)
+            ? SvgMatrix(text)[5]
+            : double.Parse((string?)text.Attribute("y") ?? "0", CultureInfo.InvariantCulture);
+
+    private static (double OriginX, double MaxY) SvgViewMapping(XDocument svg, double worldMinX, double worldMaxY)
+    {
+        // Model space: 5 mm margin around the content bounds.
+        _ = svg;
+        return (worldMinX - 5, worldMaxY + 5);
+    }
+
+    private static IEnumerable<CadPointD> PathPoints(string d)
+    {
+        foreach (Match m in PointRegex().Matches(d))
+        {
+            yield return new CadPointD(
+                double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture),
+                double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture));
+        }
+    }
+
+    private static double PositiveModulo(double value, double divisor)
+    {
+        var result = value % divisor;
+        return result < 0 ? result + divisor : result;
+    }
+
+    [GeneratedRegex(@"[ML]\s*(-?[\d.]+)[ ,](-?[\d.]+)")]
+    private static partial Regex PointRegex();
+}

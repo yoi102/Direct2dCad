@@ -282,7 +282,7 @@ internal sealed partial class ToolArgumentGenerator
     // ---------------------------------------------------------------- semantic values
 
     private static bool IsEntityIdName(string name) =>
-        name is "entity_id" or "entity_ids" or "subject_entity_id" or "source_entity_id" or "boundary_ids" or "target_entity_id";
+        name is "entity_id" or "entity_ids" or "subject_entity_id" or "source_entity_id" or "boundary_ids" or "target_entity_id" or "target_entity_ids";
 
     private IReadOnlyList<long> PreferredEntities(string name)
     {
@@ -296,6 +296,7 @@ internal sealed partial class ToolArgumentGenerator
             ("set_entity_specific_properties", _) => ["Text", "ShapeText", "Image", "OleObject", "BlockReference"],
             ("add_dimension", "source_entity_id") => ["Line", "Circle", "Arc"],
             ("set_entity_stroke_style", _) => ["Line", "Arc", "Polyline", "Spline", "Circle"],
+            ("explode_entities", _) => ["BlockReference", "Polyline", "Rectangle", "CompositePath", "Region"],
             _ => []
         };
         var preferred = types.SelectMany(type => _document.EntitiesByType.GetValueOrDefault(type) ?? []).ToList();
@@ -367,6 +368,9 @@ internal sealed partial class ToolArgumentGenerator
             "open_dxf" => ["existing.dxf", "existing.dxf", "broken.dxf", "missing.dxf"],
             "insert_image_from_file" => ["image.png", "image.png", "missing.png"],
             "export_dxf" => ["export-new.dxf", "existing.dxf", "nested/folder/export.dxf"],
+            "export_svg" => ["export-new.svg", "notes.txt", "alpha.d2cad", "nested/folder/export.svg"],
+            "export_pdf" => ["export-new.pdf", "notes.txt", "alpha.d2cad"],
+            "export_png" => ["export-new.png", "image.png", "alpha.d2cad"],
             "save_compatible_copy" => ["copy-new.d2cad", "existing.d2cad"],
             "save_document" or "close_document" => ["saved-new.d2cad", "existing.d2cad", "alpha.d2cad"],
             _ => ["existing.d2cad", "image.png", "missing.bin"]

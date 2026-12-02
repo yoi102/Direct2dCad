@@ -81,8 +81,13 @@ internal static class UndoInvariantFixture
         document.AddBlockReference(bolt, new CadPointD(5, 5), ownerBlockId: plate);
         document.AddBlockReference(bolt, new CadPointD(25, 15), rotationRadians: 0.5, ownerBlockId: plate);
         document.AddBlockReference(bolt, new CadPointD(300, 0), walls, thick, 0.25, 2, 1.5, "Bolt A");
+        // A ByBlock child with a gradient: exploding a mirrored or explicit reference makes styles and patterns.
+        var label = document.AddPolyline([new(2, 2), new(12, 2), new(7, 9)], true, notes, hidden, gradient);
+        label.SetColorSource(CadColorSource.ByBlock);
+        MoveInto(document, plate, label);
         document.AddBlockReference(plate, new CadPointD(300, 50), name: "Plate A");
         document.AddBlockReference(plate, new CadPointD(350, 50), rotationRadians: Math.PI / 3, scaleX: -1, scaleY: 1);
+        document.AddBlockReference(plate, new CadPointD(420, 50), notes, thick, 0.4, 2, -2, "Plate B");
         document.CreateBlockDefinition("Unused", new CadPointD(2, 3));
 
         // A second layout with two viewports and paper-space content.

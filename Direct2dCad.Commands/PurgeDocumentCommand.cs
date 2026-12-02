@@ -5,17 +5,27 @@ using Direct2dCad.Db.Data.Styles.FillStyles;
 
 namespace Direct2dCad.Commands;
 
+/// <summary>What a purge keeps although nothing uses it yet.</summary>
+/// <param name="BlockId">A block that must stay, such as the one being edited or inserted.</param>
+/// <param name="LayerId">A layer that must stay, such as the one new entities are drawn on.</param>
+/// <param name="StyleIds">Styles that must stay, such as the fill and text styles new entities will use.</param>
+public sealed record PurgeProtection(
+    BlockId? BlockId = null,
+    LayerId? LayerId = null,
+    IEnumerable<StyleId>? StyleIds = null)
+{
+    public static PurgeProtection None { get; } = new();
+}
+
 /// <summary>
 /// Removes unused non-system blocks, unused non-default empty layers, unused styles, unused hatch
 /// patterns, and unused non-continuous line types in a single undoable operation.
 /// </summary>
 public sealed class PurgeDocumentCommand : ICadCommand
 {
-    private readonly BlockId? _protectedBlockId;
-    private readonly LayerId? _protectedLayerId;
-    private readonly HashSet<StyleId> _protectedStyleIds;
+    private readonly Func<PurgeProtection> _protection;
     private readonly List<CadDetachedBlockDefinition> _removedBlocks = [];
-    private readonly List<CadLayer> _removedLayers = [];
+    private readonly List<RemovedLayer> _removedLayers = [];
     private readonly List<CadStyle> _removedStyles = [];
     private readonly List<CadHatchPatternDefinition> _removedHatchPatterns = [];
     private readonly List<CadLineTypeDefinition> _removedLineTypes = [];
@@ -29,10 +39,18 @@ public sealed class PurgeDocumentCommand : ICadCommand
         BlockId? protectedBlockId = null,
         LayerId? protectedLayerId = null,
         IEnumerable<StyleId>? protectedStyleIds = null)
+        : this(CreateFixedProtection(protectedBlockId, protectedLayerId, protectedStyleIds))
     {
-        _protectedBlockId = protectedBlockId;
-        _protectedLayerId = protectedLayerId;
-        _protectedStyleIds = [StyleId.DefaultGraphic, .. protectedStyleIds ?? []];
+    }
+
+    /// <param name="protection">
+    /// Asked on every execute and redo, and by <see cref="FindsNothingToPurge"/>: what must stay can change between an
+    /// undo and a redo (the drawing defaults, the current layer, the block being edited), and a redo must not remove
+    /// it then. The built-in default graphic style is always kept, as Delete Style refuses to remove it.
+    /// </param>
+    public PurgeDocumentCommand(Func<PurgeProtection> protection)
+    {
+        _protection = protection ?? throw new ArgumentNullException(nameof(protection));
     }
 
     public string Name => "Purge Unused";
@@ -48,52 +66,67 @@ public sealed class PurgeDocumentCommand : ICadCommand
     public CadDocumentChangeSet Execute(CadDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
+        var keep = Keep.From(_protection());
         if (_executed)
-            return Redo(document);
+            return Redo(document, keep);
 
-        // 1. Iteratively detach unreferenced user blocks (detaching a parent block can unreference child blocks).
-        var blockProgress = true;
-        while (blockProgress)
+        try
         {
-            blockProgress = false;
-            foreach (var blockId in UnusedBlocks(document).ToArray())
+            // 1. Iteratively detach unreferenced user blocks (detaching a parent block can unreference child blocks).
+            var blockProgress = true;
+            while (blockProgress)
             {
-                if (!document.Blocks.ContainsKey(blockId) || document.IsBlockReferenced(blockId))
-                    continue;
-                _removedBlocks.Add(document.DetachBlockDefinition(blockId));
-                blockProgress = true;
+                blockProgress = false;
+                foreach (var blockId in UnusedBlocks(document, keep).ToArray())
+                {
+                    if (!document.Blocks.ContainsKey(blockId) || document.IsBlockReferenced(blockId))
+                        continue;
+                    _removedBlocks.Add(document.DetachBlockDefinition(blockId));
+                    blockProgress = true;
+                }
+            }
+
+            // 2. Remove unused non-default empty layers.
+            foreach (var layerId in UnusedLayers(document, keep).ToArray())
+            {
+                if (document.TryGetLayer(layerId, out var layer) && layer is not null)
+                    RemoveLayer(document, layer);
+            }
+
+            // 3. Remove unused styles (layers were removed first, so layer-only default styles become unused).
+            foreach (var styleId in UnusedStyles(document, keep).ToArray())
+            {
+                if (document.TryGetStyle(styleId, out var style) && style is not null && document.RemoveStyleCore(styleId))
+                    _removedStyles.Add(style);
+            }
+
+            // 4. Remove unused hatch patterns.
+            foreach (var patternId in UnusedHatchPatterns(document).ToArray())
+            {
+                if (document.TryGetHatchPattern(patternId, out var pattern) && pattern is not null &&
+                    document.RemoveHatchPatternCore(patternId))
+                {
+                    _removedHatchPatterns.Add(pattern);
+                }
+            }
+
+            // 5. Remove unused non-continuous line types.
+            foreach (var lineTypeId in UnusedLineTypes(document).ToArray())
+            {
+                if (document.LineTypes.TryGetValue(lineTypeId, out var lineType) && document.RemoveLineType(lineTypeId))
+                    _removedLineTypes.Add(lineType);
             }
         }
-
-        // 2. Remove unused non-default empty layers.
-        foreach (var layerId in UnusedLayers(document).ToArray())
+        catch
         {
-            if (document.TryGetLayer(layerId, out var layer) && layer is not null && document.RemoveLayer(layerId))
-                _removedLayers.Add(layer);
-        }
-
-        // 3. Remove unused styles (layers were removed first, so layer-only default styles become unused).
-        foreach (var styleId in UnusedStyles(document).ToArray())
-        {
-            if (document.TryGetStyle(styleId, out var style) && style is not null && document.RemoveStyleCore(styleId))
-                _removedStyles.Add(style);
-        }
-
-        // 4. Remove unused hatch patterns.
-        foreach (var patternId in UnusedHatchPatterns(document).ToArray())
-        {
-            if (document.TryGetHatchPattern(patternId, out var pattern) && pattern is not null &&
-                document.RemoveHatchPatternCore(patternId))
-            {
-                _removedHatchPatterns.Add(pattern);
-            }
-        }
-
-        // 5. Remove unused non-continuous line types.
-        foreach (var lineTypeId in UnusedLineTypes(document).ToArray())
-        {
-            if (document.LineTypes.TryGetValue(lineTypeId, out var lineType) && document.RemoveLineType(lineTypeId))
-                _removedLineTypes.Add(lineType);
+            // All or nothing: a failed purge records no history, so nothing it removed may stay removed.
+            Restore(document);
+            _removedBlocks.Clear();
+            _removedLayers.Clear();
+            _removedStyles.Clear();
+            _removedHatchPatterns.Clear();
+            _removedLineTypes.Clear();
+            throw;
         }
 
         _executed = true;
@@ -108,27 +141,39 @@ public sealed class PurgeDocumentCommand : ICadCommand
     public bool FindsNothingToPurge(CadDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
-        return !UnusedBlocks(document).Any() && !UnusedLayers(document).Any() && !UnusedStyles(document).Any() &&
-               !UnusedHatchPatterns(document).Any() && !UnusedLineTypes(document).Any();
+        var keep = Keep.From(_protection());
+        return !UnusedBlocks(document, keep).Any() && !UnusedLayers(document, keep).Any() &&
+               !UnusedStyles(document, keep).Any() && !UnusedHatchPatterns(document).Any() &&
+               !UnusedLineTypes(document).Any();
     }
 
-    private IEnumerable<BlockId> UnusedBlocks(CadDocument document) => document.Blocks.Values
+    private static IEnumerable<BlockId> UnusedBlocks(CadDocument document, Keep keep) => document.Blocks.Values
         .Where(b => !b.IsSystem && !b.IsReadOnly &&
-                    (_protectedBlockId is null || !b.Id.Equals(_protectedBlockId.Value)) &&
+                    (keep.BlockId is null || !b.Id.Equals(keep.BlockId.Value)) &&
                     !document.IsBlockReferenced(b.Id))
         .Select(b => b.Id);
 
-    private IEnumerable<LayerId> UnusedLayers(CadDocument document) => document.Layers.Values
-        .Where(l => !l.Id.Equals(LayerId.Default) &&
-                    (_protectedLayerId is null || !l.Id.Equals(_protectedLayerId.Value)) &&
-                    !document.HasEntitiesOnLayer(l.Id))
-        .Select(l => l.Id);
+    private static IEnumerable<LayerId> UnusedLayers(CadDocument document, Keep keep)
+    {
+        var unused = document.Layers.Values
+            .Where(l => !l.Id.Equals(LayerId.Default) &&
+                        (keep.LayerId is null || !l.Id.Equals(keep.LayerId.Value)) &&
+                        !document.HasEntitiesOnLayer(l.Id))
+            .Select(l => l.Id)
+            .OrderBy(id => id.Value)
+            .ToList();
+        // A document must keep a layer. One whose default layer was deleted keeps its oldest empty layer instead of
+        // failing on the last removal.
+        if (unused.Count > 0 && unused.Count >= document.Layers.Count)
+            unused.RemoveAt(0);
+        return unused;
+    }
 
-    private IEnumerable<StyleId> UnusedStyles(CadDocument document)
+    private static IEnumerable<StyleId> UnusedStyles(CadDocument document, Keep keep)
     {
         var stylesInUse = document.GetLiveStyleIdsInUse();
         return document.Styles.Values
-            .Where(s => !_protectedStyleIds.Contains(s.Id) && !stylesInUse.Contains(s.Id))
+            .Where(s => !keep.StyleIds.Contains(s.Id) && !stylesInUse.Contains(s.Id))
             .Select(s => s.Id);
     }
 
@@ -146,7 +191,14 @@ public sealed class PurgeDocumentCommand : ICadCommand
         if (!_executed || TotalPurgedCount == 0)
             return CadDocumentChangeSet.Empty;
 
-        // Restore in exact reverse dependency order: line types -> hatch patterns -> styles -> layers -> blocks.
+        Restore(document);
+        return BuildChangeSet(undo: true);
+    }
+
+    /// <summary>Puts back whatever of the recorded items is missing, in exact reverse dependency order.</summary>
+    private void Restore(CadDocument document)
+    {
+        // Line types -> hatch patterns -> styles -> layers -> blocks.
         for (var i = _removedLineTypes.Count - 1; i >= 0; i--)
         {
             if (!document.LineTypes.ContainsKey(_removedLineTypes[i].Id))
@@ -164,8 +216,13 @@ public sealed class PurgeDocumentCommand : ICadCommand
         }
         for (var i = _removedLayers.Count - 1; i >= 0; i--)
         {
-            if (!document.Layers.ContainsKey(_removedLayers[i].Id))
-                document.AddLayerCore(_removedLayers[i]);
+            var (layer, priority) = _removedLayers[i];
+            if (document.Layers.ContainsKey(layer.Id))
+                continue;
+            document.AddLayerCore(layer);
+            // As Delete Layer: the layer's own draw-order priority comes back with it.
+            if (priority is { } value)
+                document.DocumentSettings.LayerDrawingPriority.SetPriority(layer.Id, value);
         }
         var restoredBlock = false;
         for (var i = _removedBlocks.Count - 1; i >= 0; i--)
@@ -179,42 +236,67 @@ public sealed class PurgeDocumentCommand : ICadCommand
         }
         if (restoredBlock)
             document.RefreshBlockReferenceBounds();
-
-        return BuildChangeSet(undo: true);
     }
 
-    private CadDocumentChangeSet Redo(CadDocument document)
+    private CadDocumentChangeSet Redo(CadDocument document, Keep keep)
     {
         if (TotalPurgedCount == 0)
             return CadDocumentChangeSet.Empty;
 
-        for (var i = 0; i < _removedBlocks.Count; i++)
+        // What must stay is asked again: an item protected or used since the undo stays, and so does whatever it
+        // needs (a kept block's nested blocks, a kept layer's default style, a kept style's pattern and line type).
+        try
         {
-            if (document.Blocks.ContainsKey(_removedBlocks[i].Definition.Id))
-                _removedBlocks[i] = document.DetachBlockDefinition(_removedBlocks[i].Definition.Id);
+            for (var i = 0; i < _removedBlocks.Count; i++)
+            {
+                var blockId = _removedBlocks[i].Definition.Id;
+                if (document.Blocks.ContainsKey(blockId) && keep.BlockId != blockId && !document.IsBlockReferenced(blockId))
+                    _removedBlocks[i] = document.DetachBlockDefinition(blockId);
+            }
+            foreach (var (layer, _) in _removedLayers)
+            {
+                if (document.Layers.ContainsKey(layer.Id) && keep.LayerId != layer.Id &&
+                    !document.HasEntitiesOnLayer(layer.Id) && document.Layers.Count > 1)
+                {
+                    document.RemoveLayer(layer.Id);
+                    document.DocumentSettings.LayerDrawingPriority.RemovePriority(layer.Id);
+                }
+            }
+            var stylesInUse = document.GetLiveStyleIdsInUse();
+            foreach (var style in _removedStyles)
+            {
+                if (document.Styles.ContainsKey(style.Id) && !keep.StyleIds.Contains(style.Id) && !stylesInUse.Contains(style.Id))
+                    document.RemoveStyleCore(style.Id);
+            }
+            foreach (var pattern in _removedHatchPatterns)
+            {
+                if (document.HatchPatterns.ContainsKey(pattern.Id) && document.GetHatchPatternReferenceCount(pattern.Id) == 0)
+                    document.RemoveHatchPatternCore(pattern.Id);
+            }
+            foreach (var lineType in _removedLineTypes)
+            {
+                if (document.LineTypes.ContainsKey(lineType.Id) && document.GetLineTypeReferenceCount(lineType.Id) == 0)
+                    document.RemoveLineType(lineType.Id);
+            }
         }
-        foreach (var layer in _removedLayers)
+        catch
         {
-            if (document.Layers.ContainsKey(layer.Id))
-                document.RemoveLayer(layer.Id);
-        }
-        foreach (var style in _removedStyles)
-        {
-            if (document.Styles.ContainsKey(style.Id))
-                document.RemoveStyleCore(style.Id);
-        }
-        foreach (var pattern in _removedHatchPatterns)
-        {
-            if (document.HatchPatterns.ContainsKey(pattern.Id))
-                document.RemoveHatchPatternCore(pattern.Id);
-        }
-        foreach (var lineType in _removedLineTypes)
-        {
-            if (document.LineTypes.ContainsKey(lineType.Id))
-                document.RemoveLineType(lineType.Id);
+            Restore(document);
+            throw;
         }
 
         return BuildChangeSet(undo: false);
+    }
+
+    private void RemoveLayer(CadDocument document, CadLayer layer)
+    {
+        var priorities = document.DocumentSettings.LayerDrawingPriority;
+        int? priority = priorities.Priorities.TryGetValue(layer.Id, out var value) ? value : null;
+        if (!document.RemoveLayer(layer.Id))
+            return;
+        _removedLayers.Add(new RemovedLayer(layer, priority));
+        // A priority left behind for a removed layer would be saved with the drawing (Delete Layer drops it too).
+        priorities.RemovePriority(layer.Id);
     }
 
     private CadDocumentChangeSet BuildChangeSet(bool undo)
@@ -234,5 +316,26 @@ public sealed class PurgeDocumentCommand : ICadCommand
         if (_removedStyles.Count > 0 || _removedHatchPatterns.Count > 0 || _removedLineTypes.Count > 0)
             changes = changes.WithTableChanges(CadDocumentTableChangeKind.Styles);
         return changes;
+    }
+
+    private static Func<PurgeProtection> CreateFixedProtection(
+        BlockId? protectedBlockId,
+        LayerId? protectedLayerId,
+        IEnumerable<StyleId>? protectedStyleIds)
+    {
+        var protection = new PurgeProtection(protectedBlockId, protectedLayerId, protectedStyleIds?.ToArray());
+        return () => protection;
+    }
+
+    private readonly record struct RemovedLayer(CadLayer Layer, int? Priority);
+
+    /// <summary>The protection resolved for one run, with the built-in default graphic style always kept.</summary>
+    private sealed record Keep(BlockId? BlockId, LayerId? LayerId, HashSet<StyleId> StyleIds)
+    {
+        public static Keep From(PurgeProtection? protection)
+        {
+            protection ??= PurgeProtection.None;
+            return new Keep(protection.BlockId, protection.LayerId, [StyleId.DefaultGraphic, .. protection.StyleIds ?? []]);
+        }
     }
 }

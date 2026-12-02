@@ -751,6 +751,7 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             KeepStrokeWidthScreenConstant = options.KeepStrokeWidthScreenConstant,
             MinimumScreenStrokeWidth = options.MinimumScreenStrokeWidth,
             EntityLineWeightWorldScale = options.EntityLineWeightWorldScale,
+            BackgroundColorOverride = options.BackgroundColorOverride,
             HiddenEntityIds = CadRenderOptions.NoHiddenEntities
         };
 
@@ -990,7 +991,8 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
         bool IsLevelOfDetailEnabled,
         bool KeepStrokeWidthScreenConstant,
         long MinimumScreenStrokeWidthBits,
-        long EntityLineWeightWorldScaleBits)
+        long EntityLineWeightWorldScaleBits,
+        CadColor? BackgroundColorOverride)
     {
         public static RenderProfileKey Create(CadRenderOptions options, double zoom)
         {
@@ -1004,7 +1006,8 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
                 options.IsLevelOfDetailEnabled,
                 options.KeepStrokeWidthScreenConstant,
                 BitConverter.DoubleToInt64Bits(options.MinimumScreenStrokeWidth),
-                BitConverter.DoubleToInt64Bits(options.EntityLineWeightWorldScale));
+                BitConverter.DoubleToInt64Bits(options.EntityLineWeightWorldScale),
+                options.BackgroundColorOverride);
         }
 
     }

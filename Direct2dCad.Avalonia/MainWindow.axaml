@@ -116,7 +116,7 @@
         </TabItem>
       </TabControl>
     </Grid>
-    <Border Grid.Row="3" Background="{DynamicResource MaterialBackgroundBrush}" BorderBrush="{DynamicResource MaterialDividerBrush}" BorderThickness="0,1,0,0" Padding="8,2">
+    <Border Grid.Row="3" Background="{DynamicResource MaterialBackgroundBrush}" BorderBrush="{DynamicResource MaterialDividerBrush}" BorderThickness="0,1,0,0" Padding="8,2" AutomationProperties.AutomationId="MainStatusBarSurface">
       <DockPanel>
         <DockPanel DockPanel.Dock="Top" Height="18">
           <TextBlock x:Name="SnapBadge" DockPanel.Dock="Right" FontSize="12" Margin="10,0,0,0" FontWeight="SemiBold" Foreground="{DynamicResource CadRibbonAccentBrush}" VerticalAlignment="Center" AutomationProperties.AutomationId="SnapCandidateStatusText" />
@@ -127,7 +127,7 @@
           </StackPanel>
         </DockPanel>
         <ui:StatusDetails DockPanel.Dock="Right" DataContext="{Binding CurrentEditorTabViewModel}" />
-        <Button x:Name="DrawingRecoveryStatusButton" DockPanel.Dock="Right" Classes="toolIcon" Command="{Binding ShowDrawingRecoveryCommand}" ToolTip.Tip="{local:Loc DrawingRecovery}"><controls:CadIcon Kind="BackupRestore" /></Button>
+        <Button x:Name="DrawingRecoveryStatusButton" DockPanel.Dock="Right" Classes="toolIcon" Command="{Binding ShowDrawingRecoveryCommand}" ToolTip.Tip="{local:Loc DrawingRecovery}" AutomationProperties.AutomationId="ShowDrawingAssistantButton" AutomationProperties.Name="{local:Loc DrawingRecovery}"><controls:CadIcon Kind="BackupRestore" /></Button>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" IsVisible="{Binding OpenOperation.IsVisible}">
           <TextBlock Text="{Binding OpenOperation.Message}" MaxWidth="150" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
           <Button Content="{local:Loc Cancel}" Command="{Binding OpenOperation.CancelCommand}" />
@@ -137,7 +137,7 @@
           <Button Content="{local:Loc Cancel}" Command="{Binding CurrentEditorTabViewModel.Operation.CancelCommand}" />
         </StackPanel>
         <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding CurrentEditorTabViewModel, Converter={x:Static conv:ObjectConverters.IsNotNull}}">
-          <TextBlock x:Name="Prompt" MinWidth="64" MaxWidth="180" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          <TextBlock x:Name="Prompt" MinWidth="64" MaxWidth="180" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="CurrentToolStatusText" />
           <ComboBox Width="118" ItemsSource="{Binding Layers.Layers}" SelectedItem="{Binding Layers.CurrentDrawingLayer, Mode=TwoWay}" IsEnabled="{Binding CurrentEditorTabViewModel.CadDocumentViewModel.CanEditDocument, FallbackValue=False}" ToolTip.Tip="{local:Loc CurrentLayer}" AutomationProperties.AutomationId="ActiveDrawingLayerSelector" AutomationProperties.Name="{local:Loc CurrentLayer}">
             <ComboBox.ItemTemplate>
               <DataTemplate x:DataType="tb:LayerItemViewModel">

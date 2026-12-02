@@ -1,5 +1,7 @@
 using Direct2dCad.Commands;
 using Direct2dCad.Db;
+using Direct2dCad.Db.Cad;
+using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor.Commands;
 using Direct2dCad.ViewModels.Toolboxes;
@@ -166,6 +168,147 @@ public sealed class EntitySearchToolboxViewModelTests
         fixture.Publish();
         Assert.Empty(fixture.Search.Results);
         Assert.False(fixture.Search.HasDocument);
+    }
+
+    [Fact]
+    public void ContentEditsAddAndRemoveMatchesOfTheCurrentQuery()
+    {
+        using var fixture = new CadToolboxTestContext();
+        var editor = fixture.Document.CadEditor;
+        var text = editor.AddText("alpha", CadPointD.Origin, 2.5);
+        var dimension = editor.Document.AddDimension(new CadDimensionDefinition(
+            CadDimensionKind.LinearX,
+            [new CadDimensionAnchor(CadPointD.Origin), new CadDimensionAnchor(new CadPointD(10, 0))],
+            new CadPointD(5, 5),
+            new CadDimensionStyle()));
+        editor.Execute(new AddLineCommand(CadPointD.Origin, new CadPointD(10, 0)));
+        fixture.Search.IsOpen = true;
+        fixture.Search.Attach(fixture.Document);
+        fixture.Search.SearchText = "beta";
+        Assert.Empty(fixture.Search.Results);
+
+        editor.Execute(new SetTextContentCommand(text, "beta"));
+        fixture.Publish();
+        Assert.Equal(text, Assert.Single(fixture.Search.Results).EntityId);
+
+        editor.Execute(new SetDimensionCommand(dimension.Id, dimension.Definition with { TextOverride = "<> beta" }));
+        fixture.Publish();
+        Assert.Equal([text, dimension.Id], fixture.Search.Results.Select(row => row.EntityId).OrderBy(id => id.Value));
+
+        editor.Execute(new SetTextContentCommand(text, "gamma"));
+        fixture.Publish();
+        Assert.Equal(dimension.Id, Assert.Single(fixture.Search.Results).EntityId);
+    }
+
+    [Fact]
+    public void SingleCreatesAndDeletesUpdateRowsAndCountsInPlace()
+    {
+        using var fixture = new CadToolboxTestContext();
+        var editor = fixture.Document.CadEditor;
+        var first = editor.AddLine(CadPointD.Origin, new CadPointD(10, 0), zIndex: 1);
+        var last = editor.AddLine(CadPointD.Origin, new CadPointD(10, 0), zIndex: 3);
+        fixture.Search.IsOpen = true;
+        fixture.Search.Attach(fixture.Document);
+        var rows = fixture.Search.Results.ToArray();
+        var actions = new List<System.Collections.Specialized.NotifyCollectionChangedEventArgs>();
+        fixture.Search.Results.CollectionChanged += (_, e) => actions.Add(e);
+
+        var middle = editor.AddCircle(CadPointD.Origin, 5, zIndex: 2);
+        fixture.Publish();
+
+        var added = Assert.Single(actions);
+        Assert.Equal(System.Collections.Specialized.NotifyCollectionChangedAction.Add, added.Action);
+        Assert.Equal(1, added.NewStartingIndex);
+        Assert.Equal([first, middle, last], fixture.Search.Results.Select(row => row.EntityId));
+        Assert.Same(rows[0], fixture.Search.Results[0]);
+        Assert.Same(rows[1], fixture.Search.Results[2]);
+        Assert.Equal(3, fixture.Search.LayerFilters.Single(filter => filter.LayerId == LayerId.Default).EntityCount);
+        Assert.Contains(fixture.Search.TypeFilters, filter => filter.TypeKey == "Circle");
+
+        actions.Clear();
+        editor.DeleteEntities([first]);
+        fixture.Publish();
+        var removed = Assert.Single(actions);
+        Assert.Equal(System.Collections.Specialized.NotifyCollectionChangedAction.Remove, removed.Action);
+        Assert.Equal([middle, last], fixture.Search.Results.Select(row => row.EntityId));
+        Assert.Equal(2, fixture.Search.LayerFilters.Single(filter => filter.LayerId == LayerId.Default).EntityCount);
+
+        var walls = editor.Document.CreateLayer("Walls", CadColor.Blue, CadLineWeight.Default);
+        editor.Execute(new ChangeLayerCommand([last], walls));
+        fixture.Publish();
+        editor.DeleteEntities([middle]);
+        fixture.Publish();
+        Assert.Equal(1, fixture.Search.LayerFilters.Single(filter => filter.LayerId == walls).EntityCount);
+        Assert.DoesNotContain(fixture.Search.TypeFilters, filter => filter.TypeKey == "Circle");
+
+        // The panel ends in the state a full rebuild produces.
+        var incremental = fixture.Search.Results.ToArray();
+        var layerFilters = fixture.Search.LayerFilters.ToArray();
+        var typeFilters = fixture.Search.TypeFilters.ToArray();
+        fixture.Search.RefreshCommand.Execute(null);
+        Assert.Equal(incremental, fixture.Search.Results);
+        Assert.Equal(layerFilters, fixture.Search.LayerFilters);
+        Assert.Equal(typeFilters, fixture.Search.TypeFilters);
+    }
+
+    [Fact]
+    public void BatchEditsAreMergedIntoTheListLikeAFullRebuild()
+    {
+        using var fixture = new CadToolboxTestContext();
+        var editor = fixture.Document.CadEditor;
+        var ids = Enumerable.Range(0, 12)
+            .Select(i => editor.AddLine(new CadPointD(i, 0), new CadPointD(i, 10), name: i % 3 == 0 ? $"Bolt {i}" : $"Nut {i}", zIndex: i % 5))
+            .ToArray();
+        fixture.Search.IsOpen = true;
+        fixture.Search.Attach(fixture.Document);
+        fixture.Search.SearchText = "bolt";
+        var resets = 0;
+        fixture.Search.Results.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+                resets++;
+        };
+
+        void AssertMatchesFullRebuild()
+        {
+            var incremental = fixture.Search.Results.ToArray();
+            var layerFilters = fixture.Search.LayerFilters.ToArray();
+            fixture.Search.RefreshCommand.Execute(null);
+            Assert.Equal(fixture.Search.Results, incremental);
+            Assert.Equal(fixture.Search.LayerFilters, layerFilters);
+        }
+
+        editor.Execute(new SetEntityZIndexCommand(ids.Take(8), 7));
+        fixture.Publish();
+        AssertMatchesFullRebuild();
+        editor.ExecuteRange(ids.Skip(1).Take(6).Select(id => (ICadCommand)new RenameEntityCommand(id, $"Bolt renamed {id.Value}")), "Rename");
+        fixture.Publish();
+        AssertMatchesFullRebuild();
+        editor.DeleteEntities(ids.Where((_, index) => index % 2 == 0));
+        fixture.Publish();
+        AssertMatchesFullRebuild();
+        // The z-order and rename batches change more rows than are applied one by one: one reset each.
+        Assert.Equal(2, resets);
+    }
+
+    [Fact]
+    public void LongerAndShorterQueriesMatchAFullSearch()
+    {
+        using var fixture = new CadToolboxTestContext();
+        var editor = fixture.Document.CadEditor;
+        for (var i = 0; i < 30; i++)
+            editor.AddLine(new CadPointD(i, 0), new CadPointD(i, 10), name: $"Part {i % 7} {(i % 2 == 0 ? "Bolt" : "Nut")}", zIndex: i % 4);
+        editor.AddText("Bolt list", CadPointD.Origin, 2.5);
+        fixture.Search.IsOpen = true;
+        fixture.Search.Attach(fixture.Document);
+
+        foreach (var query in new[] { "b", "bo", "bOl", "bolt", "bolt l", "bo", "", "1", "12", "1", "nut", "part 3 n" })
+        {
+            fixture.Search.SearchText = query;
+            var incremental = fixture.Search.Results.Select(row => row.EntityId).ToArray();
+            fixture.Search.RefreshCommand.Execute(null);
+            Assert.Equal(fixture.Search.Results.Select(row => row.EntityId), incremental);
+        }
     }
 
     [Fact]

@@ -115,6 +115,9 @@ public sealed partial class CadWorkspaceToolExecutor
                 "open_document" => await OpenDocumentAsync(root, cancellationToken),
                 "open_dxf" => await OpenDxfAsync(root, cancellationToken),
                 "export_dxf" => await ExportDxfAsync(root, cancellationToken),
+                "export_svg" => await ExportSvgAsync(root, cancellationToken),
+                "export_pdf" => await ExportPdfAsync(root, cancellationToken),
+                "export_png" => await ExportPngAsync(root, cancellationToken),
                 "activate_document" => ActivateDocument(root),
                 "rename_document" => RenameDocument(root),
                 "save_document" => await SaveDocumentAsync(root, cancellationToken),
@@ -167,6 +170,9 @@ public sealed partial class CadWorkspaceToolExecutor
                 "exit_block_edit" => ExitBlockEdit(root),
                 "add_composite_path" => ExecuteForDocument(root, AddCompositePath),
                 "add_entities" => ExecuteForDocument(root, AddEntities),
+                "explode_entities" => ExecuteForDocument(root, ExplodeEntities),
+                "purge_unused" => PurgeUnused(root),
+                "match_properties" => MatchProperties(root),
                 _ when CadLayerTools.ToolDefinitions.Any(definition => definition.Name == toolCall.Name) =>
                     ExecuteForDocument(root, (executor, arguments) =>
                         new CadLayerTools(
@@ -239,7 +245,8 @@ public sealed partial class CadWorkspaceToolExecutor
             _defaultDocumentId,
             includeExamples,
             _workspace.SupportsViewCapture,
-            _workspace.SupportsPrinting));
+            _workspace.SupportsPrinting,
+            _workspace.SupportsPngExport));
     }
 
     private string CreateDocument(JsonElement arguments)

@@ -223,7 +223,13 @@ public sealed class MirrorEntitiesCommand : ICadCommand
         }
         catch
         {
+            // Undo only erases the copies, and erased entities are still saved: a failed mirror records no history,
+            // so nothing may stay behind (as in Explode).
             paste.Undo(document);
+            foreach (var id in paste.CreatedEntityIds)
+                document.PurgeErasedEntity(id);
+            // Copies of block references refreshed the bounds of whatever references the block they went into.
+            document.RefreshBlockReferenceBounds();
             throw;
         }
 

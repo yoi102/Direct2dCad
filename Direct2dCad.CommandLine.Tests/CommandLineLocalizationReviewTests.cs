@@ -29,7 +29,8 @@ public sealed class CommandLineLocalizationReviewTests
             Assert.Equal("未知命令“NOPE”。输入 HELP 列出可用命令。", service.Execute("NOPE", context).Message);
             Assert.Equal("请输入命令。输入 HELP 列出可用命令。", service.Execute(" ", context).Message);
             Assert.Equal("没有活动图纸。", service.Execute("LINE", null).Message);
-            Assert.Equal("用法：ZOOM EXTENTS", service.Execute("ZOOM WINDOW", context).Message);
+            Assert.Equal("用法：ZOOM [EXTENTS|PREVIOUS|OBJECT]", service.Execute("ZOOM WINDOW", context).Message);
+            Assert.Equal("未找到块：Missing", service.Execute("INSERT Missing", context).Message);
             Assert.Equal("已选择 3 个实体。", service.Execute("SELECTALL", context).Message);
             Assert.Equal("已复制 1 个实体，2 个块参照，1 个依赖的块定义。", service.Execute("COPY", context).Message);
             Assert.Equal("已接受数值。", service.Execute("12.5", context).Message);
@@ -53,6 +54,8 @@ public sealed class CommandLineLocalizationReviewTests
     [InlineData("DIMDIAMETER")]
     [InlineData("DIMANGULAR")]
     [InlineData("LEADER")]
+    [InlineData("LOCK")]
+    [InlineData("UNLOCK")]
     public void HelpDescribesEveryCommandInTheUiLanguage(string command)
     {
         var service = new CadCommandLineService();
@@ -60,6 +63,40 @@ public sealed class CommandLineLocalizationReviewTests
         var help = InCulture("ja-JP", () => service.Execute("HELP " + command, null).Message);
         Assert.DoesNotContain(english, help);
         Assert.Contains(InCulture("ja-JP", () => CadUiText.Get("L10nHelp" + command)), help);
+    }
+
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("zh-CN")]
+    [InlineData("ja-JP")]
+    public void ZoomHelpAndSyntaxNameEveryOption(string culture)
+    {
+        // They said only "ZOOM EXTENTS / Zoom to drawing extents" although PREVIOUS and OBJECT work too.
+        var service = new CadCommandLineService();
+        var help = InCulture(culture, () => service.Execute("HELP ZOOM", null).Message);
+        var hint = InCulture(culture, () => service.GetInputHint("ZOOM"));
+        var usage = InCulture(culture, () => service.Execute("ZOOM WINDOW", new Context()).Message);
+        foreach (var text in new[] { help, hint!, usage })
+        {
+            Assert.Contains("PREVIOUS", text);
+            Assert.Contains("OBJECT", text);
+        }
+        var description = InCulture(culture, () => CadUiText.Get("HelpZOOM"));
+        Assert.Contains("PREVIOUS", description);
+        Assert.Contains("OBJECT", description);
+    }
+
+    [Fact]
+    public void EditCommandsSayTheDrawingIsReadOnly()
+    {
+        var service = new CadCommandLineService();
+        var context = new Context { IsReadOnly = true };
+        foreach (var command in new[] { "EXPLODE", "PURGE", "LOCK", "UNLOCK", "INSERT Pin" })
+        {
+            var result = InCulture("en-US", () => service.Execute(command, context));
+            Assert.False(result.Success);
+            Assert.Equal(InCulture("en-US", () => CadUiText.Get(LangKeys.CompatibilityReadOnly)), result.Message);
+        }
     }
 
     [Fact]
@@ -103,6 +140,7 @@ public sealed class CommandLineLocalizationReviewTests
 
     private sealed class Context : ICadCommandLineContext
     {
+        public bool IsReadOnly { get; init; }
         public string DocumentName => "Test";
         public int EntityCount => 3;
         public int SelectionCount => 1;

@@ -156,7 +156,7 @@ public partial class TransientPolygonPropertyViewModel : EntityPropertyViewModel
 
     private void RefreshFillStyleOptions(StyleId? selectedStyleId)
     {
-        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document);
+        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, selectedStyleId);
         OnPropertyChanged(nameof(FillStyleOptions));
         SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, selectedStyleId);
         OnPropertyChanged(nameof(FillColorControlsEnabled));

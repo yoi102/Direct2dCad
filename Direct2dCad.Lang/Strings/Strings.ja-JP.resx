@@ -429,6 +429,9 @@
   <data name="Locked" xml:space="preserve">
     <value>ロック</value>
   </data>
+  <data name="LockOnLockedLayer" xml:space="preserve">
+    <value>ロックまたはフリーズされた画層上のエンティティはロックできません。</value>
+  </data>
   <data name="Frozen" xml:space="preserve">
     <value>凍結</value>
   </data>
@@ -1486,6 +1489,10 @@
   <data name="TransformScaleFactor" xml:space="preserve"><value>尺度を入力するか参照点を指定してください</value></data>
   <data name="TransformMirrorFirst" xml:space="preserve"><value>対称軸の 1 点目を指定してください</value></data>
   <data name="TransformMirrorSecond" xml:space="preserve"><value>対称軸の 2 点目を指定してください</value></data>
+  <data name="TransformMirrorAxisUnsupported" xml:space="preserve"><value>OLE オブジェクトは水平または垂直な対称軸でのみ鏡像にできます。別の 2 点目を指定してください</value></data>
+  <data name="TransformObjectsLeftOutFormat" xml:space="preserve"><value>{0}: 選択した図形のうち {1} 個を除外しました。ロックされているか、ロックまたはフリーズされたレイヤー上にあるか、このコマンドでは変更できません。</value></data>
+  <data name="TransformNoUsableObjectsFormat" xml:space="preserve"><value>{0}: 選択した {1} 個の図形はどれも使用できません。ロックされているか、ロックまたはフリーズされたレイヤー上にあるか、このコマンドでは変更できません。別の図形を選択してください。</value></data>
+  <data name="TransformTargetsGoneFormat" xml:space="preserve"><value>{0}を終了しました: 対象の図形が削除またはロックされました。</value></data>
   <data name="MeasureFirstPoint" xml:space="preserve"><value>計測の始点を指定してください</value></data>
   <data name="MeasureNextPoint" xml:space="preserve"><value>次の点を指定してください（Enter で記録してリセット）</value></data>
   <data name="MeasureResultFormat" xml:space="preserve"><value>距離={0}  ΔX={1}  ΔY={2}  角度={3}°</value></data>
@@ -1506,10 +1513,14 @@
   <data name="SelectAllResults" xml:space="preserve"><value>結果をすべて選択</value></data>
   <data name="ExplodedFormat" xml:space="preserve"><value>{0} 個のオブジェクトを {1} 個の図形に分解しました。</value></data>
   <data name="NothingToExplode" xml:space="preserve"><value>分解するブロック参照・ポリライン・長方形・複合パス・リージョンを選択してください。</value></data>
+  <data name="ExplodeNonUniformBlock" xml:space="preserve"><value>X と Y の尺度が異なるブロック参照は分解できません。</value></data>
+  <data name="ExplodeMirroredBlock" xml:space="preserve"><value>文字・画像・OLE オブジェクトを含む鏡像のブロック参照は分解できません。</value></data>
+  <data name="ExplodeFailed" xml:space="preserve"><value>選択したオブジェクトを分解できません。</value></data>
   <data name="PurgedFormat" xml:space="preserve"><value>未使用項目を {0} 件削除しました（ブロック:{1}, 画層:{2}, スタイル:{3}, パターン:{4}, 線種:{5}）。</value></data>
   <data name="NothingToPurge" xml:space="preserve"><value>削除できる未使用のブロック・画層・スタイル・ハッチング・線種はありません。</value></data>
   <data name="MatchSelectSource" xml:space="preserve"><value>プロパティのコピー元図形を選択してください</value></data>
   <data name="MatchSelectTarget" xml:space="preserve"><value>適用先の図形をクリックしてください（R でコピー元を再選択、Esc で終了）</value></data>
+  <data name="MatchSourceLayerLockedFormat" xml:space="preserve"><value>画層 {0} はロックまたはフリーズされているため、適用先は元の画層のままです。その他のプロパティはコピーされます。</value></data>
   <data name="L10nCommandExplodeEntities" xml:space="preserve"><value>図形を分解</value></data>
   <data name="L10nCommandPurgeUnused" xml:space="preserve"><value>未使用項目を削除</value></data>
   <data name="L10nCommandMatchProperties" xml:space="preserve"><value>プロパティコピー</value></data>
@@ -1517,6 +1528,8 @@
   <data name="L10nHelpPURGE" xml:space="preserve"><value>未使用のブロック・空画層・スタイル・ハッチングパターン・線種を削除します。</value></data>
   <data name="L10nHelpMATCHPROP" xml:space="preserve"><value>コピー元図形の画層・線・塗りつぶしプロパティを他の図形に適用します。</value></data>
   <data name="L10nHelpINSERT" xml:space="preserve"><value>指定した名前のブロックを対話的に挿入します。</value></data>
+  <data name="L10nHelpLOCK" xml:space="preserve"><value>選択したエンティティをロックして編集できないようにします。</value></data>
+  <data name="L10nHelpUNLOCK" xml:space="preserve"><value>選択したエンティティのロックを解除します。</value></data>
   <data name="SwitchCandidate" xml:space="preserve"><value>候補を切り替え</value></data>
   <data name="NewDrawingSettings" xml:space="preserve"><value>新規図形の設定</value></data>
   <data name="SelectedEntitySettings" xml:space="preserve"><value>選択した図形</value></data>
@@ -1578,7 +1591,7 @@
   <data name="HelpUNDO" xml:space="preserve"><value>直前の編集を元に戻す。</value></data>
   <data name="HelpREDO" xml:space="preserve"><value>元に戻した編集をやり直す。</value></data>
   <data name="HelpFIT" xml:space="preserve"><value>表示中の図形全体に合わせる。</value></data>
-  <data name="HelpZOOM" xml:space="preserve"><value>図形の範囲にズーム。</value></data>
+  <data name="HelpZOOM" xml:space="preserve"><value>EXTENTS（既定）で図形の範囲、PREVIOUS で前のビュー、OBJECT で選択オブジェクトにズーム。</value></data>
   <data name="HelpSELECT" xml:space="preserve"><value>選択モードに切り替え。</value></data>
   <data name="HelpSELECTALL" xml:space="preserve"><value>フィルターに従って全対象を選択。</value></data>
   <data name="HelpERASE" xml:space="preserve"><value>選択した対象を削除。元に戻せます。</value></data>
@@ -1670,6 +1683,7 @@
 <data name="DxfUnitDescription" xml:space="preserve"><value>単位が不明です。元の図面の単位を選択してください。新しい未保存の図面に読み込みます。</value></data>
 <data name="ExportDxf" xml:space="preserve"><value>DXFを出力</value></data>
 <data name="DxfLossDescription" xml:space="preserve"><value>以下の内容は省略または変換されます。元の図面は保持されます。出力しますか？</value></data>
+<data name="VectorExportLossDescription" xml:space="preserve"><value>ファイルを出力しましたが、次の内容は描画できなかったため、外形の枠で出力しました:</value></data>
 <data name="SaveCompressedCopy" xml:space="preserve"><value>圧縮コピーを保存</value></data>
 <data name="HistoryBudget" xml:space="preserve"><value>元に戻す履歴の容量 (MiB)</value></data>
   <data name="DimensionArrowStyle" xml:space="preserve"><value>矢印スタイル</value></data>
@@ -1954,6 +1968,12 @@
   <data name="L10nTerminalViewFitted" xml:space="preserve">
     <value>表示内容に合わせてビューを調整しました。</value>
   </data>
+  <data name="L10nTerminalViewRestored" xml:space="preserve">
+    <value>前のビューに戻しました。</value>
+  </data>
+  <data name="L10nTerminalNoPreviousView" xml:space="preserve">
+    <value>前のビューはありません。</value>
+  </data>
   <data name="L10nTerminalSelectedFormat" xml:space="preserve">
     <value>{0} 個のエンティティを選択しました。</value>
   </data>
@@ -1962,6 +1982,24 @@
   </data>
   <data name="L10nTerminalNothingSelected" xml:space="preserve">
     <value>何も選択されていません。</value>
+  </data>
+  <data name="L10nTerminalLockedFormat" xml:space="preserve">
+    <value>{0} 個のエンティティをロックしました。</value>
+  </data>
+  <data name="L10nTerminalLockedSkippedFormat" xml:space="preserve">
+    <value>{0} 個のエンティティをロックしました。ロックまたはフリーズされた画層上の {1} 個はスキップしました。</value>
+  </data>
+  <data name="L10nTerminalUnlockedFormat" xml:space="preserve">
+    <value>{0} 個のエンティティのロックを解除しました。</value>
+  </data>
+  <data name="L10nTerminalAlreadyLocked" xml:space="preserve">
+    <value>選択したエンティティはすべてロック済みです。</value>
+  </data>
+  <data name="L10nTerminalAlreadyUnlocked" xml:space="preserve">
+    <value>選択したエンティティはロックされていません。</value>
+  </data>
+  <data name="L10nTerminalBlockNotFoundFormat" xml:space="preserve">
+    <value>ブロックが見つかりません: {0}</value>
   </data>
   <data name="L10nTerminalCopiedFormat" xml:space="preserve">
     <value>{0} をコピーしました。</value>

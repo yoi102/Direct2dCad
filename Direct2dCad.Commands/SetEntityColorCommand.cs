@@ -14,6 +14,8 @@ public sealed class SetEntityColorCommand : ICadCommand
     // each entity's dashes and width. Redo reuses the same style instances and ids.
     private readonly List<CadGraphicStyle> _createdGraphicStyles = [];
     private readonly Dictionary<EntityId, CadGraphicStyle> _assignedStyles = [];
+    // Styles an earlier recolour created ("Color r,g,b,a ...") that nothing uses once this one replaces them.
+    private readonly List<CadGraphicStyle> _removedGraphicStyles = [];
 
     public string Name => "Set Entity Color";
 
@@ -49,12 +51,71 @@ public sealed class SetEntityColorCommand : ICadCommand
             entity.SetColorSource(CadColorSource.Explicit);
         }
 
+        RemoveReplacedColorStyles(document);
         return CreateChangeSet(_entityIds);
     }
+
+    /// <summary>
+    /// Removes the auto-named colour styles this recolour replaced when nothing references them any more, so picking
+    /// colours one after another leaves one style instead of one per pick. Erased entities count as references: undoing
+    /// their erase must find their style. Undo adds the removed styles back.
+    /// </summary>
+    private void RemoveReplacedColorStyles(CadDocument document)
+    {
+        _removedGraphicStyles.Clear();
+        var assigned = _assignedStyles.Values.Select(style => style.Id).ToHashSet();
+        var candidates = _previousStates.Values
+            .Select(state => state.GraphicStyleId)
+            .OfType<StyleId>()
+            .Distinct()
+            .Where(id => !assigned.Contains(id) &&
+                         document.TryGetStyle(id, out var style) &&
+                         style is CadGraphicStyle graphic &&
+                         IsRecolourStyleName(graphic.Name))
+            .ToArray();
+        if (candidates.Length == 0)
+            return;
+
+        // One pass over layers and entities, however many styles were replaced.
+        var referenced = new HashSet<StyleId>();
+        foreach (var layer in document.Layers.Values)
+        {
+            if (layer.DefaultGraphicStyleId is { } layerStyleId)
+                referenced.Add(layerStyleId);
+        }
+        foreach (var entity in document.Entities.Values)
+        {
+            if (entity.GetGraphicStyleId() is { } graphicStyleId)
+                referenced.Add(graphicStyleId);
+        }
+
+        foreach (var styleId in candidates)
+        {
+            if (referenced.Contains(styleId))
+                continue;
+            var style = (CadGraphicStyle)document.Styles[styleId];
+            if (document.RemoveStyleCore(styleId))
+                _removedGraphicStyles.Add(style);
+        }
+    }
+
+    private static bool IsRecolourStyleName(string name) =>
+        System.Text.RegularExpressions.Regex.IsMatch(
+            name,
+            @"^Color \d{1,3},\d{1,3},\d{1,3},\d{1,3}( |$)",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+            TimeSpan.FromSeconds(1));
 
     public CadDocumentChangeSet Undo(CadDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
+
+        // The replaced styles first: the entities below point at them again.
+        foreach (var style in _removedGraphicStyles)
+        {
+            if (!document.Styles.ContainsKey(style.Id))
+                document.AddStyleCore(style);
+        }
 
         foreach (var (entityId, state) in _previousStates)
         {
@@ -94,11 +155,19 @@ public sealed class SetEntityColorCommand : ICadCommand
         var stylesByKey = new Dictionary<(LineTypeId LineTypeId, CadLineWeight LineWeight), CadGraphicStyle>();
         foreach (var key in plan.Values.Distinct())
         {
-            var styleId = document.CreateGraphicStyle(
-                CreateStyleName(document, key.LineTypeId, key.LineWeight),
-                _color,
-                key.LineWeight,
-                key.LineTypeId);
+            var name = CreateStyleName(document, key.LineTypeId, key.LineWeight);
+            // Picking a colour an earlier recolour already made reuses its style instead of adding a duplicate.
+            if (document.Styles.Values.OfType<CadGraphicStyle>().FirstOrDefault(style =>
+                    style.Name == name &&
+                    style.StrokeColor.Equals(_color) &&
+                    style.LineWeight.Equals(key.LineWeight) &&
+                    style.LineTypeId.Equals(key.LineTypeId)) is { } existing)
+            {
+                stylesByKey[key] = existing;
+                continue;
+            }
+
+            var styleId = document.CreateGraphicStyle(name, _color, key.LineWeight, key.LineTypeId);
             var style = (CadGraphicStyle)document.Styles[styleId];
             stylesByKey[key] = style;
             _createdGraphicStyles.Add(style);

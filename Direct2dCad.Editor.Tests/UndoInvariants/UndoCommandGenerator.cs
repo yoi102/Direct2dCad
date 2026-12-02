@@ -138,6 +138,22 @@ internal sealed class UndoCommandGenerator
             var (axis, angle) = (Point(r), Angle(r));
             return WithTargets(r, "Mirror", 1, 4, ids => _editor.Execute(new MirrorEntitiesCommand(ids, axis, angle)));
         });
+        Add(2, "MirrorKeepSource", (r, _) =>
+        {
+            var (axis, angle) = (Point(r), Angle(r));
+            return WithTargets(r, "MirrorKeepSource", 1, 3, ids =>
+                _editor.Execute(new MirrorEntitiesCommand(ids, axis, angle, keepSource: true, ownerBlockId: Owner)));
+        });
+        // Block references (nested, turned, scaled, mirrored) and curves; non-uniform and mirrored text blocks fail.
+        Add(3, "Explode", (r, _) =>
+            WithTargets(r, "Explode", 1, 3, ids => _editor.ExplodeEntities(ids), filter: ExplodeEntitiesCommand.CanExplode));
+        Add(2, "MatchProperties", (r, _) =>
+        {
+            // Any live source in the active space, also one on a locked or frozen layer.
+            var source = Pick(r, Document.GetEntitiesInBlock(Owner).Where(e => !e.IsErased));
+            return source is null ? null : WithTargets(r, "MatchProperties", 1, 3, ids =>
+                _editor.MatchProperties(source.Id, ids), $"from #{source.Id.Value}");
+        });
         Add(3, "Duplicate", (r, _) =>
         {
             var delta = Vector(r);
@@ -167,6 +183,17 @@ internal sealed class UndoCommandGenerator
                 _editor.CreateBlock(ids, $"Block {step}", basePoint, layer));
         });
         Add(3, "InsertBlock", InsertBlock);
+        // Uniformly scaled, often mirrored or turned: the references Explode accepts.
+        Add(2, "InsertUniformBlock", (r, _) =>
+        {
+            var block = Pick(r, UserBlocks());
+            if (block is null) return null;
+            var (position, angle, scale) = (Point(r), Maybe(r, Angle(r)), Math.Abs(Scale(r)));
+            var (sx, sy) = (r.Next(3) == 0 ? -scale : scale, r.Next(3) == 0 ? -scale : scale);
+            var layer = LayerForCreate(r);
+            return Step("InsertUniformBlock", $"{block.Name} into {Owner.Value} x({sx},{sy})", () =>
+                _editor.InsertBlockReference(block.Id, position, layer, angle, sx, sy, block.Name));
+        });
         Add(1, "SetBlockReferenceTransform", (r, _) =>
         {
             var reference = Pick(r, LiveEditable().OfType<CadBlockReference>());
@@ -377,6 +404,15 @@ internal sealed class UndoCommandGenerator
             var lineType = Pick(r, Document.LineTypes.Keys.ToArray());
             return style is null ? null : Step("SetGraphicStyleProperties", style.Name, () =>
                 _editor.Execute(new SetGraphicStylePropertiesCommand(style.Id, Color(r), new CadLineWeight(0.4), lineType)));
+        });
+        // Unused blocks, layers, styles, patterns and line types are there from the start and keep being made.
+        Add(2, "Purge", (r, _) =>
+        {
+            var block = r.Next(3) == 0 ? Pick(r, UserBlocks())?.Id : null;
+            LayerId? layer = r.Next(3) == 0 ? AnyLayer(r) : null;
+            var styles = PickSome(r, Document.Styles.Keys.ToArray(), 0, 2);
+            return Step("Purge", $"keep block={block?.Value} layer={layer?.Value} styles={styles.Length}", () =>
+                _editor.PurgeUnused(block, layer, styles));
         });
         Add(1, "SetTextStyleProperties", (r, _) =>
         {

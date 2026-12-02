@@ -243,6 +243,8 @@ internal sealed partial class WindowsPrintPreview : IDisposable
                 DrawGripHandles = false,
                 DrawLayoutGuides = false,
                 KeepStrokeWidthScreenConstant = false,
+                // Line weights at their plotted width on the sheet, as the printed page draws them (Direct2DVectorPage).
+                EntityLineWeightWorldScale = CadLineWeightDisplay.DipsPerMillimeter / placement.Scale,
                 IsLevelOfDetailEnabled = false
             };
             var frame = WindowsPrintService.RenderPage(_request, viewport, options, width, height);

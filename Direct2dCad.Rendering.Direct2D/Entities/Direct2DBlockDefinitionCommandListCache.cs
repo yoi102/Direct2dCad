@@ -395,7 +395,9 @@ internal readonly record struct Direct2DBlockDefinitionCacheKey(
     bool IsLevelOfDetailEnabled,
     bool KeepStrokeWidthScreenConstant,
     long MinimumScreenStrokeWidthBits,
-    long EntityLineWeightWorldScaleBits);
+    long EntityLineWeightWorldScaleBits,
+    // Inverted text inside the block knocks out in it: model space and a layout's paper differ.
+    CadColor? BackgroundColorOverride = null);
 
 internal readonly record struct Direct2DBlockDefinitionCacheRequest(
     Direct2DBlockDefinitionCacheKey Key,

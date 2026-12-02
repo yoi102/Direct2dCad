@@ -43,7 +43,7 @@ public sealed partial class Direct2DSceneRender
             if (paperRegion.IsEmpty)
                 continue;
             var modelViewport = Direct2DLayoutRenderer.CreateModelViewport(viewport, layoutViewport);
-            var modelOptions = Direct2DLayoutRenderer.CreateModelViewportOptions(options, layoutViewport, paperRegion);
+            var modelOptions = Direct2DLayoutRenderer.CreateModelViewportOptions(options, layout, layoutViewport, paperRegion);
             var modelToScreen = Direct2DLayoutRenderer.CreateModelToPaperTransform(layoutViewport) * paperTransform;
             var orderedOleEntities = _entityOrderCache.GetOrderedOleEntities(
                 document,

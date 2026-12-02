@@ -65,6 +65,19 @@ internal sealed class CadToolWorkspace(
         return result;
     }
 
+    public bool SupportsPngExport => SupportsViewCapture;
+
+    // Renders like Export PNG: the active layout's paper, or the visible content of the active space.
+    public Task<byte[]> RenderPngExportAsync(string documentId, Direct2dCad.Db.Cad.CadDocument snapshot, CancellationToken cancellationToken)
+    {
+        var renderer = serviceProvider.GetRequiredService<ICadViewCaptureService>();
+        var tab = (EditorTabViewModel)GetRequiredDocument(documentId).Host;
+        var vm = tab.CadDocumentViewModel;
+        var request = EditorTabViewModel.CreatePngExportRequest(
+            snapshot, vm.ActiveLayoutId, vm.CadEditor.ActiveOwnerBlockId, vm.CreatePrintRequest(tab.DocumentName).OleDrawCallback);
+        return renderer.RenderHighResPngAsync(request, cancellationToken);
+    }
+
     public async Task<bool> PrintDocumentAsync(string documentId, CancellationToken cancellationToken)
     {
         var printer = serviceProvider.GetRequiredService<ICadPrintService>();

@@ -7,6 +7,7 @@ using Direct2dCad.Db.Geometry;
 using Direct2dCad.Lang;
 using Direct2dCad.Rendering.Transient;
 using Direct2dCad.ViewModels.Enums;
+using Direct2dCad.ViewModels.Services.Platform.Notifications;
 
 namespace Direct2dCad.ViewModels;
 
@@ -16,6 +17,8 @@ public partial class CadDocumentViewModel
     private bool _transformReady;
     private CadPointD? _transformBasePoint;
     private double _transformScaleReference = 10;
+    // The document version the targets were last checked against; any later change may have erased or locked them.
+    private long _transformValidatedVersion;
 
     [ObservableProperty] public partial bool MirrorKeepSource { get; set; } = true;
 
@@ -73,17 +76,29 @@ public partial class CadDocumentViewModel
             return;
 
         var document = CadEditor.Document;
+        var leftOut = 0;
         foreach (var id in CadEditor.Selection.EntityIds)
         {
-            if (document.TryGetEntity(id, out var entity) &&
-                entity is { IsErased: false } &&
-                CanTransformEntity(mode, entity))
-            {
+            if (!document.TryGetEntity(id, out var entity) || entity is not { IsErased: false })
+                continue;
+            // Locked objects, locked layers and types the command rejects (an OLE object cannot rotate) are
+            // left out now: kept, the preview would show them and the commit would throw for the whole set.
+            if (CanTransformEntity(mode, entity) && SupportsTransform(mode, entity))
                 _transformTargets.Add(id);
-            }
+            else
+                leftOut++;
         }
 
         _transformReady = _transformTargets.Count > 0;
+        _transformValidatedVersion = CadEditor.DocumentChangeVersion;
+        if (leftOut > 0)
+            _snackbarService.Enqueue(
+                string.Format(
+                    CultureInfo.CurrentCulture,
+                    CadUiText.Get(_transformTargets.Count == 0 ? "TransformNoUsableObjectsFormat" : "TransformObjectsLeftOutFormat"),
+                    CadUiText.Get(mode.ToString()),
+                    leftOut),
+                level: CadMessageLevel.Warning);
     }
 
     private void ClearTransformInteraction()
@@ -96,22 +111,25 @@ public partial class CadDocumentViewModel
 
     private bool CanTransformEntity(CadCanvasToolMode mode, Db.Data.Entities.CadEntity entity)
     {
-        if (mode == CadCanvasToolMode.Copy)
+        // Copying, like a mirror that keeps its source, leaves the source untouched: only its layer must take the copy.
+        if (mode == CadCanvasToolMode.Copy || (mode == CadCanvasToolMode.Mirror && MirrorKeepSource))
             return CadEntityAccessPolicy.CanAddToLayer(CadEditor.Document, entity.LayerId);
         return CadEntityAccessPolicy.IsEditable(CadEditor.Document, entity);
     }
 
+    /// <summary>
+    /// Drops targets that an undo, an edit from the property panel or command line, or an AI/MCP tool erased or
+    /// locked. A tool whose confirmed objects are all gone ends; while objects are still being picked, it keeps asking.
+    /// </summary>
     private bool PruneTransformTargets()
     {
         if (!IsTransformTool)
             return false;
-        var document = CadEditor.Document;
+        _transformValidatedVersion = CadEditor.DocumentChangeVersion;
         var removed = false;
         for (var i = _transformTargets.Count - 1; i >= 0; i--)
         {
-            if (!document.TryGetEntity(_transformTargets[i], out var entity) ||
-                entity is null || entity.IsErased ||
-                !CanTransformEntity(CadCanvasToolMode, entity))
+            if (!IsValidTransformTarget(_transformTargets[i]))
             {
                 _transformTargets.RemoveAt(i);
                 removed = true;
@@ -119,18 +137,55 @@ public partial class CadDocumentViewModel
         }
         if (!removed)
             return false;
-        if (_transformTargets.Count == 0)
+        if (_transformTargets.Count == 0 && _transformReady)
         {
-            _transformReady = false;
-            _transformBasePoint = null;
+            var mode = CadCanvasToolMode;
+            CadEditor.Selection.Clear();
+            SetToolMode(CadCanvasToolMode.Select);
+            _snackbarService.Enqueue(
+                string.Format(CultureInfo.CurrentCulture, CadUiText.Get("TransformTargetsGoneFormat"), CadUiText.Get(mode.ToString())),
+                level: CadMessageLevel.Warning);
+            return true;
         }
         CadEditor.Selection.Replace(_transformTargets);
+        RequestOverlayRender(updateHandleScene: true);
         return true;
     }
 
-    private bool HandleTransformPoint(CadPointD world, bool explicitInput)
+    /// <summary>Revalidates the targets when the document changed since they were last checked; false when the tool ended.</summary>
+    private bool EnsureTransformTargetsCurrent()
     {
         if (!IsTransformTool)
+            return false;
+        if (_transformValidatedVersion != CadEditor.DocumentChangeVersion && PruneTransformTargets())
+            NotifyDrawingUx();
+        return IsTransformTool;
+    }
+
+    private bool IsValidTransformTarget(EntityId id) =>
+        CadEditor.Document.TryGetEntity(id, out var entity) &&
+        entity is { IsErased: false } &&
+        CanTransformEntity(CadCanvasToolMode, entity);
+
+    /// <summary>The entity types the command can apply <paramref name="mode"/> to, whatever the angle or factor.</summary>
+    private static bool SupportsTransform(CadCanvasToolMode mode, Db.Data.Entities.CadEntity entity)
+    {
+        if (mode != CadCanvasToolMode.Rotate)
+            return true;
+        try
+        {
+            CadEntityTransformRules.EnsureRotationSupported(entity, 0);
+            return true;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private bool HandleTransformPoint(CadPointD world)
+    {
+        if (!EnsureTransformTargetsCurrent())
             return false;
 
         try
@@ -155,7 +210,9 @@ public partial class CadDocumentViewModel
                 return true;
             }
 
-            var snapped = explicitInput ? world : SnapWorld(world);
+            // A pointer click arrives already snapped, exactly as the preview and the snap marker showed it (as in
+            // Measure); snapping it again would search around the snap point and could pick another candidate.
+            var snapped = world;
             if (_transformBasePoint is null)
             {
                 _transformBasePoint = snapped;
@@ -264,6 +321,21 @@ public partial class CadDocumentViewModel
         if (_transformTargets.Count == 0)
             return false;
         var targets = _transformTargets.ToArray();
+        // Some types mirror only about certain axes (an OLE object: horizontal or vertical). Keep the step open for
+        // another axis instead of failing the whole set.
+        foreach (var id in targets)
+        {
+            try
+            {
+                CadEntityTransformRules.EnsureMirrorSupported(CadEditor.Document.GetEntity(id), axisAngleRadians);
+            }
+            catch (NotSupportedException)
+            {
+                StepInputError = CadUiText.Get("TransformMirrorAxisUnsupported");
+                NotifyDrawingUx();
+                return false;
+            }
+        }
         var command = new MirrorEntitiesCommand(
             targets,
             axisPoint,
@@ -283,7 +355,7 @@ public partial class CadDocumentViewModel
 
     private bool TrySubmitTransformScalar(double value)
     {
-        if (!IsTransformTool || !_transformReady || _transformBasePoint is not { } pivot || !double.IsFinite(value))
+        if (!EnsureTransformTargetsCurrent() || !_transformReady || _transformBasePoint is not { } pivot || !double.IsFinite(value))
             return false;
 
         try
@@ -337,6 +409,8 @@ public partial class CadDocumentViewModel
     {
         if (!IsTransformTool)
             return false;
+        if (!EnsureTransformTargetsCurrent())
+            return true;
 
         StepInputError = "";
         if (!_transformReady)
@@ -386,7 +460,8 @@ public partial class CadDocumentViewModel
         var bounds = CadRectD.FromCenter(world, tolerance * 2, tolerance * 2);
         return _entityBoundsQuery(CadEditor.ActiveOwnerBlockId, bounds)
             .Select(document.GetEntity)
-            .Where(e => !e.IsErased && CanSelectEntity(e) && CanTransformEntity(CadCanvasToolMode, e))
+            .Where(e => !e.IsErased && CanSelectEntity(e) && CanTransformEntity(CadCanvasToolMode, e) &&
+                        SupportsTransform(CadCanvasToolMode, e))
             .OrderByDescending(e => document.DocumentSettings.LayerDrawingPriority.GetPriority(e.LayerId))
             .ThenByDescending(e => e.ZIndex)
             .ThenByDescending(e => document.GetEntityInsertionIndex(e.Id))
@@ -448,7 +523,12 @@ public partial class CadDocumentViewModel
         if (!IsTransformTool)
             return;
 
-        foreach (var id in _transformTargets)
+        // The preview runs inside a render, so it does not end the tool; it only leaves out targets a change it has
+        // not handled yet (a detached canvas) made invalid. The next click or key revalidates them.
+        var targets = _transformValidatedVersion == CadEditor.DocumentChangeVersion
+            ? _transformTargets
+            : _transformTargets.Where(IsValidTransformTarget).ToList();
+        foreach (var id in targets)
             items.Add(new CadTransientEntityReference(id, default, EditSourceStyle, UseSourceAppearance: false));
 
         if (!_transformReady)
@@ -464,7 +544,7 @@ public partial class CadDocumentViewModel
         AddEditPointMarker(items, pivot);
         items.Add(new CadTransientLine(pivot, pointer, CadTransientStyle.Construction));
 
-        if (_transformTargets.Count == 0)
+        if (targets.Count == 0)
             return;
 
         CadMatrixD matrix;
@@ -496,9 +576,9 @@ public partial class CadDocumentViewModel
                 return;
         }
 
-        var children = new CadTransientItem[_transformTargets.Count];
-        for (var i = 0; i < _transformTargets.Count; i++)
-            children[i] = new CadTransientEntityReference(_transformTargets[i], default, EditResultStyle, UseSourceAppearance: false);
+        var children = new CadTransientItem[targets.Count];
+        for (var i = 0; i < targets.Count; i++)
+            children[i] = new CadTransientEntityReference(targets[i], default, EditResultStyle, UseSourceAppearance: false);
         items.Add(new CadTransientGroup(children, matrix));
     }
 

@@ -38,7 +38,8 @@ public static class CadMcpToolCatalog
     /// <summary>Tools that read or write outside the open drawing (files, clipboard, system fonts, app settings).</summary>
     internal static readonly HashSet<string> OpenWorldTools = new(StringComparer.Ordinal)
     {
-        "open_document", "open_dxf", "save_document", "close_document", "export_dxf", "insert_image_from_file",
+        "open_document", "open_dxf", "save_document", "close_document", "export_dxf", "export_svg", "export_pdf", "export_png",
+        "insert_image_from_file",
         "print_document", "list_system_fonts", "get_file_revision", "save_compatible_copy", "insert_image_from_clipboard",
         "list_recovery_copies", "open_recovery_copy", "clear_recovery_copies", "get_application_settings", "set_application_settings"
     };

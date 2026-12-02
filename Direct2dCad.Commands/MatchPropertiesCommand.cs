@@ -7,6 +7,8 @@ namespace Direct2dCad.Commands;
 /// <summary>
 /// Copies layer, color/graphic style, line weight, stroke style, fill style, opacity, and text style
 /// from a source entity onto one or more target entities in a single undoable operation.
+/// Each target takes only what both it and the source have: an image, OLE object or dimension has no graphic style,
+/// line weight or stroke style of its own, and only curves have a stroke style.
 /// </summary>
 public sealed class MatchPropertiesCommand : ICadCommand
 {
@@ -27,6 +29,12 @@ public sealed class MatchPropertiesCommand : ICadCommand
 
     public string Name => "Match Properties";
 
+    /// <summary>
+    /// False after a run whose source is on a locked or frozen layer. The source is only read, so it may sit there,
+    /// but nothing can be added to such a layer: the targets keep their own layer and take every other property.
+    /// </summary>
+    public bool MatchedLayer { get; private set; } = true;
+
     public CadDocumentChangeSet Execute(CadDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -35,9 +43,11 @@ public sealed class MatchPropertiesCommand : ICadCommand
             throw new InvalidOperationException($"Source entity is erased: {_sourceEntityId}");
 
         CadCommandEntityAccess.EnsureEditable(document, _targetEntityIds);
-        CadEntityAccessPolicy.EnsureCanAddToLayer(document, source.LayerId);
+        var matchesLayer = CadEntityAccessPolicy.CanAddToLayer(document, source.LayerId);
 
         _previous.Clear();
+        var sourceHasGraphicStyle = source is ICadGraphicStyledEntity;
+        var sourceHasStrokeStyle = CadEntityCapabilities.SupportsStrokeStyle(source);
         var sourceGraphicStyleId = source.GetGraphicStyleId();
         var sourceFillStyleId = source.GetFillStyleId();
         var sourceTextStyleId = source is CadText sourceText ? sourceText.TextStyleId : null;
@@ -62,13 +72,18 @@ public sealed class MatchPropertiesCommand : ICadCommand
                 target is CadText t ? t.TextStyleId : null,
                 target is CadImage ti ? ti.Opacity : target is CadOleObject to ? to.Opacity : null);
 
-            if (!target.LayerId.Equals(source.LayerId))
+            if (matchesLayer && !target.LayerId.Equals(source.LayerId))
                 document.ChangeEntityLayer(target.Id, source.LayerId);
-            target.SetColorSource(source.ColorSource);
-            if (target is ICadGraphicStyledEntity)
+            // Colour source, graphic style and line weight together make up how a styled entity is stroked
+            // (Set Entity Color Source refuses entities without a graphic style).
+            if (sourceHasGraphicStyle && target is ICadGraphicStyledEntity)
+            {
+                target.SetColorSource(source.ColorSource);
                 target.SetGraphicStyleId(sourceGraphicStyleId);
-            target.SetLineWeightState(source.LineWeight, source.UseLayerLineWeight);
-            target.SetStrokeStyle(source.StrokeStyle);
+                target.SetLineWeightState(source.LineWeight, source.UseLayerLineWeight);
+            }
+            if (sourceHasStrokeStyle && CadEntityCapabilities.SupportsStrokeStyle(target))
+                target.SetStrokeStyle(source.StrokeStyle);
             if (target is ICadFillStyledEntity && source is ICadFillStyledEntity)
                 target.SetFillStyleId(sourceFillStyleId);
             if (target is CadText && sourceTextStyleId is not null)
@@ -82,6 +97,7 @@ public sealed class MatchPropertiesCommand : ICadCommand
             }
         }
 
+        MatchedLayer = matchesLayer;
         return CadDocumentChangeSet.ForEntities(
             _targetEntityIds,
             CadEntityChangeKind.Layer | CadEntityChangeKind.Appearance | CadEntityChangeKind.Fill | CadEntityChangeKind.Opacity);

@@ -149,17 +149,14 @@ public sealed class RegionDxfExportTests
         });
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task OutlineOnlyDoesNotAcquireFillAndUnsupportedFillIsReported(bool pattern)
+    [Fact]
+    public async Task OutlineOnlyDoesNotAcquireFillAndUnsupportedFillIsReported()
     {
+        // Pattern fills are written as HATCH since they carry their line definitions; a gradient still cannot be.
         var document = CadDocument.Create("outline");
         var region = document.AddRegion([new([CadPlanarPrimitive.Arc(default, 10, 0, 2 * Math.PI)])]);
         await WithExport(document, (_, path) => { Assert.DoesNotContain(ReadRecords(path), r => r.Type == "HATCH"); return Task.CompletedTask; });
-        var unsupportedFill = pattern
-            ? document.CreateHatchFillStyle("pattern", document.CreateHatchPattern("lines", CadHatchPatternLines.Horizontal()), CadColor.Red)
-            : document.CreateGradientFillStyle("gradient", CadGradientKind.Linear, [new(0, CadColor.Red), new(1, CadColor.Blue)]);
+        var unsupportedFill = document.CreateGradientFillStyle("gradient", CadGradientKind.Linear, [new(0, CadColor.Red), new(1, CadColor.Blue)]);
         region.SetFillStyleInternal(unsupportedFill);
         await WithExport(document, (io, path) =>
         {

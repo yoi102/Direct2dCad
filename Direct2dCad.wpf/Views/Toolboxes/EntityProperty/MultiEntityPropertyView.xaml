@@ -98,6 +98,7 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <TextBlock Style="{StaticResource PropertyLabel}" Grid.Row="0" VerticalAlignment="Center" Text="{I18N {x:Static r:LangKeys.DrawOrder}}" TextWrapping="Wrap" />
                     <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,4">
@@ -107,6 +108,11 @@
                     <StackPanel Grid.Row="1" Grid.ColumnSpan="2">
                         <TextBlock Margin="0,0,0,3" FontStyle="Italic" Opacity="0.7" Text="{I18N {x:Static r:LangKeys.MultipleValues}}" Visibility="{Binding HasMixedVisibility, Converter={StaticResource BooleanToVisibilityConverter}}" />
                         <CheckBox Style="{DynamicResource PropertyCheckBox}" FontSize="12" MinHeight="24" Content="{I18N {x:Static r:LangKeys.Visible}}" IsChecked="{Binding IsVisible, Mode=TwoWay}" IsThreeState="True" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="2" Grid.ColumnSpan="2">
+                        <TextBlock Margin="0,0,0,3" FontStyle="Italic" Opacity="0.7" Text="{I18N {x:Static r:LangKeys.MultipleValues}}" Visibility="{Binding HasMixedLock, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                        <!-- Shows mixed as indeterminate; a click locks or unlocks them all, never back to mixed. -->
+                        <CheckBox Style="{DynamicResource PropertyCheckBox}" FontSize="12" MinHeight="24" AutomationProperties.AutomationId="MultiEntityLockedCheckBox" Content="{I18N {x:Static r:LangKeys.Locked}}" IsChecked="{Binding IsLocked, Mode=TwoWay}" IsEnabled="{Binding CanChangeLock}" IsThreeState="False" />
                     </StackPanel>
                 </Grid>
             </Expander>

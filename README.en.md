@@ -8,10 +8,10 @@ Direct2dCad is a 2D CAD editor for Windows, with WPF and Avalonia desktop client
 
 - **2D drawing**: Lines, polylines, polygons, rectangles, circles, arcs, ellipses, ellipse arcs, splines, and NURBS curves, plus text, images, and OLE objects.
 - **Precise input**: Enter coordinates, lengths, radii, diameters, angles, and ellipse semiaxes directly on the canvas. Use object snaps, grid snaps, orthogonal constraints, and polar tracking.
-- **Editing**: Click, window, and crossing selection, selection filters, and grips; move, rotate, mirror, and scale. Compatible curves support offset, trim, extend, fillet, chamfer, join, break, and arrays. Closed contours support Boolean union, intersection, and difference.
+- **Editing**: Click, window, and crossing selection, selection filters, and grips; move, copy, rotate, mirror, and scale. Compatible curves support offset, trim, extend, fillet, chamfer, join, break, and arrays. Explode, purge unused items, match properties, measure, and lock objects. Closed contours support Boolean union, intersection, and difference.
 - **Appearance and dimensions**: Colors, line weights, dashes, caps, joins, fills, and patterns; horizontal, vertical, aligned, radius, diameter, and angular dimensions, plus leaders with configurable fonts and arrows.
 - **Drawing organization**: Multiple documents, layers, blocks, nested block references, block editing, layouts, and model-space viewports, with undo/redo and copying between drawings.
-- **Files and output**: Native `.d2cad` files, DXF import/export for common 2D entities, automatic recovery, print preview, and printing to scale.
+- **Files and output**: Native `.d2cad` files, DXF import/export for common 2D entities (including hatch patterns), SVG / vector PDF / PNG export, automatic recovery, print preview, and printing to scale.
 - **Command line and AI**: Terminal provides help, completion, and command history. Connect LM Studio or Codex to query drawings, create geometry, and perform undoable edits.
 
 The interface supports Chinese, Japanese, and English, with light and dark themes, dockable toolboxes, and configurable radial menus.

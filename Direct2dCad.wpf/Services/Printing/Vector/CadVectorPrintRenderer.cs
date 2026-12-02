@@ -16,6 +16,7 @@ namespace Direct2dCad.wpf.Services.Printing.Vector;
 internal static class CadVectorPrintRenderer
 {
     private const int OleTilePixelSide = 1024;
+    private const double MaximumOblique = 85.0 * Math.PI / 180.0;
 
     public static DrawingVisual CreateVisual(
         CadPrintRequest request,
@@ -270,17 +271,20 @@ internal static class CadVectorPrintRenderer
             case CadHatchFillStyle hatch
                 when document.TryGetHatchPattern(hatch.PatternId, out var pattern) &&
                      pattern is not null:
+                // In the entity's frame, as the screen draws it (Direct2DEntityRenderer draws a rotated rectangle or
+                // ellipse unrotated under its rotation): the pattern turns with the shape.
                 CadVectorPrintHatchRenderer.Draw(
                     context,
                     geometry,
-                    entity.Bounds,
-                    ownerToPaper,
+                    CadGradientFillLayout.GetFrameBounds(entity),
+                    CadGradientFillLayout.GetFrameToOwner(entity) * ownerToPaper,
                     hatch,
                     pattern,
                     paperScale);
                 break;
             case { } fill:
-                var fillBrush = CadVectorPrintStyleResolver.CreateFillBrush(fill);
+                var fillBrush = CadVectorPrintStyleResolver.CreateFillBrush(
+                    fill, CadGradientFillLayout.GetUnitSquareToOwner(entity) * ownerToPaper);
                 if (fillBrush is not null)
                     context.DrawGeometry(fillBrush, null, geometry);
                 break;
@@ -345,6 +349,7 @@ internal static class CadVectorPrintRenderer
                           CadMatrixD.CreateTranslation(
                               text.Position.X,
                               text.Position.Y + localBounds.MinY + localBounds.MaxY) *
+                          CreateWidthAndShear(textStyle, text.Position) *
                           CadMatrixD.CreateRotation(text.RotationRadians, text.Position);
         var transform = textToOwner * ownerToPaper;
 
@@ -380,6 +385,26 @@ internal static class CadVectorPrintRenderer
         {
             context.Pop();
         }
+    }
+
+    // The style's width factor and oblique angle, applied as the screen does (Direct2DTextServices
+    // .ResolveWidthAndShear): offsets from the insertion point become x' = width * x + tan(oblique) * y.
+    private static CadMatrixD CreateWidthAndShear(CadTextStyle? style, CadPointD origin)
+    {
+        if (style is null)
+            return CadMatrixD.Identity;
+
+        var width = double.IsFinite(style.WidthFactor) && style.WidthFactor > 0 ? style.WidthFactor : 1.0;
+        // Kept short of a right angle, where the slant would be unbounded.
+        var shear = double.IsFinite(style.ObliqueAngle)
+            ? Math.Tan(Math.Clamp(style.ObliqueAngle, -MaximumOblique, MaximumOblique))
+            : 0.0;
+        if (width == 1.0 && shear == 0.0)
+            return CadMatrixD.Identity;
+
+        return CadMatrixD.CreateTranslation(-origin.X, -origin.Y) *
+               new CadMatrixD(width, 0, shear, 1, 0, 0) *
+               CadMatrixD.CreateTranslation(origin.X, origin.Y);
     }
 
     private static void DrawImage(

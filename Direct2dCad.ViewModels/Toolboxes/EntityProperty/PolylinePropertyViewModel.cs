@@ -180,7 +180,7 @@ public partial class PolylinePropertyViewModel : EntityPropertyViewModel,
         if (_isRefreshing || !IsClosed || !TryGetPolyline(out var polyline))
             return;
 
-        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel.CadEditor, EntityId, polyline.FillStyleId, value, FillColor);
+        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel, EntityId, value, FillColor);
     }
 
     partial void OnFillColorChanged(CadColor value)
@@ -188,7 +188,7 @@ public partial class PolylinePropertyViewModel : EntityPropertyViewModel,
         if (_isRefreshing || !FillColorControlsEnabled || !TryGetPolyline(out var polyline))
             return;
 
-        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel.CadEditor, EntityId, polyline.FillStyleId, SelectedFillStyleOption, value);
+        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel, EntityId, SelectedFillStyleOption, value);
     }
 
     partial void OnStrokeColorChanged(CadColor value)
@@ -420,7 +420,7 @@ public partial class PolylinePropertyViewModel : EntityPropertyViewModel,
 
     private void RefreshFillStyleOptions(StyleId? selectedStyleId)
     {
-        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document);
+        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, selectedStyleId);
         OnPropertyChanged(nameof(FillStyleOptions));
         SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, selectedStyleId);
         OnPropertyChanged(nameof(FillColorControlsEnabled));
@@ -665,7 +665,7 @@ public partial class TransientPolylinePropertyViewModel : EntityPropertyViewMode
 
     private void RefreshFillStyleOptions(StyleId? selectedStyleId)
     {
-        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document);
+        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, selectedStyleId);
         OnPropertyChanged(nameof(FillStyleOptions));
         SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, selectedStyleId);
         OnPropertyChanged(nameof(FillColorControlsEnabled));

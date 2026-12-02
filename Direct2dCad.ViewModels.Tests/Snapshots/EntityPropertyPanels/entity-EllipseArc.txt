@@ -20,6 +20,7 @@ FillColorControlsEnabled = False
 SelectedFillStyleOption = null
 FillColor = CadColor { A = 0, R = 0, G = 0, B = 0, IsTransparent = True }
 SupportsEntityLock = True
+CanChangeEntityLock = True
 IsLocked = False
 HasHatchFill = False
 HatchScale = 1

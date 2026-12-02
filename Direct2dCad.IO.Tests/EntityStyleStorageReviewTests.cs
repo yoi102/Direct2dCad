@@ -103,7 +103,8 @@ public sealed class EntityStyleStorageReviewTests
 
         var report = new CadDxfStorage().AnalyzeExport(document);
 
-        Assert.Equal(entity is ICadFillStyledEntity, report.ContainsKey("Fill omitted"));
+        // A region writes its pattern as a HATCH; the other entities have no DXF fill.
+        Assert.Equal(entity is ICadFillStyledEntity and not CadRegion, report.ContainsKey("Fill omitted"));
     }
 
     private static CadEntity CreateEntity(CadDocument document, Type type)

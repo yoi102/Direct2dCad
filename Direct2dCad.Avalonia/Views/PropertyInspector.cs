@@ -29,7 +29,8 @@ internal sealed class PropertyInspector : ContentControl, IDisposable
         Content = new CadIcon { Kind = "LinkVariantOff" }
     };
     private readonly Grid _surface = new() { RowDefinitions = RowDefinitions.Parse("*,Auto") };
-    private Control? _annotationView, _editView;
+    // The curve-edit panel is not hosted here: like WPF (CadDocumentView), only the canvas shows it.
+    private Control? _annotationView;
     public PropertyInspector(EntityPropertiesToolboxViewModel model)
     {
         DataContext = _model = model;
@@ -62,7 +63,6 @@ internal sealed class PropertyInspector : ContentControl, IDisposable
         _document = _model.DocumentViewModel;
         if (_document is not null) _document.PropertyChanged += DocumentChanged;
         _annotationView = _document is null ? null : new Generated.CadAnnotationParametersView { DataContext = _document };
-        _editView = _document is null ? null : new Generated.CadEditParametersView { DataContext = _document };
         _reassociate.Command = _document?.ReassociateDimensionCommand; _detach.Command = _document?.DetachDimensionCommand;
         _unlock.Command = _document?.UnlockSelectedEntitiesCommand;
         Refresh();
@@ -77,7 +77,7 @@ internal sealed class PropertyInspector : ContentControl, IDisposable
     {
         _empty.IsVisible = _document is null;
         _forms.IsVisible = _document is not null;
-        _parameters.Content = _document is { IsDimensionContext: true } ? _annotationView : _document is { IsCurveEditTool: true } ? _editView : null;
+        _parameters.Content = _document is { IsDimensionContext: true } ? _annotationView : null;
         _unlock.IsVisible = _document?.HasLockedSelectedEntities == true;
         if (!ReferenceEquals(_entity, _model.Entity)) { _entity = _model.Entity; _properties.Content = KnownViews.Create(_entity); }
         _properties.IsEnabled = _document?.CanEditDocument == true;

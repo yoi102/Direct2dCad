@@ -52,7 +52,8 @@ internal static class Direct2DBlockCacheKeyFactory
             options.IsLevelOfDetailEnabled,
             options.KeepStrokeWidthScreenConstant,
             BitConverter.DoubleToInt64Bits(options.MinimumScreenStrokeWidth),
-            BitConverter.DoubleToInt64Bits(options.EntityLineWeightWorldScale));
+            BitConverter.DoubleToInt64Bits(options.EntityLineWeightWorldScale),
+            options.BackgroundColorOverride);
     }
 
     public static double ResolveScaleMultiplier(CadRenderOptions options)
@@ -74,7 +75,8 @@ internal readonly record struct Direct2DBlockCacheRequestProfileKey(
     bool IsLevelOfDetailEnabled,
     bool KeepStrokeWidthScreenConstant,
     long MinimumScreenStrokeWidthBits,
-    long EntityLineWeightWorldScaleBits)
+    long EntityLineWeightWorldScaleBits,
+    Direct2dCad.Db.Cad.CadColor? BackgroundColorOverride)
 {
     public static Direct2DBlockCacheRequestProfileKey Create(
         CadRenderOptions options,
@@ -90,5 +92,6 @@ internal readonly record struct Direct2DBlockCacheRequestProfileKey(
         options.IsLevelOfDetailEnabled,
         options.KeepStrokeWidthScreenConstant,
         BitConverter.DoubleToInt64Bits(options.MinimumScreenStrokeWidth),
-        BitConverter.DoubleToInt64Bits(options.EntityLineWeightWorldScale));
+        BitConverter.DoubleToInt64Bits(options.EntityLineWeightWorldScale),
+        options.BackgroundColorOverride);
 }

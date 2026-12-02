@@ -429,6 +429,9 @@
   <data name="Locked" xml:space="preserve">
     <value>锁定</value>
   </data>
+  <data name="LockOnLockedLayer" xml:space="preserve">
+    <value>位于已锁定或已冻结图层上的实体无法锁定。</value>
+  </data>
   <data name="Frozen" xml:space="preserve">
     <value>冻结</value>
   </data>
@@ -1486,6 +1489,10 @@
   <data name="TransformScaleFactor" xml:space="preserve"><value>指定比例因子或拾取参考点</value></data>
   <data name="TransformMirrorFirst" xml:space="preserve"><value>指定镜像线第一点</value></data>
   <data name="TransformMirrorSecond" xml:space="preserve"><value>指定镜像线第二点</value></data>
+  <data name="TransformMirrorAxisUnsupported" xml:space="preserve"><value>OLE 对象只能沿水平线或垂直线镜像。请指定其他第二点</value></data>
+  <data name="TransformObjectsLeftOutFormat" xml:space="preserve"><value>{0}：已排除 {1} 个所选对象，它们已锁定、位于锁定或冻结的图层上，或无法由此命令修改。</value></data>
+  <data name="TransformNoUsableObjectsFormat" xml:space="preserve"><value>{0}：所选的 {1} 个对象均无法使用，它们已锁定、位于锁定或冻结的图层上，或无法由此命令修改。请选择其他对象。</value></data>
+  <data name="TransformTargetsGoneFormat" xml:space="preserve"><value>{0}已结束：其对象已被删除或锁定。</value></data>
   <data name="MeasureFirstPoint" xml:space="preserve"><value>指定测量起点</value></data>
   <data name="MeasureNextPoint" xml:space="preserve"><value>指定下一点（按 Enter 记录并重置）</value></data>
   <data name="MeasureResultFormat" xml:space="preserve"><value>距离={0}  ΔX={1}  ΔY={2}  角度={3}°</value></data>
@@ -1506,10 +1513,14 @@
   <data name="SelectAllResults" xml:space="preserve"><value>全选结果</value></data>
   <data name="ExplodedFormat" xml:space="preserve"><value>已将 {0} 个对象分解为 {1} 个实体。</value></data>
   <data name="NothingToExplode" xml:space="preserve"><value>请选择块参照、多段线、矩形、复合路径或面域以分解。</value></data>
+  <data name="ExplodeNonUniformBlock" xml:space="preserve"><value>无法分解 X、Y 方向缩放比例不同的块参照。</value></data>
+  <data name="ExplodeMirroredBlock" xml:space="preserve"><value>无法分解包含文字、图像或 OLE 对象的镜像块参照。</value></data>
+  <data name="ExplodeFailed" xml:space="preserve"><value>无法分解所选对象。</value></data>
   <data name="PurgedFormat" xml:space="preserve"><value>已清理 {0} 个未使用项（块：{1}，图层：{2}，样式：{3}，填充图案：{4}，线型：{5}）。</value></data>
   <data name="NothingToPurge" xml:space="preserve"><value>没有可清理的未使用块、图层、样式、填充图案或线型。</value></data>
   <data name="MatchSelectSource" xml:space="preserve"><value>选择源对象以复制特性</value></data>
   <data name="MatchSelectTarget" xml:space="preserve"><value>点击目标对象应用特性（按 R 重选源对象，按 Esc 完成）</value></data>
+  <data name="MatchSourceLayerLockedFormat" xml:space="preserve"><value>图层 {0} 已锁定或冻结，目标对象保留各自的图层；其余特性照常匹配。</value></data>
   <data name="L10nCommandExplodeEntities" xml:space="preserve"><value>分解实体</value></data>
   <data name="L10nCommandPurgeUnused" xml:space="preserve"><value>清理未使用项</value></data>
   <data name="L10nCommandMatchProperties" xml:space="preserve"><value>特性匹配</value></data>
@@ -1517,6 +1528,8 @@
   <data name="L10nHelpPURGE" xml:space="preserve"><value>清理未使用的块定义、空图层、样式、填充图案与线型。</value></data>
   <data name="L10nHelpMATCHPROP" xml:space="preserve"><value>将源对象的图层、线型和填充特性复制到目标对象。</value></data>
   <data name="L10nHelpINSERT" xml:space="preserve"><value>按块名启动交互式块插入模式。</value></data>
+  <data name="L10nHelpLOCK" xml:space="preserve"><value>锁定所选实体，使其不可编辑。</value></data>
+  <data name="L10nHelpUNLOCK" xml:space="preserve"><value>解锁所选实体。</value></data>
   <data name="SwitchCandidate" xml:space="preserve"><value>切换捕捉候选</value></data>
   <data name="NewDrawingSettings" xml:space="preserve"><value>新建图形设置</value></data>
   <data name="SelectedEntitySettings" xml:space="preserve"><value>已选实体</value></data>
@@ -1578,7 +1591,7 @@
   <data name="HelpUNDO" xml:space="preserve"><value>撤销最近一次编辑。</value></data>
   <data name="HelpREDO" xml:space="preserve"><value>重做最近撤销的编辑。</value></data>
   <data name="HelpFIT" xml:space="preserve"><value>缩放以显示全部可见图形。</value></data>
-  <data name="HelpZOOM" xml:space="preserve"><value>缩放到图形范围。</value></data>
+  <data name="HelpZOOM" xml:space="preserve"><value>EXTENTS（默认）缩放到图形范围，PREVIOUS 返回上一个视图，OBJECT 缩放到所选对象。</value></data>
   <data name="HelpSELECT" xml:space="preserve"><value>进入选择模式。</value></data>
   <data name="HelpSELECTALL" xml:space="preserve"><value>选择所有可选对象，遵守过滤设置。</value></data>
   <data name="HelpERASE" xml:space="preserve"><value>删除选中的对象，可撤销。</value></data>
@@ -1670,6 +1683,7 @@
 <data name="DxfUnitDescription" xml:space="preserve"><value>文件没有可靠的单位。请选择原图的单位；导入后保存在新的未命名图纸中。</value></data>
 <data name="ExportDxf" xml:space="preserve"><value>导出 DXF</value></data>
 <data name="DxfLossDescription" xml:space="preserve"><value>以下内容将被省略或转换。源图纸保留；是否继续导出？</value></data>
+<data name="VectorExportLossDescription" xml:space="preserve"><value>文件已导出，但以下内容无法绘制，已改为导出其外框：</value></data>
 <data name="SaveCompressedCopy" xml:space="preserve"><value>另存压缩副本</value></data>
 <data name="HistoryBudget" xml:space="preserve"><value>撤销历史容量 (MiB)</value></data>
   <data name="DimensionArrowStyle" xml:space="preserve"><value>箭头样式</value></data>
@@ -1954,6 +1968,12 @@
   <data name="L10nTerminalViewFitted" xml:space="preserve">
     <value>视图已缩放到可见内容。</value>
   </data>
+  <data name="L10nTerminalViewRestored" xml:space="preserve">
+    <value>已恢复上一个视图。</value>
+  </data>
+  <data name="L10nTerminalNoPreviousView" xml:space="preserve">
+    <value>没有上一个视图。</value>
+  </data>
   <data name="L10nTerminalSelectedFormat" xml:space="preserve">
     <value>已选择 {0} 个实体。</value>
   </data>
@@ -1962,6 +1982,24 @@
   </data>
   <data name="L10nTerminalNothingSelected" xml:space="preserve">
     <value>未选择任何内容。</value>
+  </data>
+  <data name="L10nTerminalLockedFormat" xml:space="preserve">
+    <value>已锁定 {0} 个实体。</value>
+  </data>
+  <data name="L10nTerminalLockedSkippedFormat" xml:space="preserve">
+    <value>已锁定 {0} 个实体；跳过了位于已锁定或已冻结图层上的 {1} 个实体。</value>
+  </data>
+  <data name="L10nTerminalUnlockedFormat" xml:space="preserve">
+    <value>已解锁 {0} 个实体。</value>
+  </data>
+  <data name="L10nTerminalAlreadyLocked" xml:space="preserve">
+    <value>所选实体已全部锁定。</value>
+  </data>
+  <data name="L10nTerminalAlreadyUnlocked" xml:space="preserve">
+    <value>所选实体均未锁定。</value>
+  </data>
+  <data name="L10nTerminalBlockNotFoundFormat" xml:space="preserve">
+    <value>未找到块：{0}</value>
   </data>
   <data name="L10nTerminalCopiedFormat" xml:space="preserve">
     <value>已复制 {0}。</value>

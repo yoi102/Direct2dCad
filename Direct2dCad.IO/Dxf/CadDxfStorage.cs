@@ -279,6 +279,29 @@ public sealed partial class CadDxfStorage
         return builder.ToString();
     }
 
+    // TEXT reads "%%" as the start of a control code (see TranslateControlCodes), so every '%' in a run of two or more is
+    // written as "%%%", the code for one percent sign, and the text reads back as it was.
+    private static string EscapeControlCodes(string text)
+    {
+        if (!text.Contains("%%", StringComparison.Ordinal))
+            return text;
+        var builder = new StringBuilder(text.Length * 2);
+        for (var i = 0; i < text.Length;)
+        {
+            var run = 0;
+            while (i + run < text.Length && text[i + run] == '%')
+                run++;
+            if (run == 0)
+                builder.Append(text[i++]);
+            else
+            {
+                builder.Insert(builder.Length, run == 1 ? "%" : "%%%", run);
+                i += run;
+            }
+        }
+        return builder.ToString();
+    }
+
     private const string LineWeightRounded = "Line weight rounded to a standard DXF value";
     private const string NameReplaced = "Layer or block name changed to a valid DXF name";
     // DXF line weights are one of these hundredths of a millimetre; any other value, such as 33, is invalid.
@@ -357,7 +380,7 @@ public sealed partial class CadDxfStorage
                     region.Contours.Any(c => c.Edges.Any(p => p.IsEllipse))
                         ? "Region converted to exact boundary curves"
                         : "Region converted to boundary polylines");
-                if (region.FillStyleId is not null && !TryRegionSolidFill(doc, region, out _))
+                if (region.FillStyleId is not null && !TryRegionFill(doc, region, 1, out _))
                     Count(report, "Fill omitted");
             }
             else if (e is not (CadLine

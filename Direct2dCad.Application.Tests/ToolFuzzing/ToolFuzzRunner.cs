@@ -40,6 +40,8 @@ internal sealed partial class ToolFuzzRunner(FuzzWorkspace workspace, Func<strin
     private bool _dirty;
     // The last captured state while nothing has changed since, so the next call need not capture it again.
     private WorkspaceSnapshot? _known;
+    // The state the last direct call started from; its MCP twin starts from the same selection.
+    private WorkspaceSnapshot? _directStart;
     private readonly Dictionary<int, bool> _succeeded = [];
 
     private void Reset()
@@ -89,6 +91,7 @@ internal sealed partial class ToolFuzzRunner(FuzzWorkspace workspace, Func<strin
     private async Task<(bool Success, string Content, string Result)?> RunDirectAsync(FuzzCase item, ToolFuzzReport report)
     {
         var before = Current();
+        _directStart = before;
         _known = null;
         string text;
         try
@@ -224,6 +227,7 @@ internal sealed partial class ToolFuzzRunner(FuzzWorkspace workspace, Func<strin
     private async Task RunMcpAsync(FuzzCase item, bool directSuccess, ToolFuzzReport report)
     {
         if (_dirty) Reset();
+        RestoreDirectSelection();
         var before = Current();
         _known = null;
         McpOutcome outcome;
@@ -265,6 +269,27 @@ internal sealed partial class ToolFuzzRunner(FuzzWorkspace workspace, Func<strin
             catch (Exception) { _dirty = true; }
         }
         if (StateDiffersFrom(before)) _dirty = true;
+    }
+
+    /// <summary>
+    /// A direct call may select what it created; its undo then leaves that selection behind, and a selection-fallback
+    /// call through MCP would act on other entities than the direct call did. The MCP twin starts from the same selection.
+    /// </summary>
+    private void RestoreDirectSelection()
+    {
+        if (_directStart is not { } start) return;
+        foreach (var (id, state) in start.Documents)
+        {
+            if (!workspace.GetDocuments().Any(document => document.DocumentId == id)) continue;
+            var editor = ((CadToolDocumentSession)workspace.GetRequiredDocument(id).Session).CadEditor;
+            var selection = state.Selection.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Select(value => new Direct2dCad.Db.EntityId(long.Parse(value, System.Globalization.CultureInfo.InvariantCulture)))
+                .Where(entityId => editor.Document.TryGetEntity(entityId, out var entity) && entity is { IsErased: false })
+                .ToArray();
+            if (editor.Selection.EntityIds.SetEquals(selection)) continue;
+            editor.Selection.Replace(selection);
+            _known = null;
+        }
     }
 
     private static bool ValidatorAccepts(FuzzCase item)

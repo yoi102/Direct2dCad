@@ -15,6 +15,7 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
     private readonly EntityId[] _entityIds;
     private readonly HashSet<EntityId> _entityIdSet;
     private readonly List<CadEntity> _entities = [];
+    private EntityId[]? _matchedIds;
     private bool _isRefreshing;
 
     public MultiEntityPropertyViewModel(
@@ -35,6 +36,7 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
 
         _entityIds = uniqueIds.ToArray();
         _entityIdSet = idSet;
+        _matchedIds = entityIds as EntityId[];
 
         RefreshFromEntities();
         CadUiText.Track(this, static model => model.OnLanguageChanged());
@@ -72,6 +74,17 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
 
     [ObservableProperty]
     public partial bool HasMixedVisibility { get; private set; }
+
+    /// <summary>True when all are locked, false when none is, null when some are.</summary>
+    [ObservableProperty]
+    public partial bool? IsLocked { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasMixedLock { get; private set; }
+
+    /// <summary>False in a read-only drawing, or when an unlocked entity is on a locked or frozen layer.</summary>
+    [ObservableProperty]
+    public partial bool CanChangeLock { get; private set; }
 
     [ObservableProperty]
     public partial bool SupportsStrokeAppearance { get; private set; }
@@ -190,11 +203,23 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
     public bool FillColorControlsEnabled =>
         SupportsFill && FillStyleCatalog.SupportsFillColor(SelectedFillStyleOption);
 
-    public bool Matches(IEnumerable<EntityId> entityIds) =>
-        _entityIdSet.SetEquals(entityIds);
+    // The properties toolbox passes the same array again while the selection is unchanged; comparing a million ids on
+    // every refresh cost more than the refresh itself. Callers never change an array after passing it.
+    public bool Matches(IEnumerable<EntityId> entityIds)
+    {
+        if (ReferenceEquals(entityIds, _matchedIds))
+            return true;
+        if (!_entityIdSet.SetEquals(entityIds))
+            return false;
+        _matchedIds = entityIds as EntityId[];
+        return true;
+    }
 
     public void RefreshFromEntities(CadEntityChangeKind? changes = null)
     {
+        if (changes is { } editedKinds && TryRefreshEditedEntities(editedKinds))
+            return;
+
         var entities = ResolveEntities();
         if (entities.Count < 2)
             return;
@@ -217,6 +242,9 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
             var sameLayer = true;
             var sameZIndex = true;
             var sameVisibility = true;
+            var firstLocked = first.IsLocked;
+            var sameLock = true;
+            var canChangeLock = CadDocumentViewModel.CanChangeEntityLock(document, first);
             var supportsStrokeAppearance = CadEntityCapabilities.SupportsGraphicStyle(first);
             var supportsStrokeStyle = CadEntityCapabilities.SupportsStrokeStyle(first);
             var supportsStartEndCaps = supportsStrokeStyle && CadEntityCapabilities.SupportsStartEndCaps(first);
@@ -265,6 +293,10 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
                     sameZIndex = false;
                 if (sameVisibility && entity.IsVisible != firstVisible)
                     sameVisibility = false;
+                if (sameLock && entity.IsLocked != firstLocked)
+                    sameLock = false;
+                if (canChangeLock && !CadDocumentViewModel.CanChangeEntityLock(document, entity))
+                    canChangeLock = false;
 
                 if (supportsStrokeAppearance)
                 {
@@ -329,12 +361,15 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
                 if (supportsFill && !CadEntityCapabilities.SupportsFill(entity))
                     supportsFill = false;
 
-                if (!isEditable && !isSameType && !sameLayer && !sameZIndex && !sameVisibility &&
+                if (!isEditable && !isSameType && !sameLayer && !sameZIndex && !sameVisibility && !sameLock && !canChangeLock &&
                     !supportsStrokeAppearance && !supportsStrokeStyle && !supportsOpacity && !supportsFill)
                     break;
             }
 
             IsEditable = isEditable;
+            IsLocked = sameLock ? firstLocked : null;
+            HasMixedLock = !sameLock;
+            CanChangeLock = canChangeLock;
             IsSameType = isSameType;
             EntityTypeName = isSameType
                 ? GetEntityTypeDisplayName(firstType)
@@ -380,6 +415,7 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
                 sameDashCap ? firstStrokeStyle.DashCap : null,
                 sameDashStyle ? firstStrokeStyle.DashStyle : null,
                 sameLineJoin ? firstStrokeStyle.LineJoin : null);
+            RememberRead(FollowedGroups);
         }
         finally
         {
@@ -392,14 +428,361 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
         OnPropertyChanged(nameof(FillColorControlsEnabled));
     }
 
+    // The groups of shown values that edits of a few entities are followed for without reading the whole selection.
+    private const CadEntityChangeKind FollowedGroups =
+        CadEntityChangeKind.Appearance | CadEntityChangeKind.Fill | CadEntityChangeKind.Opacity |
+        CadEntityChangeKind.DrawOrder | CadEntityChangeKind.Visibility;
+
+    private static readonly CadEntityChangeKind[] FollowedGroupList =
+    [
+        CadEntityChangeKind.Appearance, CadEntityChangeKind.Fill, CadEntityChangeKind.Opacity,
+        CadEntityChangeKind.DrawOrder, CadEntityChangeKind.Visibility
+    ];
+
+    // A mixed group is followed while at most this many entities differ from the first one.
+    private const int MaxFollowedOutliers = 4096;
+
+    // Per group, as of its last full read: the first entity's values, and the entities that may differ from them (those
+    // that did then, and those edited since). Every other selected entity has the first entity's values, so a value is
+    // shared exactly when those few have it too. A group without values is not followed until its next full read.
+    private readonly Dictionary<CadEntityChangeKind, HashSet<EntityId>> _editedSinceRead = [];
+    private int? _readZIndex;
+    private bool? _readVisible;
+    private double? _readOpacity;
+    private (FillStyleOption? Option, CadColor Color)? _readFill;
+    private ReadAppearance? _readAppearance;
+
+    private sealed record ReadAppearance(
+        CadColorSource ColorSource,
+        CadColor StrokeColor,
+        bool UseLayerLineWeight,
+        double LineWeight,
+        CadStrokeStyle StrokeStyle);
+
+    private void RememberRead(CadEntityChangeKind groups)
+    {
+        var first = FirstLiveEntity();
+        foreach (var group in FollowedGroupList)
+        {
+            if ((groups & group) == 0)
+                continue;
+            _editedSinceRead.Remove(group);
+            Forget(group);
+            if (first is null)
+                continue;
+            Remember(group, first);
+            if (IsShownShared(group))
+            {
+                _editedSinceRead[group] = [];
+                continue;
+            }
+            // Mixed: find the few that differ from the first entity, or give up on following this group.
+            HashSet<EntityId>? outliers = [];
+            foreach (var id in _entityIds)
+            {
+                if (!_documentViewModel.CadEditor.Document.TryGetEntity(id, out var entity) || entity is not { IsErased: false } ||
+                    !Differs(group, entity))
+                {
+                    continue;
+                }
+                if (!outliers.Add(id) || outliers.Count <= MaxFollowedOutliers)
+                    continue;
+                Forget(group);
+                outliers = null;
+                break;
+            }
+            if (outliers is not null)
+                _editedSinceRead[group] = outliers;
+        }
+    }
+
+    private void Remember(CadEntityChangeKind group, CadEntity first)
+    {
+        var document = _documentViewModel.CadEditor.Document;
+        switch (group)
+        {
+            case CadEntityChangeKind.DrawOrder:
+                _readZIndex = first.ZIndex;
+                break;
+            case CadEntityChangeKind.Visibility:
+                _readVisible = first.IsVisible;
+                break;
+            case CadEntityChangeKind.Opacity:
+                _readOpacity = ResolveOpacity(first);
+                break;
+            case CadEntityChangeKind.Fill:
+                _readFill = (
+                    FillStyleCatalog.FindFillStyleOption(document, FillStyleOptions, first.GetFillStyleId()),
+                    FillStyleCatalog.ResolveFillColor(document, first.GetFillStyleId(), FillStyleCatalog.DefaultFillColor));
+                break;
+            case CadEntityChangeKind.Appearance:
+                _readAppearance = new(
+                    first.ColorSource, ResolveStrokeColor(first), first.UseLayerLineWeight, ResolveLineWeight(first).Value,
+                    first.StrokeStyle);
+                break;
+        }
+    }
+
+    private void Forget(CadEntityChangeKind group)
+    {
+        switch (group)
+        {
+            case CadEntityChangeKind.DrawOrder: _readZIndex = null; break;
+            case CadEntityChangeKind.Visibility: _readVisible = null; break;
+            case CadEntityChangeKind.Opacity: _readOpacity = null; break;
+            case CadEntityChangeKind.Fill: _readFill = null; break;
+            case CadEntityChangeKind.Appearance: _readAppearance = null; break;
+        }
+    }
+
+    // Whether the shown values of a group, as just read in full, are shared by every selected entity.
+    private bool IsShownShared(CadEntityChangeKind group) => group switch
+    {
+        CadEntityChangeKind.DrawOrder => ZIndex is not null,
+        CadEntityChangeKind.Visibility => IsVisible is not null,
+        CadEntityChangeKind.Opacity => !SupportsOpacity || Opacity is not null,
+        CadEntityChangeKind.Fill => !SupportsFill || SelectedFillStyleOption is not null && !HasMixedFillColor,
+        CadEntityChangeKind.Appearance =>
+            (!SupportsStrokeAppearance ||
+             !HasMixedColorSource && !HasMixedStrokeColor && UseByLayerLineWeight is not null && LineWeight is not null) &&
+            (!SupportsStrokeStyle ||
+             SelectedStartCapOption is not null && SelectedEndCapOption is not null && SelectedDashCapOption is not null &&
+             SelectedDashStyleOption is not null && SelectedLineJoinOption is not null),
+        _ => false
+    };
+
+    // Whether an entity shows a value of the group other than the remembered first entity's.
+    private bool Differs(CadEntityChangeKind group, CadEntity entity)
+    {
+        var document = _documentViewModel.CadEditor.Document;
+        switch (group)
+        {
+            case CadEntityChangeKind.DrawOrder:
+                return entity.ZIndex != _readZIndex;
+            case CadEntityChangeKind.Visibility:
+                return entity.IsVisible != _readVisible;
+            case CadEntityChangeKind.Opacity:
+                return SupportsOpacity && ResolveOpacity(entity) != _readOpacity;
+            case CadEntityChangeKind.Fill:
+                if (!SupportsFill || _readFill is not { } fill)
+                    return false;
+                var styleId = entity.GetFillStyleId();
+                return !Equals(FillStyleCatalog.FindFillStyleOption(document, FillStyleOptions, styleId), fill.Option) ||
+                       FillStyleCatalog.ResolveFillColor(document, styleId, FillStyleCatalog.DefaultFillColor) != fill.Color;
+            case CadEntityChangeKind.Appearance:
+                if (_readAppearance is not { } read)
+                    return false;
+                return SupportsStrokeAppearance &&
+                       (entity.ColorSource != read.ColorSource || ResolveStrokeColor(entity) != read.StrokeColor ||
+                        entity.UseLayerLineWeight != read.UseLayerLineWeight ||
+                        ResolveLineWeight(entity).Value != read.LineWeight) ||
+                       SupportsStrokeStyle && entity.StrokeStyle != read.StrokeStyle;
+            default:
+                return false;
+        }
+    }
+
+    // After an edit of a few selected entities only the entities edited since the last full read are read (reading a
+    // million selected entities after editing one took most of a refresh), and an edit the panel does not show
+    // (geometry) changes nothing. A value that was mixed at the last full read, or edits of most of the selection, go
+    // the slower way.
+    private bool TryRefreshEditedEntities(CadEntityChangeKind kinds)
+    {
+        const CadEntityChangeKind notShown =
+            CadEntityChangeKind.Geometry | CadEntityChangeKind.Rotation | CadEntityChangeKind.EmbeddedData;
+        // A style added, renamed or removed can change the fill options themselves; those are rebuilt with the group.
+        var stylesChanged = (_documentViewModel.CadEditor.LastDocumentChanges.TableChanges & CadDocumentTableChangeKind.Styles) != 0;
+        if ((kinds & ~(notShown | FollowedGroups)) != 0 || (stylesChanged && (kinds & CadEntityChangeKind.Fill) != 0) ||
+            EditedEntities() is not { } edited)
+        {
+            return false;
+        }
+        if (edited.Count == 0 || (kinds & FollowedGroups) == 0)
+            return true;
+
+        var document = _documentViewModel.CadEditor.Document;
+        var followed = new List<(CadEntityChangeKind Group, List<CadEntity> Entities)>();
+        foreach (var group in FollowedGroupList)
+        {
+            if ((kinds & group) == 0)
+                continue;
+            var ids = _editedSinceRead.TryGetValue(group, out var known) ? new HashSet<EntityId>(known) : [];
+            foreach (var entity in edited)
+                ids.Add(entity.Id);
+            if (ids.Count * 2 >= _entityIds.Length || !CanFollow(group))
+                return false;
+            var entities = new List<CadEntity>(ids.Count);
+            foreach (var id in ids)
+            {
+                if (!document.TryGetEntity(id, out var entity) || entity is not { IsErased: false })
+                    return false;
+                entities.Add(entity);
+            }
+            if (!HasOptionsFor(group, entities))
+                return false;
+            followed.Add((group, entities));
+        }
+        if (FirstLiveEntity() is not { } first)
+            return false;
+
+        _isRefreshing = true;
+        try
+        {
+            foreach (var (group, entities) in followed)
+            {
+                _editedSinceRead[group] = entities.Select(entity => entity.Id).ToHashSet();
+                Follow(group, entities, first);
+            }
+        }
+        finally
+        {
+            _isRefreshing = false;
+        }
+
+        OnPropertyChanged(nameof(ColorControlsEnabled));
+        OnPropertyChanged(nameof(LineWeightControlsEnabled));
+        OnPropertyChanged(nameof(FillColorControlsEnabled));
+        return true;
+    }
+
+    // A shown value can be followed when the last full read found it shared.
+    private bool CanFollow(CadEntityChangeKind group) => group switch
+    {
+        CadEntityChangeKind.DrawOrder => _readZIndex is not null,
+        CadEntityChangeKind.Visibility => _readVisible is not null,
+        CadEntityChangeKind.Opacity => _readOpacity is not null,
+        CadEntityChangeKind.Fill => _readFill is not null,
+        CadEntityChangeKind.Appearance => _readAppearance is not null,
+        _ => false
+    };
+
+    // An edited fill whose pattern has no option, or an edited By block colour without that option, needs new options.
+    private bool HasOptionsFor(CadEntityChangeKind group, IReadOnlyList<CadEntity> entities)
+    {
+        if (group == CadEntityChangeKind.Fill && SupportsFill)
+        {
+            var document = _documentViewModel.CadEditor.Document;
+            foreach (var entity in entities)
+            {
+                var options = new List<FillStyleOption>(FillStyleOptions);
+                FillStyleCatalog.AddPatternOption(document, options, entity.GetFillStyleId());
+                if (options.Count != FillStyleOptions.Count)
+                    return false;
+            }
+        }
+        return group != CadEntityChangeKind.Appearance || !SupportsStrokeAppearance ||
+               ColorSourceOptions.Any(option => option.Value == CadColorSource.ByBlock) ||
+               entities.All(entity => entity.ColorSource != CadColorSource.ByBlock);
+    }
+
+    // The entities outside the edited ones still have the read values, so the value is shared exactly when every
+    // edited one has it too.
+    private void Follow(CadEntityChangeKind group, IReadOnlyList<CadEntity> edited, CadEntity first)
+    {
+        var document = _documentViewModel.CadEditor.Document;
+        switch (group)
+        {
+            case CadEntityChangeKind.DrawOrder:
+                var sameZIndex = edited.All(entity => entity.ZIndex == _readZIndex);
+                ZIndex = sameZIndex ? _readZIndex : null;
+                HasMixedZIndex = !sameZIndex;
+                break;
+            case CadEntityChangeKind.Visibility:
+                var sameVisibility = edited.All(entity => entity.IsVisible == _readVisible);
+                IsVisible = sameVisibility ? _readVisible : null;
+                HasMixedVisibility = !sameVisibility;
+                break;
+            case CadEntityChangeKind.Opacity when SupportsOpacity:
+                Opacity = edited.All(entity => ResolveOpacity(entity) == _readOpacity) ? _readOpacity : null;
+                break;
+            case CadEntityChangeKind.Fill when SupportsFill:
+                var (readOption, readColor) = _readFill!.Value;
+                var sameStyle = edited.All(entity =>
+                    Equals(FillStyleCatalog.FindFillStyleOption(document, FillStyleOptions, entity.GetFillStyleId()), readOption));
+                var sameColor = edited.All(entity =>
+                    FillStyleCatalog.ResolveFillColor(document, entity.GetFillStyleId(), FillStyleCatalog.DefaultFillColor) == readColor);
+                SelectedFillStyleOption = sameStyle ? readOption : null;
+                HasMixedFillStyle = !sameStyle;
+                FillColor = FillStyleCatalog.ResolveFillColor(document, first.GetFillStyleId(), FillStyleCatalog.DefaultFillColor);
+                HasMixedFillColor = !sameColor;
+                break;
+            case CadEntityChangeKind.Appearance:
+                FollowAppearance(_readAppearance!, edited, first);
+                break;
+        }
+    }
+
+    private void FollowAppearance(ReadAppearance read, IReadOnlyList<CadEntity> edited, CadEntity first)
+    {
+        if (SupportsStrokeAppearance)
+        {
+            var sameSource = edited.All(entity => entity.ColorSource == read.ColorSource);
+            ApplyColorSourceProperties(
+                ColorSourceOptions.Any(option => option.Value == CadColorSource.ByBlock),
+                sameSource ? read.ColorSource : null);
+            StrokeColor = ResolveStrokeColor(first);
+            HasMixedStrokeColor = !edited.All(entity => ResolveStrokeColor(entity) == read.StrokeColor);
+            UseByLayerLineWeight = edited.All(entity => entity.UseLayerLineWeight == read.UseLayerLineWeight)
+                ? read.UseLayerLineWeight
+                : null;
+            LineWeight = edited.All(entity => ResolveLineWeight(entity).Value == read.LineWeight) ? read.LineWeight : null;
+        }
+
+        if (!SupportsStrokeStyle)
+            return;
+        var style = read.StrokeStyle;
+        ApplyStrokeStyleProperties(
+            true,
+            edited.All(entity => entity.StrokeStyle.StartCap == style.StartCap) ? style.StartCap : null,
+            edited.All(entity => entity.StrokeStyle.EndCap == style.EndCap) ? style.EndCap : null,
+            edited.All(entity => entity.StrokeStyle.DashCap == style.DashCap) ? style.DashCap : null,
+            edited.All(entity => entity.StrokeStyle.DashStyle == style.DashStyle) ? style.DashStyle : null,
+            edited.All(entity => entity.StrokeStyle.LineJoin == style.LineJoin) ? style.LineJoin : null);
+    }
+
+    // The selected entities the last document change edited, or null when it edited most of them (reading them all is
+    // then as cheap) or one of them is gone.
+    private List<CadEntity>? EditedEntities()
+    {
+        var editor = _documentViewModel.CadEditor;
+        var edited = new List<CadEntity>();
+        var seen = new HashSet<EntityId>();
+        foreach (var change in editor.LastDocumentChanges.EntityChanges)
+        {
+            if (!_entityIdSet.Contains(change.EntityId) || !seen.Add(change.EntityId))
+                continue;
+            if (!editor.Document.TryGetEntity(change.EntityId, out var entity) || entity is not { IsErased: false } ||
+                edited.Count * 2 >= _entityIds.Length)
+            {
+                return null;
+            }
+            edited.Add(entity);
+        }
+        return edited;
+    }
+
+    private CadEntity? FirstLiveEntity()
+    {
+        foreach (var id in _entityIds)
+        {
+            if (_documentViewModel.CadEditor.Document.TryGetEntity(id, out var entity) && entity is { IsErased: false })
+                return entity;
+        }
+        return null;
+    }
+
     private bool TryRefreshPropertyGroups(IReadOnlyList<CadEntity> entities,
         CadEntityChangeKind kinds)
     {
+        // Geometry is not shown here, so a geometry edit leaves the panel as it is.
         const CadEntityChangeKind supported =
             CadEntityChangeKind.Appearance |
             CadEntityChangeKind.Fill |
             CadEntityChangeKind.Opacity |
-            CadEntityChangeKind.DrawOrder;
+            CadEntityChangeKind.DrawOrder |
+            CadEntityChangeKind.Geometry |
+            CadEntityChangeKind.Rotation |
+            CadEntityChangeKind.EmbeddedData;
         if ((kinds & ~supported) != 0)
             return false;
         if ((kinds & CadEntityChangeKind.Appearance) != 0)
@@ -424,6 +807,7 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
             ZIndex = GetCommonValue(entities, entity => entity.ZIndex);
             HasMixedZIndex = ZIndex is null;
         }
+        RememberRead(kinds & FollowedGroups);
         return true;
     }
 
@@ -453,6 +837,44 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
             return;
 
         _documentViewModel.CadEditor.SetEntityVisibility(_entityIds, value.Value);
+    }
+
+    // One command for the whole selection, so one undo step. A refused change shows the model's state again.
+    partial void OnIsLockedChanged(bool? value)
+    {
+        if (_isRefreshing || value is not { } isLocked)
+            return;
+
+        var document = _documentViewModel.CadEditor.Document;
+        var entities = ResolveEntities();
+        var changed = new List<EntityId>(entities.Count);
+        var refused = false;
+        foreach (var entity in entities)
+        {
+            if (entity.IsLocked == isLocked)
+                continue;
+            if (!CadDocumentViewModel.CanChangeEntityLock(document, entity))
+                refused = true;
+            changed.Add(entity.Id);
+        }
+
+        if (document.IsReadOnly)
+            _documentViewModel.ReportPropertyError(CadUiText.Get(LangKeys.CompatibilityReadOnly));
+        else if (refused)
+            _documentViewModel.ReportPropertyError(CadUiText.Get(LangKeys.LockOnLockedLayer));
+        else if (changed.Count > 0)
+        {
+            try
+            {
+                _documentViewModel.CadEditor.SetEntityLocked(changed, isLocked);
+                return;
+            }
+            catch (InvalidOperationException ex)
+            {
+                _documentViewModel.ReportPropertyError(ex.Message);
+            }
+        }
+        RefreshFromEntities();
     }
 
     partial void OnUseByLayerColorChanged(bool? value)
@@ -534,7 +956,7 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
         if (_isRefreshing || !SupportsFill || value is null)
             return;
 
-        FillStyleCatalog.ApplyFillStyle(_documentViewModel.CadEditor, _entityIds, value, FillColor);
+        FillStyleCatalog.ApplyFillStyle(_documentViewModel.CadEditor, _entityIds, value, FillColor, _documentViewModel.DrawingDefaults.StyleIds);
     }
 
     partial void OnFillColorChanged(CadColor value)
@@ -542,7 +964,8 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
         if (_isRefreshing || !FillColorControlsEnabled || SelectedFillStyleOption is null)
             return;
 
-        FillStyleCatalog.ApplyFillStyle(_documentViewModel.CadEditor, _entityIds, SelectedFillStyleOption, value);
+        FillStyleCatalog.ApplyFillStyle(
+            _documentViewModel.CadEditor, _entityIds, SelectedFillStyleOption, value, _documentViewModel.DrawingDefaults.StyleIds);
     }
 
     partial void OnSelectedStartCapOptionChanged(StrokeCapOption? value) =>
@@ -615,14 +1038,16 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
         }
 
         var document = _documentViewModel.CadEditor.Document;
-        FillStyleOptions = FillStyleCatalog.BuildFillStyleOptions(document);
+        var options = new List<FillStyleOption>(FillStyleCatalog.BuildFillStyleOptions(document));
         var styleCache = new Dictionary<StyleId, (FillStyleOption? Option, CadColor Color)>();
         (FillStyleOption? Option, CadColor Color) ResolveFill(StyleId? styleId)
         {
             if (styleId is { } id && styleCache.TryGetValue(id, out var cached))
                 return cached;
+            // A hatch pattern no built-in option stands for (from DXF, for example) gets its own option.
+            FillStyleCatalog.AddPatternOption(document, options, styleId);
             var entry = (
-                FillStyleCatalog.FindFillStyleOption(document, FillStyleOptions, styleId),
+                FillStyleCatalog.FindFillStyleOption(document, options, styleId),
                 FillStyleCatalog.ResolveFillColor(document, styleId, FillStyleCatalog.DefaultFillColor));
             if (styleId is { } key)
                 styleCache[key] = entry;
@@ -647,6 +1072,8 @@ public partial class MultiEntityPropertyViewModel : ObservableObject, IStrokeSty
                 break;
         }
 
+        // Options before the selection, so a combo box finds the selected option in its items.
+        FillStyleOptions = options;
         SelectedFillStyleOption = sameFillStyle ? firstOption : null;
         HasMixedFillStyle = SelectedFillStyleOption is null;
         FillColor = firstColor;

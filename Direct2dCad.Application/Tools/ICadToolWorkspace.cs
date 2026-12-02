@@ -65,6 +65,14 @@ public interface ICadToolWorkspace
         throw new NotSupportedException("View capture is unavailable in this host.");
     Task<bool> PrintDocumentAsync(string documentId, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Printing is unavailable in this host.");
+    /// <summary>True when the host has a renderer for export_png; raster output needs one, unlike SVG and PDF.</summary>
+    bool SupportsPngExport => false;
+    /// <summary>
+    /// Renders an export snapshot of the document's active space to PNG bytes, as the host's own Export PNG
+    /// command does. The tool owns the destination checks and the file write.
+    /// </summary>
+    Task<byte[]> RenderPngExportAsync(string documentId, CadDocument snapshot, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("PNG export is unavailable in this host.");
 }
 
 public sealed record CadToolImage(byte[] Data, string MimeType, int Width, int Height);

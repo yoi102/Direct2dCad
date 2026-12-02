@@ -10,7 +10,18 @@ namespace Direct2dCad.IO.Export;
 
 internal readonly record struct CadExportCubic(CadPointD P0, CadPointD P1, CadPointD P2, CadPointD P3);
 
+/// <summary>
+/// What a block reference passes to the entities inside it: the layer that entities on layer "0" take, and the
+/// colour ByBlock entities take. Same rules as the screen (Direct2DBlockReferenceStyleResolver) and print
+/// (CadVectorPrintStyleResolver.TryResolveBlockStyle).
+/// </summary>
+internal readonly record struct CadExportBlockStyle(CadLayer EffectiveLayer, CadColor ReferenceColor);
+
+/// <summary>
+/// How an entity is drawn, in output units (paper millimetres; model-space units are taken as millimetres).
+/// </summary>
 internal readonly record struct CadExportAppearance(
+    CadLayer EffectiveLayer,
     CadColor StrokeColor,
     double StrokeWidthMm,
     double[] DashPatternMm,
@@ -21,9 +32,49 @@ internal readonly record struct CadExportAppearance(
     CadGradientFillStyle? GradientFill,
     double Opacity);
 
+/// <summary>One family of parallel hatch lines; every segment starts at the beginning of the dash cycle.</summary>
+internal sealed class CadExportHatchFamily(CadVectorD direction, double[] dashes, double phase, int capacity = 0)
+{
+    /// <summary>Unit direction of the lines, in the hatched entity's own coordinates.</summary>
+    public CadVectorD Direction { get; } = direction;
+
+    /// <summary>Dash, gap, dash, gap... lengths in entity units (even count, a dot is a zero dash); empty when solid.</summary>
+    public double[] Dashes { get; } = dashes;
+
+    /// <summary>How far into <see cref="Dashes"/> each segment starts, in entity units.</summary>
+    public double Phase { get; } = phase;
+
+    public List<(CadPointD Start, CadPointD End)> Segments { get; } = new(capacity);
+}
+
+/// <summary>One line of a text entity: its glyph space (x along the baseline, y up, one unit = one drawing unit).</summary>
+internal readonly record struct CadExportTextLine(string Text, CadMatrixD GlyphToOwner);
+
+internal sealed record CadExportTextLayout(
+    string FontFamily,
+    bool IsBold,
+    bool IsItalic,
+    double FontSize,
+    IReadOnlyList<CadExportTextLine> Lines);
+
 internal static class CadExportGeometryHelper
 {
     public const int MaxBlockDepth = 32;
+
+    /// <summary>Hatch lines are one output pixel wide on screen and 1/96 inch on WPF print; print is the reference.</summary>
+    public const double HatchStrokeWidthMm = 25.4 / 96.0;
+
+    /// <summary>The font the screen and print fall back to when a text has no style (Direct2DTextServices).</summary>
+    public const string DefaultFontFamily = "Meiryo";
+
+    // Baseline below the top of a text line, as a share of the line height. The screen measures the real font;
+    // the exporters cannot, so this sits between Meiryo (0.71), MS Gothic (0.86) and Arial (0.79).
+    private const double BaselineShareOfLineHeight = 0.76;
+
+    // Line height of unmeasured text, in text heights: Meiryo's 1.5 em at CadText.FontSizeScale.
+    private const double UnmeasuredLineHeightFactor = 1.5 * CadText.FontSizeScale;
+
+    private const double MaximumObliqueRadians = 85.0 * Math.PI / 180.0;
 
     public static async Task WriteAtomicallyAsync(
         string destinationPath,
@@ -76,6 +127,13 @@ internal static class CadExportGeometryHelper
                CadMatrixD.CreateTranslation(center.X, center.Y);
     }
 
+    /// <summary>A layer whose content is drawn: visible and not frozen, as on screen and in print.</summary>
+    public static bool IsShown(CadLayer layer) => layer is { IsVisible: true, IsFrozen: false };
+
+    /// <summary>
+    /// Bounds of what is drawn in a space: visible entities on visible, thawed layers. Block references count
+    /// with their whole bounds.
+    /// </summary>
     public static CadRectD ComputeContentBounds(CadDocument document, BlockId blockId)
     {
         var bounds = CadRectD.Empty;
@@ -83,7 +141,7 @@ internal static class CadExportGeometryHelper
         {
             if (entity.IsErased || !entity.IsVisible)
                 continue;
-            if (document.TryGetLayer(entity.LayerId, out var layer) && layer is { IsVisible: false })
+            if (!document.TryGetLayer(entity.LayerId, out var layer) || layer is null || !IsShown(layer))
                 continue;
             var entityBounds = entity.Bounds;
             if (!entityBounds.IsEmpty &&
@@ -96,74 +154,100 @@ internal static class CadExportGeometryHelper
         return bounds;
     }
 
-    public static List<CadEntity> OrderEntities(CadDocument document, BlockId blockId)
+    /// <summary>
+    /// The block's entities in paint order (bottom to top): layer priority, then ZIndex, then insertion order, as
+    /// the screen and print draw them. Erased entities are left out; visibility depends on the block reference an
+    /// entity is drawn through, so it is decided per draw by <see cref="TryResolveAppearance"/>.
+    /// </summary>
+    public static CadEntity[] OrderEntities(CadDocument document, BlockId blockId)
     {
+        if (!document.TryGetBlock(blockId, out var block) || block is null)
+            return [];
         var priority = document.DocumentSettings.LayerDrawingPriority;
-        var list = new List<CadEntity>();
-        foreach (var entity in document.GetEntitiesInBlock(blockId))
+        var keys = new List<(int Priority, int ZIndex, int Index)>(block.EntityIds.Count);
+        var entities = new List<CadEntity>(block.EntityIds.Count);
+        for (var index = 0; index < block.EntityIds.Count; index++)
         {
-            if (entity.IsErased || !entity.IsVisible)
+            if (!document.TryGetEntity(block.EntityIds[index], out var entity) || entity is null || entity.IsErased)
                 continue;
-            if (document.TryGetLayer(entity.LayerId, out var layer) && layer is { IsVisible: false })
-                continue;
-            list.Add(entity);
+            keys.Add((priority.GetPriority(entity.LayerId), entity.ZIndex, index));
+            entities.Add(entity);
         }
-        // Bottom-to-top paint order: lower layer priority first, then lower ZIndex, then insertion order.
-        list.Sort((a, b) =>
-        {
-            var p = priority.GetPriority(a.LayerId).CompareTo(priority.GetPriority(b.LayerId));
-            if (p != 0)
-                return p;
-            var z = a.ZIndex.CompareTo(b.ZIndex);
-            if (z != 0)
-                return z;
-            return document.GetEntityInsertionIndex(a.Id).CompareTo(document.GetEntityInsertionIndex(b.Id));
-        });
-        return list;
+
+        var keyArray = keys.ToArray();
+        var entityArray = entities.ToArray();
+        Array.Sort(keyArray, entityArray);
+        return entityArray;
     }
 
-    public static CadExportAppearance ResolveAppearance(
+    public static bool TryResolveBlockStyle(
         CadDocument document,
-        CadEntity entity,
-        CadColor? byBlockColor,
-        double scaleHint)
+        CadBlockReference reference,
+        CadExportBlockStyle? parentStyle,
+        out CadExportBlockStyle style)
     {
-        var layer = document.TryGetLayer(entity.LayerId, out var foundLayer) && foundLayer is not null
-            ? foundLayer
-            : document.GetLayer(LayerId.Default);
-
-        CadGraphicStyle? graphicStyle = null;
-        if (entity is ICadGraphicStyledEntity styled && styled.GraphicStyleId is { } gsId &&
-            document.TryGetStyle(gsId, out var styleObj) && styleObj is CadGraphicStyle gs)
+        var effectiveLayer = ResolveEffectiveLayer(document, reference.LayerId, parentStyle);
+        if (effectiveLayer is null || reference.IsErased || !reference.IsVisible || !IsShown(effectiveLayer))
         {
-            graphicStyle = gs;
+            style = default;
+            return false;
         }
 
+        var graphic = ResolveGraphicStyle(document, reference, effectiveLayer);
+        var layerColor = ResolveLayerColor(document, effectiveLayer);
+        var referenceColor = reference.ColorSource switch
+        {
+            CadColorSource.Explicit => graphic?.StrokeColor ?? layerColor,
+            CadColorSource.ByBlock when parentStyle is { } parent => parent.ReferenceColor,
+            _ => layerColor
+        };
+        style = new CadExportBlockStyle(effectiveLayer, referenceColor);
+        return true;
+    }
+
+    /// <summary>
+    /// Resolves how <paramref name="entity"/> is drawn through <paramref name="ownerToOutput"/>, or returns false
+    /// when it is not drawn at all (hidden, or its effective layer is hidden or frozen). Mirrors
+    /// CadVectorPrintStyleResolver: line weights stay constant on paper whatever the block or viewport scale, while
+    /// line-type dashes are drawing lengths and scale with the transform.
+    /// </summary>
+    public static bool TryResolveAppearance(
+        CadDocument document,
+        CadEntity entity,
+        CadExportBlockStyle? blockStyle,
+        CadMatrixD ownerToOutput,
+        out CadExportAppearance appearance)
+    {
+        var layer = ResolveEffectiveLayer(document, entity.LayerId, blockStyle);
+        if (layer is null || entity.IsErased || !entity.IsVisible || !IsShown(layer))
+        {
+            appearance = default;
+            return false;
+        }
+
+        var graphic = ResolveGraphicStyle(document, entity, layer);
         var strokeColor = entity.ColorSource switch
         {
-            CadColorSource.ByBlock => byBlockColor ?? layer.Color,
-            CadColorSource.Explicit when graphicStyle is not null => graphicStyle.StrokeColor,
-            _ => layer.Color
+            CadColorSource.ByBlock when blockStyle is { } block => block.ReferenceColor,
+            CadColorSource.ByLayer => ResolveLayerColor(document, layer),
+            _ => graphic?.StrokeColor ?? ResolveLayerColor(document, layer)
         };
-
-        var rawWeight = entity.UseLayerLineWeight
-            ? layer.LineWeight.Value
-            : entity.LineWeight?.Value ?? graphicStyle?.LineWeight.Value ?? layer.LineWeight.Value;
-        var strokeWidth = Math.Max(0.05, rawWeight * Math.Max(0.01, scaleHint));
-
-        var dashPattern = ResolveDashPattern(document, entity, graphicStyle, layer, strokeWidth);
+        var strokeWidth = Math.Max(ResolveLineWeight(entity, layer, graphic), 0.01);
+        var lineType = graphic is not null && document.LineTypes.TryGetValue(graphic.LineTypeId, out var resolvedLineType)
+            ? resolvedLineType
+            : null;
+        var dashPattern = ResolveDashPattern(entity.StrokeStyle, lineType, strokeWidth, ResolveMaximumScale(ownerToOutput));
 
         CadColor? solidFill = null;
         CadHatchFillStyle? hatchFill = null;
         CadGradientFillStyle? gradientFill = null;
-        if (entity is ICadFillStyledEntity fillable && fillable.FillStyleId is { } fillId &&
-            document.TryGetStyle(fillId, out var fillObj))
+        if (entity.GetEffectiveFillStyleId() is { } fillId && document.TryGetStyle(fillId, out var fillObj))
         {
             if (fillObj is CadGradientFillStyle gradient)
             {
                 if (gradient.IsSolid && gradient.Stops.Count > 0)
                     solidFill = gradient.Stops[0].Color;
-                else
+                else if (gradient.Stops.Count > 0)
                     gradientFill = gradient;
             }
             else if (fillObj is CadHatchFillStyle hatch)
@@ -173,7 +257,8 @@ internal static class CadExportGeometryHelper
         }
 
         var opacity = entity is CadImage img ? img.Opacity : entity is CadOleObject ole ? ole.Opacity : 1.0;
-        return new CadExportAppearance(
+        appearance = new CadExportAppearance(
+            layer,
             strokeColor,
             strokeWidth,
             dashPattern,
@@ -182,47 +267,86 @@ internal static class CadExportGeometryHelper
             solidFill,
             hatchFill,
             gradientFill,
-            Math.Clamp(opacity, 0.0, 1.0));
+            double.IsFinite(opacity) ? Math.Clamp(opacity, 0.0, 1.0) : 1.0);
+        return true;
+    }
+
+    public static double ResolveMaximumScale(CadMatrixD matrix)
+    {
+        var scaleX = Math.Sqrt(matrix.M11 * matrix.M11 + matrix.M12 * matrix.M12);
+        var scaleY = Math.Sqrt(matrix.M21 * matrix.M21 + matrix.M22 * matrix.M22);
+        var scale = Math.Max(scaleX, scaleY);
+        return double.IsFinite(scale) && scale > double.Epsilon ? scale : double.Epsilon;
+    }
+
+    private static CadLayer? ResolveEffectiveLayer(CadDocument document, LayerId layerId, CadExportBlockStyle? blockStyle)
+    {
+        if (layerId.Equals(LayerId.Default) && blockStyle is { } containingBlock)
+            return containingBlock.EffectiveLayer;
+        return document.TryGetLayer(layerId, out var layer) ? layer : null;
+    }
+
+    private static CadGraphicStyle? ResolveGraphicStyle(CadDocument document, CadEntity entity, CadLayer layer)
+    {
+        var styleId = entity.GetGraphicStyleId() ?? layer.DefaultGraphicStyleId;
+        return styleId is { } id && document.TryGetStyle(id, out var style) && style is CadGraphicStyle graphic
+            ? graphic
+            : null;
+    }
+
+    private static CadColor ResolveLayerColor(CadDocument document, CadLayer layer)
+    {
+        return layer.DefaultGraphicStyleId is { } styleId &&
+               document.TryGetStyle(styleId, out var style) &&
+               style is CadGraphicStyle graphic
+            ? graphic.StrokeColor
+            : layer.Color;
+    }
+
+    private static double ResolveLineWeight(CadEntity entity, CadLayer layer, CadGraphicStyle? graphic)
+    {
+        var weight = entity.UseLayerLineWeight
+            ? layer.LineWeight
+            : entity.LineWeight is { IsByLayer: false } entityWeight
+                ? entityWeight
+                : graphic?.LineWeight is { IsByLayer: false } styleWeight
+                    ? styleWeight
+                    : layer.LineWeight;
+        return weight.IsByLayer || weight.Value <= 0 ? CadLineWeight.Default.Value : weight.Value;
     }
 
     private static double[] ResolveDashPattern(
-        CadDocument document,
-        CadEntity entity,
-        CadGraphicStyle? graphicStyle,
-        CadLayer layer,
-        double strokeWidth)
+        CadStrokeStyle strokeStyle,
+        CadLineTypeDefinition? lineType,
+        double strokeWidth,
+        double ownerScale)
     {
-        var strokeStyle = entity.StrokeStyle;
-        if (strokeStyle.DashStyle != CadStrokeDashStyle.Solid)
+        // A line type is a drawing length, so it scales with blocks and viewports; the floor keeps a zero (dot)
+        // visible as on print, where a dash is at least 1/100 of the pen width.
+        if (lineType is { IsContinuous: false })
         {
-            var unit = Math.Max(0.4, strokeWidth * 2.5);
-            return strokeStyle.DashStyle switch
-            {
-                CadStrokeDashStyle.Dash => [4 * unit, 2 * unit],
-                CadStrokeDashStyle.Dot => [unit, 2 * unit],
-                CadStrokeDashStyle.DashDot => [4 * unit, 2 * unit, unit, 2 * unit],
-                CadStrokeDashStyle.DashDotDot => [4 * unit, 2 * unit, unit, 2 * unit, unit, 2 * unit],
-                _ => []
-            };
+            var result = new double[lineType.DashPattern.Count];
+            for (var i = 0; i < result.Length; i++)
+                result[i] = Math.Max(Math.Abs(lineType.DashPattern[i]) * ownerScale, 0.01 * strokeWidth);
+            return EvenDashArray(result);
         }
 
-        var lineTypeId = graphicStyle?.LineTypeId ??
-            (layer.DefaultGraphicStyleId is { } layerGsId &&
-             document.TryGetStyle(layerGsId, out var layerStyleObj) &&
-             layerStyleObj is CadGraphicStyle layerGs
-                ? layerGs.LineTypeId
-                : LineTypeId.Continuous);
-        if (!lineTypeId.Equals(LineTypeId.Continuous) &&
-            document.LineTypes.TryGetValue(lineTypeId, out var lt) &&
-            !lt.IsContinuous)
+        // Stroke dash styles are multiples of the pen width, as WPF print draws them.
+        return strokeStyle.DashStyle switch
         {
-            var result = new List<double>(lt.DashPattern.Count);
-            foreach (var v in lt.DashPattern)
-                result.Add(Math.Max(0.1, Math.Abs(v)));
-            return result.ToArray();
-        }
-        return [];
+            CadStrokeDashStyle.Dash => [4 * strokeWidth, 2 * strokeWidth],
+            CadStrokeDashStyle.Dot => [0.1 * strokeWidth, 2 * strokeWidth],
+            CadStrokeDashStyle.DashDot => [4 * strokeWidth, 2 * strokeWidth, 0.1 * strokeWidth, 2 * strokeWidth],
+            CadStrokeDashStyle.DashDotDot =>
+                [4 * strokeWidth, 2 * strokeWidth, 0.1 * strokeWidth, 2 * strokeWidth, 0.1 * strokeWidth, 2 * strokeWidth],
+            _ => []
+        };
     }
+
+    // SVG repeats an odd dash list to make it even (WPF and PDF do too), so odd lists are doubled here explicitly
+    // to keep the same result in every viewer.
+    private static double[] EvenDashArray(double[] dashes) =>
+        dashes.Length % 2 == 0 ? dashes : [.. dashes, .. dashes];
 
     public static List<CadExportCubic> ApproximatePrimitiveAsCubics(CadPlanarPrimitive primitive, CadMatrixD transform)
     {
@@ -284,6 +408,113 @@ internal static class CadExportGeometryHelper
         return result;
     }
 
+    /// <summary>
+    /// The hatch lines of <paramref name="style"/> over <paramref name="localBounds"/> (the entity's frame, <see
+    /// cref="CadGradientFillLayout.GetFrameBounds"/>: a rotated rectangle or ellipse before its rotation, which the
+    /// caller applies), laid out like the screen (Direct2DHatchRenderer) and print: anchored at the bounds' top-left
+    /// corner plus HatchOrigin, HatchAngle in radians and pattern line angles in degrees, each line keeping its dash
+    /// pattern. Lines are clipped by the caller. At most <paramref name="maxLinesPerFamily"/> lines are drawn per
+    /// family; denser families keep every n-th line so the rest stay on the pattern grid.
+    /// </summary>
+    public static List<CadExportHatchFamily> BuildHatchFamilies(
+        CadRectD localBounds,
+        CadHatchPatternDefinition pattern,
+        CadHatchFillStyle style,
+        int maxLinesPerFamily = 400) =>
+        BuildHatchFamilies(localBounds, pattern, style.HatchScale, style.HatchAngle, style.HatchOrigin, maxLinesPerFamily);
+
+    public static List<CadExportHatchFamily> BuildHatchFamilies(
+        CadRectD localBounds,
+        CadHatchPatternDefinition pattern,
+        double scale,
+        double angleRadians,
+        CadPointD hatchOrigin,
+        int maxLinesPerFamily = 400)
+    {
+        var families = new List<CadExportHatchFamily>();
+        if (localBounds.IsEmpty || !(scale > 0) || !double.IsFinite(scale) || !double.IsFinite(angleRadians) ||
+            !double.IsFinite(localBounds.Width) || !double.IsFinite(localBounds.Height))
+        {
+            return families;
+        }
+
+        var cosA = Math.Cos(angleRadians);
+        var sinA = Math.Sin(angleRadians);
+        CadVectorD Rotate(CadVectorD v) => new(v.X * cosA - v.Y * sinA, v.X * sinA + v.Y * cosA);
+
+        Span<CadPointD> corners =
+        [
+            new(localBounds.MinX, localBounds.MinY),
+            new(localBounds.MaxX, localBounds.MinY),
+            new(localBounds.MaxX, localBounds.MaxY),
+            new(localBounds.MinX, localBounds.MaxY)
+        ];
+        var anchor = new CadPointD(localBounds.MinX + hatchOrigin.X, localBounds.MaxY + hatchOrigin.Y);
+
+        foreach (var line in pattern.Lines)
+        {
+            var theta = line.Angle * Math.PI / 180.0 + angleRadians;
+            var dir = new CadVectorD(Math.Cos(theta), Math.Sin(theta));
+            if (!double.IsFinite(dir.X) || !double.IsFinite(dir.Y))
+                continue;
+            var normal = new CadVectorD(-dir.Y, dir.X);
+            var offset = Rotate(line.Offset) * scale;
+            var normalStep = offset.Dot(normal);
+            if (Math.Abs(normalStep) <= 1e-9)
+                normalStep = Math.Max(offset.Length, 1e-9);
+            var alongStep = offset.Dot(dir);
+
+            if (!TryNormalizeDashes(line.DashPattern, scale, out var dashes, out var phase))
+                continue; // only gaps: the line is never drawn
+            var cycle = 0.0;
+            foreach (var d in dashes)
+                cycle += d;
+
+            var origin = anchor + Rotate(line.Origin - CadPointD.Origin) * scale;
+            var minNormal = double.PositiveInfinity;
+            var maxNormal = double.NegativeInfinity;
+            var minAlong = double.PositiveInfinity;
+            var maxAlong = double.NegativeInfinity;
+            foreach (var corner in corners)
+            {
+                var relative = corner - origin;
+                minNormal = Math.Min(minNormal, relative.Dot(normal));
+                maxNormal = Math.Max(maxNormal, relative.Dot(normal));
+                minAlong = Math.Min(minAlong, relative.Dot(dir));
+                maxAlong = Math.Max(maxAlong, relative.Dot(dir));
+            }
+
+            // Line numbers stay doubles: far from the pattern origin they exceed int.
+            var a = minNormal / normalStep;
+            var b = maxNormal / normalStep;
+            var first = Math.Floor(Math.Min(a, b)) - 1;
+            var last = Math.Ceiling(Math.Max(a, b)) + 1;
+            if (!double.IsFinite(first) || !double.IsFinite(last))
+                continue;
+            var lineStep = Math.Max(1.0, Math.Ceiling((last - first + 1) / Math.Max(1, maxLinesPerFamily)));
+            var lineCount = (long)Math.Floor((last - first) / lineStep);
+            var margin = Math.Abs(normalStep) * lineStep;
+
+            var family = new CadExportHatchFamily(dir, dashes, phase, (int)Math.Min(lineCount + 1, 1 << 20));
+            for (long k = 0; k <= lineCount; k++)
+            {
+                var index = first + k * lineStep;
+                var basePoint = origin + offset * index;
+                var alongOffset = alongStep * index;
+                var startDistance = minAlong - alongOffset - margin;
+                var endDistance = maxAlong - alongOffset + margin;
+                // Start on a whole dash cycle from the line's own origin, so every segment shares phase 0.
+                if (cycle > 1e-12 && double.IsFinite(startDistance / cycle))
+                    startDistance = Math.Floor(startDistance / cycle) * cycle;
+                family.Segments.Add((basePoint + dir * startDistance, basePoint + dir * endDistance));
+            }
+            if (family.Segments.Count > 0)
+                families.Add(family);
+        }
+        return families;
+    }
+
+    /// <summary>Solid line segments of a pattern anchored at the bounds' top-left corner (dashes ignored).</summary>
     public static List<(CadPointD Start, CadPointD End)> BuildHatchPatternSegments(
         CadRectD localBounds,
         CadHatchPatternDefinition pattern,
@@ -292,86 +523,268 @@ internal static class CadExportGeometryHelper
         int maxLinesPerFamily = 400)
     {
         var segments = new List<(CadPointD, CadPointD)>();
-        if (localBounds.IsEmpty || scale <= 0)
-            return segments;
-
-        var diag = Math.Sqrt(localBounds.Width * localBounds.Width + localBounds.Height * localBounds.Height);
-        if (diag <= 1e-6)
-            return segments;
-        var center = localBounds.Center;
-        var halfExtent = diag * 0.75;
-
-        foreach (var line in pattern.Lines)
-        {
-            var theta = line.Angle * Math.PI / 180.0 + angleRadians;
-            var dir = new CadVectorD(Math.Cos(theta), Math.Sin(theta));
-            var normal = new CadVectorD(-dir.Y, dir.X);
-
-            var cosA = Math.Cos(angleRadians);
-            var sinA = Math.Sin(angleRadians);
-            var offX = line.Offset.X * scale;
-            var offY = line.Offset.Y * scale;
-            var rotOff = new CadVectorD(offX * cosA - offY * sinA, offX * sinA + offY * cosA);
-            var spacing = Math.Abs(rotOff.X * normal.X + rotOff.Y * normal.Y);
-            if (spacing <= 1e-5)
-                continue;
-
-            var minSpacing = diag / maxLinesPerFamily;
-            if (spacing < minSpacing)
-                spacing = minSpacing;
-
-            var origX = line.Origin.X * scale;
-            var origY = line.Origin.Y * scale;
-            var baseOrigin = new CadPointD(origX * cosA - origY * sinA, origX * sinA + origY * cosA);
-
-            var relCenter = new CadVectorD(center.X - baseOrigin.X, center.Y - baseOrigin.Y);
-            var centerProj = relCenter.X * normal.X + relCenter.Y * normal.Y;
-            // Line numbers stay doubles. Far from the pattern origin they exceed int: the cast saturated, the first and
-            // last line became the same int, and the loop counter then wrapped around instead of ending.
-            var first = Math.Floor((centerProj - halfExtent) / spacing);
-            var last = Math.Ceiling((centerProj + halfExtent) / spacing);
-            if (!double.IsFinite(first) || !double.IsFinite(last))
-                continue;
-            if (last - first > maxLinesPerFamily)
-            {
-                var mid = Math.Truncate((first + last) / 2);
-                first = mid - maxLinesPerFamily / 2;
-                last = mid + maxLinesPerFamily / 2;
-            }
-
-            var lineCount = (int)(last - first);
-            for (var k = 0; k <= lineCount; k++)
-            {
-                var offset = (first + k) * spacing;
-                var lineOrigin = new CadPointD(
-                    baseOrigin.X + normal.X * offset,
-                    baseOrigin.Y + normal.Y * offset);
-                var alongCenter = (center.X - lineOrigin.X) * dir.X + (center.Y - lineOrigin.Y) * dir.Y;
-                var p0 = new CadPointD(
-                    lineOrigin.X + dir.X * (alongCenter - halfExtent),
-                    lineOrigin.Y + dir.Y * (alongCenter - halfExtent));
-                var p1 = new CadPointD(
-                    lineOrigin.X + dir.X * (alongCenter + halfExtent),
-                    lineOrigin.Y + dir.Y * (alongCenter + halfExtent));
-                segments.Add((p0, p1));
-            }
-        }
+        foreach (var family in BuildHatchFamilies(localBounds, pattern, scale, angleRadians, CadPointD.Origin, maxLinesPerFamily))
+            segments.AddRange(family.Segments);
         return segments;
     }
 
-    public static string FormatNumber(double value)
+    /// <summary>
+    /// Turns a .pat dash list (positive dash, negative gap, zero dot) into the alternating dash, gap... form SVG and
+    /// PDF stroke with, starting with a dash. <paramref name="phase"/> is where the original pattern's start lies in
+    /// the result. Returns an empty list for a solid line and false for a line of gaps only.
+    /// </summary>
+    internal static bool TryNormalizeDashes(IReadOnlyList<double> pattern, double scale, out double[] dashes, out double phase)
     {
-        if (!double.IsFinite(value) || Math.Abs(value) < 1e-9)
-            return "0";
-        return Math.Round(value, 4).ToString("0.####", CultureInfo.InvariantCulture);
+        phase = 0;
+        dashes = [];
+        if (pattern.Count == 0)
+            return true;
+
+        var kinds = new List<(bool IsDash, double Length)>(pattern.Count);
+        foreach (var value in pattern)
+        {
+            if (!double.IsFinite(value))
+                continue;
+            kinds.Add((value >= 0, Math.Abs(value) * Math.Abs(scale)));
+        }
+        var hasDash = kinds.Exists(static k => k.IsDash);
+        var hasGap = kinds.Exists(static k => !k.IsDash && k.Length > 0);
+        if (!hasDash)
+            return false;
+        if (!hasGap)
+            return true;
+
+        // Start at a dash whose cyclic predecessor is a gap, then merge runs of the same kind.
+        var start = 0;
+        for (var i = 0; i < kinds.Count; i++)
+        {
+            var previous = kinds[(i - 1 + kinds.Count) % kinds.Count];
+            if (kinds[i].IsDash && !previous.IsDash)
+            {
+                start = i;
+                break;
+            }
+        }
+        var before = 0.0;
+        for (var i = 0; i < start; i++)
+            before += kinds[i].Length;
+
+        var merged = new List<double>(kinds.Count);
+        var lastIsDash = false;
+        for (var n = 0; n < kinds.Count; n++)
+        {
+            var item = kinds[(start + n) % kinds.Count];
+            if (merged.Count > 0 && item.IsDash == lastIsDash)
+                merged[^1] += item.Length;
+            else
+                merged.Add(item.Length);
+            lastIsDash = item.IsDash;
+        }
+
+        var cycle = 0.0;
+        foreach (var length in merged)
+            cycle += length;
+        if (!(cycle > 1e-12) || !double.IsFinite(cycle))
+            return true;
+        dashes = merged.ToArray();
+        phase = PositiveModulo(cycle - before, cycle);
+        return true;
     }
 
-    public static string ToHexRgb(CadColor color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
-
-    public static double EstimateMatrixScale(CadMatrixD matrix)
+    /// <summary>
+    /// Hatch dashes in output units: <paramref name="scaleAlong"/> output units per entity unit along the lines.
+    /// A dot becomes a dash of <paramref name="dotLength"/> taken from the gap after it, as the screen draws a dot one
+    /// pen width long.
+    /// </summary>
+    public static double[] ScaleHatchDashes(double[] dashes, double scaleAlong, double dotLength)
     {
-        var sx = Math.Sqrt(matrix.M11 * matrix.M11 + matrix.M12 * matrix.M12);
-        var sy = Math.Sqrt(matrix.M21 * matrix.M21 + matrix.M22 * matrix.M22);
-        return (sx + sy) * 0.5;
+        var result = new double[dashes.Length];
+        for (var i = 0; i < dashes.Length; i++)
+            result[i] = dashes[i] * scaleAlong;
+        for (var i = 0; i < result.Length; i += 2)
+        {
+            if (result[i] >= dotLength)
+                continue;
+            var extra = dotLength - result[i];
+            result[i] = dotLength;
+            result[i + 1] = Math.Max(0, result[i + 1] - extra);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Lays out a text entity like the screen and print: font size Height * FontSizeScale, the text style's width
+    /// factor and oblique angle, and Position at the bottom-left of the whole block with the first line on top.
+    /// </summary>
+    public static CadExportTextLayout LayoutText(CadDocument document, CadText text)
+    {
+        var style = text.TextStyleId is { } styleId && document.TryGetStyle(styleId, out var styleObj) &&
+                    styleObj is CadTextStyle textStyle
+            ? textStyle
+            : null;
+        var fontSize = text.Height * CadText.FontSizeScale;
+        var lines = SplitLines(text.Text);
+
+        // The measured bounds hold every line (Direct2DTextServices); the layout's top is drawn at
+        // Position.Y + MinY + MaxY (CadVectorPrintRenderer.DrawText).
+        double lineHeight;
+        double top;
+        var local = text.LocalBounds;
+        if (!text.RequiresBoundsMeasurement && !local.IsEmpty && local.Height > 0)
+        {
+            lineHeight = local.Height / lines.Length;
+            top = local.MinY + local.MaxY;
+        }
+        else
+        {
+            lineHeight = text.Height * UnmeasuredLineHeightFactor;
+            top = lineHeight * lines.Length;
+        }
+
+        var widthFactor = style is { WidthFactor: var w } && double.IsFinite(w) && w > 0 ? w : 1.0;
+        var shear = style is { ObliqueAngle: var o } && double.IsFinite(o)
+            ? Math.Tan(Math.Clamp(o, -MaximumObliqueRadians, MaximumObliqueRadians))
+            : 0.0;
+        var textToOwner = new CadMatrixD(widthFactor, 0, shear, 1, 0, 0) *
+                          CadMatrixD.CreateRotation(text.RotationRadians) *
+                          CadMatrixD.CreateTranslation(text.Position.X, text.Position.Y);
+
+        var result = new CadExportTextLine[lines.Length];
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var baseline = top - i * lineHeight - lineHeight * BaselineShareOfLineHeight;
+            result[i] = new CadExportTextLine(lines[i], CadMatrixD.CreateTranslation(0, baseline) * textToOwner);
+        }
+
+        var family = string.IsNullOrWhiteSpace(style?.FontFamily) ? DefaultFontFamily : style.FontFamily.Trim();
+        return new CadExportTextLayout(family, style?.IsBold == true, style?.IsItalic == true, fontSize, result);
+    }
+
+    /// <summary>The background of inverted text: its padded bounds turned with the text, as print draws it.</summary>
+    public static CadMatrixD InvertedTextBackgroundToOwner(CadText text) =>
+        CadMatrixD.CreateRotation(text.RotationRadians, text.Position);
+
+    private static string[] SplitLines(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+
+    /// <summary>
+    /// Maps the unit square (u right, v down from the top-left corner) onto an image's frame, turned by its rotation.
+    /// </summary>
+    public static CadMatrixD ImageUnitSquareToOwner(CadRectD frame, double rotationRadians) =>
+        new CadMatrixD(frame.Width, 0, 0, -frame.Height, frame.MinX, frame.MaxY) *
+        CadMatrixD.CreateRotation(rotationRadians, frame.Center);
+
+    public static string FormatNumber(double value)
+    {
+        Span<char> buffer = stackalloc char[NumberBufferLength];
+        return new string(buffer[..FormatNumber(value, buffer)]);
+    }
+
+    /// <summary>Longest text <see cref="FormatNumber(double, Span{char})"/> writes.</summary>
+    public const int NumberBufferLength = 352;
+
+    /// <summary>
+    /// Writes <paramref name="value"/> rounded to 4 decimals without trailing zeros, invariant culture; non-finite
+    /// values and values that round to zero write "0".
+    /// </summary>
+    public static int FormatNumber(double value, Span<char> destination)
+    {
+        var rounded = double.IsFinite(value) ? Math.Round(value, 4) : 0.0;
+        if (Math.Abs(rounded) < 1e-9)
+        {
+            destination[0] = '0';
+            return 1;
+        }
+        int written;
+        if (Math.Abs(rounded) < 1e15 && rounded == Math.Floor(rounded))
+        {
+            ((long)rounded).TryFormat(destination, out written, default, CultureInfo.InvariantCulture);
+            return written;
+        }
+        rounded.TryFormat(destination, out written, "F4", CultureInfo.InvariantCulture);
+        while (written > 0 && destination[written - 1] == '0')
+            written--;
+        if (written > 0 && destination[written - 1] == '.')
+            written--;
+        return written;
+    }
+
+    /// <summary>ASCII form of <see cref="FormatNumber(double, Span{char})"/>.</summary>
+    public static int FormatNumber(double value, Span<byte> destination)
+    {
+        Span<char> chars = stackalloc char[NumberBufferLength];
+        var length = FormatNumber(value, chars);
+        for (var i = 0; i < length; i++)
+            destination[i] = (byte)chars[i];
+        return length;
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> with what XML 1.0 cannot hold removed: control characters other than tab, line feed
+    /// and carriage return are dropped, and unpaired surrogates and U+FFFE/U+FFFF become U+FFFD. DXF import can carry
+    /// them into text and layer names, and one of them made the whole SVG export fail.
+    /// </summary>
+    public static string SanitizeXml(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return string.Empty;
+        var firstInvalid = FindInvalidXmlChar(text);
+        if (firstInvalid < 0)
+            return text;
+
+        var builder = new System.Text.StringBuilder(text.Length);
+        builder.Append(text, 0, firstInvalid);
+        for (var i = firstInvalid; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                builder.Append(c).Append(text[i + 1]);
+                i++;
+            }
+            else if (char.IsSurrogate(c) || IsNonCharacter(c))
+            {
+                builder.Append(ReplacementCharacter);
+            }
+            else if (c >= 0x20 || c is '\t' or '\n' or '\r')
+            {
+                builder.Append(c);
+            }
+        }
+        return builder.ToString();
+    }
+
+    private static int FindInvalidXmlChar(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c < 0x20)
+            {
+                if (c is not ('\t' or '\n' or '\r'))
+                    return i;
+            }
+            else if (char.IsHighSurrogate(c))
+            {
+                if (i + 1 >= text.Length || !char.IsLowSurrogate(text[i + 1]))
+                    return i;
+                i++;
+            }
+            else if (char.IsLowSurrogate(c) || IsNonCharacter(c))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private const char ReplacementCharacter = (char)0xFFFD;
+
+    private static bool IsNonCharacter(char c) => c >= (char)0xFFFE;
+
+    private static double PositiveModulo(double value, double divisor)
+    {
+        var result = value % divisor;
+        return result < 0 ? result + divisor : result;
     }
 }

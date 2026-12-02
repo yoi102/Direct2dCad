@@ -2,6 +2,8 @@ using Direct2dCad.Commands.Clipboard;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
+using Direct2dCad.Db.Data.Styles;
+using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.Commands;
@@ -16,6 +18,12 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
     private readonly List<EntityId> _explodedIds = [];
     private readonly List<EntityId> _createdDirectIds = [];
     private readonly List<PasteEntitiesCommand> _blockPastes = [];
+    // Styles and hatch patterns made so exploded children keep their look. Undo removes them and redo adds the same
+    // instances back, so their ids stay valid for the children and for later commands.
+    private readonly List<CadStyle> _createdStyles = [];
+    private readonly List<CadHatchPatternDefinition> _createdHatchPatterns = [];
+    // The pieces of each exploded entity, in the order they were created at the end of their owner's draw order.
+    private readonly List<Placement> _placements = [];
     private bool _executed;
 
     public ExplodeEntitiesCommand(IEnumerable<EntityId> entityIds)
@@ -58,13 +66,15 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
         // Combined once at the end: combining per reference copied every earlier change each time, which grew with the
         // square of the reference count (8,000 references took 16 s and allocated 36 GB).
         var changes = new List<CadDocumentChangeSet>();
+        var appearance = new ExplodeBlockAppearance(document, _createdStyles, _createdHatchPatterns);
         try
         {
             foreach (var entity in targets)
             {
+                var firstCreated = allCreated.Count;
                 if (entity is CadBlockReference reference)
                 {
-                    var pasteChange = ExplodeBlockReference(document, reference, allCreated);
+                    var pasteChange = ExplodeBlockReference(document, reference, allCreated, appearance);
                     if (pasteChange is not null)
                         changes.Add(pasteChange);
                     reference.Erase();
@@ -76,8 +86,17 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
                     entity.Erase();
                     _explodedIds.Add(entity.Id);
                 }
+
+                if (allCreated.Count > firstCreated)
+                {
+                    _placements.Add(new Placement(
+                        entity.OwnerBlockId,
+                        entity.Id,
+                        allCreated.GetRange(firstCreated, allCreated.Count - firstCreated)));
+                }
             }
 
+            PlacePieces(document);
             CreatedEntityIds = allCreated.ToArray();
             _executed = true;
             return CadDocumentChangeSet.Combine([.. changes, BuildChangeSet(document, undo: false)]);
@@ -96,9 +115,17 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
             }
             for (var i = _createdDirectIds.Count - 1; i >= 0; i--)
                 document.RemoveEntity(_createdDirectIds[i]);
+            // Only the removed copies used these.
+            for (var i = _createdStyles.Count - 1; i >= 0; i--)
+                document.RemoveStyleCore(_createdStyles[i].Id);
+            for (var i = _createdHatchPatterns.Count - 1; i >= 0; i--)
+                document.RemoveHatchPatternCore(_createdHatchPatterns[i].Id);
             _explodedIds.Clear();
             _createdDirectIds.Clear();
             _blockPastes.Clear();
+            _placements.Clear();
+            _createdStyles.Clear();
+            _createdHatchPatterns.Clear();
             CreatedEntityIds = [];
             document.RefreshBlockReferenceBounds();
             throw;
@@ -119,11 +146,41 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
         foreach (var id in _explodedIds)
             document.GetEntity(id).Restore();
 
+        // The erased pieces go back to the end of the draw order, where they were created: earlier commands recorded
+        // draw-order positions (Create Block puts entities back at theirs) that pieces left in the middle would shift.
+        foreach (var group in _placements.GroupBy(placement => placement.OwnerBlockId))
+            document.MoveEntitiesToEnd(group.Key, group.SelectMany(placement => placement.Pieces).ToArray());
+
+        // Erased children that still use them wait for a redo, which adds them back first.
+        for (var i = _createdStyles.Count - 1; i >= 0; i--)
+        {
+            var styleId = _createdStyles[i].Id;
+            if (document.Styles.ContainsKey(styleId) && document.GetLiveStyleReferenceCount(styleId) == 0)
+                document.RemoveStyleCore(styleId);
+        }
+        for (var i = _createdHatchPatterns.Count - 1; i >= 0; i--)
+        {
+            var patternId = _createdHatchPatterns[i].Id;
+            if (document.HatchPatterns.ContainsKey(patternId) && document.GetHatchPatternReferenceCount(patternId) == 0)
+                document.RemoveHatchPatternCore(patternId);
+        }
+
         return CadDocumentChangeSet.Combine([.. changes, BuildChangeSet(document, undo: true)]);
     }
 
     private CadDocumentChangeSet Redo(CadDocument document)
     {
+        foreach (var pattern in _createdHatchPatterns)
+        {
+            if (!document.HatchPatterns.ContainsKey(pattern.Id))
+                document.AddHatchPatternCore(pattern);
+        }
+        foreach (var style in _createdStyles)
+        {
+            if (!document.Styles.ContainsKey(style.Id))
+                document.AddStyleCore(style);
+        }
+
         var changes = new List<CadDocumentChangeSet>(_blockPastes.Count + 1);
         foreach (var paste in _blockPastes)
             changes.Add(paste.Execute(document));
@@ -131,20 +188,40 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
             document.GetEntity(id).Restore();
         foreach (var id in _explodedIds)
             document.GetEntity(id).Erase();
+        PlacePieces(document);
 
         return CadDocumentChangeSet.Combine([.. changes, BuildChangeSet(document, undo: false)]);
+    }
+
+    // The pieces are created on top of everything; they belong where the exploded entity was drawn. One pass per block.
+    private void PlacePieces(CadDocument document)
+    {
+        foreach (var group in _placements.GroupBy(placement => placement.OwnerBlockId))
+        {
+            document.PlaceEntitiesAfter(
+                group.Key,
+                group.ToDictionary(placement => placement.AnchorId, placement => placement.Pieces));
+        }
     }
 
     private CadDocumentChangeSet? ExplodeBlockReference(
         CadDocument document,
         CadBlockReference reference,
-        List<EntityId> allCreated)
+        List<EntityId> allCreated,
+        ExplodeBlockAppearance appearance)
     {
         var definition = document.GetBlock(reference.DefinitionBlockId);
-        var childIds = definition.EntityIds
-            .Where(id => document.TryGetEntity(id, out var child) && child is { IsErased: false })
+        // In the order the block draws them (layer priority, z-index, then position), so that order survives when
+        // they all take the reference's place.
+        var priorities = document.DocumentSettings.LayerDrawingPriority;
+        var children = definition.EntityIds
+            .Select(id => document.TryGetEntity(id, out var child) ? child : null)
+            .Where(child => child is { IsErased: false })
+            .Select(child => child!)
+            .OrderBy(child => priorities.GetPriority(child.LayerId))
+            .ThenBy(child => child.ZIndex)
             .ToArray();
-        if (childIds.Length == 0)
+        if (children.Length == 0)
             return null;
 
         var scaleX = reference.ScaleX;
@@ -156,14 +233,15 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
             throw new NotSupportedException($"Cannot explode non-uniformly scaled block '{definition.Name}'.");
         // Mirrored on one axis, the block draws text, images and OLE objects reversed. Those entities have no mirrored
         // form: mirroring one turns it half a turn instead, upside down, so exploding would change the drawing.
-        if ((scaleX < 0) != (scaleY < 0) &&
-            childIds.Select(document.GetEntity).FirstOrDefault(IsUnmirrorable) is { } unmirrorable)
+        // Dimensions are let through: their text is laid out readable whatever the transform, as after MIRROR or after
+        // exploding a turned block, and their measured geometry mirrors exactly.
+        if ((scaleX < 0) != (scaleY < 0) && children.FirstOrDefault(IsUnmirrorable) is { } unmirrorable)
         {
             throw new NotSupportedException(
                 $"Cannot explode mirrored block '{definition.Name}': it contains {DescribeUnmirrorable(unmirrorable)}, which cannot be mirrored.");
         }
 
-        var snapshot = CadClipboardSnapshotFactory.Create(document, childIds);
+        var snapshot = CadClipboardSnapshotFactory.Create(document, children.Select(child => child.Id));
         if (snapshot is null)
             return null;
 
@@ -175,6 +253,7 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
         var pasteChanges = paste.Execute(document);
         _blockPastes.Add(paste);
 
+        var placement = CadBlockPlacement.Of(definition, reference);
         var baseOffset = new CadVectorD(-definition.BasePoint.X, -definition.BasePoint.Y);
         var posOffset = new CadVectorD(reference.Position.X, reference.Position.Y);
         var canInheritReferenceLayer = !reference.LayerId.Equals(LayerId.Default) &&
@@ -183,6 +262,9 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
         foreach (var createdId in paste.CreatedEntityIds)
         {
             var child = document.GetEntity(createdId);
+            var fill = appearance.CaptureFill(child);
+            var drawnStyle = child.ColorSource == CadColorSource.ByBlock ? appearance.ResolveDrawnGraphicStyle(child) : null;
+
             if (!baseOffset.NearEquals(CadVectorD.Zero))
                 CadEntityTransform.Translate(child, baseOffset);
             if (Math.Abs(absX - 1.0) > 1e-9)
@@ -196,15 +278,16 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
             if (!posOffset.NearEquals(CadVectorD.Zero))
                 CadEntityTransform.Translate(child, posOffset);
 
+            if (fill is { } fillFrame)
+                appearance.TransformFill(child, fillFrame, placement);
+
+            // The block drew all of them in the reference's slot; its z-index keeps them there.
+            child.SetZIndex(reference.ZIndex);
+
             if (canInheritReferenceLayer && child.LayerId.Equals(LayerId.Default))
                 document.ChangeEntityLayer(child.Id, reference.LayerId);
 
-            if (child.ColorSource == CadColorSource.ByBlock)
-            {
-                child.SetColorSource(reference.ColorSource);
-                if (reference.ColorSource == CadColorSource.Explicit && reference.GraphicStyleId is { } refStyleId)
-                    child.SetGraphicStyleId(refStyleId);
-            }
+            appearance.ResolveByBlockColor(reference, child, drawnStyle);
 
             allCreated.Add(createdId);
         }
@@ -228,6 +311,7 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
         if (primitives.Count == 0)
             throw new InvalidOperationException($"Entity contains no segments to explode: {source.Id}");
 
+        var createdBefore = _createdDirectIds.Count;
         var styleId = source.GetGraphicStyleId();
         foreach (var primitive in primitives)
         {
@@ -276,7 +360,8 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
             allCreated.Add(created.Id);
         }
 
-        if (_createdDirectIds.Count == 0 && _blockPastes.Count == 0)
+        // Per entity: an earlier target's pieces must not let a degenerate curve vanish with nothing in its place.
+        if (_createdDirectIds.Count == createdBefore)
             throw new InvalidOperationException($"Entity contains no explodable geometry: {source.Id}");
     }
 
@@ -284,11 +369,18 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
     {
         var changes = new List<CadEntityChange>(_explodedIds.Count + _createdDirectIds.Count);
         var sourceKind = undo ? CadEntityChangeKind.Created | CadEntityChangeKind.Visibility : CadEntityChangeKind.Deleted | CadEntityChangeKind.Visibility;
-        var createdKind = undo ? CadEntityChangeKind.Deleted | CadEntityChangeKind.Visibility : CadEntityChangeKind.Created | CadEntityChangeKind.Geometry | CadEntityChangeKind.Appearance;
+        var createdKind = undo
+            ? CadEntityChangeKind.Deleted | CadEntityChangeKind.Visibility
+            : CadEntityChangeKind.Created | CadEntityChangeKind.Geometry | CadEntityChangeKind.Appearance | CadEntityChangeKind.DrawOrder;
         foreach (var id in _explodedIds)
             changes.Add(new CadEntityChange(id, sourceKind));
         foreach (var id in _createdDirectIds)
             changes.Add(new CadEntityChange(id, createdKind));
-        return CadCommandGeometryChanges.Resolve(document, changes);
+        var result = CadCommandGeometryChanges.Resolve(document, changes);
+        return _createdStyles.Count > 0 || _createdHatchPatterns.Count > 0
+            ? result.WithTableChanges(CadDocumentTableChangeKind.Styles)
+            : result;
     }
+
+    private sealed record Placement(BlockId OwnerBlockId, EntityId AnchorId, IReadOnlyList<EntityId> Pieces);
 }

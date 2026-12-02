@@ -133,7 +133,7 @@ public partial class SplinePropertyViewModel : EntityPropertyViewModel,
         if (_isRefreshing || !IsClosed || !TryGetSpline(out var spline))
             return;
 
-        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel.CadEditor, EntityId, spline.FillStyleId, value, FillColor);
+        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel, EntityId, value, FillColor);
     }
 
     partial void OnFillColorChanged(CadColor value)
@@ -146,7 +146,7 @@ public partial class SplinePropertyViewModel : EntityPropertyViewModel,
             return;
         }
 
-        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel.CadEditor, EntityId, spline.FillStyleId, SelectedFillStyleOption, value);
+        CirclePropertyViewModel.ApplyFillStyle(_documentViewModel, EntityId, SelectedFillStyleOption, value);
     }
 
     partial void OnStrokeColorChanged(CadColor value)
@@ -394,7 +394,7 @@ public partial class SplinePropertyViewModel : EntityPropertyViewModel,
 
     private void RefreshFillStyleOptions(StyleId? selectedStyleId)
     {
-        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document);
+        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, selectedStyleId);
         OnPropertyChanged(nameof(FillStyleOptions));
         SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, selectedStyleId);
         OnPropertyChanged(nameof(FillControlsEnabled));
@@ -638,7 +638,7 @@ public partial class TransientSplinePropertyViewModel : EntityPropertyViewModel,
 
     private void RefreshFillStyleOptions(StyleId? selectedStyleId)
     {
-        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document);
+        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, selectedStyleId);
         OnPropertyChanged(nameof(FillStyleOptions));
         SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, selectedStyleId);
         OnPropertyChanged(nameof(FillControlsEnabled));

@@ -2,6 +2,7 @@ using Direct2dCad.Client.Common.Settings;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
+using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Rendering;
 using Direct2dCad.Rendering.Transient;
@@ -75,6 +76,30 @@ public sealed class CadPreviewStyleServiceTests
         Assert.True(style.KeepStrokeWidthScreenConstant);
         Assert.Equal(fillColor, style.FillColor);
         Assert.Null(style.HatchFill);
+    }
+
+    [Fact]
+    public void DrawingAndEntityPreviewsCarryAGradientOfSeveralColours()
+    {
+        // Only solid fills and hatches reached the preview, so a gradient-filled shape had no fill while drawn.
+        var document = CadDocument.Create("Gradient preview");
+        CadGradientStop[] stops = [new(0, CadColor.Red), new(0.25, CadColor.Green), new(1, CadColor.Blue)];
+        var fillStyleId = document.CreateGradientFillStyle("Gradient", CadGradientKind.Radial, stops, gradientAngle: 0.75);
+        var rectangle = document.AddRectangle(CadRectD.FromXYWH(0, 0, 20, 10), fillStyleId: fillStyleId);
+        var service = new CadPreviewStyleService(document, CadUserSettings.CreateDefault());
+
+        var drawing = service.CreateEntityPreviewStyle(CadColor.Black, CadLineWeight.ByLayer, CadLineWeight.Default, fillStyleId);
+        var entity = service.CreateEntityPreviewStyle(rectangle);
+
+        foreach (var style in new[] { drawing, entity })
+        {
+            Assert.Null(style.FillColor);
+            Assert.Null(style.HatchFill);
+            var gradient = Assert.IsType<CadTransientGradientFill>(style.GradientFill);
+            Assert.Equal(CadGradientKind.Radial, gradient.Kind);
+            Assert.Equal(stops, gradient.Stops);
+            Assert.Equal(0.75, gradient.GradientAngle);
+        }
     }
 
     [Fact]

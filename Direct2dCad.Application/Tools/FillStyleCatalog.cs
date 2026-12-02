@@ -1,7 +1,9 @@
+using System.Globalization;
 using Direct2dCad.Commands;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
+using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor;
@@ -62,6 +64,34 @@ internal static class FillStyleCatalog
         return options;
     }
 
+    /// <summary>
+    /// The built-in options, plus one for the hatch pattern of <paramref name="shownStyleId"/> when no built-in option
+    /// stands for it (a pattern imported from DXF, for example), so that fill shows its own pattern instead of No Fill.
+    /// </summary>
+    public static IReadOnlyList<FillStyleOption> BuildFillStyleOptions(CadDocument document, StyleId? shownStyleId)
+    {
+        var options = new List<FillStyleOption>(BuildFillStyleOptions(document));
+        AddPatternOption(document, options, shownStyleId);
+        return options;
+    }
+
+    /// <summary>Adds an option for the hatch pattern of <paramref name="styleId"/> when none of the options stands for it.</summary>
+    public static void AddPatternOption(CadDocument document, List<FillStyleOption> options, StyleId? styleId)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(options);
+        if (styleId is not { } id ||
+            !document.Styles.TryGetValue(id, out var style) ||
+            style is not CadHatchFillStyle hatch ||
+            !document.HatchPatterns.TryGetValue(hatch.PatternId, out var pattern) ||
+            FindHatchOption(document, options, hatch) is not null)
+        {
+            return;
+        }
+
+        options.Add(new(id, pattern.Name, FillStyleOptionKind.Hatch, pattern.Name));
+    }
+
     public static FillStyleOption? FindFillStyleOption(
         CadDocument document,
         IReadOnlyList<FillStyleOption> options,
@@ -103,85 +133,175 @@ internal static class FillStyleCatalog
     }
 
     /// <summary>
-    /// Gives entities the fill style an option stands for. A missing shared style or hatch pattern is created
-    /// by commands in the same undo batch as the assignment, so one undo removes both and redo restores both.
-    /// Nothing runs when no style had to be created and <paramref name="isUnchanged"/> accepts the resolved one.
+    /// Gives entities the fill style an option stands for. A hatch keeps each entity's own scale, angle and origin
+    /// when only its colour or pattern changes. A missing shared style or hatch pattern is created by commands in the
+    /// same undo batch as the assignment, so one undo removes both and redo restores both; a derived style the change
+    /// leaves unused is removed in that batch too (see <see cref="AssignFillStylesCommand"/>). Nothing runs when every
+    /// entity already has the resolved style.
     /// </summary>
+    /// <param name="protectedStyleIds">Styles to keep although nothing uses them, such as the drawing defaults.</param>
     public static void ApplyFillStyle(
         CadEditor editor,
         IReadOnlyCollection<EntityId> entityIds,
         FillStyleOption? option,
         CadColor fillColor,
-        Func<StyleId?, bool>? isUnchanged = null)
+        IEnumerable<StyleId> protectedStyleIds)
     {
         ArgumentNullException.ThrowIfNull(editor);
         ArgumentNullException.ThrowIfNull(entityIds);
+        ArgumentNullException.ThrowIfNull(protectedStyleIds);
+        if (entityIds.Count == 0)
+            return;
+
         var batchId = Guid.NewGuid();
         editor.DocumentCommands.ExecuteAtomicBatch(batchId, () =>
         {
+            var document = editor.Document;
             var factory = new CommandFillStyleFactory(editor, batchId);
-            var fillStyleId = ResolveFillStyleId(editor.Document, option, fillColor, factory);
-            if (!factory.CreatedAny && isUnchanged?.Invoke(fillStyleId) == true)
-                return CadDocumentChangeSet.Empty;
-            return editor.ExecuteInBatch(new SetEntityFillStyleCommand(entityIds, fillStyleId), batchId);
+            // Resolved once per current style: entities sharing a style share its hatch parameters.
+            var resolved = new Dictionary<StyleId, StyleId?>();
+            StyleId? unfilledTarget = null;
+            var unfilledResolved = false;
+            return AssignFillStyles(editor, batchId, entityIds, protectedStyleIds, current =>
+            {
+                if (current is not { } currentId)
+                {
+                    if (!unfilledResolved)
+                    {
+                        unfilledTarget = ResolveFillStyleId(document, option, fillColor, factory, template: null);
+                        unfilledResolved = true;
+                    }
+                    return unfilledTarget;
+                }
+                if (!resolved.TryGetValue(currentId, out var target))
+                {
+                    var template = document.Styles.TryGetValue(currentId, out var style) ? style as CadHatchFillStyle : null;
+                    target = ResolveFillStyleId(document, option, fillColor, factory, template);
+                    resolved[currentId] = target;
+                }
+                return target;
+            });
         });
     }
 
+    /// <summary>
+    /// Sets the hatch scale and angle of the entities' hatch fills, keeping pattern, colour and origin. An equal style
+    /// is reused; a derived style the change leaves unused is removed in the same undo step, so stepping a spinner
+    /// does not leave one style behind per value.
+    /// </summary>
+    /// <param name="protectedStyleIds">Styles to keep although nothing uses them, such as the drawing defaults.</param>
     public static void ApplyHatchParameters(
         CadEditor editor,
         IReadOnlyCollection<EntityId> entityIds,
         double hatchScale,
-        double hatchAngleRadians)
+        double hatchAngleRadians,
+        IEnumerable<StyleId> protectedStyleIds)
     {
         ArgumentNullException.ThrowIfNull(editor);
         ArgumentNullException.ThrowIfNull(entityIds);
+        ArgumentNullException.ThrowIfNull(protectedStyleIds);
         if (entityIds.Count == 0 || !double.IsFinite(hatchScale) || hatchScale <= 0 || !double.IsFinite(hatchAngleRadians))
-            return;
-
-        var firstId = entityIds.First();
-        if (!editor.Document.TryGetEntity(firstId, out var firstEntity) || firstEntity is null ||
-            firstEntity.GetFillStyleId() is not { } currentStyleId ||
-            !editor.Document.Styles.TryGetValue(currentStyleId, out var style) ||
-            style is not CadHatchFillStyle hatch)
-        {
-            return;
-        }
-
-        if (Math.Abs(hatch.HatchScale - hatchScale) <= 1e-9 && Math.Abs(hatch.HatchAngle - hatchAngleRadians) <= 1e-9)
             return;
 
         var batchId = Guid.NewGuid();
         editor.DocumentCommands.ExecuteAtomicBatch(batchId, () =>
         {
+            var document = editor.Document;
             var factory = new CommandFillStyleFactory(editor, batchId);
-            var patternName = editor.Document.HatchPatterns.TryGetValue(hatch.PatternId, out var pattern)
-                ? pattern.Name
-                : "Hatch";
-            var targetId = FindHatchFillStyle(
-                               editor.Document,
-                               hatch.PatternId,
-                               hatch.ForegroundColor,
-                               hatchScale,
-                               hatchAngleRadians,
-                               hatch.HatchOrigin,
-                               hatch.IsAnnotative) ??
-                           factory.CreateHatchFillStyle(
-                               $"{CreateHatchFillStyleName(patternName, hatch.ForegroundColor)} ({hatchScale:G4}x {hatchAngleRadians * 180.0 / Math.PI:G4}°)",
-                               hatch.PatternId,
-                               hatch.ForegroundColor,
-                               hatchScale,
-                               hatchAngleRadians,
-                               hatch.HatchOrigin,
-                               hatch.IsAnnotative);
-            return editor.ExecuteInBatch(new SetEntityFillStyleCommand(entityIds, targetId), batchId);
+            var resolved = new Dictionary<StyleId, StyleId?>();
+            return AssignFillStyles(editor, batchId, entityIds, protectedStyleIds, current =>
+            {
+                if (current is not { } currentId ||
+                    !document.Styles.TryGetValue(currentId, out var style) ||
+                    style is not CadHatchFillStyle hatch)
+                {
+                    return current;
+                }
+                if (!resolved.TryGetValue(currentId, out var target))
+                {
+                    target = SameHatchParameters(hatch.HatchScale, hatch.HatchAngle, hatchScale, hatchAngleRadians)
+                        ? currentId
+                        : FindOrCreateHatchFillStyle(document, factory, hatch.PatternId, hatch.ForegroundColor,
+                            hatchScale, hatchAngleRadians, hatch.HatchOrigin, hatch.IsAnnotative);
+                    resolved[currentId] = target;
+                }
+                return target;
+            });
         });
     }
 
+    // Groups the entities by the style they should get and assigns each group with one command, together with the
+    // removal of the derived styles left unused. Entities that keep their style are left alone.
+    private static CadDocumentChangeSet AssignFillStyles(
+        CadEditor editor,
+        Guid batchId,
+        IReadOnlyCollection<EntityId> entityIds,
+        IEnumerable<StyleId> protectedStyleIds,
+        Func<StyleId?, StyleId?> resolveTarget)
+    {
+        var document = editor.Document;
+        var assignments = new Dictionary<StyleId, List<EntityId>>();
+        List<EntityId>? cleared = null;
+        var replaced = new HashSet<StyleId>();
+        foreach (var entityId in entityIds)
+        {
+            var current = document.GetEntity(entityId).GetFillStyleId();
+            var target = resolveTarget(current);
+            if (Nullable.Equals(current, target))
+                continue;
+            if (current is { } currentId)
+                replaced.Add(currentId);
+            if (target is { } targetId)
+            {
+                if (!assignments.TryGetValue(targetId, out var group))
+                    assignments[targetId] = group = [];
+                group.Add(entityId);
+            }
+            else
+            {
+                (cleared ??= []).Add(entityId);
+            }
+        }
+
+        if (assignments.Count == 0 && cleared is null)
+            return CadDocumentChangeSet.Empty;
+
+        var commands = new List<SetEntityFillStyleCommand>(assignments.Count + 1);
+        foreach (var (targetId, group) in assignments)
+            commands.Add(new SetEntityFillStyleCommand(group, targetId));
+        if (cleared is not null)
+            commands.Add(new SetEntityFillStyleCommand(cleared, null));
+        return editor.ExecuteInBatch(new AssignFillStylesCommand(commands, replaced, [.. protectedStyleIds]), batchId);
+    }
+
+    private static StyleId FindOrCreateHatchFillStyle(
+        CadDocument document,
+        IFillStyleFactory factory,
+        HatchPatternId patternId,
+        CadColor color,
+        double hatchScale,
+        double hatchAngle,
+        CadPointD hatchOrigin,
+        bool isAnnotative)
+    {
+        return FindHatchFillStyle(document, patternId, color, hatchScale, hatchAngle, hatchOrigin, isAnnotative) ??
+               factory.CreateHatchFillStyle(
+                   CreateHatchFillStyleName(PatternName(document, patternId), color, hatchScale, hatchAngle),
+                   patternId,
+                   color,
+                   hatchScale,
+                   hatchAngle,
+                   hatchOrigin,
+                   isAnnotative);
+    }
+
+    // The template is the entity's current hatch: a new colour or pattern keeps its scale, angle and origin.
     private static StyleId? ResolveFillStyleId(
         CadDocument document,
         FillStyleOption? option,
         CadColor fillColor,
-        IFillStyleFactory factory)
+        IFillStyleFactory factory,
+        CadHatchFillStyle? template = null)
     {
         if (option is null || option.Kind == FillStyleOptionKind.None)
             return null;
@@ -190,7 +310,7 @@ internal static class FillStyleCatalog
             document.Styles.TryGetValue(styleId, out var existingStyle) &&
             existingStyle is CadFillStyle existingFillStyle)
         {
-            return ResolveFillStyleId(document, existingFillStyle, fillColor, factory);
+            return ResolveFillStyleId(document, existingFillStyle, fillColor, factory, template);
         }
 
         if (option.Kind == FillStyleOptionKind.Solid)
@@ -208,19 +328,15 @@ internal static class FillStyleCatalog
 
             var patternId = FindHatchPattern(document, hatch.Name) ??
                 factory.CreateHatchPattern(hatch.Name, hatch.CreateLines(), hatch.Description);
-            return FindHatchFillStyle(
-                       document,
-                       patternId,
-                       fillColor,
-                       hatchScale: 1.0,
-                       hatchAngle: 0.0,
-                       hatchOrigin: CadPointD.Origin,
-                       isAnnotative: false) ??
-                factory.CreateHatchFillStyle(
-                    CreateHatchFillStyleName(hatch.Name, fillColor),
-                    patternId,
-                    fillColor,
-                    hatchScale: 1.0);
+            return FindOrCreateHatchFillStyle(
+                document,
+                factory,
+                patternId,
+                fillColor,
+                template?.HatchScale ?? 1.0,
+                template?.HatchAngle ?? 0.0,
+                template?.HatchOrigin ?? CadPointD.Origin,
+                template?.IsAnnotative ?? false);
         }
 
         return null;
@@ -258,7 +374,12 @@ internal static class FillStyleCatalog
     public static bool SupportsFillColor(FillStyleOption? option)
         => option is not null && option.Kind != FillStyleOptionKind.None;
 
-    private static StyleId? ResolveFillStyleId(CadDocument document, CadFillStyle fillStyle, CadColor fillColor, IFillStyleFactory factory)
+    private static StyleId? ResolveFillStyleId(
+        CadDocument document,
+        CadFillStyle fillStyle,
+        CadColor fillColor,
+        IFillStyleFactory factory,
+        CadHatchFillStyle? template)
     {
         if (fillStyle is CadGradientFillStyle gradient)
         {
@@ -270,26 +391,16 @@ internal static class FillStyleCatalog
 
         if (fillStyle is CadHatchFillStyle hatch)
         {
-            var patternName = document.HatchPatterns.TryGetValue(hatch.PatternId, out var pattern)
-                ? pattern.Name
-                : "Hatch";
-
-            return FindHatchFillStyle(
-                       document,
-                       hatch.PatternId,
-                       fillColor,
-                       hatch.HatchScale,
-                       hatch.HatchAngle,
-                       hatch.HatchOrigin,
-                       hatch.IsAnnotative) ??
-                   factory.CreateHatchFillStyle(
-                       CreateHatchFillStyleName(patternName, fillColor),
-                       hatch.PatternId,
-                       fillColor,
-                       hatch.HatchScale,
-                       hatch.HatchAngle,
-                       hatch.HatchOrigin,
-                       hatch.IsAnnotative);
+            var parameters = template ?? hatch;
+            return FindOrCreateHatchFillStyle(
+                document,
+                factory,
+                hatch.PatternId,
+                fillColor,
+                parameters.HatchScale,
+                parameters.HatchAngle,
+                parameters.HatchOrigin,
+                parameters.IsAnnotative);
         }
 
         return fillStyle.Id;
@@ -328,12 +439,19 @@ internal static class FillStyleCatalog
             .FirstOrDefault(style =>
                 style.PatternId.Equals(patternId) &&
                 style.ForegroundColor == foregroundColor &&
-                style.HatchScale.Equals(hatchScale) &&
-                style.HatchAngle.Equals(hatchAngle) &&
+                SameHatchParameters(style.HatchScale, style.HatchAngle, hatchScale, hatchAngle) &&
                 style.HatchOrigin == hatchOrigin &&
                 style.IsAnnotative == isAnnotative)
             ?.Id;
     }
+
+    // Degrees typed or stepped in the panel come back through radians, so equal values may differ in the last bits.
+    private static bool SameHatchParameters(double scale, double angle, double otherScale, double otherAngle) =>
+        Math.Abs(scale - otherScale) <= 1e-9 * Math.Max(1.0, Math.Abs(scale)) &&
+        Math.Abs(angle - otherAngle) <= 1e-9;
+
+    private static string PatternName(CadDocument document, HatchPatternId patternId) =>
+        document.HatchPatterns.TryGetValue(patternId, out var pattern) ? pattern.Name : "Hatch";
 
     private static FillStyleOption? FindHatchOption(
         CadDocument document,
@@ -367,12 +485,28 @@ internal static class FillStyleCatalog
             : $"{SolidFillName} {ToColorKey(color)}";
     }
 
-    private static string CreateHatchFillStyleName(string hatchName, CadColor color)
+    private static string CreateHatchFillStyleName(string hatchName, CadColor color, double hatchScale, double hatchAngle)
     {
-        return string.Equals(ToColorKey(color), ToColorKey(DefaultHatchForegroundColor), StringComparison.Ordinal)
+        var name = string.Equals(ToColorKey(color), ToColorKey(DefaultHatchForegroundColor), StringComparison.Ordinal)
             ? hatchName
             : $"{hatchName} {ToColorKey(color)}";
+        return SameHatchParameters(hatchScale, hatchAngle, 1.0, 0.0)
+            ? name
+            : string.Create(CultureInfo.InvariantCulture, $"{name} ({hatchScale:G4}x {hatchAngle * 180.0 / Math.PI:G4}°)");
     }
+
+    // A style named the way this catalog names the styles it derives from an option, a colour, a scale and an angle.
+    // Styles named otherwise were made on purpose (by a DXF import, a tool or the user) and stay until PURGE.
+    private static bool IsDerivedFillStyle(CadDocument document, CadStyle style) => style switch
+    {
+        CadHatchFillStyle hatch => string.Equals(
+            hatch.Name,
+            CreateHatchFillStyleName(PatternName(document, hatch.PatternId), hatch.ForegroundColor, hatch.HatchScale, hatch.HatchAngle),
+            StringComparison.Ordinal),
+        CadGradientFillStyle { IsSolid: true, Stops.Count: > 0 } solid => string.Equals(
+            solid.Name, CreateSolidFillStyleName(solid.Stops[0].Color), StringComparison.Ordinal),
+        _ => false
+    };
 
     private static string ToColorKey(CadColor color)
     {
@@ -405,6 +539,78 @@ internal static class FillStyleCatalog
         public StyleId CreateHatchFillStyle(string name, HatchPatternId patternId, CadColor foregroundColor,
             double hatchScale = 1.0, double hatchAngle = 0.0, CadPointD? hatchOrigin = null, bool isAnnotative = false) =>
             document.CreateHatchFillStyle(name, patternId, foregroundColor, hatchScale, hatchAngle, hatchOrigin, isAnnotative);
+    }
+
+    /// <summary>
+    /// Assigns fill styles, then removes the derived styles the assignment left without any user (erased entities
+    /// count), one undo step named after the assignment. Undo puts the removed styles back before the old styles are
+    /// reassigned; redo repeats the same removals.
+    /// </summary>
+    private sealed class AssignFillStylesCommand(
+        IReadOnlyList<SetEntityFillStyleCommand> assignments,
+        IReadOnlyCollection<StyleId> replacedStyleIds,
+        HashSet<StyleId> protectedStyleIds) : ICadCommand
+    {
+        private readonly List<ICadCommand> _executed = [];
+        private List<DeleteStyleCommand>? _removals;
+
+        public string Name => "Set Entity Fill Style";
+
+        public CadDocumentChangeSet Execute(CadDocument document)
+        {
+            ArgumentNullException.ThrowIfNull(document);
+            _executed.Clear();
+            var changes = new List<CadDocumentChangeSet>(assignments.Count + 1);
+            try
+            {
+                foreach (var assignment in assignments)
+                    changes.Add(Run(document, assignment));
+                _removals ??= FindUnusedDerivedStyles(document);
+                foreach (var removal in _removals)
+                    changes.Add(Run(document, removal));
+            }
+            catch
+            {
+                for (var i = _executed.Count - 1; i >= 0; i--)
+                    _executed[i].Undo(document);
+                _executed.Clear();
+                throw;
+            }
+            return CadDocumentChangeSet.Combine(changes);
+        }
+
+        public CadDocumentChangeSet Undo(CadDocument document)
+        {
+            ArgumentNullException.ThrowIfNull(document);
+            var changes = new List<CadDocumentChangeSet>(_executed.Count);
+            for (var i = _executed.Count - 1; i >= 0; i--)
+                changes.Add(_executed[i].Undo(document));
+            _executed.Clear();
+            return CadDocumentChangeSet.Combine(changes);
+        }
+
+        private CadDocumentChangeSet Run(CadDocument document, ICadCommand command)
+        {
+            var result = command.Execute(document);
+            _executed.Add(command);
+            return result;
+        }
+
+        private List<DeleteStyleCommand> FindUnusedDerivedStyles(CadDocument document)
+        {
+            var removals = new List<DeleteStyleCommand>();
+            foreach (var styleId in replacedStyleIds)
+            {
+                if (!protectedStyleIds.Contains(styleId) &&
+                    document.TryGetStyle(styleId, out var style) && style is not null &&
+                    IsDerivedFillStyle(document, style) &&
+                    document.GetStyleReferenceCount(styleId) == 0)
+                {
+                    removals.Add(new DeleteStyleCommand(styleId));
+                }
+            }
+            return removals;
+        }
     }
 
     // Creates through commands in the caller's batch, so the creation is undone and redone with the assignment.

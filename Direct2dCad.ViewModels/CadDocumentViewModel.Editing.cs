@@ -308,9 +308,9 @@ public partial class CadDocumentViewModel
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException) { ReportEditError(ex); }
         NotifyDrawingUx(); RequestOverlayRender(); return true;
     }
-    private void ReportEditError(Exception ex)
+    private void ReportEditError(Exception ex, string? headline = null)
     {
-        StepInputError = EditFailureMessage(ex);
+        StepInputError = headline ?? EditFailureMessage(ex);
         EditErrorDetail = ex.Message;
         OnPropertyChanged(nameof(EditErrorDetail));
         NotifyEditUx();

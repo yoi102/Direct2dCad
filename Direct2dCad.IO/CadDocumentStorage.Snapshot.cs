@@ -34,16 +34,23 @@ public sealed partial class CadDocumentStorage
         {
             try
             {
+                // The captured sections are already detached from the live document, so they are encoded in parallel.
+                // The bytes never leave memory: no LZ4, and no hostile-file decode budget when they are read back.
+                var sections = payloads.ToArray();
+                var encoded = new SerializedSection[sections.Length];
+                Parallel.For(0, sections.Length, new ParallelOptions { CancellationToken = cancellationToken },
+                    i => encoded[i] = sections[i].Serialize(compress: false));
+                // The captured objects are not needed while the snapshot is built from the bytes.
+                payloads.Clear();
+                Array.Clear(sections);
                 var serialized = new Dictionary<CadSectionKind, SerializedSectionPayload>();
-                foreach (var payload in payloads)
+                foreach (var section in encoded)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var section = payload.Serialize();
                     serialized.Add(section.Kind, new(new(section.Kind,
                         Direct2dCad.IO.Versioning.CadSectionMigrationRegistry.GetCurrentVersion(section.Kind),
                         section.Compression, 0, section.Payload.Length), section.Payload));
                 }
-                var snapshot = LoadFromPayloads(serialized, LoadLimits, cancellationToken);
+                var snapshot = LoadFromPayloads(serialized, LoadLimits, cancellationToken, trustedPayloads: true);
                 if (!string.IsNullOrWhiteSpace(notice)) snapshot.SetCompatibilityReadOnly(notice);
                 return snapshot;
             }

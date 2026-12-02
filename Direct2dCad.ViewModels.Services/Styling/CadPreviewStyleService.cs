@@ -71,7 +71,8 @@ internal readonly struct CadPreviewStyleService(
             CadTransientLinePattern.Solid,
             fill.FillColor,
             KeepStrokeWidthScreenConstant: keepEntityStrokeWidthScreenConstant,
-            HatchFill: fill.HatchFill);
+            HatchFill: fill.HatchFill,
+            GradientFill: fill.GradientFill);
     }
 
     public CadTransientStyle CreateEntityPreviewStyle(CadEntity entity)
@@ -106,7 +107,8 @@ internal readonly struct CadPreviewStyleService(
             KeepStrokeWidthScreenConstant: keepEntityStrokeWidthScreenConstant,
             HatchFill: fill.HatchFill,
             StrokeStyle: strokeStyle,
-            LineType: lineType);
+            LineType: lineType,
+            GradientFill: fill.GradientFill);
     }
 
     public CadTransientStyle CreateDrawingAuxiliaryStyle(CadColor strokeColor)
@@ -147,18 +149,29 @@ internal readonly struct CadPreviewStyleService(
             : lineWeight.Value;
     }
 
-    private (CadColor? FillColor, CadTransientHatchFill? HatchFill) ResolveTransientFill(StyleId? fillStyleId)
+    private (CadColor? FillColor, CadTransientHatchFill? HatchFill, CadTransientGradientFill? GradientFill) ResolveTransientFill(
+        StyleId? fillStyleId)
     {
         if (fillStyleId is not { } styleId ||
             !document.TryGetStyle(styleId, out var style))
         {
-            return (null, null);
+            return (null, null, null);
         }
 
         if (style is CadGradientFillStyle { IsSolid: true } fillStyle)
         {
             var color = fillStyle.Stops[0].Color;
-            return (color.IsTransparent ? null : color, null);
+            return (color.IsTransparent ? null : color, null, null);
+        }
+
+        // Several colours: the preview lays the gradient out over the shape as the committed entity does
+        // (Direct2DGradientFillBrush); it showed no fill at all.
+        if (style is CadGradientFillStyle { Stops.Count: > 0 } gradient)
+        {
+            return (null, null, new CadTransientGradientFill(
+                gradient.GradientKind,
+                gradient.Stops.ToArray(),
+                gradient.GradientAngle));
         }
 
         if (style is CadHatchFillStyle hatchStyle &&
@@ -170,10 +183,10 @@ internal readonly struct CadPreviewStyleService(
                 hatchStyle.HatchScale,
                 hatchStyle.HatchAngle,
                 hatchStyle.HatchOrigin,
-                pattern.Lines.ToArray()));
+                pattern.Lines.ToArray()), null);
         }
 
-        return (null, null);
+        return (null, null, null);
     }
 
     private CadGraphicStyle? ResolveEntityGraphicStyle(CadEntity entity, CadLayer layer)

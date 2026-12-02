@@ -20,6 +20,7 @@ public partial class EntityPropertiesToolboxViewModel : CadToolboxViewModelBase,
     private BlockId? _selectedBlockDefinitionId;
     private (Editor.CadEditor Editor, long DocumentVersion, long SelectionVersion,
         BlockId Owner, BlockId? Definition, CadCanvasToolMode Mode)? _lastSelectionRefresh;
+    private (Editor.CadEditor Editor, long SelectionVersion, BlockId Owner, EntityId[] Ids)? _validSelection;
 
     public EntityPropertiesToolboxViewModel(
         IToolboxLayoutSettingsStore toolboxLayoutSettingsStore,
@@ -59,6 +60,7 @@ public partial class EntityPropertiesToolboxViewModel : CadToolboxViewModelBase,
         OnPropertyChanged(nameof(DocumentViewModel));
         Entity = null;
         _lastSelectionRefresh = null;
+        _validSelection = null;
 
         Refresh();
     }
@@ -123,17 +125,36 @@ public partial class EntityPropertiesToolboxViewModel : CadToolboxViewModelBase,
             return;
 
         var document = _documentViewModel.CadEditor.Document;
-        var activeOwnerBlockId = _documentViewModel.CadEditor.ActiveOwnerBlockId;
-        var validSelectedEntityIds = _documentViewModel.CadEditor.Selection.EntityIds
+        var validSelectedEntityIds = GetValidSelectedEntityIds(_documentViewModel.CadEditor, propertyChanges);
+        var selectedEntity = validSelectedEntityIds.Length == 1 &&
+            document.TryGetEntity(validSelectedEntityIds[0], out var entity) ? entity : null;
+        Show(EntityPropertyPanelBuilders.Build(EntityPropertyPanelBuilders.Selection,
+            CreateRequest(_documentViewModel, validSelectedEntityIds, selectedEntity, propertyChanges)));
+    }
+
+    // The live selected entities of the active owner block. When only entity properties changed and nothing was created
+    // or erased, the previous list still holds and the same array is reused: rebuilding it for a million selected
+    // entities after an edit of one of them took most of the refresh, and the multi-selection panel recognises the same
+    // array without comparing a million ids again.
+    private EntityId[] GetValidSelectedEntityIds(Editor.CadEditor editor, CadEntityChangeKind? propertyChanges)
+    {
+        if (_validSelection is { } cached && ReferenceEquals(cached.Editor, editor) &&
+            cached.SelectionVersion == editor.Selection.Version && cached.Owner == editor.ActiveOwnerBlockId &&
+            propertyChanges is { } changes && (changes & (CadEntityChangeKind.Created | CadEntityChangeKind.Deleted)) == 0)
+        {
+            return cached.Ids;
+        }
+
+        var document = editor.Document;
+        var activeOwnerBlockId = editor.ActiveOwnerBlockId;
+        var ids = editor.Selection.EntityIds
             .Where(entityId =>
                 document.TryGetEntity(entityId, out var selectedEntity) &&
                 selectedEntity is { IsErased: false } &&
                 selectedEntity.OwnerBlockId.Equals(activeOwnerBlockId))
             .ToArray();
-        var selectedEntity = validSelectedEntityIds.Length == 1 &&
-            document.TryGetEntity(validSelectedEntityIds[0], out var entity) ? entity : null;
-        Show(EntityPropertyPanelBuilders.Build(EntityPropertyPanelBuilders.Selection,
-            CreateRequest(_documentViewModel, validSelectedEntityIds, selectedEntity, propertyChanges)));
+        _validSelection = (editor, editor.Selection.Version, activeOwnerBlockId, ids);
+        return ids;
     }
 
     private EntityPropertyPanelRequest CreateRequest(CadDocumentViewModel documentViewModel,
@@ -170,10 +191,12 @@ public partial class EntityPropertiesToolboxViewModel : CadToolboxViewModelBase,
         }
         if (_lastSelectionRefresh is { } previous && !ReferenceEquals(previous.Editor, editor))
             Entity = null;
+        // A style change still counts as entity changes: style edits report every entity whose look they change, and
+        // a recolour adds a style each time, which made every colour edit rebuild the whole panel.
         if (_lastSelectionRefresh is { } prior && ReferenceEquals(prior.Editor, editor) &&
             prior.SelectionVersion == editor.Selection.Version && prior.Owner == editor.ActiveOwnerBlockId &&
             unchecked(prior.DocumentVersion + 1) == editor.DocumentChangeVersion &&
-            editor.LastDocumentChanges.TableChanges == CadDocumentTableChangeKind.None
+            (editor.LastDocumentChanges.TableChanges & ~CadDocumentTableChangeKind.Styles) == CadDocumentTableChangeKind.None
             && !editor.LastDocumentChanges.AffectsDocumentStructure
             && !editor.LastDocumentChanges.AffectsViewSettings
             &&

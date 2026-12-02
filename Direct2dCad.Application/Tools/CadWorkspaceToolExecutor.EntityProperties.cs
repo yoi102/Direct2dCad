@@ -157,16 +157,27 @@ public sealed partial class CadWorkspaceToolExecutor
             throw new NotSupportedException("One or more entities do not support fill styles.");
 
         ValidateFillArguments(document, arguments);
-        var fillStyleId = ResolveFillStyle(executor, arguments);
-        // Entities that already use the fill need no command; when none changes, no undo step is added.
-        var changed = ids.Select(document.GetEntity).Any(entity => entity.GetFillStyleId() != fillStyleId);
-        if (changed)
-            executor.ExecuteCommand(new SetEntityFillStyleCommand(ids, fillStyleId));
+        var entities = ids.Select(document.GetEntity).ToArray();
+        // A hatch keeps each entity's own values for omitted arguments, so entities may end up with different styles.
+        var hatch = FillMode(arguments) == "hatch";
+        var shared = hatch ? null : ResolveFillStyle(executor, arguments);
+        var fillStyleIds = entities.Select(entity => hatch ? ResolveFillStyle(executor, arguments, entity) : shared).ToArray();
+        // Entities that already use their fill need no command; when none changes, no undo step is added.
+        var changed = false;
+        foreach (var group in entities.Select((entity, index) => (Entity: entity, StyleId: fillStyleIds[index])).GroupBy(item => item.StyleId))
+        {
+            if (group.All(item => item.Entity.GetFillStyleId() == group.Key))
+                continue;
+            executor.ExecuteCommand(new SetEntityFillStyleCommand(group.Select(item => item.Entity.Id).ToArray(), group.Key));
+            changed = true;
+        }
         executor.Session.SelectEntities(ids);
         return new
         {
             entity_ids = ids.Select(id => id.Value).ToArray(),
-            fill_style_id = fillStyleId?.Value,
+            // One style for all entities, or null when hatches kept different per-entity values (see fill_style_ids).
+            fill_style_id = fillStyleIds.Distinct().Count() == 1 ? fillStyleIds[0]?.Value : null,
+            fill_style_ids = fillStyleIds.Select(id => id?.Value).ToArray(),
             mode = RequiredString(arguments, "mode"),
             changed
         };

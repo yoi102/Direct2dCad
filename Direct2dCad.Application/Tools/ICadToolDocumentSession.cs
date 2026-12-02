@@ -30,4 +30,11 @@ public interface ICadToolDocumentSession
     void ActivateLayout(LayoutId layoutId) => throw new NotSupportedException("Space switching is unavailable in this host.");
     void ActivateLayoutViewport(LayoutViewportId viewportId) => throw new NotSupportedException("Space switching is unavailable in this host.");
     void ExitLayoutViewport() => throw new NotSupportedException("Space switching is unavailable in this host.");
+    /// <summary>
+    /// What purge_unused keeps although nothing uses it yet, matching the host's own Purge command: the block being
+    /// edited, the drawing layer and, in hosts with drawing defaults, the styles new entities will be drawn with.
+    /// </summary>
+    CadToolPurgeProtection PurgeProtection => new(EditingBlockId, DrawingLayerId, []);
 }
+
+public sealed record CadToolPurgeProtection(BlockId? BlockId, LayerId? LayerId, IReadOnlyList<StyleId> StyleIds);

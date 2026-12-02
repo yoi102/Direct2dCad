@@ -71,7 +71,9 @@ JSON 工具既可以写成 `TOOL <名称> {JSON}`，也可直接写成 `<名称>
 | `duplicate_entities`（修正） | 未提供 ID 时使用当前选择，与契约说明一致 |
 | `transform_entities`（修正） | schema 正确说明椭圆、椭圆弧和矩形支持任意角度；OLE 保留既有旋转/镜像限制 |
 
-Agent Contract 为 1.10，包含椭圆布尔及椭圆弧面域查询契约；能力分组从共享目录补齐，包含宿主渲染/打印能力标志。工具筛选支持组合意图、单位词、中文资源和追问，并可通过 discover_tools 补充工具；预算处理保留图像或明确报错。LM Studio 和 Codex 共用执行器及日志入口。
+2026-12 起，UI 与命令行已有的编辑和导出能力也提供给 AI / MCP：`explode_entities`（返回分解、新建和跳过的 ID）、`purge_unused`（需 `confirm=true`，与“清理”命令一样保留当前绘图图层、正在编辑的块和新实体将使用的样式，并按类别返回数量）、`match_properties`（源实体与 `target_entity_ids`）、`transform_entities` 镜像的 `keep_source`，以及 `export_svg`、`export_pdf`、`export_png`。三个导出工具与 `export_dxf` 规则相同：绝对路径、不能是图纸自身文件、已有文件需 `overwrite=true`（可加 `expected_sha256`），内置助手覆盖文件前请求批准；PNG 需要桌面渲染宿主，无渲染器时返回 `not_available`。`set_entity_fill` 的 hatch 模式省略参数时保留实体当前的图案、颜色、比例、角度、原点和注释性。工具总数为 118，Agent Contract 为 1.12。
+
+此前 Agent Contract 为 1.10，包含椭圆布尔及椭圆弧面域查询契约；能力分组从共享目录补齐，包含宿主渲染/打印能力标志。工具筛选支持组合意图、单位词、中文资源和追问，并可通过 discover_tools 补充工具；预算处理保留图像或明确报错。LM Studio 和 Codex 共用执行器及日志入口。
 
 布尔调用示例，ID 应先由查询或选择结果取得：
 

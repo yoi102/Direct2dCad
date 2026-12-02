@@ -264,6 +264,7 @@ public sealed partial class Direct2DSceneRender
             KeepStrokeWidthScreenConstant = source.KeepStrokeWidthScreenConstant,
             MinimumScreenStrokeWidth = source.MinimumScreenStrokeWidth,
             EntityLineWeightWorldScale = source.EntityLineWeightWorldScale,
+            BackgroundColorOverride = source.BackgroundColorOverride,
             HiddenEntityIds = source.HiddenEntityIds,
             DirtyWorldBounds = dirtyWorldBounds,
             EntityBoundsQuery = source.EntityBoundsQuery,

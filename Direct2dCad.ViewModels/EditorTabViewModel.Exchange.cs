@@ -5,6 +5,7 @@ using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.IO;
 using Direct2dCad.IO.Dxf;
+using Direct2dCad.IO.Export;
 using Direct2dCad.IO.Imaging;
 using Direct2dCad.IO.Pdf;
 using Direct2dCad.IO.Svg;
@@ -56,7 +57,13 @@ public partial class EditorTabViewModel
             editor.Document,
             new(
                 () => !_disposed && ReferenceEquals(editor, CadDocumentViewModel.CadEditor) && version == editor.DocumentChangeVersion,
-                async c => await Task.Delay(1, c)),
+                async c => await Task.Delay(1, c))
+            {
+                // Each yield waits for the next timer tick (about 15 ms on Windows), so 4 ms slices spent two thirds
+                // of the capture waiting (0.95 s of 1.45 s at 1M entities). One frame of work per yield keeps the
+                // progress surface responsive and cuts the waiting to 0.38 s.
+                MaximumSliceDuration = TimeSpan.FromMilliseconds(16)
+            },
             ct));
     }
 
@@ -146,8 +153,9 @@ public partial class EditorTabViewModel
             var snapshot = await CreateExportSnapshotAsync(title);
             if (_disposed)
                 return;
-            var options = new CadSvgExportOptions(LayoutId: CadDocumentViewModel.ActiveLayoutId);
-            await Operation.RunAsync(title, ct => new CadSvgExporter().ExportToFileAsync(snapshot, path, options, expected, ct));
+            var options = CreateSvgExportOptions(ResolveExportSpace(), CreateOleRasterizer());
+            var report = await Operation.RunAsync(title, ct => new CadSvgExporter().ExportToFileAsync(snapshot, path, options, expected, ct));
+            await ShowExportLossesAsync(report, title);
             _snackbarService.Enqueue(string.Format(CultureInfo.CurrentCulture, CadUiText.Get("ExportedFormat"), Path.GetFileName(path)));
         }
         catch (OperationCanceledException) { }
@@ -167,8 +175,9 @@ public partial class EditorTabViewModel
             var snapshot = await CreateExportSnapshotAsync(title);
             if (_disposed)
                 return;
-            var options = new CadPdfExportOptions(LayoutId: CadDocumentViewModel.ActiveLayoutId);
-            await Operation.RunAsync(title, ct => new CadPdfExporter().ExportToFileAsync(snapshot, path, options, expected, ct));
+            var options = CreatePdfExportOptions(ResolveExportSpace(), CreateOleRasterizer());
+            var report = await Operation.RunAsync(title, ct => new CadPdfExporter().ExportToFileAsync(snapshot, path, options, expected, ct));
+            await ShowExportLossesAsync(report, title);
             _snackbarService.Enqueue(string.Format(CultureInfo.CurrentCulture, CadUiText.Get("ExportedFormat"), Path.GetFileName(path)));
         }
         catch (OperationCanceledException) { }
@@ -187,47 +196,13 @@ public partial class EditorTabViewModel
                 return;
             var (path, expected) = resolved.Value;
             var title = CadUiText.Get("ExportPng");
-            var layoutId = CadDocumentViewModel.ActiveLayoutId;
-            var owner = CadDocumentViewModel.CadEditor.ActiveOwnerBlockId;
+            var (layoutId, owner) = ResolveExportSpace();
             var oleCallback = CadDocumentViewModel.CreatePrintRequest(DocumentName).OleDrawCallback;
             var snapshot = await CreateExportSnapshotAsync(title);
             if (_disposed)
                 return;
 
-            var bounds = ComputePngExportBounds(snapshot, layoutId, owner);
-            const int targetLongestEdge = 2400;
-            var aspect = bounds.Width / Math.Max(1e-6, bounds.Height);
-            int pixelWidth;
-            int pixelHeight;
-            if (aspect >= 1.0)
-            {
-                pixelWidth = targetLongestEdge;
-                pixelHeight = Math.Clamp((int)Math.Round(targetLongestEdge / aspect), 512, 4096);
-            }
-            else
-            {
-                pixelHeight = targetLongestEdge;
-                pixelWidth = Math.Clamp((int)Math.Round(targetLongestEdge * aspect), 512, 4096);
-            }
-
-            var viewport = new CadViewport();
-            viewport.SetSize(pixelWidth, pixelHeight);
-            var scale = Math.Min(pixelWidth / Math.Max(1e-6, bounds.Width), pixelHeight / Math.Max(1e-6, bounds.Height));
-            var center = bounds.Center;
-            viewport.SetView(scale, new CadPointD(pixelWidth * 0.5 - center.X * scale, pixelHeight * 0.5 + center.Y * scale));
-
-            var renderOptions = new CadRenderOptions
-            {
-                ActiveOwnerBlockId = owner,
-                ActiveLayoutId = layoutId,
-                ActiveLayoutViewportId = null,
-                DrawGripHandles = false,
-                DrawGrid = false,
-                DrawOrigin = false,
-                KeepStrokeWidthScreenConstant = false
-            };
-
-            var request = new CadViewCaptureRequest(snapshot, viewport, renderOptions, pixelWidth, pixelHeight, oleCallback);
+            var request = CreatePngExportRequest(snapshot, layoutId, owner, oleCallback);
             await Operation.RunAsync(title, async ct =>
             {
                 var pngBytes = await _viewCaptureService.RenderHighResPngAsync(request, ct).ConfigureAwait(false);
@@ -239,22 +214,131 @@ public partial class EditorTabViewModel
         catch (Exception ex) { await CadErrorMessages.ShowAsync(_dialogService, CadFailedOperation.ExportPng, ex); }
     }
 
-    private static CadRectD ComputePngExportBounds(CadDocument snapshot, LayoutId? layoutId, BlockId owner)
+    /// <summary>
+    /// What the user is looking at, which all three image exports (SVG, PDF and PNG) export: the active layout, or
+    /// else the active owner block, which is model space or the block definition being edited.
+    /// </summary>
+    internal (LayoutId? LayoutId, BlockId OwnerBlockId) ResolveExportSpace() =>
+        (CadDocumentViewModel.ActiveLayoutId, CadDocumentViewModel.CadEditor.ActiveOwnerBlockId);
+
+    internal static CadSvgExportOptions CreateSvgExportOptions(
+        (LayoutId? LayoutId, BlockId OwnerBlockId) space,
+        CadExportOleRasterizer? oleRasterizer) =>
+        new(LayoutId: space.LayoutId)
+        {
+            OwnerBlockId = space.LayoutId is null ? space.OwnerBlockId : BlockId.ModelSpace,
+            OleRasterizer = oleRasterizer
+        };
+
+    internal static CadPdfExportOptions CreatePdfExportOptions(
+        (LayoutId? LayoutId, BlockId OwnerBlockId) space,
+        CadExportOleRasterizer? oleRasterizer) =>
+        new(LayoutId: space.LayoutId)
+        {
+            OwnerBlockId = space.LayoutId is null ? space.OwnerBlockId : BlockId.ModelSpace,
+            OleRasterizer = oleRasterizer
+        };
+
+    private CadExportOleRasterizer? CreateOleRasterizer() =>
+        CreateOleRasterizer(CadDocumentViewModel.CreatePrintRequest(DocumentName).OleDrawCallback);
+
+    /// <summary>
+    /// Draws OLE content for the vector exports through the same OLE host the screen and print use, in tiles of at
+    /// most 1024 pixels as print requests them. Null when any tile fails, so the exporter draws the frame instead.
+    /// </summary>
+    internal static CadExportOleRasterizer? CreateOleRasterizer(CadOleRenderCallback? draw)
+    {
+        if (draw is null)
+            return null;
+        return (ole, width, height) =>
+        {
+            const int tileSide = 1024;
+            var stride = checked(width * 4);
+            var pixels = new byte[checked(stride * height)];
+            for (var y = 0; y < height; y += tileSide)
+            {
+                var tileHeight = Math.Min(tileSide, height - y);
+                for (var x = 0; x < width; x += tileSide)
+                {
+                    var tileWidth = Math.Min(tileSide, width - x);
+                    var tile = draw(new CadOleRenderRequest(
+                        CadOleRenderKey.ForEntity(ole.Id), ole.OleMemory, width, height, x, y, tileWidth, tileHeight));
+                    if (tile is null ||
+                        tile.PixelWidth != tileWidth ||
+                        tile.PixelHeight != tileHeight ||
+                        tile.Stride < tileWidth * 4 ||
+                        tile.Pixels.Length < (long)tile.Stride * (tileHeight - 1) + tileWidth * 4)
+                    {
+                        return null;
+                    }
+                    for (var row = 0; row < tileHeight; row++)
+                        Buffer.BlockCopy(tile.Pixels, row * tile.Stride, pixels, (y + row) * stride + x * 4, tileWidth * 4);
+                }
+            }
+            return new CadExportRaster(width, height, stride, pixels);
+        };
+    }
+
+    private async Task ShowExportLossesAsync(CadExportReport report, string title)
+    {
+        if (report.Losses.Count == 0)
+            return;
+        await _dialogService.ShowOrReplaceMessageDialogAsync(
+            CadUiText.Get("VectorExportLossDescription") + Environment.NewLine +
+            string.Join(Environment.NewLine, CadDxfReportText.Lines(report.Losses)),
+            title);
+    }
+
+    /// <summary>The render request of Export PNG; the export_png tool renders through the same one.</summary>
+    internal static CadViewCaptureRequest CreatePngExportRequest(
+        CadDocument snapshot,
+        LayoutId? layoutId,
+        BlockId owner,
+        CadOleRenderCallback? oleCallback)
+    {
+        var bounds = ComputePngExportBounds(snapshot, layoutId, owner);
+        const int targetLongestEdge = 2400;
+        var aspect = bounds.Width / Math.Max(1e-6, bounds.Height);
+        int pixelWidth;
+        int pixelHeight;
+        if (aspect >= 1.0)
+        {
+            pixelWidth = targetLongestEdge;
+            pixelHeight = Math.Clamp((int)Math.Round(targetLongestEdge / aspect), 512, 4096);
+        }
+        else
+        {
+            pixelHeight = targetLongestEdge;
+            pixelWidth = Math.Clamp((int)Math.Round(targetLongestEdge * aspect), 512, 4096);
+        }
+
+        var viewport = new CadViewport();
+        viewport.SetSize(pixelWidth, pixelHeight);
+        var scale = Math.Min(pixelWidth / Math.Max(1e-6, bounds.Width), pixelHeight / Math.Max(1e-6, bounds.Height));
+        var center = bounds.Center;
+        viewport.SetView(scale, new CadPointD(pixelWidth * 0.5 - center.X * scale, pixelHeight * 0.5 + center.Y * scale));
+
+        var renderOptions = new CadRenderOptions
+        {
+            ActiveOwnerBlockId = owner,
+            ActiveLayoutId = layoutId,
+            ActiveLayoutViewportId = null,
+            DrawGripHandles = false,
+            DrawGrid = false,
+            DrawOrigin = false,
+            KeepStrokeWidthScreenConstant = false
+        };
+
+        return new CadViewCaptureRequest(snapshot, viewport, renderOptions, pixelWidth, pixelHeight, oleCallback);
+    }
+
+    /// <summary>The PNG covers the same content as the SVG and PDF exports: what is drawn, frozen layers left out.</summary>
+    internal static CadRectD ComputePngExportBounds(CadDocument snapshot, LayoutId? layoutId, BlockId owner)
     {
         if (layoutId is { } id && snapshot.TryGetLayout(id, out var layout) && layout is not null)
             return CadRectD.FromXYWH(0, 0, Math.Max(1.0, layout.PaperWidth), Math.Max(1.0, layout.PaperHeight));
 
-        var bounds = CadRectD.Empty;
-        foreach (var entity in snapshot.GetEntitiesInBlock(owner))
-        {
-            if (entity.IsErased || !entity.IsVisible)
-                continue;
-            if (snapshot.TryGetLayer(entity.LayerId, out var layer) && layer is { IsVisible: false })
-                continue;
-            var eb = entity.Bounds;
-            if (!eb.IsEmpty && double.IsFinite(eb.MinX) && double.IsFinite(eb.MinY) && double.IsFinite(eb.MaxX) && double.IsFinite(eb.MaxY))
-                bounds = bounds.Union(eb);
-        }
+        var bounds = CadExportContent.ComputeBounds(snapshot, owner);
         if (bounds.IsEmpty)
             return CadRectD.FromXYWH(0, 0, 100, 100);
 

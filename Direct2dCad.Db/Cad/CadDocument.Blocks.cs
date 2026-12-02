@@ -210,6 +210,26 @@ public sealed partial class CadDocument
             GetEntity(entityIds[index]).ChangeOwnerInternal(targetBlockId);
     }
 
+    /// <summary>
+    /// Moves entities of a block to directly after an anchor entity of the same block, in the order given, so explode
+    /// can put the pieces of an entity in its place in the draw order instead of on top. All or nothing.
+    /// </summary>
+    internal void PlaceEntitiesAfter(BlockId blockId, IReadOnlyDictionary<EntityId, IReadOnlyList<EntityId>> entitiesByAnchor)
+    {
+        ArgumentNullException.ThrowIfNull(entitiesByAnchor);
+        GetBlock(blockId).PlaceEntitiesAfter(entitiesByAnchor);
+    }
+
+    /// <summary>
+    /// Moves entities of a block to the end of its draw order, in the order given, where entities are created. Undoing
+    /// <see cref="PlaceEntitiesAfter"/> this way keeps the draw-order positions earlier commands recorded valid.
+    /// </summary>
+    internal void MoveEntitiesToEnd(BlockId blockId, IReadOnlyList<EntityId> entityIds)
+    {
+        ArgumentNullException.ThrowIfNull(entityIds);
+        GetBlock(blockId).MoveEntitiesToEnd(entityIds);
+    }
+
     public bool TryGetBlock(BlockId blockId, out CadBlockDefinition? block) => _blocks.TryGetValue(blockId, out block);
 
     public CadBlockDefinition GetBlock(BlockId blockId)

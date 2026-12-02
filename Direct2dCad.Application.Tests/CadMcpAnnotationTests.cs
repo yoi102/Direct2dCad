@@ -24,6 +24,18 @@ public sealed class CadMcpAnnotationTests
         Assert.DoesNotContain(names, name => !CatalogNames.Contains(name));
     }
 
+    [Theory]
+    [InlineData("export_dxf")]
+    [InlineData("export_svg")]
+    [InlineData("export_pdf")]
+    [InlineData("export_png")]
+    public void FileExportsAreOpenWorldAndNotReadOnly(string name)
+    {
+        var annotations = CadMcpToolCatalog.CreateTools().Single(tool => tool.Name == name).Annotations!;
+        Assert.True(annotations.OpenWorldHint);
+        Assert.False(annotations.ReadOnlyHint);
+    }
+
     [Fact]
     public void ReadOnlyAndAdditiveToolsAreDisjoint() =>
         Assert.DoesNotContain(CadMcpToolCatalog.ReadOnlyTools, CadMcpToolCatalog.AdditiveTools.Contains);

@@ -126,7 +126,12 @@ internal static class CadVectorPrintStyleResolver
         return brush;
     }
 
-    public static Brush? CreateFillBrush(CadFillStyle? fillStyle)
+    /// <param name="unitSquareToPaper">
+    /// Where the gradient lies: the unit square stretched over the entity's frame, in paper coordinates (see
+    /// <see cref="CadGradientFillLayout"/>, which the screen shares). The bounding box of the transformed geometry
+    /// did not turn with a rotated rectangle, ellipse or block reference, as the screen does.
+    /// </param>
+    public static Brush? CreateFillBrush(CadFillStyle? fillStyle, CadMatrixD unitSquareToPaper)
     {
         if (fillStyle is not CadGradientFillStyle gradient || gradient.Stops.Count == 0)
             return null;
@@ -137,27 +142,28 @@ internal static class CadVectorPrintStyleResolver
         GradientBrush brush;
         if (gradient.GradientKind == CadGradientKind.Radial)
         {
+            var center = CadGradientFillLayout.RadialCenter;
             brush = new RadialGradientBrush
             {
-                Center = new System.Windows.Point(0.5, 0.5),
-                GradientOrigin = new System.Windows.Point(0.5, 0.5),
-                RadiusX = 0.5,
-                RadiusY = 0.5
+                Center = new System.Windows.Point(center.X, center.Y),
+                GradientOrigin = new System.Windows.Point(center.X, center.Y),
+                RadiusX = CadGradientFillLayout.RadialRadius,
+                RadiusY = CadGradientFillLayout.RadialRadius
             };
         }
         else
         {
-            var radians = gradient.GradientAngle * Math.PI / 180.0;
-            var dx = Math.Cos(radians) * 0.5;
-            var dy = Math.Sin(radians) * 0.5;
+            // Radians, as the model stores it (the fill tools convert from degrees; see CadSvgExporter).
+            var (start, end) = CadGradientFillLayout.GetLinearAxis(gradient);
             brush = new LinearGradientBrush
             {
-                StartPoint = new System.Windows.Point(0.5 - dx, 0.5 - dy),
-                EndPoint = new System.Windows.Point(0.5 + dx, 0.5 + dy)
+                StartPoint = new System.Windows.Point(start.X, start.Y),
+                EndPoint = new System.Windows.Point(end.X, end.Y)
             };
         }
 
-        brush.MappingMode = BrushMappingMode.RelativeToBoundingBox;
+        brush.MappingMode = BrushMappingMode.Absolute;
+        brush.Transform = new MatrixTransform(CadVectorPrintGeometryFactory.ToMatrix(unitSquareToPaper));
         foreach (var stop in gradient.Stops)
         {
             brush.GradientStops.Add(new GradientStop(

@@ -28,7 +28,8 @@ internal static class Direct2DHatchRenderer
         Direct2DHatchTileCache? tileCache = null,
         Direct2DRenderStatisticsCollector? statistics = null,
         bool allowDeviceSpaceLines = true,
-        double viewMarginPixels = 0)
+        double viewMarginPixels = 0,
+        bool vectorOutput = false)
     {
         if (hatchFill.Lines.Count == 0 || geometryBounds.IsEmpty)
             return;
@@ -83,7 +84,10 @@ internal static class Direct2DHatchRenderer
             // ID2D1DeviceContext manages an implicit layer when this optional argument is null.
             deviceContext.PushLayer(ref layerParameters, null!);
             layerPushed = true;
-            deviceContext.PrimitiveBlend = PrimitiveBlend.Copy;
+            // The Direct2D print control has no XPS form for the Copy blend and rasterizes the page instead, so
+            // vector output keeps the default blend; its mask layer then prints as a vector clip, as in WPF print.
+            if (!vectorOutput)
+                deviceContext.PrimitiveBlend = PrimitiveBlend.Copy;
             // The layer keeps the mask it was pushed with, so lines may switch to device space here.
             if (lines.DeviceSpace)
                 deviceContext.Transform = Matrix3x2.Identity;

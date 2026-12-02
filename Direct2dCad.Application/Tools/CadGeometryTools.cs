@@ -23,7 +23,7 @@ internal static class CadGeometryTools
             "set_entity_geometry",
             "Replace one entity's exact geometry with an undoable command. Supply the geometry fields for its type; an omitted rectangle corner radius, spline closed flag or shape-text factor keeps its current value.",
             GeometryMutationSchema()),
-        Tool("transform_entities", "Move, rotate, uniformly scale, or mirror entities as one undoable document batch.",
+        Tool("transform_entities", "Move, rotate, uniformly scale, or mirror entities as one undoable document batch. Mirror with keep_source=true keeps the originals and adds mirrored copies.",
             TransformSchema()),
         Tool("duplicate_entities", "Duplicate entities in the current editing space with a world-coordinate offset.",
             ObjectSchema(new Dictionary<string, object>
@@ -84,22 +84,56 @@ internal static class CadGeometryTools
     {
         var ids = executor.ResolveEntityIdsForTool(arguments, allowSelectionFallback: true);
         var operation = RequiredString(arguments, "operation").ToLowerInvariant();
+        var keepSource = arguments.TryGetProperty("keep_source", out var keep) && keep.ValueKind == JsonValueKind.True;
+        if (keepSource && operation != "mirror")
+            throw new ArgumentException("keep_source applies only to operation=mirror.");
         var entities = ids.Select(executor.Session.CadEditor.Document.GetEntity).ToArray();
         ICadCommand command = operation switch
         {
             "move" => CreateMoveCommand(ids, entities, arguments),
             "rotate" => CreateRotateCommand(ids, entities, arguments),
             "scale" => CreateScaleCommand(ids, entities, arguments),
-            "mirror" => CreateMirrorCommand(ids, entities, arguments),
+            "mirror" => CreateMirrorCommand(ids, entities, arguments, keepSource, executor.Session.CadEditor.ActiveOwnerBlockId),
             _ => throw new ArgumentException($"Unsupported transform operation: {operation}")
         };
 
+        // An identity transform changes nothing, so it adds no undo step and says so; a scale by 1 used to record one.
+        var identity = operation switch
+        {
+            "move" => RequiredDouble(arguments, "delta_x") == 0 && RequiredDouble(arguments, "delta_y") == 0,
+            "rotate" => RequiredDouble(arguments, "angle_degrees") == 0,
+            "scale" => RequiredDouble(arguments, "factor") == 1,
+            _ => false
+        };
+        if (identity)
+        {
+            executor.Session.SelectEntities(ids);
+            return new { operation, entity_ids = ids.Select(id => id.Value).ToArray(), changed = false };
+        }
+
         executor.ExecuteCommand(command);
+        if (keepSource)
+        {
+            // Like Mirror with Keep Source in the UI: the originals stay and the mirrored copies are selected.
+            var created = ((MirrorEntitiesCommand)command).CreatedEntityIds.ToArray();
+            if (created.Length != ids.Length)
+                throw new NotSupportedException("keep_source needs every entity to support copying; nothing was mirrored.");
+            executor.Session.SelectEntities(created);
+            return new
+            {
+                operation,
+                keep_source = true,
+                changed = true,
+                entity_ids = ids.Select(id => id.Value).ToArray(),
+                created_entity_ids = created.Select(id => id.Value).ToArray()
+            };
+        }
         executor.Session.SelectEntities(ids);
         return new
         {
             operation,
-            entity_ids = ids.Select(id => id.Value).ToArray()
+            entity_ids = ids.Select(id => id.Value).ToArray(),
+            changed = true
         };
     }
 
@@ -459,14 +493,16 @@ internal static class CadGeometryTools
     private static MirrorEntitiesCommand CreateMirrorCommand(
         EntityId[] ids,
         IReadOnlyList<CadEntity> entities,
-        JsonElement arguments)
+        JsonElement arguments,
+        bool keepSource,
+        BlockId ownerBlockId)
     {
         var angle = RequiredDouble(arguments, "axis_angle_degrees") / DegreesPerRadian;
         foreach (var entity in entities)
             CadEntityTransformRules.EnsureMirrorSupported(entity, angle);
         var axis = RequiredCoordinatePair(arguments, "axis");
         CadTransformFiniteGuard.EnsureMirror("transform_entities", entities, axis, angle);
-        return new MirrorEntitiesCommand(ids, axis, angle);
+        return new MirrorEntitiesCommand(ids, axis, angle, keepSource, ownerBlockId);
     }
 
     private static object TransformSchema()
@@ -489,7 +525,12 @@ internal static class CadGeometryTools
             ["factor"] = new { type = "number", exclusiveMinimum = 0.0 },
             ["axis_x"] = Number("A point on the mirror axis"),
             ["axis_y"] = Number("A point on the mirror axis"),
-            ["axis_angle_degrees"] = Number("Counter-clockwise mirror-axis direction")
+            ["axis_angle_degrees"] = Number("Counter-clockwise mirror-axis direction"),
+            ["keep_source"] = new
+            {
+                type = "boolean",
+                description = "mirror only: keep the originals and add mirrored copies, which are returned as created_entity_ids. Defaults to false."
+            }
         };
 
         return new

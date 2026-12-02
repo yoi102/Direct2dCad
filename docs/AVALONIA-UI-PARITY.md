@@ -1,6 +1,6 @@
 # Avalonia / WPF UI 逐项对照
 
-2026-10-09。按用户最新要求，验收目标为布局大致一致、操作一致；所有 UI 库可以保留相近的原生控件样式；Dock.Avalonia 可以使用自己的标题条、菜单和动画。下表记录具体项目，生成视图审查为零不表示所有操作已逐个实机验证；最终二进制、自动验证和桌面观察分别记录。
+2026-10-09 建立，2026-12-02 按当前源码校正下表和“仍存在的可见差异”。按用户最新要求，验收目标为布局大致一致、操作一致；所有 UI 库可以保留相近的原生控件样式；Dock.Avalonia 可以使用自己的标题条、菜单和动画。下表记录具体项目，生成视图审查为零不表示所有操作已逐个实机验证；最终二进制、自动验证和桌面观察分别记录。
 
 | 区域 | 本轮具体修改 | 对照范围 |
 | --- | --- | --- |
@@ -11,19 +11,19 @@
 | Welcome | 启动显示欢迎页，New/Open 才创建或激活图纸 | WPF 初始静态页 |
 | 文档列表 | 名称行和红色修改标记；保存、文件夹、关闭移入右键 | DocumentExplorerToolboxView |
 | 名称编辑 | 文档、图层、块、布局双击/F2，Enter 提交、Escape 取消、空白拒绝 | EditableTextBlock 操作 |
-| 图层 | 添加/删除/刷新；可见/锁定/冻结矢量图标；优先级/数量/线宽紧凑显示 | LayersToolboxView |
+| 图层 | 添加/删除/刷新；每行“设为当前图层”按钮（当前层显示实心标记）；可见/锁定/冻结矢量图标；优先级/数量/线宽紧凑显示 | LayersToolboxView |
 | 块 | ID/E/R 信息、底部插入/编辑/退出/删除图标 | BlocksToolboxView |
 | 属性数字 | 水平 +/−、格式精度与范围、保留原模型数值 | MahApps 数字编辑 |
 | 选择过滤器 | 类型列、全选列、右侧复选框、分隔线 | SelectionFilterToolboxView |
-| 实体搜索 | 范围单选、并排图层/类型筛选、双击定位、紧凑结果 | EntitySearchToolboxView |
+| 实体搜索 | 范围单选、并排图层/类型筛选、双击定位、紧凑结果；标题栏“选择全部结果”和刷新按钮 | EntitySearchToolboxView |
 | 图纸恢复 | 右上全部清除，文件/时间行、恢复/移除按钮、文件夹右键 | DrawingRecoveryToolboxView |
 | 消息 | 单行搜索/严重程度/清除，All 可返回，64/76/* 列 | MessageToolboxView |
 | 命令行 | 时间戳列、分级颜色、> 输入提示，阅读旧记录时暂停跟随，新输出按钮 | CommandLineToolboxView |
 | AI | 连接状态、聊天气泡、图片预览、附件缩略图、右侧发送/停止列 | AiAssistantToolboxView |
-| 编辑画布 | 删除额外工具栏，适应窗口图标放在画布左上角 | EditorTabView |
+| 编辑画布 | 删除额外工具栏，适应窗口图标放在画布左上角；偏移、修剪、圆角等曲线编辑及变换/测量/特性匹配的参数面板只在画布左上角显示一份（属性面板只放标注参数），显示时适应窗口按钮移到左下角；点击面板按钮或开关后键盘焦点回到画布 | EditorTabView、CadDocumentView、CadEditParametersView |
 | 布局操作 | 打印/创建视口/PAPER/MODEL/视口选择/添加/删除/设置 | 布局页底栏 |
-| 状态栏 | 左侧工具/坐标/单位、网格/捕捉图标；右侧视图详情和恢复 | MainStatusBarView |
-| 状态详情 | 极轴角度、垂直/切线捕捉、原点/捕捉标记、背景颜色 | 原状态 popup |
+| 状态栏 | 上行左侧为绘图步骤提示和输入错误（固定行高），右侧为选中数量和捕捉候选；下行左侧为当前工具、当前图层选择、坐标、单位、网格类型/主次间距、网格捕捉/对象捕捉/正交/极轴图标，右侧为视图详情、图纸恢复和操作进度；自动化 ID 与 WPF 一致 | MainStatusBarView |
+| 状态详情 | 极轴角度、捕捉容差、全部 8 种对象捕捉（端点/中点/圆心/交点/垂足/切点/象限点/最近点）、原点/捕捉标记、背景颜色；自动化 ID 与 WPF 一致 | 原状态 popup |
 | 通知 | 临时右下浮层，不占永久底栏；操作进度仍可取消 | Snackbar |
 | 设置 | 左侧176px分类导航、分组标题、Reset/OK/Apply/Cancel、主题标题栏 | User/DocumentSettings |
 | 动态输入 | 按构造线单独摆放，宽/高/曲线尺寸辅助线、固定值图标、防重叠/越界 | CadDocumentView 定位规则 |
@@ -40,6 +40,9 @@
 - 消息确认、编辑表单和进度已改为 DialogHost 窗口内浮层；用户/文档设置保留单独设置窗口。
 - 轮盘分页保留 Avalonia 版本已有能力；尚需多种 DPI、边缘位置和所有动作实机覆盖。
 - 动态输入沿用相同构造线定位规则；光标工具徽标有路由输入验证，尚未逐个实机覆盖所有曲线/夹点编辑工具。
+- 曲线编辑参数面板由 WPF XAML 生成：位置、内容、命令和自动化 ID 一致，但 WPF 的整段多段线/修剪角/旋转副本/保留源对象是 22px 图标开关，与工具名排在同一行；Avalonia 为带文字的复选框，确认/重选按钮纵向排列，面板更高。
+- 编辑面板显示时，WPF 把右上角的 FPS 和块编辑提示移到底部；Avalonia 仍留在右上角（与左上角面板不重叠）。
+- 视图详情在 Avalonia 是点击外部即关闭的 Flyout，没有 WPF 常开弹窗的关闭按钮（CloseViewSettingsButton）；极轴角度和捕捉容差使用带范围的数字框，WPF 为失焦提交的文本框。
 - 所有工具、IME、多 DPI、浮动窗口的完整视觉与交互矩阵尚未验证。
 
 ## 验证证据
@@ -101,7 +104,7 @@ Material.Avalonia / DataGrid 3.19.0、DialogHost.Avalonia 0.12.3 已接入。详
 
 左上角使用 WPF 原应用图标，视图位于文件旁边。图纸标签和工具栏下拉支持右键菜单。文档管理、图纸恢复支持整行边缘和列表空白右键；点击行先选择该文档，列表空白使用当前选中项，无选中项时禁用单文档命令。
 
-停靠菜单仅由面板标题、工具标签和标题箭头触发，内容区不再弹停靠操作。图层内容区提供新增、删除、显示、锁定、冻结、上下移动和刷新，沿用现有命令及撤销路径。画布在完成右键单击并释放捕获后直接打开 43 项编译绑定的原编辑菜单；右键拖动仍平移，结束后仍可滚轮缩放。径向菜单改为主窗口内的透明矢量浮层，尺寸 248px，取消独立弹窗的白色矩形背景，保留中键释放执行、修饰键切换及翻页。
+停靠菜单仅由面板标题、工具标签和标题箭头触发，内容区不再弹停靠操作。图层内容区提供新增、删除、显示、锁定、冻结、上下移动和刷新，沿用现有命令及撤销路径。画布在完成右键单击并释放捕获后直接打开编译绑定的原编辑菜单（当时 43 个命令；当前 66 个，数量由生成的 EditorContextMenu.SourceCommandCount 记录，NativeSmoke 逐项核对）；右键拖动仍平移，结束后仍可滚轮缩放。径向菜单改为主窗口内的透明矢量浮层，尺寸 248px，取消独立弹窗的白色矩形背景，保留中键释放执行、修饰键切换及翻页。
 
 当前 NativeAOT 包：`.artifacts/Direct2dCad-Avalonia-win-x64-bbc627e301dd`，EXE SHA256 `5587D72924C54E7AD7F4A21F770C9BD043C05A584639E859FD2A34AADFC782CF`。Release 0 警告/0 错误；NativeAOT 自动回归 65 项、Win32 运行回归 38 项通过；GPU 20 帧、呈现 CPU 回读 0。当前二进制的原生 PE、报告和 ZIP 哈希一致。截图来自当前哈希的自动渲染，未对当前包重放实机鼠标操作、系统菜单/Snap Layouts或完整 DPI/IME 矩阵；旧桌面验收仍绑定历史哈希。依赖裁剪/AOT 分析警告保留。
 
@@ -175,8 +178,16 @@ WPF 主窗口先调用 ShowExitConfirmation，再检查未保存图纸；Avaloni
 
 ## 2026-10-11 统一工具栏与滚轮菜单图标
 
-用户确认问题是大小、粗细和样式不统一。生成器现将实际图形边界归一化到 24 单位画布，最大图形尺寸 20 单位，主描边 1.65 单位并使用圆角；辅助构造线保持较细且可见。圆、椭圆、圆弧等不再随空白的 512 单位画布缩小。选择、矩形、文字、原点、撤销/重做、剪贴板、删除、保存、创建块、插入图片和设置等使用相近的描边图标；主选择按钮图标从 50 缩至 32 像素。工具栏、滚轮菜单、画布右键菜单和光标徽标共用生成结果。生成时保留圆弧/Bezier 曲线，运行时没有 WPF/反射依赖或新 C++ 代码；103 个工具栏和 48 个菜单绑定保持原样。
+用户确认问题是大小、粗细和样式不统一。生成器现将实际图形边界归一化到 24 单位画布，最大图形尺寸 20 单位，主描边 1.65 单位并使用圆角；辅助构造线保持较细且可见。圆、椭圆、圆弧等不再随空白的 512 单位画布缩小。选择、矩形、文字、原点、撤销/重做、剪贴板、删除、保存、创建块、插入图片和设置等使用相近的描边图标；主选择按钮图标从 50 缩至 32 像素。工具栏、滚轮菜单、画布右键菜单和光标徽标共用生成结果。生成时保留圆弧/Bezier 曲线，运行时没有 WPF/反射依赖或新 C++ 代码；工具栏和菜单的命令绑定保持原样（当时记录为 103 个工具栏和 48 个菜单绑定；2026-12-02 的生成结果为 Ribbon 67 个、画布右键菜单 66 个命令绑定）。
 
 当前本地 EXE SHA256：`F40E22F3F09ED09BA08EC95F267EE2CBA73588502347BE430BE54970B7C3CA28`。Release managed 编译 0 警告/0 错误；managed 89 项、NativeAOT 90 项、Win32 48 项通过，GPU 导入 20 帧、呈现 CPU 回读 0。drawing-icons-light.png、drawing-icons-dark.png 和 radial-icon-atlas.png 来自当前 NativeAOT，已检查实际工具栏与全部滚轮图标；静止鼠标修饰键切换和前轮 Enter/Escape/Dock 回归仍通过。依赖 AOT/裁剪分析警告保留；用户已在当前候选窗口确认图标大小、粗细和样式“已统一，合适”，多屏 DPI/IME、Office 和实际打印未重新实机覆盖。ZIP/MSI 仅本地更新，没有提交/推送/上传。
 
 同一 EXE 的首次 NativeAOT 回归未找到浮动 Dock 的关闭控件；没有修改代码、重新编译或放宽检查，重跑后全部通过。初次失败记录保存在 .artifacts/avalonia-icon-consistency/native-first-failure.json，原因尚未完全证实。
+
+## 2026-12-02 曲线编辑面板与状态栏自动化 ID
+
+- 偏移、修剪、圆角等曲线编辑工具的参数面板此前在 Avalonia 同时有两份：画布左上角一份，属性面板在曲线编辑工具下又托管一份，EditStepPrompt、EditFeedback 等自动化 ID 随之重复。现与 WPF CadDocumentView 一致，只在画布上显示；属性面板只保留标注参数，与 WPF EntityPropertiesToolboxView 相同。
+- WPF 面板的按钮和开关点击后把键盘焦点交回画布（RequestCanvasFocus → cadCanvas.Focus）。Avalonia 生成的按钮此前保留焦点：点击确认后再按 Enter 会再次点击该按钮，M、Backspace 等单键画布快捷键也到不了画布。现由画布宿主接收面板内冒泡的 Click 并聚焦画布；Click 先于按钮命令触发，命令照常执行。
+- 生成器沿用 WPF 命令按钮和视图根元素的自动化 ID（EditAdvanceButton、EditReselectButton、EditParametersSurface、AnnotationParametersSurface、CommonEntityProperties、MainRibbon）。状态栏补齐 MainStatusBarSurface、CurrentToolStatusText、ShowDrawingAssistantButton；视图详情补齐 StatusViewSettingsPanel、PolarAngleInput、SnapToleranceInput、8 个捕捉开关、OriginMarkerSelector、SnapMarkerSelector、BackgroundColorPicker，数字框、下拉框和颜色选择器同时带无障碍名称。AvaloniaParityReviewTests 比对 WPF MainStatusBarView 与 CadEditParametersView 的全部自动化 ID，缺任一项即失败；Flyout 没有对应的关闭按钮，单独列为例外。
+- NativeSmoke 新增三项：Offset 工具下整个主窗口只有一个可见编辑面板且位于画布内，相关 ID 各出现一次；真实路由点击“重选”后命令执行且焦点回到画布；状态栏和视图详情的 WPF ID 各出现一次。临时恢复旧代码时，前两项分别报告编辑面板显示 2 次、焦点停留在 Button。
+- Debug 无头自测（--smoke-test-headless，隔离设置目录）102 项通过，Failure 为 null。本轮未运行 NativeAOT 发布、Win32 窗口自测或桌面实机检查。

@@ -4,28 +4,74 @@ using System.Text;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
+using Direct2dCad.Db.Data.Styles.FillStyles;
+using Direct2dCad.Db.Data.Text;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.IO.Export;
 
 namespace Direct2dCad.IO.Pdf;
+
+/// <summary>Which CJK font draws Han characters in a text that has no kana or hangul to tell the language.</summary>
+public enum CadPdfHanFont
+{
+    Japanese,
+    SimplifiedChinese,
+    TraditionalChinese,
+    Korean
+}
 
 public sealed record CadPdfExportOptions(
     LayoutId? LayoutId = null,
     bool ExportAllLayouts = false,
     bool IncludeBackground = true,
     double MarginMm = 10.0,
-    bool CompressStreams = true);
+    bool CompressStreams = true)
+{
+    /// <summary>The space exported when no layout is: model space, or a block being edited.</summary>
+    public BlockId OwnerBlockId { get; init; } = BlockId.ModelSpace;
+
+    /// <summary>Draws OLE content; without it, or when it fails, OLE objects are exported as their frame.</summary>
+    public CadExportOleRasterizer? OleRasterizer { get; init; }
+
+    /// <summary>The font for Han characters; by default the one of the current UI language.</summary>
+    public CadPdfHanFont HanFont { get; init; } = CadPdfExporter.DefaultHanFont(CultureInfo.CurrentUICulture);
+}
 
 /// <summary>
-/// Zero-dependency, NativeAOT-safe Vector PDF 1.4 exporter supporting exact millimeter paper coordinates,
+/// Zero-dependency, NativeAOT-safe vector PDF exporter supporting exact millimeter paper coordinates,
 /// multi-layout sheets, clipped layout viewports, cubic Bezier curves, even-odd fills, hatch patterns,
-/// alpha ExtGState, dimensions, and nested block references.
+/// alpha ExtGState, text (WinAnsi Helvetica plus non-embedded CJK fonts), raster images, dimensions, and nested
+/// block references. Page content is streamed: memory stays at about one buffer whatever the drawing's size.
 /// </summary>
 public sealed class CadPdfExporter
 {
     private const double PointsPerMillimeter = 72.0 / 25.4;
 
-    public void Export(
+    // PDF 1.6 implementation limit for a page side in default user units (200 inches); larger sheets use UserUnit.
+    private const double MaximumPageSideUnits = 14400.0;
+
+    // And the smallest side a page may have.
+    private const double MinimumPageSideUnits = 3.0;
+
+    public static CadPdfHanFont DefaultHanFont(CultureInfo culture)
+    {
+        ArgumentNullException.ThrowIfNull(culture);
+        var name = culture.Name;
+        if (name.StartsWith("ko", StringComparison.OrdinalIgnoreCase))
+            return CadPdfHanFont.Korean;
+        if (name.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+        {
+            return name.Contains("Hant", StringComparison.OrdinalIgnoreCase) ||
+                   name.EndsWith("TW", StringComparison.OrdinalIgnoreCase) ||
+                   name.EndsWith("HK", StringComparison.OrdinalIgnoreCase) ||
+                   name.EndsWith("MO", StringComparison.OrdinalIgnoreCase)
+                ? CadPdfHanFont.TraditionalChinese
+                : CadPdfHanFont.SimplifiedChinese;
+        }
+        return CadPdfHanFont.Japanese;
+    }
+
+    public CadExportReport Export(
         CadDocument document,
         Stream output,
         CadPdfExportOptions? options = null,
@@ -37,11 +83,14 @@ public sealed class CadPdfExporter
         token.ThrowIfCancellationRequested();
 
         var pages = ResolvePages(document, options);
-        var writer = new PdfWriter(output);
-        writer.WritePdf(document, pages, options, token);
+        var report = new CadExportReport();
+        var writer = new PdfFileWriter(output, document, options, report, token);
+        writer.WritePdf(pages);
+        output.Flush();
+        return report;
     }
 
-    public Task ExportToFileAsync(
+    public async Task<CadExportReport> ExportToFileAsync(
         CadDocument document,
         string path,
         CadPdfExportOptions? options = null,
@@ -49,515 +98,1265 @@ public sealed class CadPdfExporter
         CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(document);
-        return CadExportGeometryHelper.WriteAtomicallyAsync(
+        CadExportReport? report = null;
+        await CadExportGeometryHelper.WriteAtomicallyAsync(
             path,
-            stream => Export(document, stream, options, token),
+            stream => report = Export(document, stream, options, token),
             expectedDestination,
-            token);
+            token).ConfigureAwait(false);
+        return report ?? new CadExportReport();
     }
 
-    private static List<CadLayout?> ResolvePages(CadDocument document, CadPdfExportOptions options)
+    private static List<PdfPage> ResolvePages(CadDocument document, CadPdfExportOptions options)
     {
+        List<CadLayout?> layouts;
         if (options.ExportAllLayouts && document.Layouts.Count > 0)
-            return document.Layouts.Values.Cast<CadLayout?>().ToList();
-        if (options.LayoutId is { } id && document.TryGetLayout(id, out var found) && found is not null)
-            return [found];
-        return [null];
-    }
+            layouts = document.Layouts.Values.Cast<CadLayout?>().ToList();
+        else if (options.LayoutId is { } id && document.TryGetLayout(id, out var found) && found is not null)
+            layouts = [found];
+        else
+            layouts = [null];
 
-    private sealed class PdfWriter(Stream output)
-    {
-        private readonly List<long> _offsets = [];
-        private long _position;
-
-        public void WritePdf(CadDocument document, List<CadLayout?> pages, CadPdfExportOptions options, CancellationToken token)
-        {
-            WriteAscii("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
-
-            // Object 1: Catalog, Object 2: Pages, Object 3: Helvetica Font
-            // Per page: Page object + Content stream object + optional ExtGState objects
-            var pageObjectIds = new List<int>(pages.Count);
-            var objectBodies = new List<byte[]>();
-
-            // Reserve slots for 1=Catalog, 2=Pages, 3=Font
-            objectBodies.Add([]);
-            objectBodies.Add([]);
-            objectBodies.Add(Encoding.ASCII.GetBytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"));
-
-            foreach (var layout in pages)
-            {
-                token.ThrowIfCancellationRequested();
-                var builder = new PdfPageContentBuilder(document, layout, options, token);
-                builder.Build();
-
-                var extGStateRefs = new StringBuilder();
-                foreach (var (gsName, (ca, strokeCa)) in builder.ExtGStates)
-                {
-                    var gsId = objectBodies.Count + 1;
-                    objectBodies.Add(Encoding.ASCII.GetBytes(
-                        $"<< /Type /ExtGState /ca {F(ca)} /CA {F(strokeCa)} >>"));
-                    extGStateRefs.Append('/').Append(gsName).Append(' ').Append(gsId).Append(" 0 R ");
-                }
-
-                var rawContent = Encoding.Latin1.GetBytes(builder.Content);
-                byte[] streamData;
-                string filterEntry;
-                if (options.CompressStreams)
-                {
-                    using var ms = new MemoryStream();
-                    using (var zlib = new ZLibStream(ms, CompressionLevel.Fastest, leaveOpen: true))
-                        zlib.Write(rawContent, 0, rawContent.Length);
-                    streamData = ms.ToArray();
-                    filterEntry = " /Filter /FlateDecode";
-                }
-                else
-                {
-                    streamData = rawContent;
-                    filterEntry = "";
-                }
-
-                var contentObjId = objectBodies.Count + 1;
-                var header = Encoding.ASCII.GetBytes($"<< /Length {streamData.Length}{filterEntry} >>\nstream\n");
-                var footer = Encoding.ASCII.GetBytes("\nendstream");
-                var contentBody = new byte[header.Length + streamData.Length + footer.Length];
-                Buffer.BlockCopy(header, 0, contentBody, 0, header.Length);
-                Buffer.BlockCopy(streamData, 0, contentBody, header.Length, streamData.Length);
-                Buffer.BlockCopy(footer, 0, contentBody, header.Length + streamData.Length, footer.Length);
-                objectBodies.Add(contentBody);
-
-                var pageObjId = objectBodies.Count + 1;
-                var resources = extGStateRefs.Length > 0
-                    ? $"<< /Font << /F1 3 0 R >> /ExtGState << {extGStateRefs}>> >>"
-                    : "<< /Font << /F1 3 0 R >> >>";
-                var pageDict = $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {F(builder.PageWidthPt)} {F(builder.PageHeightPt)}] /Resources {resources} /Contents {contentObjId} 0 R >>";
-                objectBodies.Add(Encoding.ASCII.GetBytes(pageDict));
-                pageObjectIds.Add(pageObjId);
-            }
-
-            objectBodies[0] = Encoding.ASCII.GetBytes("<< /Type /Catalog /Pages 2 0 R >>");
-            var kids = string.Join(" ", pageObjectIds.Select(static id => $"{id} 0 R"));
-            objectBodies[1] = Encoding.ASCII.GetBytes($"<< /Type /Pages /Kids [{kids}] /Count {pageObjectIds.Count} >>");
-
-            for (var i = 0; i < objectBodies.Count; i++)
-            {
-                _offsets.Add(_position);
-                WriteAscii($"{i + 1} 0 obj\n");
-                WriteBytes(objectBodies[i]);
-                WriteAscii("\nendobj\n");
-            }
-
-            var xrefOffset = _position;
-            WriteAscii($"xref\n0 {objectBodies.Count + 1}\n");
-            WriteAscii("0000000000 65535 f \n");
-            foreach (var offset in _offsets)
-                WriteAscii(offset.ToString("D10", CultureInfo.InvariantCulture) + " 00000 n \n");
-
-            WriteAscii($"trailer\n<< /Size {objectBodies.Count + 1} /Root 1 0 R >>\nstartxref\n{xrefOffset}\n%%EOF\n");
-        }
-
-        private void WriteAscii(string text)
-        {
-            var bytes = Encoding.Latin1.GetBytes(text);
-            WriteBytes(bytes);
-        }
-
-        private void WriteBytes(byte[] bytes)
-        {
-            output.Write(bytes, 0, bytes.Length);
-            _position += bytes.Length;
-        }
-    }
-
-    private sealed class PdfPageContentBuilder(
-        CadDocument document,
-        CadLayout? layout,
-        CadPdfExportOptions options,
-        CancellationToken token)
-    {
-        private readonly StringBuilder _sb = new(4096);
-        private readonly Dictionary<(int FillA, int StrokeA), string> _gsLookup = [];
-        public Dictionary<string, (double FillAlpha, double StrokeAlpha)> ExtGStates { get; } = [];
-        public double PageWidthPt { get; private set; }
-        public double PageHeightPt { get; private set; }
-        public string Content => _sb.ToString();
-
-        private double _originX;
-        private double _originY;
-
-        public void Build()
+        var pages = new List<PdfPage>(layouts.Count);
+        foreach (var layout in layouts)
         {
             double widthMm;
             double heightMm;
+            CadPointD origin;
             if (layout is not null)
             {
-                _originX = 0;
-                _originY = 0;
+                origin = CadPointD.Origin;
                 widthMm = Math.Max(1.0, layout.PaperWidth);
                 heightMm = Math.Max(1.0, layout.PaperHeight);
             }
             else
             {
-                var bounds = CadExportGeometryHelper.ComputeContentBounds(document, BlockId.ModelSpace);
+                var bounds = CadExportGeometryHelper.ComputeContentBounds(document, options.OwnerBlockId);
                 var margin = Math.Max(0.0, options.MarginMm);
                 if (bounds.IsEmpty)
                     bounds = CadRectD.FromXYWH(0, 0, 100, 100);
-                _originX = bounds.MinX - margin;
-                _originY = bounds.MinY - margin;
+                origin = new CadPointD(bounds.MinX - margin, bounds.MinY - margin);
                 widthMm = Math.Max(1.0, bounds.Width + margin * 2);
                 heightMm = Math.Max(1.0, bounds.Height + margin * 2);
             }
 
-            PageWidthPt = widthMm * PointsPerMillimeter;
-            PageHeightPt = heightMm * PointsPerMillimeter;
+            // Drawings larger than 5.08 m keep their 1:1 size through UserUnit (PDF 1.6): one unit becomes
+            // UserUnit/72 inch, so the page stays within the 14,400-unit limit and still prints at full size.
+            var longestPoints = Math.Max(widthMm, heightMm) * PointsPerMillimeter;
+            var userUnit = longestPoints > MaximumPageSideUnits ? Math.Ceiling(longestPoints / MaximumPageSideUnits) : 1.0;
+            pages.Add(new PdfPage(layout, origin, widthMm, heightMm, userUnit));
+        }
+        return pages;
+    }
 
-            if (options.IncludeBackground)
+    private sealed record PdfPage(CadLayout? Layout, CadPointD Origin, double WidthMm, double HeightMm, double UserUnit)
+    {
+        /// <summary>Page units per millimetre.</summary>
+        public double Scale => PointsPerMillimeter / UserUnit;
+
+        public double WidthUnits => Math.Max(MinimumPageSideUnits, WidthMm * Scale);
+        public double HeightUnits => Math.Max(MinimumPageSideUnits, HeightMm * Scale);
+
+        public CadMatrixD ToPage => new(Scale, 0, 0, Scale, -Origin.X * Scale, -Origin.Y * Scale);
+    }
+
+    private enum PdfFont
+    {
+        Helvetica,
+        HelveticaBold,
+        HelveticaOblique,
+        HelveticaBoldOblique,
+        Japanese,
+        SimplifiedChinese,
+        TraditionalChinese,
+        Korean
+    }
+
+    private sealed record PdfPendingImage(int ObjectId, int? MaskId, CadImage? Image, CadExportRaster? Raster);
+
+    /// <summary>Writes objects with exact byte offsets; streams go straight to the output.</summary>
+    private sealed class PdfFileWriter(
+        Stream output,
+        CadDocument document,
+        CadPdfExportOptions options,
+        CadExportReport report,
+        CancellationToken token)
+    {
+        private readonly CountingStream _out = new(output);
+        private readonly List<long> _offsets = [0];
+        private readonly Dictionary<(int Fill, int Stroke), (string Name, int Id)> _extGStates = [];
+        private readonly Dictionary<PdfFont, int> _fonts = [];
+        private readonly Dictionary<CadGradientFillStyle, (string Name, int Id)> _gradientShadings =
+            new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<(CadGradientFillStyle Gradient, int Opacity), (string Name, int Id)> _gradientMasks = [];
+        // Objects that pages refer to, written after the pages (a page's content stream is open while it is built).
+        private readonly List<Action> _deferredObjects = [];
+
+        public void WritePdf(List<PdfPage> pages)
+        {
+            var version = pages.Exists(static p => p.UserUnit > 1.0) ? "1.6" : "1.4";
+            WriteAscii($"%PDF-{version}\n%");
+            // Binary marker bytes, so transfer tools treat the file as binary.
+            _out.Write([0xE2, 0xE3, 0xCF, 0xD3, (byte)'\n']);
+            var catalogId = Reserve();
+            var pagesId = Reserve();
+
+            var pageIds = new List<int>(pages.Count);
+            foreach (var page in pages)
             {
-                var bg = layout?.PaperColor ?? document.ViewSettings.BackgroundColor;
-                _sb.Append("q ");
-                AppendFillColor(bg);
-                _sb.Append("0 0 ").Append(F(PageWidthPt)).Append(' ').Append(F(PageHeightPt)).Append(" re f Q\n");
+                token.ThrowIfCancellationRequested();
+                pageIds.Add(WritePage(page, pagesId));
             }
 
-            if (layout is not null)
-                EmitLayout(layout);
-            else
-                EmitBlock(BlockId.ModelSpace, CadMatrixD.Identity, null, 0);
+            WriteFonts();
+            foreach (var ((fill, stroke), (_, id)) in _extGStates)
+                WriteObject(id, $"<< /Type /ExtGState /ca {F(fill / 255.0)} /CA {F(stroke / 255.0)} >>");
+            foreach (var write in _deferredObjects)
+                write();
+
+            var kids = string.Join(" ", pageIds.Select(static id => $"{id} 0 R"));
+            WriteObject(pagesId, $"<< /Type /Pages /Kids [{kids}] /Count {pageIds.Count} >>");
+            WriteObject(catalogId, $"<< /Type /Catalog /Pages {pagesId} 0 R >>");
+
+            var xrefOffset = _out.Position;
+            var xref = new StringBuilder(32 + _offsets.Count * 20);
+            xref.Append("xref\n0 ").Append(_offsets.Count).Append('\n');
+            xref.Append("0000000000 65535 f \n");
+            for (var i = 1; i < _offsets.Count; i++)
+            {
+                if (_offsets[i] < 0)
+                    throw new InvalidOperationException($"PDF object {i} was reserved but never written.");
+                xref.Append(_offsets[i].ToString("D10", CultureInfo.InvariantCulture)).Append(" 00000 n \n");
+            }
+            WriteAscii(xref.ToString());
+            WriteAscii($"trailer\n<< /Size {_offsets.Count} /Root {catalogId} 0 R >>\nstartxref\n{xrefOffset}\n%%EOF\n");
+            _out.Flush();
         }
 
-        private void EmitLayout(CadLayout targetLayout)
+        private int WritePage(PdfPage page, int pagesId)
         {
-            foreach (var vp in targetLayout.Viewports)
+            var contentId = Reserve();
+            var builder = new PdfPageContentBuilder(this, document, page, options, report, token);
+            WriteStream(contentId, "", options.CompressStreams, builder.Build);
+
+            foreach (var image in builder.Images)
+                WriteImage(image);
+
+            var resources = new StringBuilder("<< /ProcSet [/PDF /Text /ImageB /ImageC]");
+            if (builder.Fonts.Count > 0)
+            {
+                resources.Append(" /Font <<");
+                foreach (var font in builder.Fonts)
+                    resources.Append(" /").Append(FontResourceName(font)).Append(' ').Append(FontId(font)).Append(" 0 R");
+                resources.Append(" >>");
+            }
+            if (builder.ExtGStates.Count > 0)
+            {
+                resources.Append(" /ExtGState <<");
+                foreach (var (name, id) in builder.ExtGStates)
+                    resources.Append(" /").Append(name).Append(' ').Append(id).Append(" 0 R");
+                resources.Append(" >>");
+            }
+            if (builder.Shadings.Count > 0)
+            {
+                resources.Append(" /Shading <<");
+                foreach (var (name, id) in builder.Shadings)
+                    resources.Append(" /").Append(name).Append(' ').Append(id).Append(" 0 R");
+                resources.Append(" >>");
+            }
+            if (builder.Images.Count > 0)
+            {
+                resources.Append(" /XObject <<");
+                foreach (var image in builder.Images)
+                    resources.Append(" /Im").Append(image.ObjectId).Append(' ').Append(image.ObjectId).Append(" 0 R");
+                resources.Append(" >>");
+            }
+            resources.Append(" >>");
+
+            var pageId = Reserve();
+            var userUnit = page.UserUnit > 1.0 ? $" /UserUnit {F(page.UserUnit)}" : "";
+            WriteObject(pageId,
+                $"<< /Type /Page /Parent {pagesId} 0 R /MediaBox [0 0 {F(page.WidthUnits)} {F(page.HeightUnits)}]{userUnit} " +
+                $"/Resources {resources} /Contents {contentId} 0 R >>");
+            return pageId;
+        }
+
+        public (string Name, int Id) GetExtGState(int fillAlpha, int strokeAlpha)
+        {
+            if (!_extGStates.TryGetValue((fillAlpha, strokeAlpha), out var state))
+            {
+                state = ($"GS{_extGStates.Count + 1}", Reserve());
+                _extGStates[(fillAlpha, strokeAlpha)] = state;
+            }
+            return state;
+        }
+
+        /// <summary>The colour shading of <paramref name="gradient"/> in the unit square, shared by every page.</summary>
+        public (string Name, int Id) GetGradientShading(CadGradientFillStyle gradient)
+        {
+            if (!_gradientShadings.TryGetValue(gradient, out var shading))
+            {
+                shading = ($"Sh{_gradientShadings.Count + 1}", Reserve());
+                _gradientShadings[gradient] = shading;
+                var id = shading.Id;
+                var body = CreateShading(gradient, "/DeviceRGB",
+                    static c => $"{F(c.R / 255.0)} {F(c.G / 255.0)} {F(c.B / 255.0)}");
+                _deferredObjects.Add(() => WriteObject(id, body));
+            }
+            return shading;
+        }
+
+        /// <summary>
+        /// A graphics state whose luminosity soft mask holds the stop alphas of <paramref name="gradient"/>, laid out
+        /// as its colour shading, with <paramref name="opacity"/> (0-255) on top.
+        /// </summary>
+        public (string Name, int Id) GetGradientMaskState(CadGradientFillStyle gradient, int opacity)
+        {
+            if (!_gradientMasks.TryGetValue((gradient, opacity), out var state))
+            {
+                state = ($"GM{_gradientMasks.Count + 1}", Reserve());
+                _gradientMasks[(gradient, opacity)] = state;
+                var stateId = state.Id;
+                var formId = Reserve();
+                var alphaId = Reserve();
+                var alphaShading = CreateShading(gradient, "/DeviceGray", static c => F(c.A / 255.0));
+                _deferredObjects.Add(() =>
+                {
+                    WriteObject(stateId,
+                        $"<< /Type /ExtGState /ca {F(opacity / 255.0)} /SMask << /Type /Mask /S /Luminosity /G {formId} 0 R >> >>");
+                    // The shape lies inside the unit square; the box leaves room around it.
+                    WriteStream(formId,
+                        "/Type /XObject /Subtype /Form /BBox [-1 -1 2 2] /Group << /S /Transparency /CS /DeviceGray >> " +
+                        $"/Resources << /Shading << /A {alphaId} 0 R >> >> ",
+                        compress: false,
+                        static stream => stream.Write("/A sh\n"u8));
+                    WriteObject(alphaId, alphaShading);
+                });
+            }
+            return state;
+        }
+
+        // Stops become one exponential interpolation per interval between them, stitched together; an interval of no
+        // length (a hard edge) is left out.
+        private static string CreateShading(CadGradientFillStyle gradient, string colorSpace, Func<CadColor, string> color)
+        {
+            var functions = new List<string>();
+            var bounds = new List<double>();
+            var stops = gradient.Stops;
+            for (var index = 0; index + 1 < stops.Count; index++)
+            {
+                if (stops[index + 1].Offset <= stops[index].Offset)
+                    continue;
+                if (functions.Count > 0)
+                    bounds.Add(stops[index].Offset);
+                functions.Add(
+                    $"<< /FunctionType 2 /Domain [0 1] /C0 [{color(stops[index].Color)}] /C1 [{color(stops[index + 1].Color)}] /N 1 >>");
+            }
+            var function = functions.Count == 1
+                ? functions[0]
+                : $"<< /FunctionType 3 /Domain [0 1] /Functions [{string.Join(" ", functions)}] " +
+                  $"/Bounds [{string.Join(" ", bounds.Select(F))}] /Encode [{string.Join(" ", functions.Select(static _ => "0 1"))}] >>";
+            if (gradient.GradientKind == CadGradientKind.Radial)
+            {
+                var center = CadGradientFillLayout.RadialCenter;
+                var radius = CadGradientFillLayout.RadialRadius;
+                return $"<< /ShadingType 3 /ColorSpace {colorSpace} /Coords [{F(center.X)} {F(center.Y)} 0 {F(center.X)} {F(center.Y)} {F(radius)}] " +
+                       $"/Function {function} /Extend [true true] >>";
+            }
+
+            var (start, end) = CadGradientFillLayout.GetLinearAxis(gradient);
+            return $"<< /ShadingType 2 /ColorSpace {colorSpace} /Coords [{F(start.X)} {F(start.Y)} {F(end.X)} {F(end.Y)}] " +
+                   $"/Function {function} /Extend [true true] >>";
+        }
+
+        public int FontId(PdfFont font)
+        {
+            if (!_fonts.TryGetValue(font, out var id))
+            {
+                id = Reserve();
+                _fonts[font] = id;
+            }
+            return id;
+        }
+
+        public PdfPendingImage AddImage(CadImage? image, CadExportRaster? raster, bool hasAlpha)
+        {
+            var id = Reserve();
+            int? maskId = hasAlpha ? Reserve() : null;
+            return new PdfPendingImage(id, maskId, image, raster);
+        }
+
+        public static string FontResourceName(PdfFont font) => font switch
+        {
+            PdfFont.Helvetica => "F1",
+            PdfFont.HelveticaBold => "F2",
+            PdfFont.HelveticaOblique => "F3",
+            PdfFont.HelveticaBoldOblique => "F4",
+            PdfFont.Japanese => "C1",
+            PdfFont.SimplifiedChinese => "C2",
+            PdfFont.TraditionalChinese => "C3",
+            _ => "C4"
+        };
+
+        private void WriteFonts()
+        {
+            int? toUnicodeId = null;
+            foreach (var (font, id) in _fonts.OrderBy(static f => f.Value))
+            {
+                switch (font)
+                {
+                    case PdfFont.Helvetica:
+                    case PdfFont.HelveticaBold:
+                    case PdfFont.HelveticaOblique:
+                    case PdfFont.HelveticaBoldOblique:
+                        var baseFont = font switch
+                        {
+                            PdfFont.HelveticaBold => "Helvetica-Bold",
+                            PdfFont.HelveticaOblique => "Helvetica-Oblique",
+                            PdfFont.HelveticaBoldOblique => "Helvetica-BoldOblique",
+                            _ => "Helvetica"
+                        };
+                        WriteObject(id, $"<< /Type /Font /Subtype /Type1 /BaseFont /{baseFont} /Encoding /WinAnsiEncoding >>");
+                        break;
+                    default:
+                        toUnicodeId ??= WriteToUnicodeCMap();
+                        WriteCjkFont(font, id, toUnicodeId.Value);
+                        break;
+                }
+            }
+        }
+
+        // Non-embedded CID fonts with the predefined Unicode (UCS-2) CMaps every PDF reader with Asian font support
+        // knows; the character codes are the UTF-16 code units themselves.
+        private void WriteCjkFont(PdfFont font, int id, int toUnicodeId)
+        {
+            var (cidFont, cmap, ordering, supplement, bbox, widths) = font switch
+            {
+                PdfFont.Japanese => ("KozMinPro-Regular", "UniJIS-UCS2-H", "Japan1", 4, "[-195 -272 1110 1075]", " /W [231 632 500]"),
+                PdfFont.SimplifiedChinese => ("STSong-Light", "UniGB-UCS2-H", "GB1", 4, "[-25 -254 1000 880]", ""),
+                PdfFont.TraditionalChinese => ("MSung-Light", "UniCNS-UCS2-H", "CNS1", 0, "[-160 -259 1015 888]", ""),
+                _ => ("HYSMyeongJo-Medium", "UniKS-UCS2-H", "Korea1", 1, "[-28 -148 1001 880]", "")
+            };
+            var descendantId = Reserve();
+            var descriptorId = Reserve();
+            WriteObject(id,
+                $"<< /Type /Font /Subtype /Type0 /BaseFont /{cidFont}-{cmap} /Encoding /{cmap} " +
+                $"/DescendantFonts [{descendantId} 0 R] /ToUnicode {toUnicodeId} 0 R >>");
+            WriteObject(descendantId,
+                $"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /{cidFont} " +
+                $"/CIDSystemInfo << /Registry (Adobe) /Ordering ({ordering}) /Supplement {supplement} >> " +
+                $"/FontDescriptor {descriptorId} 0 R /DW 1000{widths} >>");
+            WriteObject(descriptorId,
+                $"<< /Type /FontDescriptor /FontName /{cidFont} /Flags 6 /FontBBox {bbox} /ItalicAngle 0 " +
+                "/Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>");
+        }
+
+        // The codes are UCS-2 values, so code = Unicode; one range per high byte (a range may only vary its last
+        // byte), surrogate code units left out.
+        private int WriteToUnicodeCMap()
+        {
+            var cmap = new StringBuilder(16 * 1024);
+            cmap.Append("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n")
+                .Append("/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n")
+                .Append("/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n")
+                .Append("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
+            var ranges = Enumerable.Range(0, 256).Where(static high => high is < 0xD8 or > 0xDF).ToArray();
+            for (var start = 0; start < ranges.Length; start += 100)
+            {
+                var count = Math.Min(100, ranges.Length - start);
+                cmap.Append(count).Append(" beginbfrange\n");
+                for (var i = start; i < start + count; i++)
+                    cmap.Append(CultureInfo.InvariantCulture, $"<{ranges[i]:X2}00> <{ranges[i]:X2}FF> <{ranges[i]:X2}00>\n");
+                cmap.Append("endbfrange\n");
+            }
+            cmap.Append("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
+            var id = Reserve();
+            var bytes = Encoding.ASCII.GetBytes(cmap.ToString());
+            WriteStream(id, "", options.CompressStreams, stream => stream.Write(bytes));
+            return id;
+        }
+
+        private void WriteImage(PdfPendingImage pending)
+        {
+            token.ThrowIfCancellationRequested();
+            int width;
+            int height;
+            if (pending.Image is { } image)
+            {
+                width = image.PixelWidth;
+                height = image.PixelHeight;
+            }
+            else
+            {
+                width = pending.Raster!.PixelWidth;
+                height = pending.Raster.PixelHeight;
+            }
+
+            var mask = pending.MaskId is { } maskId ? $" /SMask {maskId} 0 R" : "";
+            WriteStream(pending.ObjectId,
+                $"/Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceRGB /BitsPerComponent 8{mask} ",
+                compress: true,
+                stream => WriteSamples(stream, pending, alpha: false));
+            if (pending.MaskId is { } id)
+            {
+                WriteStream(id,
+                    $"/Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceGray /BitsPerComponent 8 ",
+                    compress: true,
+                    stream => WriteSamples(stream, pending, alpha: true));
+            }
+        }
+
+        // PDF image rows run top to bottom. CadImage rows are stored bottom row first; OLE rasters top row first.
+        private static void WriteSamples(Stream stream, PdfPendingImage pending, bool alpha)
+        {
+            ReadOnlySpan<byte> pixels;
+            int width, height, stride;
+            bool bottomUp;
+            if (pending.Image is { } image)
+            {
+                pixels = image.PixelMemory.Span;
+                (width, height, stride, bottomUp) = (image.PixelWidth, image.PixelHeight, image.Stride, true);
+            }
+            else
+            {
+                var raster = pending.Raster!;
+                pixels = raster.Pixels;
+                (width, height, stride, bottomUp) = (raster.PixelWidth, raster.PixelHeight, raster.Stride, false);
+            }
+
+            var row = new byte[alpha ? width : width * 3];
+            for (var y = 0; y < height; y++)
+            {
+                var source = pixels.Slice((bottomUp ? height - 1 - y : y) * stride, width * 4);
+                if (alpha)
+                {
+                    for (var x = 0; x < width; x++)
+                        row[x] = source[x * 4 + 3];
+                }
+                else
+                {
+                    for (var x = 0; x < width; x++)
+                    {
+                        row[x * 3] = source[x * 4 + 2];
+                        row[x * 3 + 1] = source[x * 4 + 1];
+                        row[x * 3 + 2] = source[x * 4];
+                    }
+                }
+                stream.Write(row);
+            }
+        }
+
+        private int Reserve()
+        {
+            _offsets.Add(-1);
+            return _offsets.Count - 1;
+        }
+
+        private void WriteObject(int id, string body)
+        {
+            _offsets[id] = _out.Position;
+            WriteAscii($"{id} 0 obj\n");
+            WriteAscii(body);
+            WriteAscii("\nendobj\n");
+        }
+
+        /// <summary>
+        /// Writes a stream object whose data goes straight to the output; its length, known only afterwards, is an
+        /// indirect object written right after it.
+        /// </summary>
+        private void WriteStream(int id, string dictionary, bool compress, Action<Stream> writeData)
+        {
+            var lengthId = Reserve();
+            _offsets[id] = _out.Position;
+            WriteAscii($"{id} 0 obj\n<< {dictionary}/Length {lengthId} 0 R{(compress ? " /Filter /FlateDecode" : "")} >>\nstream\n");
+            var start = _out.Position;
+            if (compress)
+            {
+                using var zlib = new ZLibStream(_out, CompressionLevel.Fastest, leaveOpen: true);
+                writeData(zlib);
+            }
+            else
+            {
+                writeData(_out);
+            }
+            var length = _out.Position - start;
+            WriteAscii("\nendstream\nendobj\n");
+            WriteObject(lengthId, length.ToString(CultureInfo.InvariantCulture));
+        }
+
+        private void WriteAscii(string text) => _out.Write(Encoding.Latin1.GetBytes(text));
+    }
+
+    /// <summary>Counts what is written so object offsets and stream lengths are exact.</summary>
+    private sealed class CountingStream(Stream inner) : Stream
+    {
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => Position;
+        public override long Position { get; set; }
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            inner.Write(buffer);
+            Position += buffer.Length;
+        }
+
+        public override void WriteByte(byte value)
+        {
+            inner.WriteByte(value);
+            Position++;
+        }
+
+        public override void Flush() => inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+
+    /// <summary>Content-stream bytes built in one reused buffer and flushed to the (compressing) stream.</summary>
+    private sealed class PdfContentWriter(Stream target)
+    {
+        private readonly byte[] _buffer = new byte[64 * 1024];
+        private int _length;
+
+        public void Op(ReadOnlySpan<byte> ascii)
+        {
+            if (ascii.Length > _buffer.Length - _length)
+            {
+                Flush();
+                if (ascii.Length > _buffer.Length)
+                {
+                    target.Write(ascii);
+                    return;
+                }
+            }
+            ascii.CopyTo(_buffer.AsSpan(_length));
+            _length += ascii.Length;
+        }
+
+        public void Byte(byte value)
+        {
+            if (_length == _buffer.Length)
+                Flush();
+            _buffer[_length++] = value;
+        }
+
+        /// <summary>A number followed by a space.</summary>
+        public void Num(double value)
+        {
+            if (_buffer.Length - _length < CadExportGeometryHelper.NumberBufferLength + 1)
+                Flush();
+            _length += CadExportGeometryHelper.FormatNumber(value, _buffer.AsSpan(_length));
+            _buffer[_length++] = (byte)' ';
+        }
+
+        public void Int(int value)
+        {
+            if (_buffer.Length - _length < 16)
+                Flush();
+            value.TryFormat(_buffer.AsSpan(_length), out var written, default, CultureInfo.InvariantCulture);
+            _length += written;
+        }
+
+        public void Flush()
+        {
+            if (_length == 0)
+                return;
+            target.Write(_buffer, 0, _length);
+            _length = 0;
+        }
+    }
+
+    private sealed class PdfPageContentBuilder(
+        PdfFileWriter file,
+        CadDocument document,
+        PdfPage page,
+        CadPdfExportOptions options,
+        CadExportReport report,
+        CancellationToken token)
+    {
+        private const double OleDotsPerInch = 200.0;
+        private const int MaximumOlePixels = 4096;
+
+        private readonly Dictionary<BlockId, CadEntity[]> _orderedBlocks = [];
+        private readonly HashSet<BlockId> _activeBlocks = [];
+        private readonly CadMatrixD _toPage = page.ToPage;
+        private readonly double _scale = page.Scale;
+        private PdfContentWriter _w = null!;
+        private CadColor _paperColor = CadColor.White;
+
+        public List<PdfPendingImage> Images { get; } = [];
+        public SortedSet<PdfFont> Fonts { get; } = [];
+        public SortedDictionary<string, int> ExtGStates { get; } = new(StringComparer.Ordinal);
+        public SortedDictionary<string, int> Shadings { get; } = new(StringComparer.Ordinal);
+
+        public void Build(Stream target)
+        {
+            _w = new PdfContentWriter(target);
+            _paperColor = page.Layout?.PaperColor ?? document.ViewSettings.BackgroundColor;
+            if (options.IncludeBackground)
+            {
+                _w.Op("q "u8);
+                AppendFillColor(_paperColor);
+                AppendAlphaState(_paperColor.A / 255.0, 1.0);
+                _w.Op("0 0 "u8);
+                _w.Num(page.WidthUnits);
+                _w.Num(page.HeightUnits);
+                _w.Op("re f Q\n"u8);
+            }
+
+            if (page.Layout is { } layout)
+                EmitLayout(layout);
+            else
+                EmitBlock(options.OwnerBlockId, CadMatrixD.Identity, null, 0);
+            _w.Flush();
+        }
+
+        private void EmitLayout(CadLayout layout)
+        {
+            foreach (var vp in layout.Viewports)
             {
                 token.ThrowIfCancellationRequested();
                 if (!vp.IsVisible)
                     continue;
-                _sb.Append("q ");
+                _w.Op("q "u8);
                 AppendRect(vp.Bounds);
-                _sb.Append(" W n\n");
-                var vpMatrix = CadExportGeometryHelper.CreateLayoutViewportTransform(vp);
-                EmitBlock(BlockId.ModelSpace, vpMatrix, null, 0);
-                _sb.Append("Q\n");
+                _w.Op(" W n\n"u8);
+                EmitBlock(BlockId.ModelSpace, CadExportGeometryHelper.CreateLayoutViewportTransform(vp), null, 0);
+                _w.Op("Q\n"u8);
 
                 // Viewport frame
-                _sb.Append("q 0.4 0.4 0.4 RG ").Append(F(0.2 * PointsPerMillimeter)).Append(" w ");
+                _w.Op("q 0.4 0.4 0.4 RG "u8);
+                _w.Num(0.2 * _scale);
+                _w.Op("w "u8);
                 AppendRect(vp.Bounds);
-                _sb.Append(" S Q\n");
+                _w.Op(" S Q\n"u8);
             }
 
-            EmitBlock(targetLayout.PaperSpaceBlockId, CadMatrixD.Identity, null, 0);
+            EmitBlock(layout.PaperSpaceBlockId, CadMatrixD.Identity, null, 0);
         }
 
-        private void EmitBlock(BlockId blockId, CadMatrixD transform, CadColor? byBlockColor, int depth)
+        private void EmitBlock(BlockId blockId, CadMatrixD transform, CadExportBlockStyle? blockStyle, int depth)
         {
-            foreach (var entity in CadExportGeometryHelper.OrderEntities(document, blockId))
+            if (!_activeBlocks.Add(blockId))
+                return;
+            try
             {
-                token.ThrowIfCancellationRequested();
-                EmitEntity(entity, transform, byBlockColor, depth);
+                if (!_orderedBlocks.TryGetValue(blockId, out var entities))
+                {
+                    entities = CadExportGeometryHelper.OrderEntities(document, blockId);
+                    _orderedBlocks[blockId] = entities;
+                }
+                foreach (var entity in entities)
+                {
+                    token.ThrowIfCancellationRequested();
+                    EmitEntity(entity, transform, blockStyle, depth);
+                }
+            }
+            finally
+            {
+                _activeBlocks.Remove(blockId);
             }
         }
 
-        private void EmitEntity(CadEntity entity, CadMatrixD transform, CadColor? byBlockColor, int depth)
+        private void EmitEntity(CadEntity entity, CadMatrixD transform, CadExportBlockStyle? blockStyle, int depth)
         {
             if (entity is CadBlockReference blockRef)
             {
-                if (depth >= CadExportGeometryHelper.MaxBlockDepth)
+                if (depth >= CadExportGeometryHelper.MaxBlockDepth ||
+                    !CadExportGeometryHelper.TryResolveBlockStyle(document, blockRef, blockStyle, out var referenceStyle) ||
+                    !document.TryGetBlock(blockRef.DefinitionBlockId, out var def) || def is null)
+                {
                     return;
-                if (!document.TryGetBlock(blockRef.DefinitionBlockId, out var def) || def is null)
-                    return;
-                var refApp = CadExportGeometryHelper.ResolveAppearance(document, blockRef, byBlockColor, 1.0);
-                var childMatrix = CadBlockTransform.Create(def, blockRef) * transform;
-                EmitBlock(def.Id, childMatrix, refApp.StrokeColor, depth + 1);
+                }
+                EmitBlock(def.Id, CadBlockTransform.Create(def, blockRef) * transform, referenceStyle, depth + 1);
                 return;
             }
 
-            var scaleHint = CadExportGeometryHelper.EstimateMatrixScale(transform);
-            var app = CadExportGeometryHelper.ResolveAppearance(document, entity, byBlockColor, scaleHint);
+            if (!CadExportGeometryHelper.TryResolveAppearance(document, entity, blockStyle, transform, out var app))
+                return;
 
             switch (entity)
             {
                 case CadLine line:
-                    EmitLine(transform.TransformPoint(line.Start), transform.TransformPoint(line.End), app);
-                    break;
-                case CadCircle circle:
-                    EmitPrimitives([CadPlanarPrimitive.Arc(circle.Center, circle.Radius, 0, Math.PI * 2)], true, transform, app, circle.Bounds);
-                    break;
-                case CadArc arc:
-                    EmitPrimitives([CadPlanarPrimitive.Arc(arc.Center, arc.Radius, arc.StartAngleRadians, arc.SweepAngleRadians)], false, transform, app, arc.Bounds);
-                    break;
-                case CadEllipse ellipse:
-                    EmitPrimitives([CadPlanarPrimitive.EllipseArc(ellipse.Center, ellipse.RadiusX, ellipse.RadiusY, ellipse.RotationRadians, 0, Math.PI * 2)], true, transform, app, ellipse.Bounds);
-                    break;
-                case CadEllipseArc eArc:
-                    EmitPrimitives([CadPlanarPrimitive.EllipseArc(eArc.Center, eArc.RadiusX, eArc.RadiusY, eArc.RotationRadians, eArc.StartAngleRadians, eArc.SweepAngleRadians)], false, transform, app, eArc.Bounds);
-                    break;
-                case CadRectangle rect:
-                    EmitPrimitives(CadPlanarCurves.GetExplodablePrimitives(rect), true, transform, app, rect.Bounds);
-                    break;
-                case CadPolyline poly:
-                    EmitPolyline(poly, transform, app);
-                    break;
-                case CadCompositePath path:
-                    EmitPrimitives(CadPlanarCurves.Get(path), path.Closed, transform, app, path.Bounds);
-                    break;
-                case CadRegion region:
-                    EmitRegion(region, transform, app);
-                    break;
-                case CadSpline spline:
-                    EmitSpline(spline, transform, app);
+                    _w.Op("q "u8);
+                    AppendStrokeState(app, app.StrokeColor);
+                    AppendMoveTo(transform.TransformPoint(line.Start));
+                    AppendLineTo(transform.TransformPoint(line.End));
+                    _w.Op("S Q\n"u8);
                     break;
                 case CadText text:
                     EmitText(text, transform, app);
                     break;
                 case CadShapeText shapeText:
-                    EmitStrokeSegments(shapeText.CreateStrokeSegments(), transform, app);
+                    var shapeColor = app.StrokeColor;
+                    if (shapeText.IsInverted)
+                    {
+                        EmitFilledRect(shapeText.InvertedBackgroundBounds, transform, shapeColor);
+                        shapeColor = _paperColor;
+                    }
+                    EmitStrokeSegments(shapeText.CreateStrokeSegments(), transform, app, shapeColor);
                     break;
                 case CadDimension dim:
-                    EmitStrokeSegments(dim.Strokes, transform, app);
+                    EmitStrokeSegments(dim.Strokes, transform, app, app.StrokeColor);
+                    break;
+                case CadImage image:
+                    EmitImage(image, transform, app);
+                    break;
+                case CadOleObject ole:
+                    EmitOle(ole, transform, app);
+                    break;
+                default:
+                    EmitShape(entity, transform, app);
                     break;
             }
         }
 
-        private void EmitLine(CadPointD a, CadPointD b, CadExportAppearance app)
+        private void EmitShape(CadEntity entity, CadMatrixD transform, CadExportAppearance app)
         {
-            _sb.Append("q ");
-            AppendStrokeState(app);
-            AppendMoveTo(a);
-            AppendLineTo(b);
-            _sb.Append("S Q\n");
-        }
-
-        private void EmitPolyline(CadPolyline poly, CadMatrixD transform, CadExportAppearance app)
-        {
-            if (poly.Points.Count < 2)
+            if (!IsDrawableShape(entity, out var closed))
                 return;
-            var pathBuf = new StringBuilder();
-            for (var i = 0; i < poly.Points.Count; i++)
+            var evenOdd = entity is CadRegion;
+
+            if (closed && app.HatchFill is { } hatch &&
+                document.TryGetHatchPattern(hatch.PatternId, out var pattern) && pattern is not null)
             {
-                var pt = transform.TransformPoint(poly.Points[i]);
-                pathBuf.Append(F(PtX(pt.X))).Append(' ').Append(F(PtY(pt.Y))).Append(i == 0 ? " m " : " l ");
+                EmitHatch(entity, hatch, pattern, transform, evenOdd);
             }
-            if (poly.Closed)
-                pathBuf.Append("h ");
-            EmitClosedOrOpenPath(pathBuf.ToString(), poly.Closed, poly.Bounds, transform, app, evenOdd: false);
-        }
 
-        private void EmitSpline(CadSpline spline, CadMatrixD transform, CadExportAppearance app)
-        {
-            var beziers = spline.GetBezierSegments();
-            if (beziers.Count == 0)
-                return;
-            var pathBuf = new StringBuilder();
-            var start = transform.TransformPoint(beziers[0].Start);
-            pathBuf.Append(F(PtX(start.X))).Append(' ').Append(F(PtY(start.Y))).Append(" m ");
-            foreach (var seg in beziers)
+            CadColor? fillColor = null;
+            if (closed)
             {
-                var p1 = transform.TransformPoint(seg.Control1);
-                var p2 = transform.TransformPoint(seg.Control2);
-                var p3 = transform.TransformPoint(seg.End);
-                pathBuf.Append(F(PtX(p1.X))).Append(' ').Append(F(PtY(p1.Y))).Append(' ')
-                    .Append(F(PtX(p2.X))).Append(' ').Append(F(PtY(p2.Y))).Append(' ')
-                    .Append(F(PtX(p3.X))).Append(' ').Append(F(PtY(p3.Y))).Append(" c ");
+                if (app.SolidFillColor is { } solid)
+                    fillColor = solid;
+                else if (app.GradientFill is { Stops.Count: > 0 } gradient)
+                    EmitGradientFill(entity, gradient, transform, app.Opacity, evenOdd);
             }
-            if (spline.Closed)
-                pathBuf.Append("h ");
-            EmitClosedOrOpenPath(pathBuf.ToString(), spline.Closed, spline.Bounds, transform, app, evenOdd: false);
+
+            _w.Op("q "u8);
+            AppendStrokeState(app, app.StrokeColor, fillColor);
+            AppendEntityPath(entity, transform);
+            if (fillColor is not null)
+                _w.Op(evenOdd ? "B* Q\n"u8 : "B Q\n"u8);
+            else
+                _w.Op("S Q\n"u8);
         }
 
-        private void EmitPrimitives(
-            IReadOnlyList<CadPlanarPrimitive> primitives,
-            bool closed,
-            CadMatrixD transform,
-            CadExportAppearance app,
-            CadRectD localBounds)
+        private static bool IsDrawableShape(CadEntity entity, out bool closed)
         {
-            if (primitives.Count == 0)
-                return;
-            var pathBuf = new StringBuilder();
-            AppendPrimitivesPath(pathBuf, primitives, closed, transform);
-            EmitClosedOrOpenPath(pathBuf.ToString(), closed, localBounds, transform, app, evenOdd: false);
+            closed = false;
+            switch (entity)
+            {
+                case CadCircle or CadEllipse or CadRectangle:
+                    closed = true;
+                    return true;
+                case CadArc or CadEllipseArc:
+                    return true;
+                case CadPolyline poly:
+                    closed = poly.Closed;
+                    return poly.Points.Count >= 2;
+                case CadCompositePath path:
+                    closed = path.Closed;
+                    return CadPlanarCurves.Get(path).Count > 0;
+                case CadRegion region:
+                    closed = true;
+                    return region.Contours.Count > 0;
+                case CadSpline spline:
+                    closed = spline.Closed;
+                    return spline.GetBezierSegments().Count > 0;
+                default:
+                    return false;
+            }
         }
 
-        private void EmitRegion(CadRegion region, CadMatrixD transform, CadExportAppearance app)
+        private void AppendEntityPath(CadEntity entity, CadMatrixD transform)
         {
-            if (region.Contours.Count == 0)
-                return;
-            var pathBuf = new StringBuilder();
-            foreach (var contour in region.Contours)
-                AppendPrimitivesPath(pathBuf, contour.Edges, closed: true, transform);
-            EmitClosedOrOpenPath(pathBuf.ToString(), closed: true, region.Bounds, transform, app, evenOdd: true);
+            switch (entity)
+            {
+                case CadCircle circle:
+                    AppendPrimitives([CadPlanarPrimitive.Arc(circle.Center, circle.Radius, 0, Math.PI * 2)], true, transform);
+                    break;
+                case CadArc arc:
+                    AppendPrimitives([CadPlanarPrimitive.Arc(arc.Center, arc.Radius, arc.StartAngleRadians, arc.SweepAngleRadians)], false, transform);
+                    break;
+                case CadEllipse ellipse:
+                    AppendPrimitives([CadPlanarPrimitive.EllipseArc(ellipse.Center, ellipse.RadiusX, ellipse.RadiusY, ellipse.RotationRadians, 0, Math.PI * 2)], true, transform);
+                    break;
+                case CadEllipseArc eArc:
+                    AppendPrimitives([CadPlanarPrimitive.EllipseArc(eArc.Center, eArc.RadiusX, eArc.RadiusY, eArc.RotationRadians, eArc.StartAngleRadians, eArc.SweepAngleRadians)], false, transform);
+                    break;
+                case CadRectangle rect:
+                    AppendPrimitives(CadPlanarCurves.GetExplodablePrimitives(rect), true, transform);
+                    break;
+                case CadPolyline poly:
+                    for (var i = 0; i < poly.Points.Count; i++)
+                    {
+                        var pt = transform.TransformPoint(poly.Points[i]);
+                        if (i == 0)
+                            AppendMoveTo(pt);
+                        else
+                            AppendLineTo(pt);
+                    }
+                    if (poly.Closed)
+                        _w.Op("h "u8);
+                    break;
+                case CadCompositePath path:
+                    AppendPrimitives(CadPlanarCurves.Get(path), path.Closed, transform);
+                    break;
+                case CadRegion region:
+                    foreach (var contour in region.Contours)
+                        AppendPrimitives(contour.Edges, closed: true, transform);
+                    break;
+                case CadSpline spline:
+                    var beziers = spline.GetBezierSegments();
+                    AppendMoveTo(transform.TransformPoint(beziers[0].Start));
+                    foreach (var seg in beziers)
+                        AppendCurveTo(transform.TransformPoint(seg.Control1), transform.TransformPoint(seg.Control2), transform.TransformPoint(seg.End));
+                    if (spline.Closed)
+                        _w.Op("h "u8);
+                    break;
+            }
         }
 
-        private void AppendPrimitivesPath(
-            StringBuilder pathBuf,
-            IReadOnlyList<CadPlanarPrimitive> primitives,
-            bool closed,
-            CadMatrixD transform)
+        private void AppendPrimitives(IReadOnlyList<CadPlanarPrimitive> primitives, bool closed, CadMatrixD transform)
         {
             var first = true;
             foreach (var prim in primitives)
             {
                 if (prim.IsLine)
                 {
-                    var p0 = transform.TransformPoint(prim.Start);
-                    var p1 = transform.TransformPoint(prim.End);
                     if (first)
-                    {
-                        pathBuf.Append(F(PtX(p0.X))).Append(' ').Append(F(PtY(p0.Y))).Append(" m ");
-                        first = false;
-                    }
-                    pathBuf.Append(F(PtX(p1.X))).Append(' ').Append(F(PtY(p1.Y))).Append(" l ");
+                        AppendMoveTo(transform.TransformPoint(prim.Start));
+                    first = false;
+                    AppendLineTo(transform.TransformPoint(prim.End));
+                    continue;
+                }
+                foreach (var c in CadExportGeometryHelper.ApproximatePrimitiveAsCubics(prim, transform))
+                {
+                    if (first)
+                        AppendMoveTo(c.P0);
+                    first = false;
+                    AppendCurveTo(c.P1, c.P2, c.P3);
+                }
+            }
+            if (closed && !first)
+                _w.Op("h "u8);
+        }
+
+        private void EmitHatch(CadEntity entity, CadHatchFillStyle hatch, CadHatchPatternDefinition pattern, CadMatrixD transform, bool evenOdd)
+        {
+            // In the entity's frame, as the screen and print lay it out: a rotated rectangle's or ellipse's pattern
+            // turns with it and is anchored at its own top-left corner.
+            var families = CadExportGeometryHelper.BuildHatchFamilies(CadGradientFillLayout.GetFrameBounds(entity), pattern, hatch);
+            if (families.Count == 0)
+                return;
+            var frameTransform = CadGradientFillLayout.GetFrameToOwner(entity) * transform;
+            _w.Op("q "u8);
+            AppendEntityPath(entity, transform);
+            _w.Op(evenOdd ? "W* n "u8 : "W n "u8);
+            AppendStrokeColor(hatch.ForegroundColor);
+            AppendAlphaState(1.0, hatch.ForegroundColor.A / 255.0);
+            _w.Num(CadExportGeometryHelper.HatchStrokeWidthMm * _scale);
+            _w.Op("w 0 J\n"u8);
+            foreach (var family in families)
+            {
+                token.ThrowIfCancellationRequested();
+                if (family.Dashes.Length > 0)
+                {
+                    var v = frameTransform.TransformVector(family.Direction);
+                    var scaleAlong = Math.Sqrt(v.X * v.X + v.Y * v.Y) * _scale;
+                    var dashes = CadExportGeometryHelper.ScaleHatchDashes(
+                        family.Dashes, scaleAlong, CadExportGeometryHelper.HatchStrokeWidthMm * _scale);
+                    AppendDash(dashes, family.Phase * scaleAlong);
                 }
                 else
                 {
-                    var cubics = CadExportGeometryHelper.ApproximatePrimitiveAsCubics(prim, transform);
-                    foreach (var c in cubics)
-                    {
-                        if (first)
-                        {
-                            pathBuf.Append(F(PtX(c.P0.X))).Append(' ').Append(F(PtY(c.P0.Y))).Append(" m ");
-                            first = false;
-                        }
-                        pathBuf.Append(F(PtX(c.P1.X))).Append(' ').Append(F(PtY(c.P1.Y))).Append(' ')
-                            .Append(F(PtX(c.P2.X))).Append(' ').Append(F(PtY(c.P2.Y))).Append(' ')
-                            .Append(F(PtX(c.P3.X))).Append(' ').Append(F(PtY(c.P3.Y))).Append(" c ");
-                    }
+                    _w.Op("[] 0 d "u8);
                 }
+                foreach (var (s, e) in family.Segments)
+                {
+                    AppendMoveTo(frameTransform.TransformPoint(s));
+                    AppendLineTo(frameTransform.TransformPoint(e));
+                }
+                _w.Op("S\n"u8);
             }
-            if (closed)
-                pathBuf.Append("h ");
+            _w.Op("Q\n"u8);
         }
 
-        private void EmitClosedOrOpenPath(
-            string pathOps,
-            bool closed,
-            CadRectD localBounds,
-            CadMatrixD transform,
-            CadExportAppearance app,
-            bool evenOdd)
+        // An axial or radial shading laid out in the unit square of CadGradientFillLayout (as the screen, print and
+        // SVG lay it out), painted through the entity's path. The first colour alone stood in for every gradient.
+        private void EmitGradientFill(
+            CadEntity entity, CadGradientFillStyle gradient, CadMatrixD transform, double opacity, bool evenOdd)
         {
-            if (string.IsNullOrEmpty(pathOps))
+            var unitSquareToPage = CadGradientFillLayout.GetUnitSquareToOwner(entity) * transform * _toPage;
+            if (!unitSquareToPage.TryInvert(out _))
                 return;
+            var (shadingName, shadingId) = file.GetGradientShading(gradient);
+            Shadings[shadingName] = shadingId;
 
-            // Optional hatch fill clipped to path
-            if (closed && app.HatchFill is { } hatch &&
-                document.TryGetHatchPattern(hatch.PatternId, out var pattern) && pattern is not null)
+            _w.Op("q "u8);
+            AppendEntityPath(entity, transform);
+            _w.Op(evenOdd ? "W* n "u8 : "W n "u8);
+            AppendMatrix(unitSquareToPage);
+            _w.Op("cm "u8);
+            var alpha = gradient.Stops[0].Color.A;
+            if (gradient.Stops.All(stop => stop.Color.A == alpha))
             {
-                var segments = CadExportGeometryHelper.BuildHatchPatternSegments(
-                    localBounds, pattern, hatch.HatchScale, hatch.HatchAngle);
-                if (segments.Count > 0)
-                {
-                    _sb.Append("q ").Append(pathOps).Append(evenOdd ? "W* n " : "W n ");
-                    AppendStrokeColor(hatch.ForegroundColor);
-                    AppendAlphaState(1.0, hatch.ForegroundColor.A / 255.0);
-                    _sb.Append(F(Math.Max(0.08, app.StrokeWidthMm * 0.75) * PointsPerMillimeter)).Append(" w ");
-                    foreach (var (s, e) in segments)
-                    {
-                        AppendMoveTo(transform.TransformPoint(s));
-                        AppendLineTo(transform.TransformPoint(e));
-                    }
-                    _sb.Append("S Q\n");
-                }
+                AppendAlphaState(alpha / 255.0 * opacity, 1.0);
             }
-
-            // Solid fill (or fallback average gradient stop color for PDF vector fill)
-            CadColor? fillColor = null;
-            if (closed)
-            {
-                if (app.SolidFillColor is { } solid)
-                    fillColor = solid;
-                else if (app.GradientFill is { Stops.Count: > 0 } grad)
-                    fillColor = grad.Stops[0].Color;
-            }
-
-            _sb.Append("q ");
-            AppendStrokeState(app, fillColor);
-            _sb.Append(pathOps);
-            if (fillColor is not null)
-                _sb.Append(evenOdd ? "B* Q\n" : "B Q\n");
             else
-                _sb.Append("S Q\n");
+            {
+                // Stops of different opacity: a luminosity soft mask of their alphas, set in this unit-square space
+                // so the mask lies where the colours do.
+                var (maskName, maskId) = file.GetGradientMaskState(
+                    gradient, Math.Clamp((int)Math.Round(opacity * 255), 0, 255));
+                ExtGStates[maskName] = maskId;
+                _w.Byte((byte)'/');
+                _w.Op(Encoding.ASCII.GetBytes(maskName));
+                _w.Op(" gs "u8);
+            }
+            _w.Byte((byte)'/');
+            _w.Op(Encoding.ASCII.GetBytes(shadingName));
+            _w.Op(" sh Q\n"u8);
         }
 
         private void EmitText(CadText text, CadMatrixD transform, CadExportAppearance app)
         {
+            var color = app.StrokeColor;
+            if (text.IsInverted)
+            {
+                EmitFilledRect(text.InvertedBackgroundBounds, CadExportGeometryHelper.InvertedTextBackgroundToOwner(text) * transform, color);
+                color = _paperColor;
+            }
             if (string.IsNullOrEmpty(text.Text))
                 return;
-            var pos = transform.TransformPoint(text.Position);
-            var scale = CadExportGeometryHelper.EstimateMatrixScale(transform);
-            var fontSizePt = Math.Max(0.5, text.Height * scale * PointsPerMillimeter);
-            var xAxis = transform.TransformPoint(new CadPointD(text.Position.X + Math.Cos(text.RotationRadians), text.Position.Y + Math.Sin(text.RotationRadians))) - pos;
-            var angle = Math.Atan2(xAxis.Y, xAxis.X);
-            var cos = Math.Cos(angle);
-            var sin = Math.Sin(angle);
-            var lines = text.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
 
-            _sb.Append("q ");
-            AppendFillColor(app.StrokeColor);
-            AppendAlphaState(app.StrokeColor.A / 255.0 * app.Opacity, 1.0);
-            for (var i = 0; i < lines.Length; i++)
+            var layout = CadExportGeometryHelper.LayoutText(document, text);
+            var latin = layout switch
             {
-                var lineY = -i * fontSizePt * 1.25;
-                var tx = PtX(pos.X) - lineY * sin;
-                var ty = PtY(pos.Y) + lineY * cos;
-                _sb.Append("BT /F1 ").Append(F(fontSizePt)).Append(" Tf ")
-                    .Append(F(cos)).Append(' ').Append(F(sin)).Append(' ')
-                    .Append(F(-sin)).Append(' ').Append(F(cos)).Append(' ')
-                    .Append(F(tx)).Append(' ').Append(F(ty)).Append(" Tm (")
-                    .Append(EscapePdfString(lines[i])).Append(") Tj ET\n");
+                { IsBold: true, IsItalic: true } => PdfFont.HelveticaBoldOblique,
+                { IsBold: true } => PdfFont.HelveticaBold,
+                { IsItalic: true } => PdfFont.HelveticaOblique,
+                _ => PdfFont.Helvetica
+            };
+            var han = ResolveHanFont(text.Text, options.HanFont);
+
+            _w.Op("q "u8);
+            AppendFillColor(color);
+            AppendAlphaState(color.A / 255.0 * app.Opacity, 1.0);
+            _w.Op("BT\n"u8);
+            foreach (var line in layout.Lines)
+            {
+                if (line.Text.Length == 0)
+                    continue;
+                AppendMatrix(line.GlyphToOwner * transform * _toPage);
+                _w.Op("Tm "u8);
+                EmitTextRuns(line.Text, layout.FontSize, latin, han);
+                _w.Byte((byte)'\n');
             }
-            _sb.Append("Q\n");
+            _w.Op("ET Q\n"u8);
+        }
+
+        private void EmitTextRuns(string text, double fontSize, PdfFont latin, PdfFont han)
+        {
+            Span<byte> hex = stackalloc byte[4];
+            PdfFont? current = null;
+            var open = false;
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (c == '\t')
+                    c = ' ';
+                if (c < 0x20)
+                    continue;
+                PdfFont font;
+                byte latinCode = 0;
+                if (char.IsSurrogate(c))
+                {
+                    // UCS-2 CMaps reach only the Basic Multilingual Plane.
+                    if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                        i++;
+                    font = latin;
+                    latinCode = (byte)'?';
+                }
+                else if (TryEncodeWinAnsi(c, out latinCode))
+                {
+                    font = latin;
+                }
+                else
+                {
+                    font = ResolveCjkFont(c, han);
+                }
+
+                if (current != font)
+                {
+                    if (open)
+                        _w.Op(IsLatin(current!.Value) ? ") Tj "u8 : "> Tj "u8);
+                    Fonts.Add(font);
+                    file.FontId(font);
+                    _w.Byte((byte)'/');
+                    _w.Op(FontResourceBytes[(int)font]);
+                    _w.Byte((byte)' ');
+                    _w.Num(fontSize);
+                    _w.Op(IsLatin(font) ? "Tf ("u8 : "Tf <"u8);
+                    current = font;
+                    open = true;
+                }
+
+                if (IsLatin(font))
+                {
+                    if (latinCode is (byte)'(' or (byte)')' or (byte)'\\')
+                        _w.Byte((byte)'\\');
+                    _w.Byte(latinCode);
+                }
+                else
+                {
+                    ((int)c).TryFormat(hex, out _, "X4", CultureInfo.InvariantCulture);
+                    _w.Op(hex);
+                }
+            }
+            if (open)
+                _w.Op(IsLatin(current!.Value) ? ") Tj"u8 : "> Tj"u8);
+        }
+
+        private static readonly byte[][] FontResourceBytes =
+            Enum.GetValues<PdfFont>().Select(static font => Encoding.ASCII.GetBytes(PdfFileWriter.FontResourceName(font))).ToArray();
+
+        private static bool IsLatin(PdfFont font) => font <= PdfFont.HelveticaBoldOblique;
+
+        /// <summary>Kana mark a text as Japanese and hangul as Korean; otherwise the option decides.</summary>
+        private static PdfFont ResolveHanFont(string text, CadPdfHanFont preference)
+        {
+            var hasHangul = false;
+            foreach (var c in text)
+            {
+                if (IsKana(c))
+                    return PdfFont.Japanese;
+                hasHangul |= IsHangul(c);
+            }
+            if (hasHangul)
+                return PdfFont.Korean;
+            return preference switch
+            {
+                CadPdfHanFont.SimplifiedChinese => PdfFont.SimplifiedChinese,
+                CadPdfHanFont.TraditionalChinese => PdfFont.TraditionalChinese,
+                CadPdfHanFont.Korean => PdfFont.Korean,
+                _ => PdfFont.Japanese
+            };
+        }
+
+        // Every character Helvetica cannot show goes to a CJK font: besides Han, kana and hangul they cover Greek,
+        // Cyrillic, arrows, circled numbers and most symbols CAD text uses.
+        private static PdfFont ResolveCjkFont(char c, PdfFont han) =>
+            IsKana(c) ? PdfFont.Japanese : IsHangul(c) ? PdfFont.Korean : han;
+
+        private static bool IsKana(char c) => c is >= (char)0x3040 and <= (char)0x30FF or >= (char)0x31F0 and <= (char)0x31FF or >= (char)0xFF66 and <= (char)0xFF9F;
+
+        private static bool IsHangul(char c) => c is >= (char)0xAC00 and <= (char)0xD7AF or >= (char)0x1100 and <= (char)0x11FF or >= (char)0x3130 and <= (char)0x318F;
+
+        /// <summary>The WinAnsiEncoding byte of <paramref name="c"/>, if Helvetica has it.</summary>
+        internal static bool TryEncodeWinAnsi(char c, out byte code)
+        {
+            if (c is >= ' ' and <= '~' || c >= (char)0xA0 && c <= (char)0xFF)
+            {
+                code = (byte)c;
+                return true;
+            }
+            code = c switch
+            {
+                (char)0x20AC => 0x80,
+                (char)0x201A => 0x82,
+                (char)0x0192 => 0x83,
+                (char)0x201E => 0x84,
+                (char)0x2026 => 0x85,
+                (char)0x2020 => 0x86,
+                (char)0x2021 => 0x87,
+                (char)0x02C6 => 0x88,
+                (char)0x2030 => 0x89,
+                (char)0x0160 => 0x8A,
+                (char)0x2039 => 0x8B,
+                (char)0x0152 => 0x8C,
+                (char)0x017D => 0x8E,
+                (char)0x2018 => 0x91,
+                (char)0x2019 => 0x92,
+                (char)0x201C => 0x93,
+                (char)0x201D => 0x94,
+                (char)0x2022 => 0x95,
+                (char)0x2013 => 0x96,
+                (char)0x2014 => 0x97,
+                (char)0x02DC => 0x98,
+                (char)0x2122 => 0x99,
+                (char)0x0161 => 0x9A,
+                (char)0x203A => 0x9B,
+                (char)0x0153 => 0x9C,
+                (char)0x017E => 0x9E,
+                (char)0x0178 => 0x9F,
+                // The diameter sign: no standard or CJK font has it reliably, and CAD fonts draw it as O-slash
+                // (AutoCAD's %%c).
+                (char)0x2300 => 0xD8,
+                _ => 0
+            };
+            return code != 0;
+        }
+
+        private void EmitImage(CadImage image, CadMatrixD transform, CadExportAppearance app)
+        {
+            var hasAlpha = HasTransparency(image.PixelMemory.Span, image.PixelWidth, image.PixelHeight, image.Stride);
+            var pending = file.AddImage(image, null, hasAlpha);
+            Images.Add(pending);
+            EmitXObject(pending.ObjectId, CadExportGeometryHelper.ImageUnitSquareToOwner(image.FrameBounds, image.RotationRadians) * transform, app.Opacity);
+        }
+
+        private void EmitOle(CadOleObject ole, CadMatrixD transform, CadExportAppearance app)
+        {
+            var unitToOwner = CadExportGeometryHelper.ImageUnitSquareToOwner(ole.Bounds, 0);
+            if (RasterizeOle(ole, unitToOwner * transform) is { } raster)
+            {
+                var pending = file.AddImage(null, raster, HasTransparency(raster.Pixels, raster.PixelWidth, raster.PixelHeight, raster.Stride));
+                Images.Add(pending);
+                EmitXObject(pending.ObjectId, unitToOwner * transform, app.Opacity);
+                return;
+            }
+
+            // Without its content the frame keeps the object's place, and the report says what was replaced.
+            report.Add(CadExportReport.OleObjectKey);
+            _w.Op("q "u8);
+            AppendStrokeState(app, app.StrokeColor);
+            AppendRectPath(ole.Bounds, transform);
+            _w.Op("S Q\n"u8);
+        }
+
+        private CadExportRaster? RasterizeOle(CadOleObject ole, CadMatrixD unitToOutput)
+        {
+            if (options.OleRasterizer is not { } rasterize)
+                return null;
+            var x = unitToOutput.TransformVector(new CadVectorD(1, 0));
+            var y = unitToOutput.TransformVector(new CadVectorD(0, 1));
+            CadExportRaster? raster;
+            try
+            {
+                raster = rasterize(ole, OlePixels(Math.Sqrt(x.X * x.X + x.Y * x.Y)), OlePixels(Math.Sqrt(y.X * y.X + y.Y * y.Y)));
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                return null;
+            }
+            return raster is { IsValid: true } ? raster : null;
+        }
+
+        private static int OlePixels(double lengthMm)
+        {
+            var pixels = lengthMm / 25.4 * OleDotsPerInch;
+            return double.IsFinite(pixels) ? (int)Math.Clamp(Math.Ceiling(pixels), 1, MaximumOlePixels) : 1;
+        }
+
+        private static bool HasTransparency(ReadOnlySpan<byte> pixels, int width, int height, int stride)
+        {
+            for (var y = 0; y < height; y++)
+            {
+                var row = pixels.Slice(y * stride, width * 4);
+                for (var x = 3; x < row.Length; x += 4)
+                {
+                    if (row[x] != 255)
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        private void EmitXObject(int objectId, CadMatrixD unitSquareDownToOwner, double opacity)
+        {
+            // PDF image space has v up with the first row at the top; the helper's unit square has v down.
+            var imageToPage = new CadMatrixD(1, 0, 0, -1, 0, 1) * unitSquareDownToOwner * _toPage;
+            _w.Op("q "u8);
+            AppendAlphaState(opacity, opacity);
+            AppendMatrix(imageToPage);
+            _w.Op("cm /Im"u8);
+            _w.Int(objectId);
+            _w.Op(" Do Q\n"u8);
+        }
+
+        private void EmitFilledRect(CadRectD bounds, CadMatrixD transform, CadColor color)
+        {
+            if (bounds.IsEmpty)
+                return;
+            _w.Op("q "u8);
+            AppendFillColor(color);
+            AppendAlphaState(color.A / 255.0, 1.0);
+            AppendRectPath(bounds, transform);
+            _w.Op("f Q\n"u8);
+        }
+
+        private void AppendRectPath(CadRectD bounds, CadMatrixD transform)
+        {
+            AppendMoveTo(transform.TransformPoint(new CadPointD(bounds.MinX, bounds.MinY)));
+            AppendLineTo(transform.TransformPoint(new CadPointD(bounds.MaxX, bounds.MinY)));
+            AppendLineTo(transform.TransformPoint(new CadPointD(bounds.MaxX, bounds.MaxY)));
+            AppendLineTo(transform.TransformPoint(new CadPointD(bounds.MinX, bounds.MaxY)));
+            _w.Op("h "u8);
         }
 
         private void EmitStrokeSegments(
-            IReadOnlyList<Direct2dCad.Db.Data.Text.CadStrokeTextSegment> segments,
+            IReadOnlyList<CadStrokeTextSegment> segments,
             CadMatrixD transform,
-            CadExportAppearance app)
+            CadExportAppearance app,
+            CadColor color)
         {
             if (segments.Count == 0)
                 return;
-            _sb.Append("q ");
-            AppendStrokeState(app);
+            _w.Op("q "u8);
+            AppendStrokeState(app, color);
             foreach (var seg in segments)
             {
                 AppendMoveTo(transform.TransformPoint(seg.Start));
                 AppendLineTo(transform.TransformPoint(seg.End));
             }
-            _sb.Append("S Q\n");
+            _w.Op("S Q\n"u8);
         }
 
-        private void AppendStrokeState(CadExportAppearance app, CadColor? fillColor = null)
+        private void AppendStrokeState(CadExportAppearance app, CadColor strokeColor, CadColor? fillColor = null)
         {
-            AppendStrokeColor(app.StrokeColor);
+            AppendStrokeColor(strokeColor);
             if (fillColor is { } fc)
                 AppendFillColor(fc);
-            var strokeAlpha = (app.StrokeColor.A / 255.0) * app.Opacity;
-            var fillAlpha = fillColor is { } f ? (f.A / 255.0) * app.Opacity : 1.0;
+            var strokeAlpha = strokeColor.A / 255.0 * app.Opacity;
+            var fillAlpha = fillColor is { } f ? f.A / 255.0 * app.Opacity : 1.0;
             AppendAlphaState(fillAlpha, strokeAlpha);
 
-            _sb.Append(F(app.StrokeWidthMm * PointsPerMillimeter)).Append(" w ");
-            _sb.Append(app.StrokeCap switch
+            _w.Num(app.StrokeWidthMm * _scale);
+            _w.Op("w "u8);
+            _w.Op(app.StrokeCap switch
             {
-                CadStrokeCap.Round => "1 J ",
-                CadStrokeCap.Square => "2 J ",
-                _ => "0 J "
+                CadStrokeCap.Round => "1 J "u8,
+                CadStrokeCap.Square => "2 J "u8,
+                _ => "0 J "u8
             });
-            _sb.Append(app.StrokeJoin switch
+            _w.Op(app.StrokeJoin switch
             {
-                CadStrokeLineJoin.Round => "1 j ",
-                CadStrokeLineJoin.Bevel => "2 j ",
-                _ => "0 j "
+                CadStrokeLineJoin.Round => "1 j "u8,
+                CadStrokeLineJoin.Bevel => "2 j "u8,
+                _ => "0 j "u8
             });
             if (app.DashPatternMm.Length > 0)
             {
-                _sb.Append('[');
-                for (var i = 0; i < app.DashPatternMm.Length; i++)
-                {
-                    if (i > 0)
-                        _sb.Append(' ');
-                    _sb.Append(F(app.DashPatternMm[i] * PointsPerMillimeter));
-                }
-                _sb.Append("] 0 d ");
+                var dashes = new double[app.DashPatternMm.Length];
+                for (var i = 0; i < dashes.Length; i++)
+                    dashes[i] = app.DashPatternMm[i] * _scale;
+                AppendDash(dashes, 0);
             }
+        }
+
+        private void AppendDash(double[] dashes, double phase)
+        {
+            _w.Byte((byte)'[');
+            foreach (var dash in dashes)
+                _w.Num(dash);
+            _w.Op("] "u8);
+            _w.Num(phase);
+            _w.Op("d "u8);
         }
 
         private void AppendAlphaState(double fillAlpha, double strokeAlpha)
@@ -566,47 +1365,77 @@ public sealed class CadPdfExporter
             var sa = Math.Clamp((int)Math.Round(strokeAlpha * 255), 0, 255);
             if (fa == 255 && sa == 255)
                 return;
-            if (!_gsLookup.TryGetValue((fa, sa), out var name))
-            {
-                name = $"GS{ExtGStates.Count + 1}";
-                _gsLookup[(fa, sa)] = name;
-                ExtGStates[name] = (fa / 255.0, sa / 255.0);
-            }
-            _sb.Append('/').Append(name).Append(" gs ");
+            var (name, id) = file.GetExtGState(fa, sa);
+            ExtGStates[name] = id;
+            _w.Byte((byte)'/');
+            _w.Op(Encoding.ASCII.GetBytes(name));
+            _w.Op(" gs "u8);
         }
 
-        private void AppendStrokeColor(CadColor c) =>
-            _sb.Append(F(c.R / 255.0)).Append(' ').Append(F(c.G / 255.0)).Append(' ').Append(F(c.B / 255.0)).Append(" RG ");
-
-        private void AppendFillColor(CadColor c) =>
-            _sb.Append(F(c.R / 255.0)).Append(' ').Append(F(c.G / 255.0)).Append(' ').Append(F(c.B / 255.0)).Append(" rg ");
-
-        private void AppendRect(CadRectD r) =>
-            _sb.Append(F(PtX(r.MinX))).Append(' ').Append(F(PtY(r.MinY))).Append(' ')
-                .Append(F(r.Width * PointsPerMillimeter)).Append(' ').Append(F(r.Height * PointsPerMillimeter)).Append(" re");
-
-        private void AppendMoveTo(CadPointD p) =>
-            _sb.Append(F(PtX(p.X))).Append(' ').Append(F(PtY(p.Y))).Append(" m ");
-
-        private void AppendLineTo(CadPointD p) =>
-            _sb.Append(F(PtX(p.X))).Append(' ').Append(F(PtY(p.Y))).Append(" l ");
-
-        private double PtX(double worldX) => (worldX - _originX) * PointsPerMillimeter;
-        private double PtY(double worldY) => (worldY - _originY) * PointsPerMillimeter;
-
-        private static string EscapePdfString(string text)
+        private void AppendStrokeColor(CadColor c)
         {
-            var sb = new StringBuilder(text.Length);
-            foreach (var ch in text)
-            {
-                if (ch is '(' or ')' or '\\')
-                    sb.Append('\\').Append(ch);
-                else if (ch >= 32 && ch <= 126)
-                    sb.Append(ch);
-                else
-                    sb.Append('?');
-            }
-            return sb.ToString();
+            _w.Num(c.R / 255.0);
+            _w.Num(c.G / 255.0);
+            _w.Num(c.B / 255.0);
+            _w.Op("RG "u8);
+        }
+
+        private void AppendFillColor(CadColor c)
+        {
+            _w.Num(c.R / 255.0);
+            _w.Num(c.G / 255.0);
+            _w.Num(c.B / 255.0);
+            _w.Op("rg "u8);
+        }
+
+        private void AppendMatrix(CadMatrixD m)
+        {
+            _w.Num(m.M11);
+            _w.Num(m.M12);
+            _w.Num(m.M21);
+            _w.Num(m.M22);
+            _w.Num(m.OffsetX);
+            _w.Num(m.OffsetY);
+        }
+
+        private void AppendRect(CadRectD r)
+        {
+            var p = _toPage.TransformPoint(new CadPointD(r.MinX, r.MinY));
+            _w.Num(p.X);
+            _w.Num(p.Y);
+            _w.Num(r.Width * _scale);
+            _w.Num(r.Height * _scale);
+            _w.Op("re"u8);
+        }
+
+        private void AppendMoveTo(CadPointD p)
+        {
+            var q = _toPage.TransformPoint(p);
+            _w.Num(q.X);
+            _w.Num(q.Y);
+            _w.Op("m "u8);
+        }
+
+        private void AppendLineTo(CadPointD p)
+        {
+            var q = _toPage.TransformPoint(p);
+            _w.Num(q.X);
+            _w.Num(q.Y);
+            _w.Op("l "u8);
+        }
+
+        private void AppendCurveTo(CadPointD p1, CadPointD p2, CadPointD p3)
+        {
+            var a = _toPage.TransformPoint(p1);
+            var b = _toPage.TransformPoint(p2);
+            var c = _toPage.TransformPoint(p3);
+            _w.Num(a.X);
+            _w.Num(a.Y);
+            _w.Num(b.X);
+            _w.Num(b.Y);
+            _w.Num(c.X);
+            _w.Num(c.Y);
+            _w.Op("c "u8);
         }
     }
 

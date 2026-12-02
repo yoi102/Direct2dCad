@@ -25,7 +25,7 @@ public sealed class WorkspaceAiCoverageTests
         Assert.Equal(expectedTool, tools[0].Name);
     }
 
-    private static async Task<JsonElement> Call(ICadToolWorkspace workspace, string name, object args, bool success = true)
+    internal static async Task<JsonElement> Call(ICadToolWorkspace workspace, string name, object args, bool success = true)
     {
         using var result = JsonDocument.Parse(await new CadWorkspaceToolExecutor(workspace)
             .ExecuteAsync(new(Guid.NewGuid().ToString(), name, JsonSerializer.Serialize(args)), default));
@@ -79,45 +79,6 @@ public sealed class WorkspaceAiCoverageTests
         Assert.True(JsonElement.DeepEquals(before.GetProperty("general").GetProperty("primary_color"), after.GetProperty("general").GetProperty("primary_color")));
         await Call(workspace, "set_application_settings", new { settings = new { }, reset = true });
         Assert.Equal(256, context.Settings.Load().General.HistoryBudgetMegabytes);
-    }
-
-    [Fact]
-    public async Task InvalidSettingsDoNotPersistOrApply()
-    {
-        try
-        {
-            using var context = new MainWindowTestContext();
-            var workspace = context.CreateToolWorkspace();
-            var savedBefore = context.Settings.Saved.Count;
-            await Call(workspace, "set_application_settings", new { settings = new { interaction = new
-            { radial_menu = new { middle_actions = Enumerable.Repeat("MissingAction", 8).ToArray() } } } }, false);
-            await Call(workspace, "set_application_settings", new { settings = new { shortcuts = new
-            { bindings = new Dictionary<string, string> { ["tool.Unknown"] = "S" } } } }, false);
-            await Call(workspace, "set_application_settings", new { settings = new { shortcuts = new
-            { bindings = new Dictionary<string, string> { ["app.Save"] = "S" } } } }, false);
-            await Call(workspace, "set_application_settings", new { settings = new { shortcuts = new
-            { bindings = new Dictionary<string, string> { ["tool.Spline"] = "L" } } } }, false);
-            Assert.Equal(savedBefore, context.Settings.Saved.Count);
-            Assert.Equal(256, context.Settings.Load().General.HistoryBudgetMegabytes);
-            Assert.Equal("L", CadShortcuts.GetDisplayGesture("tool.Line"));
-            Assert.Equal(string.Empty, CadShortcuts.GetDisplayGesture("tool.Spline"));
-            Assert.Empty(context.Dialogs.Errors);
-
-            // Valid shortcut customization persists and updates active CadShortcuts; reset restores defaults.
-            await Call(workspace, "set_application_settings", new { settings = new { shortcuts = new
-            { bindings = new Dictionary<string, string> { ["tool.Spline"] = "S" } } } });
-            Assert.Equal(savedBefore + 1, context.Settings.Saved.Count);
-            Assert.Equal("S", context.Settings.Saved[^1].Shortcuts.Bindings["tool.Spline"]);
-            Assert.Equal("S", CadShortcuts.GetDisplayGesture("tool.Spline"));
-            await Call(workspace, "set_application_settings", new { settings = new { }, reset = true });
-            Assert.Equal(savedBefore + 2, context.Settings.Saved.Count);
-            Assert.Empty(context.Settings.Saved[^1].Shortcuts.Bindings);
-            Assert.Equal(string.Empty, CadShortcuts.GetDisplayGesture("tool.Spline"));
-        }
-        finally
-        {
-            CadShortcuts.ResetToDefaults();
-        }
     }
 
     [Theory]
@@ -229,5 +190,54 @@ public sealed class WorkspaceAiCoverageTests
             Assert.Empty(dialogs.Errors);
         }
         finally { File.Delete(path); }
+    }
+}
+
+/// <summary>
+/// Shortcut changes write the process-wide CadShortcuts table, which every MainViewModel resets to the saved
+/// settings; running alone keeps another test's workspace from resetting it between a write and its check.
+/// </summary>
+[Collection(GlobalShortcutTableCollection.Name)]
+public sealed class WorkspaceShortcutSettingsTests
+{
+    [Fact]
+    public async Task InvalidSettingsDoNotPersistOrApply()
+    {
+        try
+        {
+            GlobalShortcutTableCollection.AssertNoOtherTestIsRunning();
+            using var context = new MainWindowTestContext();
+            var workspace = context.CreateToolWorkspace();
+            var savedBefore = context.Settings.Saved.Count;
+            await WorkspaceAiCoverageTests.Call(workspace, "set_application_settings", new { settings = new { interaction = new
+            { radial_menu = new { middle_actions = Enumerable.Repeat("MissingAction", 8).ToArray() } } } }, false);
+            await WorkspaceAiCoverageTests.Call(workspace, "set_application_settings", new { settings = new { shortcuts = new
+            { bindings = new Dictionary<string, string> { ["tool.Unknown"] = "S" } } } }, false);
+            await WorkspaceAiCoverageTests.Call(workspace, "set_application_settings", new { settings = new { shortcuts = new
+            { bindings = new Dictionary<string, string> { ["app.Save"] = "S" } } } }, false);
+            await WorkspaceAiCoverageTests.Call(workspace, "set_application_settings", new { settings = new { shortcuts = new
+            { bindings = new Dictionary<string, string> { ["tool.Spline"] = "L" } } } }, false);
+            Assert.Equal(savedBefore, context.Settings.Saved.Count);
+            Assert.Equal(256, context.Settings.Load().General.HistoryBudgetMegabytes);
+            Assert.Equal("L", CadShortcuts.GetDisplayGesture("tool.Line"));
+            Assert.Equal(string.Empty, CadShortcuts.GetDisplayGesture("tool.Spline"));
+            Assert.Empty(context.Dialogs.Errors);
+
+            // Valid shortcut customization persists and updates active CadShortcuts; reset restores defaults.
+            await WorkspaceAiCoverageTests.Call(workspace, "set_application_settings", new { settings = new { shortcuts = new
+            { bindings = new Dictionary<string, string> { ["tool.Spline"] = "S" } } } });
+            Assert.Equal(savedBefore + 1, context.Settings.Saved.Count);
+            Assert.Equal("S", context.Settings.Saved[^1].Shortcuts.Bindings["tool.Spline"]);
+            GlobalShortcutTableCollection.AssertNoOtherTestIsRunning();
+            Assert.Equal("S", CadShortcuts.GetDisplayGesture("tool.Spline"));
+            await WorkspaceAiCoverageTests.Call(workspace, "set_application_settings", new { settings = new { }, reset = true });
+            Assert.Equal(savedBefore + 2, context.Settings.Saved.Count);
+            Assert.Empty(context.Settings.Saved[^1].Shortcuts.Bindings);
+            Assert.Equal(string.Empty, CadShortcuts.GetDisplayGesture("tool.Spline"));
+        }
+        finally
+        {
+            CadShortcuts.ResetToDefaults();
+        }
     }
 }

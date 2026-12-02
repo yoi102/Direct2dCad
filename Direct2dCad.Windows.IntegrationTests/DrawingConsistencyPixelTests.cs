@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Direct2dCad.ChangeTracking;
+using Direct2dCad.Client.Common.Settings;
 using Direct2dCad.Commands;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
@@ -12,6 +13,7 @@ using Direct2dCad.Rendering;
 using Direct2dCad.Rendering.Direct2D.Hosting;
 using Direct2dCad.Rendering.Handles;
 using Direct2dCad.Rendering.Transient;
+using Direct2dCad.ViewModels.Services.Styling;
 
 namespace Direct2dCad.Windows.IntegrationTests;
 
@@ -54,6 +56,53 @@ public sealed class DrawingConsistencyPixelTests
         using var preview = Host(Document(), Viewport(3), item: new CadTransientSpline(points, true,
             new(CadColor.Transparent, HatchFill: new(CadColor.Green, scale, angle, new(x, y), [line]))));
         AssertSame(final, preview);
+    }
+
+    [Theory]
+    [InlineData("rectangle", CadGradientKind.Linear)]
+    [InlineData("grouped rectangle", CadGradientKind.Linear)]
+    [InlineData("rounded rectangle", CadGradientKind.Radial)]
+    [InlineData("ellipse", CadGradientKind.Linear)]
+    [InlineData("polygon", CadGradientKind.Linear)]
+    [Trait("Category", "WindowsIntegration")]
+    public void GradientFillPreviewMatchesTheCommittedShape(string shape, CadGradientKind kind)
+    {
+        // The drawing preview passed only solid fills and hatches on, so a shape drawn with a gradient had no fill
+        // until it was committed. Its style comes from the preview style service, as the drawing tools make it.
+        CadPointD[] points = [new(-60, -35), new(55, -20), new(30, 40), new(-45, 25)];
+        var bounds = CadRectD.FromXYWH(-60, -35, 120, 70);
+        StyleId Gradient(CadDocument document) => document.CreateGradientFillStyle("gradient", kind,
+            [new(0, CadColor.Red), new(.4, CadColor.Green), new(1, CadColor.Blue)], gradientAngle: .6);
+        CadDocument Unstroked() { var document = Document(); document.GetLayer(LayerId.Default).SetColor(CadColor.Transparent); return document; }
+
+        var final = Unstroked(); var finalFill = Gradient(final);
+        switch (shape)
+        {
+            case "rectangle" or "grouped rectangle": final.AddRectangle(bounds, fillStyleId: finalFill); break;
+            case "rounded rectangle": final.AddRectangle(bounds, cornerRadiusX: 12, cornerRadiusY: 9, fillStyleId: finalFill); break;
+            case "ellipse": final.AddEllipse(new(0, 0), 60, 30, fillStyleId: finalFill).SetRotation(.5); break;
+            default: final.AddPolyline(points, true, fillStyleId: finalFill); break;
+        }
+        var preview = Unstroked();
+        var style = new CadPreviewStyleService(preview, CadUserSettings.CreateDefault()).CreateEntityPreviewStyle(
+            CadColor.Transparent, CadLineWeight.ByLayer, preview.GetLayer(LayerId.Default).LineWeight, Gradient(preview));
+        CadTransientItem item = shape switch
+        {
+            "rectangle" => new CadTransientRectangle(bounds, style),
+            // Drawn through a moved group (as move and copy previews are): the brush follows the group's transform.
+            "grouped rectangle" => new CadTransientGroup([new CadTransientRectangle(bounds.Translate(new(-3, 2)), style)],
+                CadMatrixD.CreateTranslation(3, -2)),
+            "rounded rectangle" => new CadTransientRectangle(bounds, style, 12, 9),
+            "ellipse" => new CadTransientEllipse(new(0, 0), 60, 30, style, .5),
+            _ => new CadTransientPolyline(points, true, style)
+        };
+
+        using var finalHost = Host(final, Viewport(2));
+        using var previewHost = Host(preview, Viewport(2), item: item);
+        previewHost.Render(CadRenderInvalidation.Full); // a second frame: each draw makes and releases its own brush
+        var pixels = finalHost.CaptureBackBufferPixels();
+        Assert.True(RedCount(pixels) > 50, "The committed gradient starts red.");
+        AssertPixels(pixels, previewHost.CaptureBackBufferPixels());
     }
 
     [Theory]

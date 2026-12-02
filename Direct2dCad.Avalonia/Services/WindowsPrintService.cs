@@ -22,7 +22,8 @@ internal sealed class WindowsPrintService(IMainWindowAccessor windows) : ICadPri
         viewport.SetView(zoom, new CadPointD(viewport.ViewWidth / 2 - bounds.Center.X * zoom, viewport.ViewHeight / 2 + bounds.Center.Y * zoom));
     }
     internal static Direct2DVectorPage CreateVectorPage(
-        CadPrintRequest request, CadRectD bounds, double width, double height, CadRectD printable, CadPaperScaling scaling, double percent = 100)
+        CadPrintRequest request, CadRectD bounds, double width, double height, CadRectD printable, CadPaperScaling scaling, double percent = 100,
+        int dpi = 96)
     {
         var placement = CadPrintPlacement.Calculate(bounds, printable, scaling, percent);
         var viewport = new CadViewport(); viewport.SetSize(width, height);
@@ -42,7 +43,8 @@ internal sealed class WindowsPrintService(IMainWindowAccessor windows) : ICadPri
         };
         var clip = new CadScreenRect(
             (int)Math.Ceiling(printable.MinX), (int)Math.Ceiling(printable.MinY), (int)Math.Floor(printable.Width), (int)Math.Floor(printable.Height));
-        return new(request.Document, viewport, options, request.OleDrawCallback, clip);
+        // OLE objects are rasterized at the print resolution, as WPF print does.
+        return new(request.Document, viewport, options, request.OleDrawCallback, clip, oleRasterDpi: dpi);
     }
     public async Task<bool> PrintAsync(
         CadPrintRequest request,
@@ -65,7 +67,7 @@ internal sealed class WindowsPrintService(IMainWindowAccessor windows) : ICadPri
             cancellationToken.ThrowIfCancellationRequested(); onPrintStarted?.Invoke(); onBusyChanged?.Invoke(true);
             await global::Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, global::Avalonia.Threading.DispatcherPriority.Background);
             using var page = CreateVectorPage(
-                request, preview.Bounds, preview.PageWidth, preview.PageHeight, preview.Printable, preview.Scaling, preview.Percent);
+                request, preview.Bounds, preview.PageWidth, preview.PageHeight, preview.Printable, preview.Scaling, preview.Percent, preview.Dpi);
             var printerName = preview.Printer.Name;
             var devMode = preview.Printer.Mode;
             var pageWidth = preview.PageWidth;

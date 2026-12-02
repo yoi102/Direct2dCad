@@ -83,6 +83,7 @@ internal sealed class Direct2DLayoutRenderer(
                 var isActiveViewport = options.ActiveLayoutViewportId == layoutViewport.Id;
                 var modelOptions = CreateModelViewportOptions(
                     options,
+                    layout,
                     layoutViewport,
                     paperRegion,
                     includeHiddenEntities: isActiveViewport);
@@ -150,6 +151,7 @@ internal sealed class Direct2DLayoutRenderer(
             var modelViewport = CreateModelViewport(paperViewport, layoutViewport);
             var activeModelOptions = CreateModelViewportOptions(
                 options,
+                layout,
                 layoutViewport,
                 ResolvePaperRegion(paperViewport, layoutViewport, options),
                 drawGripHandles: true,
@@ -238,8 +240,15 @@ internal sealed class Direct2DLayoutRenderer(
 
     private static double Area(CadRectD bounds) => bounds.IsEmpty ? 0 : bounds.Width * bounds.Height;
 
+    /// <summary>
+    /// The options the model is drawn with through <paramref name="layoutViewport"/>. Line weights are plotted
+    /// millimetres on the sheet: <see cref="CadRenderOptions.EntityLineWeightWorldScale"/> of the sheet (1 on
+    /// screen, see <see cref="Hosting.Direct2DVectorPage"/> for print) over the viewport scale. Inverted text knocks
+    /// out in the paper colour, as WPF print does (CadVectorPrintRenderer).
+    /// </summary>
     internal static CadRenderOptions CreateModelViewportOptions(
         CadRenderOptions options,
+        CadLayout layout,
         CadLayoutViewport layoutViewport,
         CadRectD paperRegion,
         bool drawGripHandles = false,
@@ -257,7 +266,8 @@ internal sealed class Direct2DLayoutRenderer(
             TransformScaleMultiplier = options.TransformScaleMultiplier,
             KeepStrokeWidthScreenConstant = false,
             MinimumScreenStrokeWidth = options.MinimumScreenStrokeWidth,
-            EntityLineWeightWorldScale = 1.0 / Math.Max(layoutViewport.Scale, double.Epsilon),
+            EntityLineWeightWorldScale = ResolveSheetLineWeightScale(options) / Math.Max(layoutViewport.Scale, double.Epsilon),
+            BackgroundColorOverride = layout.PaperColor,
             EntityBoundsQuery = options.EntityBoundsQuery,
             EntityBoundsQueryInto = options.EntityBoundsQueryInto,
             EntityBoundsCount = options.EntityBoundsCount,
@@ -269,6 +279,10 @@ internal sealed class Direct2DLayoutRenderer(
             : CadRenderOptions.NoHiddenEntities
         };
 
+    /// <summary>
+    /// The options a layout's paper space is drawn with. Inverted text knocks out in the paper colour, as in WPF
+    /// print (CadVectorPrintRenderer); the model background it took before is dark by default.
+    /// </summary>
     internal static CadRenderOptions CreatePaperSpaceOptions(
         CadLayout layout,
         CadRenderOptions options) => new()
@@ -286,13 +300,21 @@ internal sealed class Direct2DLayoutRenderer(
             TransformScaleMultiplier = options.TransformScaleMultiplier,
             KeepStrokeWidthScreenConstant = false,
             MinimumScreenStrokeWidth = options.MinimumScreenStrokeWidth,
-            EntityLineWeightWorldScale = 1.0,
+            EntityLineWeightWorldScale = ResolveSheetLineWeightScale(options),
+            BackgroundColorOverride = layout.PaperColor,
             HiddenEntityIds = options.HiddenEntityIds,
             DirtyWorldBounds = options.DirtyWorldBounds,
             EntityBoundsQuery = options.EntityBoundsQuery,
             EntityBoundsQueryInto = options.EntityBoundsQueryInto,
             EntityBoundsCount = options.EntityBoundsCount
         };
+
+    // Sheet units (paper millimetres) per plotted millimetre of line weight: 1 on screen, where a weight follows the
+    // paper zoom; a print page scaled to fit or to a custom size passes its own (see Direct2DVectorPage).
+    private static double ResolveSheetLineWeightScale(CadRenderOptions options) =>
+        double.IsFinite(options.EntityLineWeightWorldScale) && options.EntityLineWeightWorldScale > double.Epsilon
+            ? options.EntityLineWeightWorldScale
+            : 1.0;
 
     private static double CadEditorZoom(ID2D1DeviceContext context)
     {

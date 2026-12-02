@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Direct2dCad.Db.Data.Entities;
 
 namespace Direct2dCad.Db.Geometry;
@@ -75,6 +76,9 @@ public static class CadCurveMeasurements
                 var signedArea = 0.0;
                 var approximate = false;
                 var budget = false;
+                // One subdivision budget for the whole path: a budget per spline segment let a path of 300 spline
+                // segments spend a million subdivisions on each and take a minute to create.
+                var nodes = new StrongBox<int>();
                 foreach (var segment in path.Segments)
                 {
                     token.ThrowIfCancellationRequested();
@@ -96,6 +100,7 @@ public static class CadCurveMeasurements
                                 CadSpline.CreateBezierSegments(new[] { current }.Concat(spline.FitPoints).ToArray()),
                                 false,
                                 error / path.Segments.Count,
+                                nodes,
                                 token);
                             total += m.Length;
                             estimate += m.LengthErrorEstimate;
@@ -117,20 +122,20 @@ public static class CadCurveMeasurements
                 throw new NotSupportedException("No curve measurement is available for this entity.");
         }
     }
-    private static CadCurveMeasurement Beziers(IReadOnlyList<CadBezierSegmentD> segments, bool closed, double error, CancellationToken token)
+    private static CadCurveMeasurement Beziers(
+        IReadOnlyList<CadBezierSegmentD> segments, bool closed, double error, StrongBox<int> nodes, CancellationToken token)
     {
         var total = 0.0;
         var estimate = 0.0;
         var area = 0.0;
         var budget = false;
-        var nodes = 0;
         (double Value, double Error) Length(CadBezierSegmentD b, double tolerance, int depth)
         {
-            if ((++nodes & 255) == 0)
+            if ((++nodes.Value & 255) == 0)
                 token.ThrowIfCancellationRequested();
             var chord = b.Start.DistanceTo(b.End);
             var polygon = b.Start.DistanceTo(b.Control1) + b.Control1.DistanceTo(b.Control2) + b.Control2.DistanceTo(b.End);
-            if (polygon - chord <= 2 * tolerance || depth >= 24 || nodes >= 1000000)
+            if (polygon - chord <= 2 * tolerance || depth >= 24 || nodes.Value >= 1000000)
             {
                 budget |= polygon - chord > 2 * tolerance;
                 return ((polygon + chord) / 2, (polygon - chord) / 2);
