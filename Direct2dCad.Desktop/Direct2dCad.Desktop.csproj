@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Composition shared by the WPF and Avalonia executables: the services both hosts register the same way.
-       Platform services (dialogs, clipboard, OLE, printing, theming, docking) stay in each host. -->
+  <!-- Composition shared by the WPF and Avalonia executables: the services both hosts register the same way, and the
+       printed page both preview and submit (Printing/CadPrintPages). Platform services (dialogs, clipboard, OLE, the
+       print dialogs, theming, docking) stay in each host. -->
   <PropertyGroup>
     <TargetFramework>net11.0-windows</TargetFramework>
     <IsAotCompatible>true</IsAotCompatible>

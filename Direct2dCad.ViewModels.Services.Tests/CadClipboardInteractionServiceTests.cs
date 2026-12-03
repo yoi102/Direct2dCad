@@ -1,3 +1,4 @@
+using Direct2dCad.Commands;
 using Direct2dCad.Commands.Clipboard;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
@@ -137,7 +138,9 @@ public sealed class CadClipboardInteractionServiceTests
         // Only one-colour gradients reached the paste preview, so a gradient-filled shape showed no fill until pasted.
         var source = CadDocument.Create("Source");
         CadGradientStop[] stops = [new(0, CadColor.Red), new(1, CadColor.Blue)];
-        var fill = source.CreateGradientFillStyle("Gradient", CadGradientKind.Linear, stops, gradientAngle: 0.5);
+        // The scale and centre too: the preview lays the gradient out as the pasted entity does.
+        var fill = source.CreateGradientFillStyle("Gradient", CadGradientKind.Linear, stops, gradientAngle: 0.5,
+            gradientScale: 0.25, gradientOrigin: new CadPointD(-4, 1), isCentered: false);
         var rectangle = source.AddRectangle(CadRectD.FromXYWH(0, 0, 20, 10), fillStyleId: fill);
         var snapshot = Assert.IsType<CadClipboardSnapshot>(CadClipboardSnapshotFactory.Create(source, [rectangle.Id]));
         var service = new CadClipboardInteractionService(new CadEditor(source));
@@ -152,6 +155,36 @@ public sealed class CadClipboardInteractionServiceTests
         Assert.Equal(CadGradientKind.Linear, gradient.Kind);
         Assert.Equal(stops, gradient.Stops);
         Assert.Equal(0.5, gradient.GradientAngle);
+        Assert.Equal(0.25, gradient.GradientScale);
+        Assert.False(gradient.IsCentered);
+        Assert.Equal(new CadPointD(-4, 1), gradient.GradientOrigin);
+    }
+
+    [Fact]
+    public void PastePreviewKeepsTheLineTypeOfALineWithItsOwnCaps()
+    {
+        // The preview dropped the line type whenever the entity had its own stroke style; the renderer draws the
+        // line type's dashes with the entity's caps and join.
+        var source = CadDocument.Create("Source");
+        var hidden = source.CreateLineType("Hidden", [2, -1]);
+        var style = source.CreateGraphicStyle("Hidden style", CadColor.Blue, CadLineWeight.Default, hidden);
+        var roundCaps = CadStrokeStyle.Default with
+        {
+            StartCap = CadStrokeCap.Round,
+            EndCap = CadStrokeCap.Round,
+            LineJoin = CadStrokeLineJoin.Round
+        };
+        new AddLineCommand(CadPointD.Origin, new CadPointD(10, 0), graphicStyleId: style, strokeStyle: roundCaps).Execute(source);
+        var line = Assert.Single(source.Entities.Values.OfType<CadLine>());
+        var snapshot = Assert.IsType<CadClipboardSnapshot>(CadClipboardSnapshotFactory.Create(source, [line.Id]));
+        var service = new CadClipboardInteractionService(new CadEditor(source));
+        var items = new List<CadTransientItem>();
+
+        service.AddPastePreview(items, snapshot, isPastePreviewActive: true, snapshot.BasePoint, LayerId.Default);
+
+        var preview = Assert.Single(items).Style;
+        Assert.Equal(roundCaps, preview.StrokeStyle);
+        Assert.Equal("Hidden", Assert.IsType<CadLineTypeDefinition>(preview.LineType).Name);
     }
 
     private static (CadDocument Source, CadClipboardSnapshot Snapshot, LineTypeId Hidden) CreateHiddenLineSnapshot()

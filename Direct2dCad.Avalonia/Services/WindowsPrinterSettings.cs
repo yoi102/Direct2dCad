@@ -154,20 +154,21 @@ internal sealed partial class WindowsPrinterSettings : IDisposable
         Validate(0, false);
     }
     public bool ShowDriverSettings(nint owner) => Validate(owner, true);
+    // The driver's dialog and its check are the shared Interop helper the WPF preview opens too.
     private bool Validate(nint owner, bool prompt)
     {
         ThrowIfDisposed();
-        if (!OpenPrinterW(Name, out var printer, 0))
-            throw new System.ComponentModel.Win32Exception();
         nint next = 0;
         try
         {
             next = Marshal.AllocHGlobal(_size);
-            var result = DocumentPropertiesW(owner, printer, Name, next, Mode, prompt ? 14 : 10);
-            if (prompt && result == 2)
-                return false;
-            if (result != 1)
-                throw new IOException("The printer rejected the selected settings.");
+            if (prompt)
+            {
+                if (!Direct2dCad.Windows.Interop.PrinterDriverSettings.Edit(owner, Name, Mode, next))
+                    return false;
+            }
+            else
+                Direct2dCad.Windows.Interop.PrinterDriverSettings.Validate(Name, Mode, next);
             var old = Mode;
             Mode = next;
             next = old;
@@ -176,7 +177,6 @@ internal sealed partial class WindowsPrinterSettings : IDisposable
         finally
         {
             if (next != 0) Marshal.FreeHGlobal(next);
-            ClosePrinter(printer);
         }
     }
     public nint CreateContext()

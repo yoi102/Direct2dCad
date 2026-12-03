@@ -216,11 +216,11 @@ internal sealed class FuzzWorkspace : ICadToolWorkspace, IImageImportService, ID
         return Task.FromResult(new CadToolImage([0x89, 0x50, 0x4E, 0x47], "image/png", 1, 1));
     }
 
-    public Task<bool> PrintDocumentAsync(string documentId, CancellationToken cancellationToken)
+    public Task<CadToolPrintResult> PrintDocumentAsync(string documentId, CancellationToken cancellationToken)
     {
         Find(documentId);
         PrintCount++;
-        return Task.FromResult(true);
+        return Task.FromResult(new CadToolPrintResult(CadToolPrintStatus.Spooled));
     }
 
     // A fake renderer, so export_png's destination checks and file write are fuzzed like the other exports.

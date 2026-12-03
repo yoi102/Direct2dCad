@@ -465,7 +465,9 @@ public partial class CadDocumentViewModel : ObservableObject, ICadDocumentViewMo
             else if (IsMatchPropertiesTool && _matchSourceEntityId is { } matchSource) CadEditor.Selection.Replace([matchSource]);
             RaiseInteractionStateChanged(clearBlockDefinitionSelection: modeChanged);
             if (modeChanged)
-                PublishInteractionActivity($"Tool mode: {toolMode}");
+                PublishInteractionActivity(Direct2dCad.Lang.CadUiText.Format(Direct2dCad.Lang.LangKeys.InteractionToolModeFormat,
+                    Direct2dCad.Lang.CadUiText.GetOrDefault("L10nMode" + toolMode,
+                        Direct2dCad.Lang.CadUiText.GetOrDefault(toolMode.ToString(), toolMode.ToString()))));
             return new CadCanvasInteractionResult(
                 true,
                 ReleaseMouseCapture: true,

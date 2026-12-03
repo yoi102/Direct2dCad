@@ -88,7 +88,10 @@ internal static partial class NativeSmoke
             await CheckEditPanelAndStatusIdsAsync(run);
             await CheckGroupedPropertyFormAsync(run);
             if (report.HeadlessWindowing)
+            {
                 await CheckExplicitColorSourceAsync(window, run.Vm, run.CircleId, report, Assert, output);
+                await CheckLockedPropertyFormsAsync(run);
+            }
             await CheckViewMenuAndToolTabsAsync(run);
             CheckCommandPayload(run);
             CheckPrintRendering(run);
@@ -931,7 +934,8 @@ internal static partial class NativeSmoke
             var widthBox = olePropertyView!.GetVisualDescendants()
                 .OfType<Controls.CadPropertyNumberBox>()
                 .Single(box => box.Value is double value && value == preciseBounds.Width);
-            Assert(widthBox.Text == "126.7", "Property display did not format the number.");
+            // F3, as the WPF image form that both hosts show OLE objects with.
+            Assert(widthBox.Text == 126.7.ToString("F3", System.Globalization.CultureInfo.CurrentCulture), "Property display did not format the number.");
             widthBox.Text = "30.25";
             await IdleAsync();
             Assert(((CadOleObject)document.Entities[oleEntity]).Bounds.Width == 30.25, "Typed numeric property did not update the geometry.");
@@ -1622,8 +1626,19 @@ internal static partial class NativeSmoke
             paperCombo.SelectedIndex = (paperCombo.SelectedIndex + 1) % paperCombo.ItemCount;
             Assert(printPreview.Printer.PaperId != previousPaper, "Inline paper selection did not reach the validated DEVMODE.");
         }
+        var previewRenders = printPreview.PreviewRenderCount;
         PrintControl<NumericUpDown>("PrintPreviewCopiesInput").Value = 2;
         Assert(printPreview.Printer.Copies == 2, "Inline copy count did not reach the driver ticket.");
+        Assert(printPreview.PreviewRenderCount == previewRenders, "Changing only the copy count drew the print preview again.");
+        // The preview starts in the drawing's orientation (as WPF's does), not the driver's default.
+        foreach (var (bounds, landscape) in new[] { (CadRectD.FromXYWH(0, 0, 400, 100), true), (CadRectD.FromXYWH(0, 0, 100, 400), false) })
+        {
+            using var oriented = new Views.WindowsPrintPreview(vm.CreatePrintRequest("Native print orientation") with { PaperBounds = bounds });
+            Assert(
+                (oriented.PageWidth > oriented.PageHeight) == landscape,
+                $"A {(landscape ? "wide" : "tall")} drawing's print preview did not start in its orientation.");
+        }
+        report.Passed.Add("Print preview starts in the drawing's orientation and keeps its drawn page when only the copy count changes");
         var copiesInput = PrintControl<NumericUpDown>("PrintPreviewCopiesInput");
         var copiesPeer = global::Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(copiesInput);
         var rangeNotifications = 0;

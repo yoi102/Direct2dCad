@@ -13,6 +13,7 @@ public sealed class RotateEntitiesCommand : ICadCommand
     private readonly double _angleRadians;
     // Rotating back by -angle drifts a little on every undo/redo; undo restores this instead.
     private CadEntityGeometrySnapshot? _before;
+    private CadGradientFillTransform? _fills;
 
     public RotateEntitiesCommand(IEnumerable<EntityId> entityIds, CadPointD pivot, double angleRadians)
     {
@@ -29,10 +30,12 @@ public sealed class RotateEntitiesCommand : ICadCommand
     {
         Validate(document);
         var before = CadEntityGeometrySnapshot.Capture(document, _entityIds);
+        var fills = _fills ?? CadGradientFillTransform.Capture(document, _entityIds);
         try
         {
             foreach (var id in _entityIds)
                 CadEntityTransform.Rotate(document.GetEntity(id), _pivot, _angleRadians);
+            fills.Apply(document, CadMatrixD.CreateRotation(_angleRadians, _pivot));
         }
         catch
         {
@@ -40,6 +43,7 @@ public sealed class RotateEntitiesCommand : ICadCommand
             throw;
         }
 
+        _fills = fills;
         _before = before.Compact(document, _entityIds, default);
         return ChangeSet(document);
     }
@@ -50,14 +54,13 @@ public sealed class RotateEntitiesCommand : ICadCommand
             return CadDocumentChangeSet.Empty;
 
         _before.Restore(document, _entityIds);
+        _fills?.Undo(document);
         return ChangeSet(document);
     }
 
-    private CadDocumentChangeSet ChangeSet(CadDocument document)
-    {
-        return CadCommandGeometryChanges.Resolve(document, _entityIds,
-            CadEntityChangeKind.Geometry | CadEntityChangeKind.Rotation);
-    }
+    private CadDocumentChangeSet ChangeSet(CadDocument document) =>
+        CadGradientFillTransform.ResolveChanges(document, _entityIds,
+            CadEntityChangeKind.Geometry | CadEntityChangeKind.Rotation, _fills);
 
     private void Validate(CadDocument document)
     {
@@ -78,6 +81,7 @@ public sealed class ScaleEntitiesCommand : ICadCommand
 {
     private readonly EntityId[] _entityIds;
     private CadEntityGeometrySnapshot? _before;
+    private CadGradientFillTransform? _fills;
     private readonly CadPointD _pivot;
     private readonly double _factor;
 
@@ -101,7 +105,19 @@ public sealed class ScaleEntitiesCommand : ICadCommand
         // detached copies per entity are only needed until it is applied; undo keeps a compact snapshot.
         var geometry = CadScaleGeometryPlan.Create(document, _entityIds, _pivot, _factor);
         var before = CadEntityGeometrySnapshot.Capture(document, _entityIds);
+        var fills = _fills ?? CadGradientFillTransform.Capture(document, _entityIds);
         geometry.Apply(document, undo: false);
+        try
+        {
+            // A centre offset is a length: it grows with the shape.
+            fills.Apply(document, CadMatrixD.CreateScale(_factor, _factor, _pivot));
+        }
+        catch
+        {
+            before.Restore(document, _entityIds);
+            throw;
+        }
+        _fills = fills;
         _before = before.Compact(document, _entityIds, default);
         return ChangeSet(document);
     }
@@ -109,6 +125,7 @@ public sealed class ScaleEntitiesCommand : ICadCommand
     public CadDocumentChangeSet Undo(CadDocument document)
     {
         _before?.Restore(document, _entityIds);
+        _fills?.Undo(document);
         return ChangeSet(document);
     }
 
@@ -120,10 +137,8 @@ public sealed class ScaleEntitiesCommand : ICadCommand
         CadTransformFiniteGuard.EnsureScale(Name, _entityIds.Select(document.GetEntity), _pivot, factor);
     }
 
-    private CadDocumentChangeSet ChangeSet(CadDocument document)
-    {
-        return CadCommandGeometryChanges.Resolve(document, _entityIds, CadEntityChangeKind.Geometry);
-    }
+    private CadDocumentChangeSet ChangeSet(CadDocument document) =>
+        CadGradientFillTransform.ResolveChanges(document, _entityIds, CadEntityChangeKind.Geometry, _fills);
 }
 
 public sealed class MirrorEntitiesCommand : ICadCommand
@@ -136,6 +151,7 @@ public sealed class MirrorEntitiesCommand : ICadCommand
     // Mirroring again is not bit-exact in floating point; undo restores this instead.
     private CadEntityGeometrySnapshot? _before;
     private PasteEntitiesCommand? _pasteCommand;
+    private CadGradientFillTransform? _fills;
 
     public MirrorEntitiesCommand(
         IEnumerable<EntityId> entityIds,
@@ -167,9 +183,11 @@ public sealed class MirrorEntitiesCommand : ICadCommand
 
         Validate(document);
         var before = CadEntityGeometrySnapshot.Capture(document, _entityIds);
+        var fills = _fills ?? CadGradientFillTransform.Capture(document, _entityIds);
         try
         {
             Apply(document, _entityIds);
+            fills.Apply(document, MirrorTransform());
         }
         catch
         {
@@ -177,6 +195,7 @@ public sealed class MirrorEntitiesCommand : ICadCommand
             throw;
         }
 
+        _fills = fills;
         _before = before.Compact(document, _entityIds, default);
         return ChangeSet(document, _entityIds);
     }
@@ -185,19 +204,34 @@ public sealed class MirrorEntitiesCommand : ICadCommand
     {
         ArgumentNullException.ThrowIfNull(document);
         if (_keepSource)
-            return _pasteCommand?.Undo(document) ?? CadDocumentChangeSet.Empty;
+        {
+            if (_pasteCommand is null)
+                return CadDocumentChangeSet.Empty;
+            // The copies go back to the source's fill before the paste erases them, which leaves the styles made for
+            // them unused.
+            _fills?.Undo(document);
+            var pasteChanges = _pasteCommand.Undo(document);
+            return _fills is { CreatedStyles: true } ? pasteChanges.WithTableChanges(CadDocumentTableChangeKind.Styles) : pasteChanges;
+        }
 
         if (_before is null)
             return CadDocumentChangeSet.Empty;
 
         _before.Restore(document, _entityIds);
+        _fills?.Undo(document);
         return ChangeSet(document, _entityIds);
     }
 
     private CadDocumentChangeSet ExecuteKeepSource(CadDocument document)
     {
         if (_pasteCommand is not null)
-            return _pasteCommand.Execute(document);
+        {
+            var redone = _pasteCommand.Execute(document);
+            if (_fills is null)
+                return redone;
+            _fills.Apply(document, MirrorTransform());
+            return CadDocumentChangeSet.Combine([redone, ChangeSet(document, _pasteCommand.CreatedEntityIds)]);
+        }
 
         var liveSources = new List<CadEntity>(_entityIds.Length);
         foreach (var id in _entityIds)
@@ -219,7 +253,10 @@ public sealed class MirrorEntitiesCommand : ICadCommand
         var pastedChanges = paste.Execute(document);
         try
         {
+            var fills = CadGradientFillTransform.Capture(document, paste.CreatedEntityIds);
             Apply(document, paste.CreatedEntityIds);
+            fills.Apply(document, MirrorTransform());
+            _fills = fills;
         }
         catch
         {
@@ -251,9 +288,14 @@ public sealed class MirrorEntitiesCommand : ICadCommand
             CadEntityTransform.Mirror(document.GetEntity(id), _axisPoint, _axisAngleRadians);
     }
 
-    private static CadDocumentChangeSet ChangeSet(CadDocument document, IReadOnlyList<EntityId> ids)
-    {
-        return CadCommandGeometryChanges.Resolve(document, ids,
-            CadEntityChangeKind.Geometry | CadEntityChangeKind.Rotation);
-    }
+    // The reflection about the axis that CadEntityTransform.Mirror applies to points.
+    private CadMatrixD MirrorTransform() =>
+        CadMatrixD.CreateTranslation(-_axisPoint.X, -_axisPoint.Y) *
+        CadMatrixD.CreateRotation(-_axisAngleRadians) *
+        CadMatrixD.CreateScale(1, -1) *
+        CadMatrixD.CreateRotation(_axisAngleRadians) *
+        CadMatrixD.CreateTranslation(_axisPoint.X, _axisPoint.Y);
+
+    private CadDocumentChangeSet ChangeSet(CadDocument document, IReadOnlyList<EntityId> ids) =>
+        CadGradientFillTransform.ResolveChanges(document, ids, CadEntityChangeKind.Geometry | CadEntityChangeKind.Rotation, _fills);
 }

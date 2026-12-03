@@ -93,6 +93,65 @@
                             Value="0" />
                     <Setter Property="Margin"
                             Value="0.5" />
+                    <!-- The toolbox, for the list commands of the row menu (a ContextMenu is outside the visual tree). -->
+                    <Setter Property="Tag"
+                            Value="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                    <!-- The menu Avalonia's Layers list has (LayersView.AttachLayerMenu); right-clicking a row selects it,
+                         so delete and move act on that layer. -->
+                    <Setter Property="ContextMenu">
+                        <Setter.Value>
+                            <ContextMenu AutomationProperties.AutomationId="LayerContextMenu"
+                                         DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"
+                                         Tag="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}}">
+                                <MenuItem AutomationProperties.AutomationId="SetAsCurrentLayerMenuItem"
+                                          Header="{I18N {x:Static r:LangKeys.SetAsCurrentLayer}}"
+                                          Command="{Binding SetAsCurrentCommand}"
+                                          IsEnabled="{Binding IsCurrentDrawingLayer, Converter={x:Static cv:DefaultToBooleanConverter.TrueForDefaultInstance}}">
+                                    <MenuItem.Icon><md:PackIcon Kind="CheckCircleOutline" Width="16" Height="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <Separator />
+                                <MenuItem AutomationProperties.AutomationId="AddLayerMenuItem"
+                                          Header="{I18N {x:Static r:LangKeys.AddLayer}}"
+                                          Command="{Binding Tag.AddLayerCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
+                                    <MenuItem.Icon><md:PackIcon Kind="Plus" Width="16" Height="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem AutomationProperties.AutomationId="DeleteLayerMenuItem"
+                                          Header="{I18N {x:Static r:LangKeys.DeleteLayer}}"
+                                          Command="{Binding Tag.DeleteSelectedLayerCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
+                                    <MenuItem.Icon><md:PackIcon Kind="Delete" Width="16" Height="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <Separator />
+                                <MenuItem AutomationProperties.AutomationId="LayerVisibleMenuItem"
+                                          Header="{I18N {x:Static r:LangKeys.Visible}}"
+                                          IsCheckable="True"
+                                          IsChecked="{Binding IsVisible, Mode=TwoWay}" />
+                                <MenuItem AutomationProperties.AutomationId="LayerLockedMenuItem"
+                                          Header="{I18N {x:Static r:LangKeys.Locked}}"
+                                          IsCheckable="True"
+                                          IsChecked="{Binding IsLocked, Mode=TwoWay}" />
+                                <MenuItem AutomationProperties.AutomationId="LayerFrozenMenuItem"
+                                          Header="{I18N {x:Static r:LangKeys.Frozen}}"
+                                          IsCheckable="True"
+                                          IsChecked="{Binding IsFrozen, Mode=TwoWay}" />
+                                <Separator />
+                                <MenuItem AutomationProperties.AutomationId="MoveLayerUpMenuItem"
+                                          Header="{I18N {x:Static r:LangKeys.MoveUp}}"
+                                          Command="{Binding Tag.MoveSelectedLayerUpCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
+                                    <MenuItem.Icon><md:PackIcon Kind="ArrowUp" Width="16" Height="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem AutomationProperties.AutomationId="MoveLayerDownMenuItem"
+                                          Header="{I18N {x:Static r:LangKeys.MoveDown}}"
+                                          Command="{Binding Tag.MoveSelectedLayerDownCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
+                                    <MenuItem.Icon><md:PackIcon Kind="ArrowDown" Width="16" Height="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem AutomationProperties.AutomationId="RefreshLayersMenuItem"
+                                          Header="{I18N {x:Static r:LangKeys.Refresh}}"
+                                          Command="{Binding Tag.RefreshCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
+                                    <MenuItem.Icon><md:PackIcon Kind="Refresh" Width="16" Height="16" /></MenuItem.Icon>
+                                </MenuItem>
+                            </ContextMenu>
+                        </Setter.Value>
+                    </Setter>
                 </Style>
             </ListBox.ItemContainerStyle>
             <ListBox.ItemTemplate>

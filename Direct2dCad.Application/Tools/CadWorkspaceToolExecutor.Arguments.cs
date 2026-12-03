@@ -34,6 +34,40 @@ public sealed partial class CadWorkspaceToolExecutor
         return stops;
     }
 
+    /// <summary>
+    /// A gradient scale argument, default 1, within CadGradientFillLayout's bounds: beyond them a gradient looks no
+    /// different, but the screen, PDF and SVG could not draw it alike.
+    /// </summary>
+    internal static double OptionalGradientScale(JsonElement arguments, string name)
+    {
+        var scale = OptionalGradientNumber(arguments, name, 1.0);
+        return scale is >= CadGradientFillLayout.MinimumScale and <= CadGradientFillLayout.MaximumScale
+            ? scale
+            : throw new ArgumentException(
+                $"{name} must be between {FormatBound(CadGradientFillLayout.MinimumScale)} and {FormatBound(CadGradientFillLayout.MaximumScale)}.");
+    }
+
+    /// <summary>A gradient centre offset argument in millimetres, default 0, within CadGradientFillLayout's bound.</summary>
+    internal static double OptionalGradientOrigin(JsonElement arguments, string name)
+    {
+        var offset = OptionalGradientNumber(arguments, name, 0.0);
+        return Math.Abs(offset) <= CadGradientFillLayout.MaximumOriginOffset
+            ? offset
+            : throw new ArgumentException(
+                $"{name} must be between -{FormatBound(CadGradientFillLayout.MaximumOriginOffset)} and {FormatBound(CadGradientFillLayout.MaximumOriginOffset)} millimetres.");
+    }
+
+    private static double OptionalGradientNumber(JsonElement arguments, string name, double fallback)
+    {
+        if (!arguments.TryGetProperty(name, out var value))
+            return fallback;
+        if (!value.TryGetDouble(out var result) || !double.IsFinite(result))
+            throw new ArgumentException($"{name} must be a finite number.");
+        return result;
+    }
+
+    internal static string FormatBound(double value) => value.ToString("0.##########", CultureInfo.InvariantCulture);
+
     private static CadLineWeight ParseLineWeight(JsonElement value)
     {
         if (value.ValueKind == JsonValueKind.String)

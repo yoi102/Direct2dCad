@@ -32,13 +32,27 @@ Hardening after 0.2.1: a review of rendering, files, editing, the AI assistant, 
   modes with their own markers; active drawing layer controls in the Layers toolbox and the status bar.
 - AI and MCP tools `explode_entities`, `purge_unused` (requires `confirm=true`), `match_properties`, `export_svg`,
   `export_pdf` and `export_png` (same path, overwrite and approval rules as `export_dxf`; PNG needs a host renderer),
-  and `keep_source` for mirroring in `transform_entities`.
+  and `keep_source` for mirroring in `transform_entities`. Like the Export commands, the export tools write the block
+  being edited (`space: "block_edit"`) and draw OLE objects, and SVG/PDF return what they could not draw (`losses`).
 - `ZOOM PREVIOUS` with a view history per space (model or block, each layout, each layout viewport) and `ZOOM OBJECT`.
 - SVG, vector PDF and PNG export of the space on screen, matching the screen and print: line weights, line types,
   hidden and frozen layers, block layer inheritance, text size and alignment, hatch patterns, images and OLE objects.
   PDF text keeps Latin-1 symbols and uses the standard Asian fonts for Chinese, Japanese and Korean.
 - DXF: the full 256-colour ACI palette, aligned TEXT, MTEXT with its attachment point, `%%c`/`%%d`/`%%p` symbols,
   HATCH import with the file's own pattern lines, and export of pattern fills as HATCH.
+- DXF line types in both directions. Export writes every line type in the LTYPE table (custom ones, imported ones and
+  the scaled ones EXPLODE makes) with layers and entities pointing at theirs, and sets `$LTSCALE`/`$CELTSCALE` to 1;
+  entities without their own style are written ByLayer instead of Continuous. Import reads the LTYPE table, group 6 on
+  layers and entities, the entity scale (group 48, as a scaled line type) and `$LTSCALE`, and reports what it
+  approximates (shapes and text inside complex line types, ByBlock, `$CELTSCALE`). AutoCAD drops a whole drawing with a
+  line type of more than 12 dashes and gaps, so export shortens longer patterns and says so.
+- Gradient fills honour their scale (the extent around the centre) and, when not centred, an origin offset from the
+  shape's centre along the shape's own axes, on screen, in previews, print and SVG/PDF/PNG export; the AI tools
+  describe both. DXF imports gradient HATCH (LINEAR, CYLINDER, SPHERICAL, HEMISPHERICAL, CURVED and their inverted
+  forms, laid out as AutoCAD 2026 draws them) and exports LINEAR, CYLINDER, SPHERICAL (centred or shifted) and
+  HEMISPHERICAL, so those survive a round trip through AutoCAD; one gradient re-imported stays one style. What AutoCAD
+  cannot hold (more than two colours, other extents, a sphere on a region that is not square) is listed in the export
+  summary, what the import approximates in the import summary, and a bad colour value no longer aborts the import.
 - This changelog.
 
 ### Changed
@@ -65,6 +79,18 @@ Hardening after 0.2.1: a review of rendering, files, editing, the AI assistant, 
   1M mixed entities peaks at about 1.4 GB. Moving many entities into a block is one pass over the draw order
   (Create Block on 1M entities takes about 0.1 s).
 - Release builds produce portable PDBs with SourceLink and keep them out of the shipped folder, MSI and ZIP.
+- WPF prints through the same Direct2D print page as Avalonia, and the WPF print dialog gains the printer driver
+  settings button: settings start from the user's printing preferences and the driver's choices become the job's
+  DEVMODE. The preview is drawn from the printed page and is redrawn only when the page changes (not for copies or
+  resolution); a preview that cannot be drawn no longer disables Print. The WPF-only print renderer is gone.
+- Both hosts end the print command when the page is handed to the spooler, then report once whether the job
+  completed, failed or was cancelled (a cancel in the print queue is a cancel, not "nothing was submitted"); after
+  2 minutes without a final status the outcome is reported as unknown. The AI/MCP `print_document` tool reports
+  `spooled`, `cancelled`, `failed` or `unknown`. Avalonia's preview starts in the drawing's orientation, as WPF's does.
+- Pages clip to the chosen range; the model extents keep a 5 mm margin so heavy border lines print whole. On paper,
+  hatch lines are kept until they are closer than their own stroke, closer continuous lines print as solid ink,
+  dashed and dotted hatches print every dash at any size, and a page holds about half a million hatch lines,
+  thinning only its densest families.
 
 ### Fixed
 
@@ -155,6 +181,32 @@ Hardening after 0.2.1: a review of rendering, files, editing, the AI assistant, 
 - SVG, PDF and PNG export errors no longer say that a DXF file could not be written.
 - Avalonia: the Search "select all results" and Layers "set as current" buttons and the fallback cursor badge show
   their icons.
+- EXPLODE keeps the dash lengths of scaled block references (an equal line type such as "Hidden x2" is reused or
+  created) and gives nested ByBlock and layer-0 children exactly the colour the screen drew them with. Scales within
+  about 1e-6 of 1 keep the line type and the fill, names carry at most six significant digits, text (which the
+  screen never dashes) keeps its style, and a scale whose dashes would overflow keeps the original line type.
+  Thousands of references at distinct scales explode, undo and redo in about a second (5,000 took 8 s to explode and
+  6 s to undo, 10,000 up to 3 minutes), and PURGE removes thousands of unused line types in one pass.
+- A linear gradient on a polyline, polygon, region or path keeps its colour bands when EXPLODE turns its block, and
+  ROTATE, SCALE and MIRROR move off-centre and linear gradients with the shape (they kept their old place). The
+  gradient scale is bounded to 1e-6-1e6 and the centre offset to 1e9 mm, so the screen, PDF and SVG agree.
+- SVG and PDF export draw dimensions solid, as the screen and print do (they took their layer's line type), and
+  draw dash, dot and dash-dot stroke styles at the lengths the screen and print draw them, for every cap (they kept
+  the removed WPF print renderer's 4-on-2-off dashes and nearly invisible dots).
+- The property panel's lock checkbox stays usable on locked entities, alone or in a multiple selection, so they can
+  be unlocked from the panel; in Avalonia this now includes OLE objects, whose panel takes WPF's image layout.
+- Avalonia multiple selections show the "Multiple values" hints WPF shows, instead of the first entity's value.
+- WPF undoes and redoes the drawing with Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z from the property, layer and other panels,
+  not only from the canvas, as Avalonia does; text boxes keep their own undo. Avalonia's terminal copies its selected
+  lines with Ctrl+C, as WPF's does, and WPF's Layers list gains the row menu Avalonia's has (set as current, add,
+  delete, visible, locked, frozen, move up and down, refresh).
+- Terminal messages follow the UI language: MVIEW steps and errors, block editing, zoom to selection, copy and paste,
+  tool mode changes, step input errors, and the log's own tags and AI tool outcomes were English.
+- Entities on layer 0 inside a block take the line type, line weight and (without a style of their own) the colour
+  of the reference's layer on screen and on paper, as export and EXPLODE already did; cached block drawings follow
+  later changes to that layer and its default style.
+- A dashed line type no longer disappears on screen, on paper and in move/copy/paste previews when the entity has its
+  own caps, join or dash style: the line type gives the dashes and the entity's caps and join still apply.
 
 ## [0.2.1] - 2026-11-17
 

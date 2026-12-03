@@ -404,16 +404,16 @@ internal sealed class Direct2DBlockReferenceRenderer(
 
                 if (!resourceCache.TryGetEntityResources(child.Id, out var resources) || resources is null)
                     continue;
-                float? strokeWidthOverride = child.UseLayerLineWeight && child.LayerId.Equals(LayerId.Default)
-                    ? Direct2DBlockReferenceStyleResolver.ResolveLayerStrokeWidth(
-                        referenceStyle.EffectiveLayer)
-                    : null;
+                var childStroke = Direct2DBlockReferenceStyleResolver.ResolveChildStroke(
+                    document,
+                    child,
+                    referenceStyle);
                 if (Direct2DEntityLevelOfDetail.Resolve(
                         child,
                         resources,
                         context.Transform,
                         options,
-                        strokeWidthOverride,
+                        childStroke.StrokeWidth,
                         entityRenderer.BlockStrokeScale) == Direct2DEntityRenderDetail.Skip)
                 {
                     continue;
@@ -439,8 +439,9 @@ internal sealed class Direct2DBlockReferenceRenderer(
                     viewport,
                     options,
                     brushOverride,
-                    strokeWidthOverride,
-                    colorOverride);
+                    childStroke.StrokeWidth,
+                    colorOverride,
+                    childStroke.LineType);
             }
         }
         finally
@@ -898,17 +899,16 @@ internal sealed class Direct2DBlockReferenceRenderer(
                     continue;
                 }
 
-                float? strokeWidthOverride = child.UseLayerLineWeight &&
-                                             child.LayerId.Equals(LayerId.Default)
-                    ? Direct2DBlockReferenceStyleResolver.ResolveLayerStrokeWidth(
-                        referenceStyle.EffectiveLayer)
-                    : null;
+                var childStroke = Direct2DBlockReferenceStyleResolver.ResolveChildStroke(
+                    document,
+                    child,
+                    referenceStyle);
                 if (Direct2DEntityLevelOfDetail.Resolve(
                         child,
                         resources,
                         context.Transform,
                         options,
-                        strokeWidthOverride,
+                        childStroke.StrokeWidth,
                         entityRenderer.BlockStrokeScale) == Direct2DEntityRenderDetail.Skip)
                 {
                     continue;
@@ -931,8 +931,9 @@ internal sealed class Direct2DBlockReferenceRenderer(
                     viewport,
                     options,
                     brushOverride,
-                    strokeWidthOverride,
-                    colorOverride);
+                    childStroke.StrokeWidth,
+                    colorOverride,
+                    childStroke.LineType);
             }
         }
         finally

@@ -67,7 +67,8 @@ public partial class CommandLineToolboxViewModel : CadToolboxViewModelBase, IDis
             var kind = message.Outcome == "Failed" ? CadCommandLineEntryKind.Error :
                 message.Outcome == "Canceled" ? CadCommandLineEntryKind.Warning : CadCommandLineEntryKind.Activity;
             var document = message.DocumentName is { } name ? $" [{name}]" : string.Empty;
-            AddEntry(kind, $"[AI]{document} {message.ToolName} {message.Outcome}: {message.Summary}");
+            var outcome = CadUiText.GetOrDefault("TerminalLogOutcome" + message.Outcome, message.Outcome);
+            AddEntry(kind, $"[AI]{document} {message.ToolName} {outcome}: {message.Summary}");
             return ValueTask.CompletedTask;
         });
 
@@ -375,7 +376,7 @@ public partial class CommandLineToolboxViewModel : CadToolboxViewModelBase, IDis
                 batch.Add(new CadCommandLineEntryViewModel(
                     DateTimeOffset.Now,
                     CadCommandLineEntryKind.Warning,
-                    $"[Terminal] {_droppedPendingEntryCount} buffered entries omitted."));
+                    CadUiText.Format(LangKeys.TerminalLogEntriesOmittedFormat, _droppedPendingEntryCount)));
                 _droppedPendingEntryCount = 0;
             }
 
@@ -402,16 +403,17 @@ public partial class CommandLineToolboxViewModel : CadToolboxViewModelBase, IDis
 
         var operation = activity.Kind switch
         {
-            CadCommandActivityKind.Execute => "Execute",
-            CadCommandActivityKind.Undo => "Undo",
-            CadCommandActivityKind.Redo => "Redo",
+            CadCommandActivityKind.Execute => CadUiText.Get(LangKeys.TerminalLogExecute),
+            CadCommandActivityKind.Undo => CadUiText.Get(LangKeys.TerminalLogUndo),
+            CadCommandActivityKind.Redo => CadUiText.Get(LangKeys.TerminalLogRedo),
             _ => activity.Kind.ToString()
         };
-        var scope = activity.Scope == CadCommandActivityScope.Document ? "Document" : "Editor";
+        var scope = CadUiText.Get(
+            activity.Scope == CadCommandActivityScope.Document ? LangKeys.TerminalLogDocument : LangKeys.TerminalLogEditor);
         var count = activity.CommandCount > 1 ? $" x{activity.CommandCount}" : string.Empty;
         var outcome = activity.CommandCount == 0
-            ? " (nothing available)"
-            : activity.HasChanges ? string.Empty : " (no changes)";
+            ? " " + CadUiText.Get(LangKeys.TerminalLogNothingAvailable)
+            : activity.HasChanges ? string.Empty : " " + CadUiText.Get(LangKeys.TerminalLogNoChanges);
 
         AddEntry(
             activity.CommandCount == 0 ? CadCommandLineEntryKind.Warning : CadCommandLineEntryKind.Activity,
@@ -420,7 +422,9 @@ public partial class CommandLineToolboxViewModel : CadToolboxViewModelBase, IDis
 
     private void OnInteractionActivity(CadInteractionActivityMessage message)
     {
-        AddEntry(CadCommandLineEntryKind.Activity, $"[Interaction] [{message.DocumentName}] {message.Name}");
+        AddEntry(
+            CadCommandLineEntryKind.Activity,
+            $"[{CadUiText.Get(LangKeys.TerminalLogInteraction)}] [{message.DocumentName}] {message.Name}");
     }
 
     private void AddToHistory(string commandLine)

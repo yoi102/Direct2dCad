@@ -39,10 +39,10 @@ Add a line in CAD world coordinates.
 parameters sha256: 241A7701B00A3C7D3632DE3A9F16F99B0EBE894E23F119F3BB301901C646498C
 ## add_circle
 Add a circle in CAD world coordinates.
-parameters sha256: 3639B6D4A685D048408948825C3DBFD359C95586093707644F975ADE6C41647F
+parameters sha256: 44CF0B35998432CA1A0EA9A9D5A52962E6FBD83443C6E4A3131297F5CBCD5505
 ## add_rectangle
 Add an axis-aligned rectangle in CAD world coordinates.
-parameters sha256: 9CF19DC176B8B9B77E15A1A291A9F7E8C3D98B4563B4EF9A12421B89A5AD8237
+parameters sha256: F0F1D0A119748A335249B491156520C35BC17F2C608F1685F2108D5C826011DA
 ## add_text
 Add TrueType text in CAD world coordinates. Rotation is in degrees.
 parameters sha256: 16F9027EF234D92F54DFC6B045241824C3B21AE04CA5738582FE9F6C167C874C
@@ -51,22 +51,22 @@ Add CAD stroke-based ShapeText. Rotation and oblique angle are in degrees.
 parameters sha256: 1EF79BAC30B9385724C615A1B04480AA8B877F6BA70609766EBC4BC4B90E7C9A
 ## add_polyline
 Add a polyline from two or more CAD world-coordinate points.
-parameters sha256: 49C0EE81822676103F26A36A8AAF29B65EA222F5792C5EC3D7F1EA835633DCAF
+parameters sha256: AAC84A81255730DACE0C78666F004C54C2393BF9DC3EF916BDC3AD727E6C4810
 ## add_arc
 Add a circular arc. Angles are counter-clockwise degrees; sweep may be negative.
 parameters sha256: 89B9FA59AD5231996AFFD557A989AABAA5E3ADC169F921AB02EF40BFCCDFD653
 ## add_ellipse
 Add an axis-aligned ellipse in CAD world coordinates.
-parameters sha256: 1BB83DD8A64BBC8AD7326C9FA47F3E4178BF34D9A680CDE8FA8C06A938F07366
+parameters sha256: FFA841897DB202FDE01452629EF27BD8C1E00DCD2C65492C59CF482CF97BAC58
 ## add_ellipse_arc
 Add an elliptical arc. Angles are counter-clockwise degrees; sweep may be negative.
 parameters sha256: DE9D1E423CC6C2C1EFD8231DB487D63A067715EF5E9C8D09763962385174E9CF
 ## add_polygon
 Add a closed polygon from three or more CAD world-coordinate vertices.
-parameters sha256: 0A96BAD4D7D05738FBB960728C3422341AA554D98A8912358AB816C347DACB3A
+parameters sha256: EA9585718571D021DF399977AEF0BC37EDB720B36E82F83AE675220691B3758C
 ## add_spline
 Add a NURBS from fit_points, or from control_points with optional degree, knots and weights. Do not supply both point definitions.
-parameters sha256: 4A40D64B1B2A0DE11B68B132D31495E7176EAB2E5A33CF111F37D2B6C3BA4C0E
+parameters sha256: CE0BD251A0FEFEC5CFB0327B931B5BD41797A02D9EFCC18FE41CFE1D8AA904FD
 ## select_entities
 Replace the current selection with the supplied entity IDs.
 parameters sha256: B211D944BEF7CA1F5699A742D44DFC23D34F9D9AE8F43AF8D63C62F889D5AC6D
@@ -128,13 +128,13 @@ parameters sha256: 76E69D76523E5EA55FCF0751DBB001B7CD6F9465FA3C9D1C8575D425587BB
 Export a snapshot to a separate DXF. Returns losses without writing until allow_loss is true; existing files require overwrite=true.
 parameters sha256: 6B67A88E0AC2E69FC7BEDD8B8195A4E957D1CDBE7B7355372A4A153411A8DA5D
 ## export_svg
-Export a snapshot of the active space (model space, or the active layout's sheet) to a separate vector SVG file, as Export SVG does. Existing files require overwrite=true; expected_sha256 restricts that.
+Export a snapshot of the active space (model space, the block being edited, or the active layout's sheet) to a separate vector SVG file, as Export SVG does. result.losses counts what was drawn simpler, such as an OLE object exported as its frame. Existing files require overwrite=true; expected_sha256 restricts that.
 parameters sha256: 560C6BF34B411245810A75E8B2655CD84972BEBA17C7900AEE6D96BE16C9E629
 ## export_pdf
-Export a snapshot of the active space (model space, or the active layout's sheet) to a separate vector PDF file, as Export PDF does. Existing files require overwrite=true; expected_sha256 restricts that.
+Export a snapshot of the active space (model space, the block being edited, or the active layout's sheet) to a separate vector PDF file, as Export PDF does. result.losses counts what was drawn simpler, such as an OLE object exported as its frame. Existing files require overwrite=true; expected_sha256 restricts that.
 parameters sha256: 4147F0280ECECB21BABCF4D40C7EE1AFC578E3A2FFABA047DD892528E9DE676E
 ## export_png
-Render a snapshot of the active space (visible model content, or the active layout's paper) to a separate PNG image, as Export PNG does. Requires a rendering host and returns not_available without one. Existing files require overwrite=true; expected_sha256 restricts that.
+Render a snapshot of the active space (the visible content of model space or of the block being edited, or the active layout's paper) to a separate PNG image, as Export PNG does. Requires a rendering host and returns not_available without one. Existing files require overwrite=true; expected_sha256 restricts that.
 parameters sha256: 74C44365F9C8EC1F57F30D2D30830FB1686A42D3BC51C1616E3A41DA8F3F9D9C
 ## activate_document
 Activate an open CAD document.
@@ -231,7 +231,7 @@ Create a shared text style as one undoable operation.
 parameters sha256: C1E61B19AF52D3629AAEC25E291420A3D4E0C51F7B914937FCF7C17475339DFE
 ## create_fill_style
 Create a solid, hatch, or gradient fill style as one undoable operation.
-parameters sha256: AEFB36074C752A24E9903414E576255579FF44F33C1EF8FDC12401214CB871D3
+parameters sha256: FB7BE5BB0AC9F08F98E62C4EF797CB7E98C702963351D5B44C30245E4945DA9F
 ## create_hatch_pattern
 Create a custom hatch pattern from line definitions as one undoable operation.
 parameters sha256: 05487F8C7BE9EB840572332F41EB30D8C50EC872D84D73434E21B89D5C612A0B
@@ -267,10 +267,10 @@ Replace the complete layer drawing order. Supply every layer exactly once, highe
 parameters sha256: D2F7A332007ADD7E6FB93F1A202648AD7FE6E3ACB357091EAF300B7712404A71
 ## add_entities
 Create up to 200 styled entities in one document undo batch. Prefer this for complete drawings with many parts.
-parameters sha256: A9340E002872D8BC0FCAFEAB615E4C36930FDA5F82FC791039EC3B5A540C4A3D
+parameters sha256: 2F5A60C4FCB5C0829BFC793A936328EB38096353FA88049131904FC6DB55F751
 ## add_composite_path
-Create one continuous path mixing line, circular arc, and interpolating spline segments. A closed path supports one shared solid or hatch fill.
-parameters sha256: 83FB6CB0D40FF5727BB454B7943018214400DFC35DC648062431C396EE240432
+Create one continuous path mixing line, circular arc, and interpolating spline segments. A closed path supports one shared solid, hatch or gradient fill.
+parameters sha256: C0679FCC233D8B0E0D3F079F83D4C2354A6184447B70C673AA5BE19FDFDB823F
 ## list_document_catalog
 List layers and reusable graphic, fill, hatch, and text styles for a document.
 parameters sha256: 3243A5B0D427F8C31D756DF476F96A0C228DDD9E872B6FE23D5E3A1F4A35C1A1
@@ -279,7 +279,7 @@ Set undoable common entity properties in one document batch. color and graphic_s
 parameters sha256: 31334542AF0EE127B3C101A469AB5DD5A7A3362FDC5611AF5B01E3977BC380AF
 ## set_entity_fill
 Set no fill, an existing fill style, solid fill, hatch fill, or gradient fill on fill-capable entities. Hatch arguments left out keep each entity's current hatch values and fill colour.
-parameters sha256: 63B3308D538C39D719FDFC2CA07EADF76E68B115B4BCEA0BD8DD225E00786BA4
+parameters sha256: EE8DE6EABBF60639158876678C06A5199A11732DF3828440E464763C4D5F1525
 ## set_entity_stroke_style
 Set one or more stroke cap, dash, or join properties while preserving omitted values. Query stroke_style capability first; start/end caps and line_join are entity-type dependent.
 parameters sha256: 55AFBE7941B0EA059C5F774FEEE05671B279834A88877E92C07E6099A92B7FC4
@@ -338,7 +338,7 @@ parameters sha256: 8C09E566E323B481D1236F91CE945ED2269B4DCED0590712860F5F0FCCFE7
 Render a PNG of the committed drawing in the current canvas view, including layout viewports. Returns a real image for visual inspection, plus document_version. Transient previews/cursor/grips are excluded. Requires a rendering host.
 parameters sha256: B1940148840DC93F41DAD2A65C437C7668D6E913D9A4ABD848F7690DD43CE2BE
 ## print_document
-Open the host's print preview for the current model/layout. The user chooses printer/settings and submits or cancels. submitted means queued, not physically printed. Requires a desktop printing host.
+Open the host's print preview for the current model/layout. The user chooses printer/settings and submits or cancels. Once submitted, waits for the job's status: spooled (queued, not physically printed), cancelled (in the print queue), failed, or unknown (not reported in time). Requires a desktop printing host.
 parameters sha256: 3243A5B0D427F8C31D756DF476F96A0C228DDD9E872B6FE23D5E3A1F4A35C1A1
 ## set_block_base_point
 Change a user block definition's base point with undo. Coordinates are millimetres. Existing block references follow the CAD definition semantics.

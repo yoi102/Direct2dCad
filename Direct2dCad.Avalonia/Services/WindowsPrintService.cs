@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using Direct2dCad.Db.Geometry;
+using Direct2dCad.Desktop.Printing;
 using Direct2dCad.Rendering;
 using Direct2dCad.Rendering.Direct2D.Hosting;
 using Direct2dCad.ViewModels.Services.Platform.Printing;
@@ -21,96 +23,55 @@ internal sealed class WindowsPrintService(IMainWindowAccessor windows) : ICadPri
         var zoom = Math.Min(viewport.ViewWidth / bounds.Width, viewport.ViewHeight / bounds.Height);
         viewport.SetView(zoom, new CadPointD(viewport.ViewWidth / 2 - bounds.Center.X * zoom, viewport.ViewHeight / 2 + bounds.Center.Y * zoom));
     }
+    // The page both hosts print (see CadPrintPages).
     internal static Direct2DVectorPage CreateVectorPage(
         CadPrintRequest request, CadRectD bounds, double width, double height, CadRectD printable, CadPaperScaling scaling, double percent = 100,
-        int dpi = 96)
-    {
-        var placement = CadPrintPlacement.Calculate(bounds, printable, scaling, percent);
-        var viewport = new CadViewport(); viewport.SetSize(width, height);
-        viewport.SetView(
-            placement.Scale, new CadPointD(placement.Output.MinX - bounds.MinX * placement.Scale, placement.Output.MinY + bounds.MaxY * placement.Scale));
-        var options = new CadRenderOptions
-        {
-            ActiveLayoutId = request.IsModelSpace ? null : request.ActiveLayoutId,
-            DrawGrid = false,
-            DrawOrigin = false,
-            DrawGripHandles = false,
-            DrawLayoutGuides = false,
-            KeepStrokeWidthScreenConstant = false,
-            MinimumScreenStrokeWidth = 0,
-            EnableGeometryRealizations = false,
-            IsLevelOfDetailEnabled = false
-        };
-        var clip = new CadScreenRect(
-            (int)Math.Ceiling(printable.MinX), (int)Math.Ceiling(printable.MinY), (int)Math.Floor(printable.Width), (int)Math.Floor(printable.Height));
-        // OLE objects are rasterized at the print resolution, as WPF print does.
-        return new(request.Document, viewport, options, request.OleDrawCallback, clip, oleRasterDpi: dpi);
-    }
-    public async Task<bool> PrintAsync(
+        int dpi = 96) =>
+        CadPrintPages.CreateVectorPage(request, bounds, width, height, printable, scaling, percent, dpi);
+    public async Task<CadPrintResult> PrintAsync(
         CadPrintRequest request,
         Action? onPrintStarted = null,
         Action<bool>? onBusyChanged = null,
-        Action? onPrintCompleted = null,
-        Action<CadPrintCompletion>? onPrintFinished = null,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        try
+        using var preview = new Views.WindowsPrintPreview(request);
+        using (cancellationToken.Register(() => global::Avalonia.Threading.Dispatcher.UIThread.Post(() => preview.Window.Close(false))))
         {
-            using var preview = new Views.WindowsPrintPreview(request);
-            using var registration = cancellationToken.Register(() => global::Avalonia.Threading.Dispatcher.UIThread.Post(() => preview.Window.Close(false)));
             if (!await preview.Window.ShowDialog<bool>(windows.Window!))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                return false;
+                return CadPrintResult.NotSubmitted;
             }
-            cancellationToken.ThrowIfCancellationRequested(); onPrintStarted?.Invoke(); onBusyChanged?.Invoke(true);
-            await global::Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, global::Avalonia.Threading.DispatcherPriority.Background);
-            using var page = CreateVectorPage(
-                request, preview.Bounds, preview.PageWidth, preview.PageHeight, preview.Printable, preview.Scaling, preview.Percent, preview.Dpi);
-            var printerName = preview.Printer.Name;
-            var devMode = preview.Printer.Mode;
-            var pageWidth = preview.PageWidth;
-            var pageHeight = preview.PageHeight;
-            var dpi = preview.Dpi;
-            await RunOnStaThreadAsync(() =>
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                VectorPrintBridge.Submit(page, printerName, request.DocumentName, devMode, pageWidth, pageHeight, dpi);
-            });
-            onPrintCompleted?.Invoke(); onPrintFinished?.Invoke(new(CadPrintCompletionStatus.Completed)); return true;
         }
-        catch (OperationCanceledException) { onPrintFinished?.Invoke(new(CadPrintCompletionStatus.Cancelled)); throw; }
-        catch (Exception ex) { onPrintFinished?.Invoke(new(CadPrintCompletionStatus.Failed, ex.Message)); throw; }
+        cancellationToken.ThrowIfCancellationRequested();
+        onPrintStarted?.Invoke();
+        // The busy overlay is modal: it covers recording the page and handing it over, not the job's own wait for its
+        // final status (CadPrintJobs reports that through the result, as the WPF host does).
+        onBusyChanged?.Invoke(true);
+        try
+        {
+            await global::Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, global::Avalonia.Threading.DispatcherPriority.Background);
+            // What the job needs, copied now: the preview and its DEVMODE close with this method; the job runs on.
+            var bounds = preview.Bounds;
+            var placement = CadPrintPlacement.Calculate(bounds, preview.Printable, preview.Scaling, preview.Percent);
+            var (printerName, pageWidth, pageHeight, dpi) = (preview.Printer.Name, preview.PageWidth, preview.PageHeight, preview.Dpi);
+            var mode = preview.Printer.Mode;
+            var devMode = new byte[(ushort)Marshal.ReadInt16(mode, 68) + (ushort)Marshal.ReadInt16(mode, 70)];
+            Marshal.Copy(mode, devMode, 0, devMode.Length);
+            return await CadPrintJobs.StartAsync(onSubmitted =>
+            {
+                var jobMode = Marshal.AllocHGlobal(devMode.Length);
+                try
+                {
+                    Marshal.Copy(devMode, 0, jobMode, devMode.Length);
+                    using var page = CadPrintPages.CreateVectorPage(request, bounds, placement, pageWidth, pageHeight, dpi);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return VectorPrintBridge.Submit(page, printerName, request.DocumentName, jobMode, pageWidth, pageHeight, dpi, onSubmitted, cancellationToken);
+                }
+                finally { Marshal.FreeHGlobal(jobMode); }
+            }, cancellationToken);
+        }
         finally { onBusyChanged?.Invoke(false); }
-    }
-
-    private static Task RunOnStaThreadAsync(Action operation)
-    {
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                operation();
-                completion.SetResult();
-            }
-            catch (OperationCanceledException ex)
-            {
-                completion.SetCanceled(ex.CancellationToken);
-            }
-            catch (Exception ex)
-            {
-                completion.SetException(ex);
-            }
-        })
-        {
-            IsBackground = true,
-            Name = "Direct2dCad Avalonia print worker"
-        };
-        if (OperatingSystem.IsWindows())
-            thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        return completion.Task;
     }
 }

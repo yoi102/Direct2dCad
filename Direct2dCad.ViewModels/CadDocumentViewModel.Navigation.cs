@@ -142,7 +142,7 @@ public partial class CadDocumentViewModel
         if (_currentMousePoint is { } pointer)
             UpdatePointerWorldStatus(pointer);
         RequestRender();
-        PublishInteractionActivity("Zoom to selection");
+        PublishInteractionActivity(CadUiText.Get(LangKeys.ZoomSelection));
         return CadCanvasInteractionResult.HandledOnly;
     }
 

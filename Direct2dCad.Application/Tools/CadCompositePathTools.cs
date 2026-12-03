@@ -12,7 +12,7 @@ internal static class CadCompositePathTools
 
     internal static AiToolDefinition ToolDefinition { get; } = new(
         "add_composite_path",
-        "Create one continuous path mixing line, circular arc, and interpolating spline segments. A closed path supports one shared solid or hatch fill.",
+        "Create one continuous path mixing line, circular arc, and interpolating spline segments. A closed path supports one shared solid, hatch or gradient fill.",
         Direct2dCad.AI.Contracts.CadJson.SerializeToElement(CreateSchema()));
 
     internal static CadCompositePathGeometry Parse(JsonElement arguments)
@@ -145,7 +145,7 @@ internal static class CadCompositePathTools
                 ["visible"] = new { type = "boolean" },
                 ["locked"] = new { type = "boolean" },
                 ["stroke_style"] = StrokeStyleSchema(),
-                ["fill"] = FillSchema()
+                ["fill"] = CadWorkspaceToolExecutor.CreationFillSchema()
             },
             required = new[] { "start", "segments", "closed" },
             additionalProperties = false
@@ -181,51 +181,6 @@ internal static class CadCompositePathTools
         additionalProperties = false
     };
 
-    private static object FillSchema() => new
-    {
-        type = "object",
-        properties = new
-        {
-            mode = EnumSchema("none", "style", "solid", "hatch", "gradient"),
-            style = new { type = "string", description = "Existing fill style name or ID" },
-            color = new { type = "string", description = "Solid or hatch foreground color" },
-            pattern = new { type = "string", description = "Hatch pattern name or ID" },
-            scale = new { type = "number", exclusiveMinimum = 0.0 },
-            angle_degrees = new { type = "number" },
-            origin_x = new { type = "number" },
-            origin_y = new { type = "number" },
-            gradient_kind = EnumSchema("linear", "radial"),
-            stops = new
-            {
-                type = "array",
-                minItems = 2,
-                items = new
-                {
-                    type = "object",
-                    properties = new
-                    {
-                        offset = new { type = "number", minimum = 0.0, maximum = 1.0 },
-                        color = new { type = "string" }
-                    },
-                    required = new[] { "offset", "color" },
-                    additionalProperties = false
-                }
-            },
-            gradient_scale = new { type = "number", exclusiveMinimum = 0.0 },
-            gradient_angle_degrees = new { type = "number" },
-            gradient_origin_x = new { type = "number" },
-            gradient_origin_y = new { type = "number" },
-            gradient_centered = new { type = "boolean" }
-        },
-        required = new[] { "mode" },
-        allOf = new object[]
-        {
-            ConditionalFillRequirement("style", "style"),
-            ConditionalFillRequirement("gradient", "stops")
-        },
-        additionalProperties = false
-    };
-
     private static object SegmentSchema(
         string type,
         IReadOnlyDictionary<string, object> extraProperties,
@@ -246,23 +201,6 @@ internal static class CadCompositePathTools
             additionalProperties = false
         };
     }
-
-    private static object ConditionalFillRequirement(
-        string mode,
-        string requiredProperty,
-        bool required = true) => new Dictionary<string, object>
-        {
-            ["if"] = new Dictionary<string, object>
-            {
-                ["properties"] = new Dictionary<string, object>
-                {
-                    ["mode"] = new Dictionary<string, object> { ["const"] = mode }
-                }
-            },
-            ["then"] = required
-            ? new Dictionary<string, object> { ["required"] = new[] { requiredProperty } }
-            : new Dictionary<string, object>()
-        };
 
     private static object EnumSchema(params string[] values) => new { type = "string", @enum = values };
 

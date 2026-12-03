@@ -487,7 +487,7 @@ internal sealed class Direct2DTransientRenderer(
     private PreviewFillBrush ResolveFillBrush(ID2D1DeviceContext context, CadTransientStyle style, CadRectD frame)
     {
         if (style.GradientFill is { Stops.Count: > 0 } gradient &&
-            Direct2DGradientFillBrush.Create(context, gradient.Kind, gradient.Stops, gradient.GradientAngle, frame) is { } gradientBrush)
+            Direct2DGradientFillBrush.Create(context, gradient, frame) is { } gradientBrush)
         {
             return new PreviewFillBrush(gradientBrush, Owned: true);
         }

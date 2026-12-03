@@ -14,12 +14,31 @@ public sealed record CadTransientHatchFill(
 
 /// <summary>
 /// A gradient fill for a preview, laid out over the previewed shape's frame as committed entities lay theirs out
-/// (CadGradientFillLayout). <paramref name="GradientAngle"/> is in radians, as CadGradientFillStyle stores it.
+/// (CadGradientFillLayout). The values are CadGradientFillStyle's: <paramref name="GradientAngle"/> in radians,
+/// <paramref name="GradientScale"/> about the gradient's centre, and <paramref name="GradientOrigin"/> (drawing units
+/// along the frame's axes) moving that centre only when <paramref name="IsCentered"/> is false.
 /// </summary>
 public sealed record CadTransientGradientFill(
     CadGradientKind Kind,
     IReadOnlyList<CadGradientStop> Stops,
-    double GradientAngle);
+    double GradientAngle,
+    double GradientScale,
+    bool IsCentered,
+    CadPointD GradientOrigin)
+{
+    /// <summary>The preview of a committed gradient style, with all of its layout values.</summary>
+    public static CadTransientGradientFill From(CadGradientFillStyle gradient)
+    {
+        ArgumentNullException.ThrowIfNull(gradient);
+        return new CadTransientGradientFill(
+            gradient.GradientKind,
+            gradient.Stops.ToArray(),
+            gradient.GradientAngle,
+            gradient.GradientScale,
+            gradient.IsCentered,
+            gradient.GradientOrigin);
+    }
+}
 
 public readonly record struct CadTransientStyle(
     CadColor StrokeColor,

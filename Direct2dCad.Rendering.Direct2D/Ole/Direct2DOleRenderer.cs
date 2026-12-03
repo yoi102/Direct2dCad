@@ -865,9 +865,10 @@ internal sealed class Direct2DOleRenderer(
         Matrix3x2 Transform);
 
     /// <summary>
-    /// Pixels per DIP that OLE objects are rasterized at, or 0 for the target's own (its DPI). A print page sets the
-    /// printer's resolution, as WPF print does (CadVectorPrintRenderer.DrawOle): its DIPs are 1/96 inch on paper,
-    /// so the target's 96 DPI printed OLE content at 96 DPI whatever resolution was chosen.
+    /// Pixels per DIP that OLE objects are rasterized at, or 0 for the target's own (its DPI). The print page
+    /// (Direct2DVectorPage) sets the resolution it is printed or previewed at: it records into a command list whose
+    /// DIPs are 1/96 inch on paper, so the target's own 96 DPI would print OLE content at 96 DPI whatever resolution
+    /// was chosen.
     /// </summary>
     internal double RasterPixelScale { get; set; }
 

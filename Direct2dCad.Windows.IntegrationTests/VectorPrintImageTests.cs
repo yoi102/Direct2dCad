@@ -1,21 +1,20 @@
-using System.Windows;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Geometry;
-using Direct2dCad.wpf.Services.Printing.Vector;
 using Direct2dCad.ViewModels.Services.Platform.Printing;
 
 namespace Direct2dCad.Windows.IntegrationTests;
 
+/// <summary>Layout viewports and images on the printed page both hosts submit.</summary>
 [Trait("Category", "WindowsIntegration")]
 public sealed class VectorPrintImageTests
 {
     [Fact]
-    public void PrintedLayoutViewportsLeaveOutWhatTheyDoNotShow()
+    [System.Runtime.Versioning.SupportedOSPlatform("windows10.0")]
+    public async Task PrintedLayoutViewportsLeaveOutWhatTheyDoNotShow()
     {
-        // Each viewport put the whole of model space into the page under a clip.
+        // Each viewport put the whole of model space into the page under a clip (WPF print, before it moved onto the
+        // shared page).
         var document = CadDocument.Create("Printed viewport");
         for (var index = 0; index < 2000; index++)
             document.AddLine(new CadPointD(index * 10, 0), new CadPointD(index * 10 + 5, 5));
@@ -24,28 +23,15 @@ public sealed class VectorPrintImageTests
         var layout = document.GetLayout(layoutId);
         var request = new CadPrintRequest("Printed viewport", document, layout.PaperBounds, layoutId);
 
-        var visual = CadVectorPrintRenderer.CreateVisual(request, layout, new Rect(0, 0, 800, 400), embeddedRasterDpi: 96);
+        var page = await PrintAsync(request, 800, 400);
 
         // The viewport shows model x 75..125: a handful of the lines.
-        var geometries = Drawings(VisualTreeHelper.GetDrawing(visual)).Count(drawing => drawing is GeometryDrawing);
-        Assert.InRange(geometries, 1, 50);
-    }
-
-    private static IEnumerable<Drawing> Drawings(Drawing? drawing)
-    {
-        if (drawing is null)
-            yield break;
-        yield return drawing;
-        if (drawing is DrawingGroup group)
-        {
-            foreach (var child in group.Children)
-            foreach (var descendant in Drawings(child))
-                yield return descendant;
-        }
+        Assert.InRange(page.Paths, 1, 50);
     }
 
     [Fact]
-    public void PrintedImagesAreTheRightWayUp()
+    [System.Runtime.Versioning.SupportedOSPlatform("windows10.0")]
+    public async Task PrintedImagesAreTheRightWayUp()
     {
         // Image pixels are stored bottom row first, as the importers flip them and the screen draws them. Print
         // flipped them once more, so photos came out upside down on paper.
@@ -56,12 +42,7 @@ public sealed class VectorPrintImageTests
             IsModelSpace = true
         };
 
-        var visual = CadVectorPrintRenderer.CreateVisual(
-            request, document.GetLayout(LayoutId.Default), new Rect(0, 0, 200, 200), embeddedRasterDpi: 96);
-        var bitmap = new RenderTargetBitmap(200, 200, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(visual);
-        var pixels = new byte[200 * 200 * 4];
-        bitmap.CopyPixels(pixels, 200 * 4, 0);
+        var pixels = (await PrintAsync(request, 200, 200)).Pixels;
 
         // Model (10..50, 10..50) prints at output rows 100..180: red on top, blue below.
         static (byte B, byte R) At(byte[] bgra, int x, int y) => (bgra[(y * 200 + x) * 4], bgra[(y * 200 + x) * 4 + 2]);
@@ -91,6 +72,10 @@ public sealed class VectorPrintImageTests
         Assert.True(pixels[(110 * 200 + 60) * 4 + 2] > 200, "the screen does not show red on top");
         Assert.True(pixels[(170 * 200 + 60) * 4] > 200, "the screen does not show blue below");
     }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows10.0")]
+    private static Task<XpsPageContents> PrintAsync(CadPrintRequest request, double width, double height) =>
+        XpsPageInspector.PrintFittedAsync(request, width, height);
 
     private sealed class ImageSource : Direct2dCad.Rendering.ID3D11ImageSource
     {

@@ -101,25 +101,30 @@ internal static class CadWorkspaceToolPrompts
 
         public const string PrintDocument =
             "Open the host's print preview for the current model/layout. The user chooses printer/settings and " +
-            "submits or cancels. submitted means queued, not physically printed. Requires a desktop printing " +
-            "host.";
+            "submits or cancels. Once submitted, waits for the job's status: spooled (queued, not physically " +
+            "printed), cancelled (in the print queue), failed, or unknown (not reported in time). Requires a " +
+            "desktop printing host.";
 
         public const string SaveCompatibleCopy =
             "Write a compatible copy at a separate path and switch this tab to it. Unsupported sections may be " +
             "lost. Requires allow_loss=true; replacing an existing destination also requires overwrite=true.";
 
         public const string ExportSvg =
-            "Export a snapshot of the active space (model space, or the active layout's sheet) to a separate vector " +
-            "SVG file, as Export SVG does. Existing files require overwrite=true; expected_sha256 restricts that.";
+            "Export a snapshot of the active space (model space, the block being edited, or the active layout's " +
+            "sheet) to a separate vector SVG file, as Export SVG does. result.losses counts what was drawn simpler, " +
+            "such as an OLE object exported as its frame. Existing files require overwrite=true; expected_sha256 " +
+            "restricts that.";
 
         public const string ExportPdf =
-            "Export a snapshot of the active space (model space, or the active layout's sheet) to a separate vector " +
-            "PDF file, as Export PDF does. Existing files require overwrite=true; expected_sha256 restricts that.";
+            "Export a snapshot of the active space (model space, the block being edited, or the active layout's " +
+            "sheet) to a separate vector PDF file, as Export PDF does. result.losses counts what was drawn simpler, " +
+            "such as an OLE object exported as its frame. Existing files require overwrite=true; expected_sha256 " +
+            "restricts that.";
 
         public const string ExportPng =
-            "Render a snapshot of the active space (visible model content, or the active layout's paper) to a " +
-            "separate PNG image, as Export PNG does. Requires a rendering host and returns not_available without " +
-            "one. Existing files require overwrite=true; expected_sha256 restricts that.";
+            "Render a snapshot of the active space (the visible content of model space or of the block being edited, " +
+            "or the active layout's paper) to a separate PNG image, as Export PNG does. Requires a rendering host and " +
+            "returns not_available without one. Existing files require overwrite=true; expected_sha256 restricts that.";
 
         public const string ExplodeEntities =
             "Explode block references, polylines, rectangles, composite paths and regions into their parts as " +

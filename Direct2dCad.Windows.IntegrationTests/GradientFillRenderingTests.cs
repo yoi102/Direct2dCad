@@ -8,6 +8,7 @@ using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor;
 using Direct2dCad.Rendering;
 using Direct2dCad.Rendering.Direct2D.Hosting;
+using Direct2dCad.Rendering.Transient;
 
 namespace Direct2dCad.Windows.IntegrationTests;
 
@@ -183,6 +184,69 @@ public sealed class GradientFillRenderingTests
         var pixels = host.CaptureBackBufferPixels();
         AssertColour(pixels, -55, 0, red: (200, 255), blue: (0, 50), "left end");
         AssertColour(pixels, 55, 0, red: (0, 50), blue: (200, 255), "right end");
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsIntegration")]
+    public void AScaledLinearGradientSpreadsItsStopsAboutItsCentre()
+    {
+        // At half scale the stops run from x -30 to 30 on the 120-wide frame; the end colours continue beyond them.
+        var document = Blank();
+        var fill = document.CreateGradientFillStyle(
+            "half", CadGradientKind.Linear, [new(0, CadColor.Red), new(1, CadColor.Blue)], gradientScale: 0.5);
+        Shape(document, "polyline", fill);
+
+        var pixels = Render(document);
+
+        AssertColour(pixels, -35, 0, red: (235, 255), blue: (0, 20), "before the first stop");
+        AssertColour(pixels, 35, 0, red: (0, 20), blue: (235, 255), "after the last stop");
+        AssertColour(pixels, 0, 0, red: (95, 160), blue: (95, 160), "centre");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Category", "WindowsIntegration")]
+    public void AnUncentredGradientMovesItsCentreAlongTheTurnedFramesAxes(bool prepared)
+    {
+        // A 120 x 80 rectangle turned a quarter: its frame's x axis points up, so the (20, 0) offset puts the centre
+        // of the radial gradient at (0, 20), immediately and from tiles.
+        var document = Blank();
+        var fill = document.CreateGradientFillStyle("off centre", CadGradientKind.Radial,
+            [new(0, CadColor.White), new(1, CadColor.Blue)], gradientOrigin: new CadPointD(20, 0), isCentered: false);
+        document.AddRectangle(CadRectD.FromXYWH(-60, -40, 120, 80), fillStyleId: fill).SetRotation(Math.PI / 2);
+        AddCacheableClutter(document);
+
+        var pixels = Render(document, prepared, out var statistics);
+
+        if (prepared)
+            Assert.True(statistics.TileReplayCount > 0, $"The prepared frame must come from tiles ({statistics}).");
+        AssertColour(pixels, 0, 20, red: (225, 255), blue: (225, 255), "the moved centre");
+        // 40 from the centre along the 60-long half axis.
+        AssertColour(pixels, 0, -20, red: (55, 115), blue: (225, 255), "two thirds out");
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsIntegration")]
+    public void APreviewDrawsTheScaleAndCentreOfItsGradient()
+    {
+        // The drawing and paste previews carry the style's scale and centre; the preview of a turned ellipse lays them
+        // out along its own axes as the committed ellipse does.
+        var document = Blank();
+        using var host = Host(document);
+        var gradient = new CadTransientGradientFill(CadGradientKind.Radial, [new(0, CadColor.White), new(1, CadColor.Blue)],
+            GradientAngle: 0, GradientScale: 0.5, IsCentered: false, GradientOrigin: new CadPointD(20, 0));
+        var style = new CadTransientStyle(CadColor.Transparent, GradientFill: gradient);
+        var scene = new CadTransientScene();
+        scene.Replace([new CadTransientEllipse(CadPointD.Origin, 60, 40, style, Math.PI / 2)]);
+        host.SetTransientScene(scene);
+
+        host.Render(CadRenderInvalidation.Full);
+        var pixels = host.CaptureBackBufferPixels();
+
+        AssertColour(pixels, 0, 20, red: (225, 255), blue: (225, 255), "the moved centre");
+        // 35 from the centre: beyond the last stop at half of the 60-long half axis.
+        AssertColour(pixels, 0, -15, red: (0, 20), blue: (225, 255), "beyond the last stop");
     }
 
     internal static StyleId Linear(CadDocument document, double angleRadians) =>

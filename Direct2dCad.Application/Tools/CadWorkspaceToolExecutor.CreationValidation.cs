@@ -187,10 +187,10 @@ public sealed partial class CadWorkspaceToolExecutor
             {
                 _ = ParseGradientKind(arguments);
                 _ = ParseGradientStops(arguments);
-                _ = OptionalPositive(arguments, "gradient_scale", 1.0);
+                _ = OptionalGradientScale(arguments, "gradient_scale");
                 _ = OptionalFinite(arguments, "gradient_angle_degrees", 0.0);
-                _ = OptionalFinite(arguments, "gradient_origin_x", 0.0);
-                _ = OptionalFinite(arguments, "gradient_origin_y", 0.0);
+                _ = OptionalGradientOrigin(arguments, "gradient_origin_x");
+                _ = OptionalGradientOrigin(arguments, "gradient_origin_y");
                 if (HasValue(arguments, "gradient_centered") &&
                     arguments.GetProperty("gradient_centered").ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 {

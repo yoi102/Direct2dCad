@@ -1,4 +1,7 @@
+using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
+using Direct2dCad.IO.Pdf;
+using Direct2dCad.IO.Svg;
 
 namespace Direct2dCad.Application.Tools;
 
@@ -63,7 +66,11 @@ public interface ICadToolWorkspace
     bool SupportsPrinting => false;
     Task<CadToolImage> CaptureViewAsync(string documentId, int maximumSize, CancellationToken cancellationToken) =>
         throw new NotSupportedException("View capture is unavailable in this host.");
-    Task<bool> PrintDocumentAsync(string documentId, CancellationToken cancellationToken) =>
+    /// <summary>
+    /// Opens the host's print preview for the document and, when the user prints, waits for the submitted job's final
+    /// status (bounded by the host; canceling stops the wait, not the job).
+    /// </summary>
+    Task<CadToolPrintResult> PrintDocumentAsync(string documentId, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Printing is unavailable in this host.");
     /// <summary>True when the host has a renderer for export_png; raster output needs one, unlike SVG and PDF.</summary>
     bool SupportsPngExport => false;
@@ -73,9 +80,50 @@ public interface ICadToolWorkspace
     /// </summary>
     Task<byte[]> RenderPngExportAsync(string documentId, CadDocument snapshot, CancellationToken cancellationToken) =>
         throw new NotSupportedException("PNG export is unavailable in this host.");
+    /// <summary>
+    /// The options the host's Export SVG command writes the document with, so export_svg writes the same file: the
+    /// active space (the active layout's sheet, else model space or the block being edited) and, in a host with an
+    /// OLE server, the rasterizer that draws OLE content. Without one, OLE objects are exported as their frame and
+    /// reported as losses.
+    /// </summary>
+    CadSvgExportOptions CreateSvgExportOptions(string documentId)
+    {
+        var (layoutId, owner) = ActiveExportSpace(GetRequiredDocument(documentId).Session);
+        return new(LayoutId: layoutId) { OwnerBlockId = owner };
+    }
+    /// <summary>The options of the host's Export PDF command, as <see cref="CreateSvgExportOptions"/> describes.</summary>
+    CadPdfExportOptions CreatePdfExportOptions(string documentId)
+    {
+        var (layoutId, owner) = ActiveExportSpace(GetRequiredDocument(documentId).Session);
+        return new(LayoutId: layoutId) { OwnerBlockId = owner };
+    }
+    private static (LayoutId? LayoutId, BlockId OwnerBlockId) ActiveExportSpace(ICadToolDocumentSession session) =>
+        (session.ActiveLayoutId, session.ActiveLayoutId is null ? session.CadEditor.ActiveOwnerBlockId : BlockId.ModelSpace);
 }
 
 public sealed record CadToolImage(byte[] Data, string MimeType, int Width, int Height);
+
+/// <summary>What became of a print_document request.</summary>
+public enum CadToolPrintStatus
+{
+    /// <summary>The preview was closed (or the job canceled) before anything was submitted.</summary>
+    NotSubmitted,
+    /// <summary>Submitted, and the print system reported the job spooled (not that the paper is out).</summary>
+    Spooled,
+    /// <summary>Submitted, then canceled in the print queue.</summary>
+    Cancelled,
+    /// <summary>Submitted, then the print system reported the job failed.</summary>
+    Failed,
+    /// <summary>Submitted, but no final status arrived in time; the job may still print.</summary>
+    Unknown
+}
+
+/// <summary>A print_document outcome; <see cref="Error"/> is the print system's reason for a failure, if it gave one.</summary>
+public sealed record CadToolPrintResult(CadToolPrintStatus Status, string? Error = null)
+{
+    public static CadToolPrintResult NotSubmitted { get; } = new(CadToolPrintStatus.NotSubmitted);
+    public bool Submitted => Status != CadToolPrintStatus.NotSubmitted;
+}
 
 public sealed record CadToolSaveOptions(bool Overwrite = false, string? ExpectedSha256 = null, bool Interactive = true);
 public sealed record CadToolCloseOptions(string OnUnsaved = "ask", string? FilePath = null, bool Overwrite = false, string? ExpectedSha256 = null);

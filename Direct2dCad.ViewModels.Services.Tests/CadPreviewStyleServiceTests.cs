@@ -1,4 +1,5 @@
 using Direct2dCad.Client.Common.Settings;
+using Direct2dCad.Commands;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
@@ -79,12 +80,38 @@ public sealed class CadPreviewStyleServiceTests
     }
 
     [Fact]
+    public void EntityPreviewKeepsTheLineTypeOfALineWithItsOwnCaps()
+    {
+        // The move/copy preview dropped the line type whenever the entity had its own stroke style; the renderer draws
+        // the line type's dashes with the entity's caps and join.
+        var document = CadDocument.Create("Dashed caps");
+        var hidden = document.CreateLineType("Hidden", [2, -1]);
+        var style = document.CreateGraphicStyle("Hidden style", CadColor.Blue, CadLineWeight.Default, hidden);
+        var roundCaps = CadStrokeStyle.Default with
+        {
+            StartCap = CadStrokeCap.Round,
+            EndCap = CadStrokeCap.Round,
+            LineJoin = CadStrokeLineJoin.Round
+        };
+        new AddLineCommand(CadPointD.Origin, new CadPointD(10, 0), graphicStyleId: style, strokeStyle: roundCaps).Execute(document);
+        var line = Assert.Single(document.Entities.Values.OfType<CadLine>());
+        var service = new CadPreviewStyleService(document, CadUserSettings.CreateDefault());
+
+        var preview = service.CreateEntityPreviewStyle(line);
+
+        Assert.Equal(roundCaps, preview.StrokeStyle);
+        Assert.Equal("Hidden", Assert.IsType<CadLineTypeDefinition>(preview.LineType).Name);
+    }
+
+    [Fact]
     public void DrawingAndEntityPreviewsCarryAGradientOfSeveralColours()
     {
         // Only solid fills and hatches reached the preview, so a gradient-filled shape had no fill while drawn.
         var document = CadDocument.Create("Gradient preview");
         CadGradientStop[] stops = [new(0, CadColor.Red), new(0.25, CadColor.Green), new(1, CadColor.Blue)];
-        var fillStyleId = document.CreateGradientFillStyle("Gradient", CadGradientKind.Radial, stops, gradientAngle: 0.75);
+        // The scale and centre too: the preview lays the gradient out as the committed entity does.
+        var fillStyleId = document.CreateGradientFillStyle("Gradient", CadGradientKind.Radial, stops, gradientAngle: 0.75,
+            gradientScale: 1.5, gradientOrigin: new CadPointD(3, -2), isCentered: false);
         var rectangle = document.AddRectangle(CadRectD.FromXYWH(0, 0, 20, 10), fillStyleId: fillStyleId);
         var service = new CadPreviewStyleService(document, CadUserSettings.CreateDefault());
 
@@ -99,6 +126,9 @@ public sealed class CadPreviewStyleServiceTests
             Assert.Equal(CadGradientKind.Radial, gradient.Kind);
             Assert.Equal(stops, gradient.Stops);
             Assert.Equal(0.75, gradient.GradientAngle);
+            Assert.Equal(1.5, gradient.GradientScale);
+            Assert.False(gradient.IsCentered);
+            Assert.Equal(new CadPointD(3, -2), gradient.GradientOrigin);
         }
     }
 

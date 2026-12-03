@@ -12,8 +12,8 @@ internal readonly record struct CadExportCubic(CadPointD P0, CadPointD P1, CadPo
 
 /// <summary>
 /// What a block reference passes to the entities inside it: the layer that entities on layer "0" take, and the
-/// colour ByBlock entities take. Same rules as the screen (Direct2DBlockReferenceStyleResolver) and print
-/// (CadVectorPrintStyleResolver.TryResolveBlockStyle).
+/// colour ByBlock entities take. Same rules as the screen and the print page,
+/// which both draw through Direct2DBlockReferenceStyleResolver.
 /// </summary>
 internal readonly record struct CadExportBlockStyle(CadLayer EffectiveLayer, CadColor ReferenceColor);
 
@@ -61,7 +61,10 @@ internal static class CadExportGeometryHelper
 {
     public const int MaxBlockDepth = 32;
 
-    /// <summary>Hatch lines are one output pixel wide on screen and 1/96 inch on WPF print; print is the reference.</summary>
+    /// <summary>
+    /// Hatch lines are one DIP wide (Direct2DHatchRenderer): one pixel on a 96 DPI screen, and 1/96 inch on paper on the
+    /// print page, which the same Direct2D renderer records in DIPs (Direct2DVectorPage). Print is the reference.
+    /// </summary>
     public const double HatchStrokeWidthMm = 25.4 / 96.0;
 
     /// <summary>The font the screen and print fall back to when a text has no style (Direct2DTextServices).</summary>
@@ -207,8 +210,8 @@ internal static class CadExportGeometryHelper
 
     /// <summary>
     /// Resolves how <paramref name="entity"/> is drawn through <paramref name="ownerToOutput"/>, or returns false
-    /// when it is not drawn at all (hidden, or its effective layer is hidden or frozen). Mirrors
-    /// CadVectorPrintStyleResolver: line weights stay constant on paper whatever the block or viewport scale, while
+    /// when it is not drawn at all (hidden, or its effective layer is hidden or frozen). Mirrors the
+    /// print page (Direct2DVectorPage): line weights stay constant on paper whatever the block or viewport scale, while
     /// line-type dashes are drawing lengths and scale with the transform.
     /// </summary>
     public static bool TryResolveAppearance(
@@ -236,7 +239,11 @@ internal static class CadExportGeometryHelper
         var lineType = graphic is not null && document.LineTypes.TryGetValue(graphic.LineTypeId, out var resolvedLineType)
             ? resolvedLineType
             : null;
-        var dashPattern = ResolveDashPattern(entity.StrokeStyle, lineType, strokeWidth, ResolveMaximumScale(ownerToOutput));
+        // Only the kinds the screen and the print page dash (Direct2DResourceCache.UsesStrokeStyle): a dimension drawn
+        // solid there was dashed here by its layer's line type, and EXPLODE cannot keep such dashes in step.
+        var dashPattern = DrawsDashes(entity)
+            ? ResolveDashPattern(entity.StrokeStyle, lineType, strokeWidth, ResolveMaximumScale(ownerToOutput))
+            : Array.Empty<double>();
 
         CadColor? solidFill = null;
         CadHatchFillStyle? hatchFill = null;
@@ -315,6 +322,10 @@ internal static class CadExportGeometryHelper
         return weight.IsByLayer || weight.Value <= 0 ? CadLineWeight.Default.Value : weight.Value;
     }
 
+    private static bool DrawsDashes(CadEntity entity) =>
+        entity is CadLine or CadCircle or CadEllipse or CadEllipseArc or CadRectangle or CadArc or CadPolyline or
+            CadSpline or CadCompositePath or CadRegion or CadShapeText;
+
     private static double[] ResolveDashPattern(
         CadStrokeStyle strokeStyle,
         CadLineTypeDefinition? lineType,
@@ -331,16 +342,32 @@ internal static class CadExportGeometryHelper
             return EvenDashArray(result);
         }
 
-        // Stroke dash styles are multiples of the pen width, as WPF print draws them.
-        return strokeStyle.DashStyle switch
+        // Stroke dash styles are Direct2D's own (Direct2DStyleResourceCache.ToD2DDashStyle), in pen widths: dashes 2
+        // long with gaps of 2, dots 0 long. As the screen and print page draw them, a flat dash cap draws a dot 1 long
+        // out of the gap after it, and any other dash cap adds half a pen to both ends of every dash (measured on the
+        // print page). SVG and PDF put their one cap, the start cap, on every dash, so the lengths written are the
+        // ones that cap draws at the same length. The removed WPF print renderer drew dashes 4 on 2 off.
+        double[] nominal = strokeStyle.DashStyle switch
         {
-            CadStrokeDashStyle.Dash => [4 * strokeWidth, 2 * strokeWidth],
-            CadStrokeDashStyle.Dot => [0.1 * strokeWidth, 2 * strokeWidth],
-            CadStrokeDashStyle.DashDot => [4 * strokeWidth, 2 * strokeWidth, 0.1 * strokeWidth, 2 * strokeWidth],
-            CadStrokeDashStyle.DashDotDot =>
-                [4 * strokeWidth, 2 * strokeWidth, 0.1 * strokeWidth, 2 * strokeWidth, 0.1 * strokeWidth, 2 * strokeWidth],
+            CadStrokeDashStyle.Dash => [2, 2],
+            CadStrokeDashStyle.Dot => [0, 2],
+            CadStrokeDashStyle.DashDot => [2, 2, 0, 2],
+            CadStrokeDashStyle.DashDotDot => [2, 2, 0, 2, 0, 2],
             _ => []
         };
+        var dashCapExtends = strokeStyle.DashCap != CadStrokeCap.Flat;
+        var exportCapExtends = strokeStyle.StartCap is CadStrokeCap.Round or CadStrokeCap.Square;
+        var written = new double[nominal.Length];
+        for (var i = 0; i < nominal.Length; i += 2)
+        {
+            var drawnDash = dashCapExtends ? nominal[i] + 1 : Math.Max(nominal[i], 1);
+            var drawnGap = nominal[i] + nominal[i + 1] - drawnDash;
+            // A dash the export's cap draws a pen long is written (almost) zero long: some viewers skip an empty dash.
+            written[i] = Math.Max(exportCapExtends ? drawnDash - 1 : drawnDash, 0.001) * strokeWidth;
+            written[i + 1] = (exportCapExtends ? drawnGap + 1 : drawnGap) * strokeWidth;
+        }
+
+        return written;
     }
 
     // SVG repeats an odd dash list to make it even (WPF and PDF do too), so odd lists are doubled here explicitly
@@ -626,7 +653,7 @@ internal static class CadExportGeometryHelper
         var lines = SplitLines(text.Text);
 
         // The measured bounds hold every line (Direct2DTextServices); the layout's top is drawn at
-        // Position.Y + MinY + MaxY (CadVectorPrintRenderer.DrawText).
+        // Position.Y + MinY + MaxY (Direct2DEntityRenderer.CreateTextLayoutTransform).
         double lineHeight;
         double top;
         var local = text.LocalBounds;
@@ -714,6 +741,77 @@ internal static class CadExportGeometryHelper
     {
         Span<char> chars = stackalloc char[NumberBufferLength];
         var length = FormatNumber(value, chars);
+        for (var i = 0; i < length; i++)
+            destination[i] = (byte)chars[i];
+        return length;
+    }
+
+    /// <summary>The most decimals <see cref="FormatNumber(double, int, Span{char})"/> writes.</summary>
+    public const int MaximumDecimals = 30;
+
+    /// <summary>
+    /// Decimals that keep seven significant digits (the precision PDF viewers and SVG renderers compute in) of the
+    /// largest of <paramref name="matrix"/>'s factors, and at least the 4 every other number gets. A gradient's
+    /// placement matrix is as small as its scale times its shape: at 4 decimals a small or finely scaled gradient lost
+    /// its precision and below about 5e-5 its matrix became singular, so PDF and SVG drew no gradient or another one.
+    /// </summary>
+    public static int MatrixDecimals(CadMatrixD matrix)
+    {
+        var largest = Math.Max(
+            Math.Max(Math.Abs(matrix.M11), Math.Abs(matrix.M12)),
+            Math.Max(Math.Abs(matrix.M21), Math.Abs(matrix.M22)));
+        return largest > 0 && double.IsFinite(largest)
+            ? Math.Clamp(6 - (int)Math.Floor(Math.Log10(largest)), 4, MaximumDecimals)
+            : 4;
+    }
+
+    /// <summary>
+    /// True when <paramref name="matrix"/> is finite and can be inverted. A gradient placed by an overflowing matrix
+    /// passed <see cref="CadMatrixD.TryInvert"/> (its determinant was not a number) and was written as zeros.
+    /// </summary>
+    public static bool IsFiniteAndInvertible(CadMatrixD matrix) =>
+        double.IsFinite(matrix.M11) && double.IsFinite(matrix.M12) && double.IsFinite(matrix.M21) &&
+        double.IsFinite(matrix.M22) && double.IsFinite(matrix.OffsetX) && double.IsFinite(matrix.OffsetY) &&
+        matrix.TryInvert(out var inverse) && double.IsFinite(inverse.M11) && double.IsFinite(inverse.M22) &&
+        double.IsFinite(inverse.M12) && double.IsFinite(inverse.M21);
+
+    /// <summary>
+    /// Writes <paramref name="value"/> rounded to <paramref name="decimals"/> (4 to <see cref="MaximumDecimals"/>), as
+    /// <see cref="FormatNumber(double, Span{char})"/> writes 4: no exponent, which PDF does not allow, and no trailing
+    /// zeros.
+    /// </summary>
+    public static int FormatNumber(double value, int decimals, Span<char> destination)
+    {
+        if (decimals <= 4)
+            return FormatNumber(value, destination);
+        if (!double.IsFinite(value))
+        {
+            destination[0] = '0';
+            return 1;
+        }
+
+        Span<char> format = stackalloc char[3];
+        format[0] = 'F';
+        var digits = Math.Min(decimals, MaximumDecimals);
+        _ = digits.TryFormat(format[1..], out var formatLength, default, CultureInfo.InvariantCulture);
+        value.TryFormat(destination, out var written, format[..(1 + formatLength)], CultureInfo.InvariantCulture);
+        while (written > 0 && destination[written - 1] == '0')
+            written--;
+        if (written > 0 && destination[written - 1] == '.')
+            written--;
+        if (written == 0 || written == 1 && destination[0] == '-' || written == 2 && destination[0] == '-' && destination[1] == '0')
+        {
+            destination[0] = '0';
+            return 1;
+        }
+        return written;
+    }
+
+    /// <summary>ASCII form of <see cref="FormatNumber(double, int, Span{char})"/>.</summary>
+    public static int FormatNumber(double value, int decimals, Span<byte> destination)
+    {
+        Span<char> chars = stackalloc char[NumberBufferLength];
+        var length = FormatNumber(value, decimals, chars);
         for (var i = 0; i < length; i++)
             destination[i] = (byte)chars[i];
         return length;

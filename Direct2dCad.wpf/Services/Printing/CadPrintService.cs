@@ -1,32 +1,38 @@
 using System.IO;
 using System.Printing;
+using System.Printing.Interop;
+using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Documents.Serialization;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Direct2dCad.Db.Geometry;
+using Direct2dCad.Desktop.Printing;
 using Direct2dCad.Lang.Strings;
+using Direct2dCad.Rendering.Direct2D.Hosting;
 using Direct2dCad.ViewModels.Services.Platform.Printing;
-using Direct2dCad.wpf.Services.Printing.Vector;
+using Direct2dCad.Windows.Interop;
 using Direct2dCad.wpf.Views.Dialogs;
 
 namespace Direct2dCad.wpf.Services.Printing;
 
+/// <summary>
+/// WPF printing: the preview dialog validates the chosen printer settings into a PrintTicket, and the page is the
+/// shared Direct2D print page (CadPrintPages), previewed from the same recording and submitted through the Direct2D
+/// print control (VectorPrinting) with that ticket's DEVMODE, as the Avalonia host prints.
+/// </summary>
 public sealed class CadPrintService : ICadPrintService
 {
     internal const int DefaultRenderDpi = 300;
     internal const int MinimumRenderDpi = 72;
     internal const int MaximumRenderDpi = 1200;
-    private const int PreviewEmbeddedRasterDpi = 150;
     private const double DefaultPageWidth = 816.0;
     private const double DefaultPageHeight = 1056.0;
 
-    public async Task<bool> PrintAsync(
+    public async Task<CadPrintResult> PrintAsync(
         CadPrintRequest request,
         Action? onPrintStarted = null,
         Action<bool>? onBusyChanged = null,
-        Action? onPrintCompleted = null,
-        Action<CadPrintCompletion>? onPrintFinished = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -36,7 +42,7 @@ public sealed class CadPrintService : ICadPrintService
         var preparation = await RunWithBusyIndicatorAsync(
             () => PreparePreview(request, renderBounds),
             onBusyChanged);
-        var initialOrientation = renderBounds.Width > renderBounds.Height
+        var initialOrientation = CadPrintPages.PrefersLandscape(renderBounds)
             ? PageOrientation.Landscape
             : PageOrientation.Portrait;
         var previewDialog = new CadPrintPreviewDialog(
@@ -56,24 +62,17 @@ public sealed class CadPrintService : ICadPrintService
         if (previewDialog.ShowDialog() != true || previewDialog.Selection is null)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return false;
+            return CadPrintResult.NotSubmitted;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
         onPrintStarted?.Invoke();
-        var submission = await RunTaskWithBusyIndicatorAsync(
+        // The busy indicator covers recording the page and handing it over, not the job's own wait for its status.
+        return await RunTaskWithBusyIndicatorAsync(
             () => StartPrintJobAsync(
                 request,
-                renderBounds,
                 previewDialog.Selection, cancellationToken),
             onBusyChanged);
-        _ = NotifyWhenPrintCompletesAsync(
-            submission,
-            onPrintCompleted,
-            onPrintFinished,
-            System.Windows.Application.Current?.Dispatcher);
-
-        return true;
     }
 
     private static CadPrintPreparation PreparePreview(
@@ -150,94 +149,84 @@ public sealed class CadPrintService : ICadPrintService
         return completion.Task;
     }
 
-    private static Task<CadPrintSubmission> StartPrintJobAsync(
+    /// <summary>
+    /// Records the shared print page and submits it (through <paramref name="submit"/>, by default
+    /// <see cref="VectorPrinting.Submit"/>) as the Avalonia host does (<see cref="CadPrintJobs"/>). The returned task
+    /// completes once the page is handed to the print job (the busy indicator covers that); the result's completion
+    /// follows when the print system reports the job spooled, canceled or failed, or when it has not within
+    /// <see cref="VectorPrinting.DefaultStatusTimeout"/>.
+    /// </summary>
+    internal static Task<CadPrintResult> StartPrintJobAsync(
         CadPrintRequest request,
-        CadRectD renderBounds,
         CadPrintPreviewSelection selection,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CadPrintPageSubmitter? submit = null)
     {
-        var started = new TaskCompletionSource<CadPrintSubmission>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-        var writingCompletion = new TaskCompletionSource(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
+        submit ??= SubmitPage;
+        return CadPrintJobs.StartAsync(onSubmitted =>
         {
-            Dispatcher? workerDispatcher = null;
+            var job = CreateJobSettings(selection);
+            var devMode = Marshal.AllocHGlobal(job.DevMode.Length);
             try
             {
+                Marshal.Copy(job.DevMode, 0, devMode, job.DevMode.Length);
+                using var page = CadPrintPages.CreateVectorPage(
+                    request, ResolveRange(request, selection),
+                    selection.Placement ?? throw new InvalidOperationException("Missing print placement."),
+                    selection.PageWidth, selection.PageHeight, job.Dpi);
                 cancellationToken.ThrowIfCancellationRequested();
-                using var printServer = new LocalPrintServer();
-                using var printQueue = printServer.GetPrintQueue(selection.QueueName);
-                using var ticketStream = new MemoryStream(
-                    selection.ValidatedTicket ?? throw new InvalidOperationException("Print preview must be validated first."));
-                var printTicket = new PrintTicket(ticketStream);
-                var visual = CreatePageVisual(ResolveSelectedRequest(request, selection), selection, false);
-                printQueue.CurrentJobSettings.Description = request.DocumentName;
-                printQueue.CurrentJobSettings.CurrentPrintTicket = printTicket;
-
-                var writer = PrintQueue.CreateXpsDocumentWriter(printQueue);
-                workerDispatcher = Dispatcher.CurrentDispatcher;
-                void HandleWritingCompleted(object? sender, WritingCompletedEventArgs args)
-                {
-                    writer.WritingCompleted -= HandleWritingCompleted;
-                    if (args.Cancelled)
-                        writingCompletion.TrySetCanceled();
-                    else if (args.Error is not null)
-                        writingCompletion.TrySetException(args.Error);
-                    else
-                        writingCompletion.TrySetResult();
-
-                    workerDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
-                }
-
-                writer.WritingCompleted += HandleWritingCompleted;
-                cancellationToken.ThrowIfCancellationRequested();
-                writer.WriteAsync(visual, printTicket);
-                started.TrySetResult(new CadPrintSubmission(writingCompletion.Task));
-
-                // Keep the owning STA and its WPF objects alive until the native
-                // WritingCompleted callback is delivered. No timer or polling is used.
-                Dispatcher.Run();
+                return submit(page, job, request.DocumentName, devMode, selection.PageWidth, selection.PageHeight, onSubmitted, cancellationToken);
             }
-            catch (Exception ex)
+            finally
             {
-                if (!started.TrySetException(ex))
-                    writingCompletion.TrySetException(ex);
-                workerDispatcher?.BeginInvokeShutdown(DispatcherPriority.Background);
+                Marshal.FreeHGlobal(devMode);
             }
-        })
-        {
-            IsBackground = true,
-            Name = "Direct2dCad XPS print writer"
-        };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        return started.Task;
+        }, cancellationToken);
     }
 
-    private static async Task NotifyWhenPrintCompletesAsync(
-        CadPrintSubmission submission,
-        Action? onPrintCompleted,
-        Action<CadPrintCompletion>? onPrintFinished,
-        Dispatcher? dispatcher)
+    private static CadPrintCompletion SubmitPage(
+        Direct2DVectorPage page, CadPrintJobSettings job, string jobName, nint devMode, double width, double height, Action onSubmitted,
+        CancellationToken cancellationToken)
     {
-        try
-        {
-            var result = await CadPrintCompletion.ObserveAsync(submission.WritingCompletion).ConfigureAwait(false);
-            if (dispatcher is null || dispatcher.HasShutdownStarted)
-                return;
-            await dispatcher.InvokeAsync(() =>
-            {
-                if (result.Status == CadPrintCompletionStatus.Completed)
-                    onPrintCompleted?.Invoke();
-                onPrintFinished?.Invoke(result);
-            });
-        }
-        catch (Exception)
-        {
-            // A canceled or failed asynchronous write must not produce a successful
-            // completion notification or an unobserved application exception.
-        }
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10))
+            throw new PlatformNotSupportedException("Vector printing requires Windows 10 or later.");
+        return ToCompletion(VectorPrinting.Submit(
+            page.DevicePointer, page.CommandListPointer, job.PrinterName, jobName, devMode, (float)width, (float)height, job.Dpi, onSubmitted,
+            cancellationToken: cancellationToken));
+    }
+
+    /// <summary>The job's final status as the commands report it (the Avalonia host's VectorPrintBridge maps it alike).</summary>
+    internal static CadPrintCompletion ToCompletion(PrintJobResult result) => result.Outcome switch
+    {
+        PrintJobOutcome.Completed => new(CadPrintCompletionStatus.Completed),
+        PrintJobOutcome.Canceled => new(CadPrintCompletionStatus.Cancelled),
+        PrintJobOutcome.Unknown => new(CadPrintCompletionStatus.Unknown),
+        _ => new(CadPrintCompletionStatus.Failed, result.Failure?.Message)
+    };
+
+    /// <summary>
+    /// What the validated ticket asks of the driver: the printer's full name, the ticket as a DEVMODE (paper,
+    /// orientation, copies and the driver's own settings; VectorPrinting turns it back into the job's ticket) and
+    /// the resolution the page is printed at.
+    /// </summary>
+    internal static CadPrintJobSettings CreateJobSettings(CadPrintPreviewSelection selection)
+    {
+        using var server = new LocalPrintServer();
+        using var queue = server.GetPrintQueue(selection.QueueName);
+        using var ticketStream = new MemoryStream(
+            selection.ValidatedTicket ?? throw new InvalidOperationException("Print preview must be validated first."));
+        var ticket = new PrintTicket(ticketStream);
+        using var converter = new PrintTicketConverter(queue.FullName, PrintTicketConverter.MaxPrintSchemaVersion);
+        var devMode = converter.ConvertPrintTicketToDevMode(ticket, BaseDevModeType.UserDefault, PrintTicketScope.JobScope);
+        return new(queue.FullName, devMode, ResolvePrintDpi(ticket, selection.RenderDpi));
+    }
+
+    /// <summary>The ticket's page resolution (the driver may not offer the one asked for), else the one asked for.</summary>
+    internal static int ResolvePrintDpi(PrintTicket ticket, int requestedDpi)
+    {
+        var resolution = ticket.PageResolution;
+        var dpi = Math.Max(resolution?.X ?? 0, resolution?.Y ?? 0);
+        return Math.Clamp(dpi > 0 ? dpi : requestedDpi, MinimumRenderDpi, MaximumRenderDpi);
     }
 
     private static IReadOnlyList<CadPrinterChoice> GetInstalledPrinters()
@@ -262,7 +251,7 @@ public sealed class CadPrintService : ICadPrintService
             {
                 try
                 {
-                    var defaultTicket = queue.DefaultPrintTicket ?? queue.UserPrintTicket ?? new PrintTicket();
+                    var defaultTicket = ResolveBaselineTicket(null, queue.UserPrintTicket, queue.DefaultPrintTicket);
                     var capabilities = queue.GetPrintCapabilities(defaultTicket);
                     var paperSizes = CreatePaperSizeChoices(capabilities, defaultTicket);
                     if (paperSizes.Count == 0)
@@ -304,7 +293,7 @@ public sealed class CadPrintService : ICadPrintService
             .ToArray();
     }
 
-    private static bool IsSamePaperSize(PageMediaSize candidate, PageMediaSize? expected)
+    internal static bool IsSamePaperSize(PageMediaSize candidate, PageMediaSize? expected)
     {
         if (expected is null)
             return false;
@@ -329,34 +318,67 @@ public sealed class CadPrintService : ICadPrintService
         return $"{name}  ({width * millimetersPerDip:0.#} × {height * millimetersPerDip:0.#} mm)";
     }
 
+    /// <summary>
+    /// The preview shown until a printer and paper are validated: the sheet (or the model range) at its actual size,
+    /// drawn by the shared print page at <see cref="CadPrintPages.PreviewDpi"/>.
+    /// </summary>
     internal static ImageSource CreatePreviewImage(CadPrintRequest request)
     {
-        var layout = request.Document.GetLayout(request.ActiveLayoutId);
-        var visual = CadVectorPrintRenderer.CreateVisual(
-            request,
-            layout,
-            new Rect(0, 0, request.PaperBounds.Width, request.PaperBounds.Height),
-            PreviewEmbeddedRasterDpi);
-        var drawing = VisualTreeHelper.GetDrawing(visual)?.CloneCurrentValue() ??
-                      throw new InvalidOperationException("The print preview contains no drawing.");
-        drawing.Freeze();
-        var image = new DrawingImage(drawing);
-        image.Freeze();
-        return image;
+        var bounds = request.PaperBounds;
+        var area = CadRectD.FromXYWH(0, 0, bounds.Width * CadPrintPlacement.DipsPerMillimeter, bounds.Height * CadPrintPlacement.DipsPerMillimeter);
+        var placement = CadPrintPlacement.Calculate(bounds, area, CadPaperScaling.ActualSize);
+        return CreateBitmap(CadPrintPages.RenderPreview(request, bounds, placement, area));
     }
 
-    internal static CadPrintRequest ResolveSelectedRequest(CadPrintRequest request, CadPrintPreviewSelection selection) =>
-        request.IsModelSpace && selection.UseCurrentView && request.CurrentViewBounds is { } bounds
-            ? request with { PaperBounds = bounds } : request;
+    private static BitmapSource CreateBitmap(Direct2DRenderedFrame frame)
+    {
+        var bitmap = BitmapSource.Create(
+            frame.PixelWidth, frame.PixelHeight, 96, 96, PixelFormats.Pbgra32, null, frame.Pixels, frame.Stride);
+        bitmap.Freeze();
+        return bitmap;
+    }
 
-    internal static Task<CadValidatedPrintPreview> ValidatePreviewAsync(CadPrintRequest request, CadPrintPreviewSelection selection) =>
+    /// <summary>The range the selection prints: the current view when chosen (model space), else the request's own.</summary>
+    internal static CadRectD ResolveRange(CadPrintRequest request, CadPrintPreviewSelection selection) =>
+        request.IsModelSpace && selection.UseCurrentView && request.CurrentViewBounds is { } bounds ? bounds : request.PaperBounds;
+
+    /// <summary>
+    /// The ticket a printer's settings start from: the driver settings the user confirmed in the driver's own dialog
+    /// (<paramref name="driverTicket"/>), else the user's printing preferences for the queue, else its defaults.
+    /// </summary>
+    internal static PrintTicket ResolveBaselineTicket(byte[]? driverTicket, PrintTicket? userTicket, PrintTicket? defaultTicket)
+    {
+        if (driverTicket is not null)
+        {
+            using var stream = new MemoryStream(driverTicket, writable: false);
+            return new PrintTicket(stream);
+        }
+        return userTicket ?? defaultTicket ?? new PrintTicket();
+    }
+
+    // The selection's paper, orientation, copies and resolution over its baseline, as the queue's driver accepts them.
+    private static PrintTicket ValidateTicket(PrintQueue queue, CadPrintPreviewSelection selection)
+    {
+        var baseline = ResolveBaselineTicket(selection.DriverTicket, queue.UserPrintTicket, queue.DefaultPrintTicket);
+        var requested = baseline.Clone();
+        requested.PageMediaSize = selection.MediaSize; requested.PageOrientation = selection.Orientation; requested.CopyCount = selection.Copies;
+        requested.PageResolution = new PageResolution(selection.RenderDpi, selection.RenderDpi);
+        return queue.MergeAndValidatePrintTicket(baseline, requested).ValidatedPrintTicket;
+    }
+
+    /// <summary>
+    /// Validates the selection against its printer and draws the page it prints. The preview is drawn again only when
+    /// the page itself changed: copies and the print resolution do not change it (the preview has its own,
+    /// <see cref="CadPrintPages.PreviewDpi"/>), so <paramref name="previous"/>'s image is kept. A preview that cannot
+    /// be drawn does not stop printing: the result carries its error instead of an image.
+    /// </summary>
+    internal static Task<CadValidatedPrintPreview> ValidatePreviewAsync(
+        CadPrintRequest request, CadPrintPreviewSelection selection, CadValidatedPrintPreview? previous = null,
+        Func<CadPrintRequest, CadRectD, CadPrintPreviewSelection, ImageSource>? renderPreview = null) =>
         RunOnStaThreadAsync(() =>
     {
         using var server = new LocalPrintServer(); using var queue = server.GetPrintQueue(selection.QueueName);
-        var baseline = queue.DefaultPrintTicket ?? queue.UserPrintTicket ?? new PrintTicket(); var requested = baseline.Clone();
-        requested.PageMediaSize = selection.MediaSize; requested.PageOrientation = selection.Orientation; requested.CopyCount = selection.Copies;
-        requested.PageResolution = new PageResolution(selection.RenderDpi, selection.RenderDpi);
-        var ticket = queue.MergeAndValidatePrintTicket(baseline, requested).ValidatedPrintTicket;
+        var ticket = ValidateTicket(queue, selection);
         var caps = queue.GetPrintCapabilities(ticket); var area = caps.PageImageableArea;
         var width = PositiveOrFallback(ticket.PageMediaSize?.Width ?? double.NaN, DefaultPageWidth);
         var height = PositiveOrFallback(ticket.PageMediaSize?.Height ?? double.NaN, DefaultPageHeight);
@@ -364,35 +386,96 @@ public sealed class CadPrintService : ICadPrintService
             (width, height) = (height, width);
         var printable = CadRectD.FromXYWH(PositiveOrZero(area?.OriginWidth ?? 0), PositiveOrZero(area?.OriginHeight ?? 0),
             PositiveOrFallback(area?.ExtentWidth ?? double.NaN, width), PositiveOrFallback(area?.ExtentHeight ?? double.NaN, height));
-        var placement = CadPrintPlacement.Calculate(ResolveSelectedRequest(request, selection).PaperBounds, printable, selection.Scaling, selection.Percent);
+        var range = ResolveRange(request, selection);
+        var placement = CadPrintPlacement.Calculate(range, printable, selection.Scaling, selection.Percent);
         using var bytes = new MemoryStream(); ticket.GetXmlStream().CopyTo(bytes);
         var validated = selection with { ValidatedTicket = bytes.ToArray(), Placement = placement, PageWidth = width, PageHeight = height };
-        var visual = CreatePageVisual(ResolveSelectedRequest(request, validated), validated, true);
-        var drawing = VisualTreeHelper.GetDrawing(visual)!.CloneCurrentValue(); drawing.Freeze(); var image = new DrawingImage(drawing); image.Freeze();
-        return new CadValidatedPrintPreview(validated, image);
+        if (previous?.Image is not null && ShowsSamePage(previous.Selection, validated))
+            return previous with { Selection = validated };
+        try
+        {
+            return new CadValidatedPrintPreview(validated, (renderPreview ?? CreatePagePreview)(request, range, validated));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new CadValidatedPrintPreview(validated, null, ex.Message);
+        }
     });
 
-    private static DrawingVisual CreatePageVisual(CadPrintRequest request, CadPrintPreviewSelection selection, bool preview)
+    // Whether two validated selections print the same page (the preview's inputs other than the request).
+    private static bool ShowsSamePage(CadPrintPreviewSelection first, CadPrintPreviewSelection second) =>
+        first.UseCurrentView == second.UseCurrentView && first.Placement == second.Placement &&
+        first.PageWidth.Equals(second.PageWidth) && first.PageHeight.Equals(second.PageHeight);
+
+    /// <summary>
+    /// Opens the printer driver's own settings (its printing preferences, as the Avalonia preview's printer settings
+    /// button does) for the selection's printer, starting from the selection, and returns what the user confirmed, or
+    /// null when they canceled. The dialog edits the job's DEVMODE: PrintTicketConverter turns the selection's
+    /// validated ticket into it and the confirmed one back into a ticket, which the next validation starts from and
+    /// <see cref="CreateJobSettings"/> turns into the job's DEVMODE again.
+    /// </summary>
+    internal static CadPrinterDriverChoice? EditDriverSettings(CadPrintPreviewSelection selection, nint owner, CadPrinterDriverDialog? dialog = null)
+    {
+        dialog ??= PrinterDriverSettings.Edit;
+        using var server = new LocalPrintServer();
+        using var queue = server.GetPrintQueue(selection.QueueName);
+        var ticket = ValidateTicket(queue, selection);
+        using var converter = new PrintTicketConverter(queue.FullName, PrintTicketConverter.MaxPrintSchemaVersion);
+        var devMode = converter.ConvertPrintTicketToDevMode(ticket, BaseDevModeType.UserDefault, PrintTicketScope.JobScope);
+        if (dialog(owner, queue.FullName, devMode) is not { } edited)
+            return null;
+        var chosen = converter.ConvertDevModeToPrintTicket(edited, PrintTicketScope.JobScope);
+        using var bytes = new MemoryStream();
+        chosen.GetXmlStream().CopyTo(bytes);
+        var resolution = Math.Max(chosen.PageResolution?.X ?? 0, chosen.PageResolution?.Y ?? 0);
+        return new(bytes.ToArray(), chosen.PageMediaSize, chosen.PageOrientation, chosen.CopyCount, resolution > 0 ? resolution : null);
+    }
+
+    /// <summary>
+    /// The selection with the driver's choices: its ticket becomes the baseline, and the paper, orientation, copies and
+    /// resolution the dialog shows follow it (they are applied over the baseline, so they would otherwise undo it).
+    /// </summary>
+    internal static CadPrintPreviewSelection ApplyDriverChoice(CadPrintPreviewSelection selection, CadPrinterDriverChoice choice) =>
+        selection with
+        {
+            DriverTicket = choice.Ticket,
+            MediaSize = choice.MediaSize ?? selection.MediaSize,
+            Orientation = choice.Orientation is PageOrientation.Landscape or PageOrientation.Portrait ? choice.Orientation.Value : selection.Orientation,
+            Copies = choice.Copies is { } copies && copies > 0 ? Math.Clamp(copies, 1, 999) : selection.Copies,
+            RenderDpi = choice.Dpi is { } dpi ? Math.Clamp(dpi, MinimumRenderDpi, MaximumRenderDpi) : selection.RenderDpi,
+            ValidatedTicket = null,
+            Placement = null
+        };
+
+    /// <summary>
+    /// The validated page as the preview shows it: the shared print page's pixels over the page and the whole range
+    /// (which may run off the paper), tinted where the printable area clips it, with the paper's edge and the
+    /// printable area outlined on top.
+    /// </summary>
+    internal static ImageSource CreatePagePreview(CadPrintRequest request, CadRectD range, CadPrintPreviewSelection selection)
     {
         var placement = selection.Placement ?? throw new InvalidOperationException("Missing print placement.");
-        var source = CadVectorPrintRenderer.CreateVisual(request, request.Document.GetLayout(request.ActiveLayoutId),
-            new Rect(placement.Output.MinX, placement.Output.MinY, placement.Output.Width, placement.Output.Height), selection.RenderDpi);
-        var visual = new DrawingVisual(); using var context = visual.RenderOpen();
-        context.DrawRectangle(Brushes.White, null, new Rect(0, 0, selection.PageWidth, selection.PageHeight));
-        var clip = new Rect(placement.Printable.MinX, placement.Printable.MinY, placement.Printable.Width, placement.Printable.Height);
-        if (preview)
+        var page = new Rect(0, 0, selection.PageWidth, selection.PageHeight);
+        var printable = ToRect(placement.Printable);
+        var area = Rect.Union(page, ToRect(placement.Output));
+        var pixels = CreateBitmap(CadPrintPages.RenderPreview(
+            request, range, placement, CadRectD.FromXYWH(area.X, area.Y, area.Width, area.Height)));
+        var drawing = new DrawingGroup();
+        using (var context = drawing.Open())
         {
-            context.DrawDrawing(VisualTreeHelper.GetDrawing(source));
-            var page = new Rect(0, 0, selection.PageWidth, selection.PageHeight);
-            var previewBounds = Rect.Union(page, new Rect(placement.Output.MinX, placement.Output.MinY, placement.Output.Width, placement.Output.Height));
-            var outside = Geometry.Combine(new RectangleGeometry(previewBounds), new RectangleGeometry(clip), GeometryCombineMode.Exclude, null);
+            context.DrawImage(pixels, area);
+            var outside = Geometry.Combine(new RectangleGeometry(area), new RectangleGeometry(printable), GeometryCombineMode.Exclude, null);
             context.DrawGeometry(new SolidColorBrush(Color.FromArgb(45, 205, 92, 92)), null, outside);
             context.DrawRectangle(null, new Pen(Brushes.SlateGray, .6), page);
-            context.DrawRectangle(null, new Pen(Brushes.IndianRed, .8) { DashStyle = DashStyles.Dash }, clip);
+            context.DrawRectangle(null, new Pen(Brushes.IndianRed, .8) { DashStyle = DashStyles.Dash }, printable);
         }
-        else { context.PushClip(new RectangleGeometry(clip)); context.DrawDrawing(VisualTreeHelper.GetDrawing(source)); context.Pop(); }
-        return visual;
+        drawing.Freeze();
+        var image = new DrawingImage(drawing);
+        image.Freeze();
+        return image;
     }
+
+    private static Rect ToRect(CadRectD bounds) => new(bounds.MinX, bounds.MinY, bounds.Width, bounds.Height);
 
     private static CadRectD ResolveRenderBounds(CadPrintRequest request)
     {
@@ -416,6 +499,20 @@ public sealed class CadPrintService : ICadPrintService
     private sealed record CadPrintPreparation(
         IReadOnlyList<CadPrinterChoice> Printers,
         ImageSource Preview);
-
-    private sealed record CadPrintSubmission(Task WritingCompletion);
 }
+
+internal sealed record CadPrintJobSettings(string PrinterName, byte[] DevMode, int Dpi);
+
+/// <summary>
+/// Hands a recorded page to a print job; calls <c>onSubmitted</c> once it has, and returns the job's final status
+/// (waiting for it until <c>cancellationToken</c> is canceled at most).
+/// </summary>
+internal delegate CadPrintCompletion CadPrintPageSubmitter(
+    Direct2DVectorPage page, CadPrintJobSettings job, string jobName, nint devMode, double width, double height, Action onSubmitted,
+    CancellationToken cancellationToken);
+
+/// <summary>Shows a printer driver's settings for a DEVMODE; returns the one the user confirmed, or null when canceled.</summary>
+internal delegate byte[]? CadPrinterDriverDialog(nint owner, string printer, byte[] devMode);
+
+/// <summary>What the user confirmed in a printer driver's settings: its ticket (XML) and what the preview dialog shows of it.</summary>
+internal sealed record CadPrinterDriverChoice(byte[] Ticket, PageMediaSize? MediaSize, PageOrientation? Orientation, int? Copies, int? Dpi);

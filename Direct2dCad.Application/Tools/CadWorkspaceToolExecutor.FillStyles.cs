@@ -60,11 +60,11 @@ public sealed partial class CadWorkspaceToolExecutor
         {
             var kind = ParseGradientKind(arguments);
             var stops = ParseGradientStops(arguments);
-            var gradientScale = OptionalPositive(arguments, "gradient_scale", 1.0);
+            var gradientScale = OptionalGradientScale(arguments, "gradient_scale");
             var gradientAngle = CadAngles.ToRadians(OptionalFinite(arguments, "gradient_angle_degrees", 0.0));
             var gradientOrigin = new CadPointD(
-                OptionalFinite(arguments, "gradient_origin_x", 0.0),
-                OptionalFinite(arguments, "gradient_origin_y", 0.0));
+                OptionalGradientOrigin(arguments, "gradient_origin_x"),
+                OptionalGradientOrigin(arguments, "gradient_origin_y"));
             var centered = OptionalBool(arguments, "gradient_centered", true);
             var existingGradient = document.Styles.Values.OfType<CadGradientFillStyle>().FirstOrDefault(style =>
                 style.GradientKind == kind &&

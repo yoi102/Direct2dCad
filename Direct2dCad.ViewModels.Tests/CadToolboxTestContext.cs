@@ -100,7 +100,9 @@ internal sealed class CadTestPlatform : IToolboxLayoutSettingsStore, IToolboxIco
     public string CreatePngDataUrl(CadImageImportData image) => throw new NotSupportedException();
     string? IClipboardTextService.LoadFromClipboard() => ClipboardFailure is { } failure ? throw failure : ClipboardText;
     CadOleImportData? IOleHostService.LoadFromClipboard() => ClipboardFailure is { } failure ? throw failure : ClipboardOle;
-    public CadOleDrawData? DrawOleObject(Guid sessionId, CadOleDrawRequest request) => null;
+    // What the OLE server draws; by default nothing, as when no server is registered.
+    public Func<CadOleDrawRequest, CadOleDrawData?>? OleDraw { get; set; }
+    public CadOleDrawData? DrawOleObject(Guid sessionId, CadOleDrawRequest request) => OleDraw?.Invoke(request);
     public void BeginEdit(Guid sessionId, EntityId entityId, byte[] oleBytes, string objectName) { }
     public void EndEditSession(Guid sessionId, EntityId entityId) { }
     public void EndEditSessions(Guid sessionId) { }

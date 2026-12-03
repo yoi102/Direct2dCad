@@ -15,15 +15,20 @@ internal static class Direct2DVisiblePolylineStroke
 {
     internal const int MinimumPointCount = 512;
 
+    /// <param name="lineTypeOverride">
+    /// The line type a block reference hands a layer-0 child in place of its own (see
+    /// <see cref="Direct2DBlockReferenceStyleResolver.ResolveChildStroke"/>): the child is dashed only if that one is.
+    /// </param>
     public static bool TryDraw(
         ID2D1DeviceContext context, ID2D1Factory? factory, CadEntity entity,
         ID2D1Geometry geometry, Direct2DResourceCache.EntityResourceBucket resources,
-        CadViewport viewport, ID2D1Brush brush, float strokeWidth, ID2D1StrokeStyle? strokeStyle)
+        CadViewport viewport, ID2D1Brush brush, float strokeWidth, ID2D1StrokeStyle? strokeStyle,
+        Direct2DLineTypeOverride? lineTypeOverride = null)
     {
         if (entity is not CadPolyline { Points.Count: >= MinimumPointCount } polyline ||
             !ReferenceEquals(geometry, resources.Geometry) ||
             polyline.StrokeStyle.DashStyle != CadStrokeDashStyle.Solid ||
-            resources.GraphicLineTypeStrokeStyle is not null || factory is null)
+            Direct2DLineTypeOverride.HasLineType(lineTypeOverride, resources) || factory is null)
             return false;
 
         // Retained command lists and transformed block definitions need the full path.

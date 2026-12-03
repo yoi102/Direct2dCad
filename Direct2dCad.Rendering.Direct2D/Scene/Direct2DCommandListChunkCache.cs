@@ -563,28 +563,50 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             isCacheable);
     }
 
+    /// <param name="parentStyle">
+    /// What the block reference drawing <paramref name="entity"/> hands its children, or null outside blocks.
+    /// </param>
     private bool IsCacheable(
         CadDocument document,
         CadEntity entity,
-        Dictionary<BlockId, bool> blockCacheability,
-        HashSet<BlockId> visitingBlocks)
+        Dictionary<(BlockId Definition, LayerId EffectiveLayer), bool> blockCacheability,
+        HashSet<BlockId> visitingBlocks,
+        Direct2DBlockRenderStyle? parentStyle = null)
     {
         if (entity is CadOleObject)
             return false;
         if (entity is not CadBlockReference reference)
         {
-            return _resourceCache.TryGetEntityResources(entity.Id, out var resources) &&
-                   resources is not null &&
-                   resources.HatchBrush is null &&
-                   // Long solid outlines need viewport-local edge culling. Dashed
-                   // paths keep their reusable recording and complete dash phase.
-                   !(entity is CadPolyline
-                   {
-                       Points.Count: >= Direct2DVisiblePolylineStroke.MinimumPointCount,
-                       StrokeStyle.DashStyle: CadStrokeDashStyle.Solid
-                   } && resources.GraphicLineTypeStrokeStyle is null);
+            if (!_resourceCache.TryGetEntityResources(entity.Id, out var resources) ||
+                resources is null ||
+                resources.HatchBrush is not null)
+                return false;
+            if (entity is not CadPolyline
+                {
+                    Points.Count: >= Direct2DVisiblePolylineStroke.MinimumPointCount,
+                    StrokeStyle.DashStyle: CadStrokeDashStyle.Solid
+                })
+                return true;
+            // Long solid outlines need viewport-local edge culling. Dashed paths keep their reusable recording and
+            // complete dash phase. A block hands a layer-0 child its effective layer's line type in place of the one
+            // its resources hold, as Direct2DBlockReferenceRenderer draws it.
+            var lineType = parentStyle is { } style
+                ? Direct2DBlockReferenceStyleResolver.ResolveChildStroke(document, entity, style).LineType
+                : null;
+            return Direct2DLineTypeOverride.HasLineType(lineType, resources);
         }
-        if (blockCacheability.TryGetValue(reference.DefinitionBlockId, out var cached))
+
+        // Its layer-0 children are drawn with its effective layer's line type, so that is part of the answer.
+        Direct2DBlockRenderStyle? referenceStyle =
+            Direct2DBlockReferenceStyleResolver.TryResolve(
+                document,
+                Direct2DBlockReferenceRenderState.From(reference),
+                parentStyle,
+                out var resolvedStyle)
+                ? resolvedStyle
+                : null;
+        var key = (reference.DefinitionBlockId, referenceStyle?.EffectiveLayer.Id ?? reference.LayerId);
+        if (blockCacheability.TryGetValue(key, out var cached))
             return cached;
         if (!visitingBlocks.Add(reference.DefinitionBlockId))
             return false;
@@ -600,14 +622,14 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             var cacheable = true;
             foreach (var child in _entityOrderCache.GetOrderedEntities(document, definition.Id))
             {
-                if (!IsCacheable(document, child, blockCacheability, visitingBlocks))
+                if (!IsCacheable(document, child, blockCacheability, visitingBlocks, referenceStyle))
                 {
                     cacheable = false;
                     break;
                 }
             }
 
-            blockCacheability[reference.DefinitionBlockId] = cacheable;
+            blockCacheability[key] = cacheable;
             return cacheable;
         }
         finally
@@ -1025,7 +1047,7 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
         private readonly IReadOnlySet<EntityId>? _preparedChunkBreaks;
         private readonly List<RenderChunkPlan> _plans = [];
         private readonly List<CadEntity> _pending = new(EntitiesPerChunk);
-        private readonly Dictionary<BlockId, bool> _blockCacheability = [];
+        private readonly Dictionary<(BlockId Definition, LayerId EffectiveLayer), bool> _blockCacheability = [];
         private readonly Dictionary<BlockId, IReadOnlyList<EntityId>> _blockDependencies = [];
         private readonly HashSet<BlockId> _visitingBlocks = [];
         private readonly HashSet<EntityId> _rebasedEntityIds = [];

@@ -6,10 +6,10 @@
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
-    <StackPanel Margin="12,10" IsEnabled="{Binding IsEditable, Mode=OneWay}">
-        <TextBlock Style="{StaticResource PropertyTitle}" Text="{Binding Title}" FontWeight="SemiBold" Margin="0,0,0,8" />
-        <ep:EntityHeaderPropertySection ViewModel="{Binding}" />
-        <Expander Style="{DynamicResource PropertySection}" Header="{Binding DefinitionLabel}" IsExpanded="True" Margin="0,0,0,4">
+    <StackPanel Margin="12,10">
+        <TextBlock IsEnabled="{Binding IsEditable, Mode=OneWay}" Style="{StaticResource PropertyTitle}" Text="{Binding Title}" FontWeight="SemiBold" Margin="0,0,0,8" />
+        <ep:EntityHeaderPropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}" />
+        <Expander IsEnabled="{Binding IsEditable, Mode=OneWay}" Style="{DynamicResource PropertySection}" Header="{Binding DefinitionLabel}" IsExpanded="True" Margin="0,0,0,4">
             <Grid Margin="0,4,0,6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="84" />
@@ -28,7 +28,7 @@
                 <TextBox Style="{DynamicResource PropertyTextEditor}" Grid.Row="2" Grid.Column="1" Text="{Binding ReferenceCount, Mode=OneWay}" IsReadOnly="True" />
             </Grid>
         </Expander>
-        <Grid Margin="0,4,0,6">
+        <Grid IsEnabled="{Binding IsEditable, Mode=OneWay}" Margin="0,4,0,6">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="84" />
                 <ColumnDefinition Width="*" />
@@ -52,6 +52,6 @@
             <mah:NumericUpDown Style="{DynamicResource PropertyNumericEditor}" AutomationProperties.Name="{Binding ScaleYLabel}" Grid.Row="4" Grid.Column="1" Value="{Binding ScaleY, Mode=TwoWay}" Minimum="-100000" Maximum="100000" StringFormat="F3" />
         </Grid>
         <ep:EntitySettingsPropertySection ViewModel="{Binding}" EntityIdText="{Binding EntityIdText, Mode=OneWay}" />
-        <ep:StrokeAppearancePropertySection ViewModel="{Binding}" />
+        <ep:StrokeAppearancePropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}" />
     </StackPanel>
 </UserControl>

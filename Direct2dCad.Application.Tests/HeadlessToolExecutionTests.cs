@@ -245,14 +245,14 @@ public sealed partial class HeadlessToolExecutionTests
         public JsonElement SetApplicationSettings(JsonElement settings, bool reset) =>
             SettingsHandler?.Invoke(settings, reset) ?? throw new NotSupportedException();
         public Func<string, int, CancellationToken, Task<CadToolImage>>? CaptureHandler { get; set; }
-        public Func<string, CancellationToken, Task<bool>>? PrintHandler { get; set; }
+        public Func<string, CancellationToken, Task<CadToolPrintResult>>? PrintHandler { get; set; }
         public Func<string, CadDocument, CancellationToken, Task<byte[]>>? PngHandler { get; set; }
         public bool SupportsPngExport => PngHandler is not null;
         public Task<byte[]> RenderPngExportAsync(string id, CadDocument snapshot, CancellationToken token) =>
             PngHandler?.Invoke(id, snapshot, token) ?? throw new NotSupportedException("PNG export is unavailable in this host.");
         public Task<CadToolImage> CaptureViewAsync(string id, int size, CancellationToken token) =>
             CaptureHandler?.Invoke(id, size, token) ?? throw new NotSupportedException("View capture is unavailable in this host.");
-        public Task<bool> PrintDocumentAsync(string id, CancellationToken token) =>
+        public Task<CadToolPrintResult> PrintDocumentAsync(string id, CancellationToken token) =>
             PrintHandler?.Invoke(id, token) ?? throw new NotSupportedException("Printing is unavailable in this host.");
         public Func<string, string, CadToolSaveOptions, CancellationToken, Task<bool>>? CompatibleCopyHandler { get; set; }
         public Task<bool> SaveCompatibleCopyAsync(string id, string path, CadToolSaveOptions options, CancellationToken token) =>

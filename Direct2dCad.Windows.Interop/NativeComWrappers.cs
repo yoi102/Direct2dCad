@@ -21,6 +21,17 @@ internal sealed unsafe class NativeComWrappers : ComWrappers
     private static readonly ComInterfaceEntry* PrintEntries = CreatePrintEntries();
     private static ComInterfaceEntry* CreatePrintEntries() =>
         OperatingSystem.IsWindowsVersionAtLeast(10) ? Allocate(Entry<IPrintDocumentPackageTarget>(), Entry<IXpsDocumentPackageTarget>()) : null;
+    // The status event derives from IDispatch; a connection point may ask the sink for either.
+    private static readonly ComInterfaceEntry* PrintStatusEntries = CreatePrintStatusEntries();
+    private static ComInterfaceEntry* CreatePrintStatusEntries()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(8))
+            return null;
+        var vtable = PrintJobStatusSink.CreateVTable();
+        return Allocate(
+            new ComInterfaceEntry { IID = IPrintDocumentPackageStatusEvent.IID_Guid, Vtable = vtable },
+            new ComInterfaceEntry { IID = IDispatch.IID_Guid, Vtable = vtable });
+    }
     private static ComInterfaceEntry Entry<T>() where T : unmanaged, IComIID, IVTable => new() { IID = T.Guid, Vtable = (nint)T.VTable };
     private static ComInterfaceEntry* Allocate(params ComInterfaceEntry[] entries)
     {
@@ -34,6 +45,7 @@ internal sealed unsafe class NativeComWrappers : ComWrappers
         if (obj is OleFixtureData) { count = 1; return DataEntries; }
 #endif
         if (obj is XpsFileTarget) { count = 2; return PrintEntries; }
+        if (obj is PrintJobStatusSink) { count = 2; return PrintStatusEntries; }
         throw new NotSupportedException("Unsupported COM callback object.");
     }
     protected override object CreateObject(nint externalComObject, CreateObjectFlags flags) =>

@@ -13,7 +13,10 @@
       "IOleObject.GetExtent",
       "IViewObject.SetAdvise",
       "ID2D1PrintControl.Close",
-      "IPrintDocumentPackageTarget.Cancel"
+      "IPrintDocumentPackageTarget.Cancel",
+      "IConnectionPointContainer.FindConnectionPoint",
+      "IConnectionPoint.Advise",
+      "IConnectionPoint.Unadvise"
     ]
   }
 }

@@ -4,6 +4,7 @@ using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor;
+using Direct2dCad.Lang;
 using Direct2dCad.Rendering.Transient;
 using Direct2dCad.ViewModels.Enums;
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
@@ -86,7 +87,7 @@ public partial class CadDocumentViewModel
         ClearInteractionState(clearClipboard: false, render: false);
         FitToWindow();
         RaiseInteractionStateChanged();
-        PublishInteractionActivity($"Edit block: {block.Name}");
+        PublishInteractionActivity($"{CadUiText.Get(LangKeys.EditBlock)}: {block.Name}");
     }
 
     [RelayCommand]
@@ -95,7 +96,7 @@ public partial class CadDocumentViewModel
         if (!IsEditingBlock)
             return;
         ActivateModelSpace();
-        PublishInteractionActivity("Exit block editor");
+        PublishInteractionActivity(CadUiText.Get(LangKeys.ExitBlockEditor));
     }
 
     // Undo, redo or a tool can remove the block that is being edited or inserted. Leave those

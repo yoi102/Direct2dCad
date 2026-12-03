@@ -13,7 +13,6 @@ using Direct2dCad.Rendering.Direct2D.Hosting;
 using Direct2dCad.Rendering.Handles;
 using Direct2dCad.Rendering.Transient;
 using Direct2dCad.ViewModels.Services.Rendering;
-using Direct2dCad.wpf.Services.Printing.Vector;
 
 namespace Direct2dCad.Windows.IntegrationTests;
 
@@ -50,32 +49,27 @@ public sealed class EllipticalRegionRenderingTests
         var points = contours.SelectMany(c => c.Edges).SelectMany(edge =>
             new[] { .15, .35, .65, .85 }.Select(edge.At)).ToArray();
 
-        var printed = CadVectorPrintGeometryFactory.Create(region)!;
-        Assert.Equal(FillRule.EvenOdd, PathGeometry.CreateFromGeometry(printed).FillRule);
-        Assert.All(PathGeometry.CreateFromGeometry(printed).Figures.SelectMany(f => f.Segments), segment =>
-            Assert.True(segment is ArcSegment or LineSegment or PolyLineSegment,
-                "Region printing must retain vector arcs and lines."));
-        Assert.Contains(PathGeometry.CreateFromGeometry(printed).Figures.SelectMany(f => f.Segments),
-            segment => segment is ArcSegment arc && Math.Abs(arc.Size.Width - arc.Size.Height) > 1);
+        var viewport = new CadViewport();
+        viewport.SetSize(Width, Height);
+        viewport.SetView(2, new(Width / 2, Height / 2));
+        // The printed page records the same region: its edge through every exact ellipse point, its material
+        // filled and a ring's hole left open.
+        var printed = PrintPageRaster.Render(document, viewport);
         foreach (var point in points)
         {
             Assert.True(CadEntityHitTester.HitTestEdge(document, region, point, .01, out _));
-            Assert.True(printed.StrokeContains(new Pen(Brushes.Black, .15), CadVectorPrintGeometryFactory.ToPoint(point)),
-                "Printed geometry must pass through the exact ellipse edge.");
+            Assert.True(printed.HasInk(point), "The printed page must pass through the exact ellipse edge.");
         }
 
         var material = LocalPoint(shape == "half" ? 0 : 40, shape == "half" ? 8 : 0);
         Assert.True(CadEntityHitTester.HitTestFill(document, region, material, out _));
-        Assert.True(printed.FillContains(CadVectorPrintGeometryFactory.ToPoint(material)));
+        Assert.True(printed.HasInk(material));
         if (shape == "ring")
         {
             Assert.False(CadEntityHitTester.HitTestFill(document, region, Center, out _));
-            Assert.False(printed.FillContains(CadVectorPrintGeometryFactory.ToPoint(Center)));
+            Assert.False(printed.HasInk(Center), "The printed page filled the ring's hole.");
         }
 
-        var viewport = new CadViewport();
-        viewport.SetSize(Width, Height);
-        viewport.SetView(2, new(Width / 2, Height / 2));
         using var host = new Direct2DImageRenderHost();
         host.AttachImageSource(new ImageSource());
         host.SetSize(Width, Height);
@@ -172,14 +166,14 @@ public sealed class EllipticalRegionRenderingTests
         host.Render(CadRenderInvalidation.Full);
         var after = host.CaptureBackBufferPixels();
         SaveEvidence(after, $"boolean-ellipse-region-{operation}");
-        var print = CadVectorPrintGeometryFactory.Create(region)!;
+        var print = PrintPageRaster.Render(document, viewport);
         foreach (var edge in region.Contours.SelectMany(c => c.Edges))
         foreach (var t in new[] { .25, .5, .75 })
         {
             var point = edge.At(t);
             Assert.True(HasPixel(after, viewport, point, false));
             Assert.True(CadEntityHitTester.HitTestEdge(document, region, point, .01, out _));
-            Assert.True(print.StrokeContains(new Pen(Brushes.Black, .15), CadVectorPrintGeometryFactory.ToPoint(point)));
+            Assert.True(print.HasInk(point), "The printed page must pass through the boolean region's edge.");
         }
         editor.Undo();
         host.Render(CadRenderInvalidation.Full);

@@ -78,6 +78,30 @@ internal static partial class NativeSmoke
                 commands.CommandText == "" && vm.CadCanvasToolMode == CadCanvasToolMode.CircleCenterRadius,
                 "Terminal Enter stayed blocked after a handled release outside the terminal.");
         });
+        // The headless platform's clipboard is in memory, so this never touches the user's clipboard.
+        await Probe("Ctrl+C in the terminal output copies the selected lines with their times, as in WPF", async () =>
+        {
+            var commands = window.Model.CommandLine;
+            commands.FlushPendingEntries();
+            var output = window.ToolView(commands)!.FindControl<ListBox>("Output")!;
+            // The last lines: the output follows them, so their rows are realized.
+            var lines = commands.Entries.TakeLast(2).ToArray();
+            assert(lines.Length == 2, "The terminal has fewer than two output lines to copy.");
+            output.SelectedItems!.Clear();
+            foreach (var line in lines)
+                output.SelectedItems.Add(line);
+            output.ScrollIntoView(lines[^1]);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            window.UpdateLayout();
+            assert(output.ContainerFromItem(lines[^1]) is ListBoxItem row && row.Focus(), "A terminal output line could not take the focus.");
+            window.KeyPress(Key.C, RawInputModifiers.Control, PhysicalKey.C, "c");
+            window.KeyRelease(Key.C, RawInputModifiers.Control, PhysicalKey.C, "c");
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            var copied = await global::Avalonia.Input.Platform.ClipboardExtensions.TryGetTextAsync(window.Clipboard!);
+            var expected = string.Join(Environment.NewLine, lines.Select(line => $"{line.Timestamp:HH:mm:ss} {line.Text}"));
+            assert(copied == expected, $"Ctrl+C copied \"{copied}\" instead of the selected lines \"{expected}\".");
+            output.SelectedItems.Clear();
+        });
         await Probe("Holding Escape closes only the ribbon menu and preserves an unfinished CAD operation until the next distinct press", async () =>
         {
             vm.SetToolMode(CadCanvasToolMode.Line);

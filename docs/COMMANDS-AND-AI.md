@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [绘图与编辑](DRAWING-AND-EDITING.md) · [标注与交换](ANNOTATION-AND-EXCHANGE.md) · [本次验证](commandline-ai-implementation/validation-2026-10-06/README.md)
 
-基础命令目录：44 个基础命令（另有 29 个别名；2026-10-06 整改后为 43 个，此后加入 `SPLINECV` / `SPLCV`）。2026-10-06 整改后另有 14 个常用操作简写（另有 7 个别名）、101 个 Terminal / AI 共用 CAD 工具。LM Studio 另有运行时 discover_tools 帮助工具。别名和同一命令的几何变体不重复计数；这些目录有功能重叠，数量不代表完整 CAD 能力。此前的[运行时命令目录](validation/2026-10-03/command-coverage/command-catalog.json)保留为历史快照。
+基础命令目录：44 个基础命令（另有 29 个别名；2026-10-06 整改后为 43 个，此后加入 `SPLINECV` / `SPLCV`）。2026-10-06 整改后另有 14 个常用操作简写（另有 7 个别名）、101 个 Terminal / AI 共用 CAD 工具；2026-12 起基础命令另含交互变换（`MOVE`、`ROTATE`、`SCALE`、`MIRROR`、`COPYOBJ`）、`MATCHPROP`、`MEASURE`、`EXPLODE`、`PURGE`、`INSERT` 和 `LOCK` / `UNLOCK`，共用工具为 118 个。LM Studio 另有运行时 discover_tools 帮助工具。别名和同一命令的几何变体不重复计数；这些目录有功能重叠，数量不代表完整 CAD 能力。此前的[运行时命令目录](validation/2026-10-03/command-coverage/command-catalog.json)保留为历史快照。
 
 当前行为及验证见[命令行与 AI Agent 整改](COMMANDLINE-AND-AI-IMPLEMENTATION.md)。原[审查](COMMANDLINE-AND-AI-REVIEW.md)保留整改前复现，不能当作当前缺陷状态。
 
@@ -26,12 +26,13 @@ JSON 工具既可以写成 `TOOL <名称> {JSON}`，也可直接写成 `<名称>
 
 | 类别 | 命令 |
 | --- | --- |
-| 帮助和状态 | `HELP`、`CLEAR`、`STATUS`、`RENDERSTATS` |
+| 帮助、状态和测量 | `HELP`、`CLEAR`、`STATUS`、`RENDERSTATS`、`MEASURE` |
 | 历史和视图 | `UNDO`、`REDO`、`FIT`、`ZOOM` |
-| 选择和剪贴板 | `SELECT`、`SELECTALL`、`ERASE`、`COPY`、`PASTE` |
-| 创建 | `LINE`、`CIRCLE`、`ARC`、`ELLIPSE`、`RECTANGLE`、`POLYLINE`、`POLYGON`、`SPLINE`、`SPLINECV`、`TEXT` |
-| 交互修改 | `OFFSET`、`TRIM`、`EXTEND`、`FILLET`、`CHAMFER`、`JOIN`、`BREAK`、`RECTARRAY`、`POLARARRAY` |
+| 选择和剪贴板 | `SELECT`、`SELECTALL`、`ERASE`、`COPY`、`PASTE`、`LOCK`、`UNLOCK` |
+| 创建 | `LINE`、`CIRCLE`、`ARC`、`ELLIPSE`、`RECTANGLE`、`POLYLINE`、`POLYGON`、`SPLINE`、`SPLINECV`、`TEXT`、`INSERT` |
+| 交互修改 | `MOVE`、`ROTATE`、`SCALE`、`MIRROR`、`COPYOBJ`、`MATCHPROP`、`EXPLODE`、`OFFSET`、`TRIM`、`EXTEND`、`FILLET`、`CHAMFER`、`JOIN`、`BREAK`、`RECTARRAY`、`POLARARRAY` |
 | 标注 | `DIMLINEAR`、`DIMVERTICAL`、`DIMALIGNED`、`DIMRADIUS`、`DIMDIAMETER`、`DIMANGULAR`、`LEADER` |
+| 图纸维护 | `PURGE` |
 | 当前步骤 | `ORIGIN`、`MVIEW`、`DONE`、`BACK` / `UNDOPOINT`、`CANCEL` |
 
 常用操作简写：
@@ -71,7 +72,7 @@ JSON 工具既可以写成 `TOOL <名称> {JSON}`，也可直接写成 `<名称>
 | `duplicate_entities`（修正） | 未提供 ID 时使用当前选择，与契约说明一致 |
 | `transform_entities`（修正） | schema 正确说明椭圆、椭圆弧和矩形支持任意角度；OLE 保留既有旋转/镜像限制 |
 
-2026-12 起，UI 与命令行已有的编辑和导出能力也提供给 AI / MCP：`explode_entities`（返回分解、新建和跳过的 ID）、`purge_unused`（需 `confirm=true`，与“清理”命令一样保留当前绘图图层、正在编辑的块和新实体将使用的样式，并按类别返回数量）、`match_properties`（源实体与 `target_entity_ids`）、`transform_entities` 镜像的 `keep_source`，以及 `export_svg`、`export_pdf`、`export_png`。三个导出工具与 `export_dxf` 规则相同：绝对路径、不能是图纸自身文件、已有文件需 `overwrite=true`（可加 `expected_sha256`），内置助手覆盖文件前请求批准；PNG 需要桌面渲染宿主，无渲染器时返回 `not_available`。`set_entity_fill` 的 hatch 模式省略参数时保留实体当前的图案、颜色、比例、角度、原点和注释性。工具总数为 118，Agent Contract 为 1.12。
+2026-12 起，UI 与命令行已有的编辑和导出能力也提供给 AI / MCP：`explode_entities`（返回分解、新建和跳过的 ID）、`purge_unused`（需 `confirm=true`，与“清理”命令一样保留当前绘图图层、正在编辑的块和新实体将使用的样式，并按类别返回数量）、`match_properties`（源实体与 `target_entity_ids`）、`transform_entities` 镜像的 `keep_source`，以及 `export_svg`、`export_pdf`、`export_png`。三个导出工具与 `export_dxf` 规则相同：绝对路径、不能是图纸自身文件、已有文件需 `overwrite=true`（可加 `expected_sha256`），内置助手覆盖文件前请求批准；PNG 需要桌面渲染宿主，无渲染器时返回 `not_available`。导出工具与“导出”命令一样导出正在编辑的块（`space: "block_edit"`）并绘制 OLE 对象，SVG/PDF 在 `losses` 中返回未能绘出的内容。`print_document` 打开宿主打印预览，提交后等待作业最终状态（至多 2 分钟，或直到请求取消），返回 `status` 为 `spooled`、`cancelled`、`failed` 或 `unknown`；排队完成不等于纸面已打印。`set_entity_fill` 的 hatch 模式省略参数时保留实体当前的图案、颜色、比例、角度、原点和注释性。工具总数为 118，Agent Contract 为 1.12。
 
 此前 Agent Contract 为 1.10，包含椭圆布尔及椭圆弧面域查询契约；能力分组从共享目录补齐，包含宿主渲染/打印能力标志。工具筛选支持组合意图、单位词、中文资源和追问，并可通过 discover_tools 补充工具；预算处理保留图像或明确报错。LM Studio 和 Codex 共用执行器及日志入口。
 
@@ -113,6 +114,6 @@ Terminal 不是永久审计文件：保留最近 1000 行，待显示队列最�
 
 ## 仍有边界
 
-新增布局和视口生命周期、空间切换、纸张设置、标注重关联、capture_view 图像反馈及 print_document 预览入口，详见[12 个新增工具](COMMANDLINE-AND-AI-IMPLEMENTATION.md)。SCRIPT 可顺序执行文本命令、取消和首错停止，语法见[命令行说明](commandline-optimization/COMMANDLINE.md)。恢复稿管理仍使用 UI；Region 任意轮廓替换、任意曲线布尔、完整 DXF/DWG、参数约束和高级工程标注不因增加工具而自动获得支持。
+新增布局和视口生命周期、空间切换、纸张设置、标注重关联、capture_view 图像反馈及 print_document 预览入口，详见[12 个新增工具](COMMANDLINE-AND-AI-IMPLEMENTATION.md)。SCRIPT 可顺序执行文本命令、取消和首错停止，语法见[命令行说明](commandline-optimization/COMMANDLINE.md)。恢复稿可在 UI 中管理，也可用 `list_recovery_copies`、`open_recovery_copy`、`clear_recovery_copies`（需 `confirm=true`）；Region 任意轮廓替换、任意曲线布尔、完整 DXF/DWG、参数约束和高级工程标注不因增加工具而自动获得支持。
 
 本轮已在合成图纸上验证 Codex 与 LM Studio 的真实两轮创建、查询、修改及撤销重做。它证明本次具体任务链可执行，不代表任意复杂图纸的规划成功率；实际模型、端点与结果见[验证记录](commandline-ai-implementation/validation-2026-10-06/README.md)。

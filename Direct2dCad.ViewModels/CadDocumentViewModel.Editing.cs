@@ -469,7 +469,7 @@ public partial class CadDocumentViewModel
             if (!double.TryParse(angle.Text, System.Globalization.NumberStyles.Float,
                     System.Globalization.CultureInfo.InvariantCulture, out var degrees) || !double.IsFinite(degrees))
             {
-                StepInputError = "Enter a finite dynamic-input angle.";
+                StepInputError = CadUiText.Get(LangKeys.DrawingStepAngleNotFinite);
                 return false;
             }
             var radians = degrees * Math.PI / 180;

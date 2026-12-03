@@ -178,6 +178,12 @@ public sealed partial class CadDocument
     public int GetHatchPatternReferenceCount(HatchPatternId patternId) =>
         _styles.Values.OfType<CadHatchFillStyle>().Count(style => style.PatternId == patternId);
 
+    /// <summary>
+    /// The hatch patterns <see cref="GetHatchPatternReferenceCount"/> counts as used, in one pass over the styles.
+    /// </summary>
+    public HashSet<HatchPatternId> GetHatchPatternIdsInUse() =>
+        _styles.Values.OfType<CadHatchFillStyle>().Select(style => style.PatternId).ToHashSet();
+
     public bool TryGetStyle(StyleId styleId, out CadStyle? style) => _styles.TryGetValue(styleId, out style);
 
     public bool TryGetHatchPattern(HatchPatternId patternId, out CadHatchPatternDefinition? pattern) => _hatchPatterns.TryGetValue(patternId, out pattern);

@@ -110,10 +110,10 @@ public sealed class PurgeDocumentCommand : ICadCommand
                 }
             }
 
-            // 5. Remove unused non-continuous line types.
+            // 5. Remove unused non-continuous line types (counted unused once, after the styles went).
             foreach (var lineTypeId in UnusedLineTypes(document).ToArray())
             {
-                if (document.LineTypes.TryGetValue(lineTypeId, out var lineType) && document.RemoveLineType(lineTypeId))
+                if (document.LineTypes.TryGetValue(lineTypeId, out var lineType) && document.RemoveLineTypeCore(lineTypeId))
                     _removedLineTypes.Add(lineType);
             }
         }
@@ -177,13 +177,21 @@ public sealed class PurgeDocumentCommand : ICadCommand
             .Select(s => s.Id);
     }
 
-    private static IEnumerable<HatchPatternId> UnusedHatchPatterns(CadDocument document) => document.HatchPatterns.Values
-        .Where(p => document.GetHatchPatternReferenceCount(p.Id) == 0)
-        .Select(p => p.Id);
+    // Use is counted once per call: counting it per pattern or line type scans every style each time, which made
+    // purging the thousands of scaled line types an EXPLODE can leave grow with the square of their count.
+    private static IEnumerable<HatchPatternId> UnusedHatchPatterns(CadDocument document)
+    {
+        var inUse = document.GetHatchPatternIdsInUse();
+        return document.HatchPatterns.Values.Where(p => !inUse.Contains(p.Id)).Select(p => p.Id);
+    }
 
-    private static IEnumerable<LineTypeId> UnusedLineTypes(CadDocument document) => document.LineTypes.Values
-        .Where(lt => !lt.Id.Equals(LineTypeId.Continuous) && document.GetLineTypeReferenceCount(lt.Id) == 0)
-        .Select(lt => lt.Id);
+    private static IEnumerable<LineTypeId> UnusedLineTypes(CadDocument document)
+    {
+        var inUse = document.GetLineTypeIdsInUse();
+        return document.LineTypes.Values
+            .Where(lt => !lt.Id.Equals(LineTypeId.Continuous) && !inUse.Contains(lt.Id))
+            .Select(lt => lt.Id);
+    }
 
     public CadDocumentChangeSet Undo(CadDocument document)
     {
@@ -199,11 +207,8 @@ public sealed class PurgeDocumentCommand : ICadCommand
     private void Restore(CadDocument document)
     {
         // Line types -> hatch patterns -> styles -> layers -> blocks.
-        for (var i = _removedLineTypes.Count - 1; i >= 0; i--)
-        {
-            if (!document.LineTypes.ContainsKey(_removedLineTypes[i].Id))
-                document.AddLineTypeCore(_removedLineTypes[i]);
-        }
+        // One batch: adding each line type back on its own checks its name against every line type.
+        document.AddLineTypesCore(_removedLineTypes.Where(lineType => !document.LineTypes.ContainsKey(lineType.Id)).ToArray());
         for (var i = _removedHatchPatterns.Count - 1; i >= 0; i--)
         {
             if (!document.HatchPatterns.ContainsKey(_removedHatchPatterns[i].Id))
@@ -268,15 +273,17 @@ public sealed class PurgeDocumentCommand : ICadCommand
                 if (document.Styles.ContainsKey(style.Id) && !keep.StyleIds.Contains(style.Id) && !stylesInUse.Contains(style.Id))
                     document.RemoveStyleCore(style.Id);
             }
+            var patternsInUse = document.GetHatchPatternIdsInUse();
             foreach (var pattern in _removedHatchPatterns)
             {
-                if (document.HatchPatterns.ContainsKey(pattern.Id) && document.GetHatchPatternReferenceCount(pattern.Id) == 0)
+                if (document.HatchPatterns.ContainsKey(pattern.Id) && !patternsInUse.Contains(pattern.Id))
                     document.RemoveHatchPatternCore(pattern.Id);
             }
+            var lineTypesInUse = document.GetLineTypeIdsInUse();
             foreach (var lineType in _removedLineTypes)
             {
-                if (document.LineTypes.ContainsKey(lineType.Id) && document.GetLineTypeReferenceCount(lineType.Id) == 0)
-                    document.RemoveLineType(lineType.Id);
+                if (document.LineTypes.ContainsKey(lineType.Id) && !lineTypesInUse.Contains(lineType.Id))
+                    document.RemoveLineTypeCore(lineType.Id);
             }
         }
         catch

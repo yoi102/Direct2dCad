@@ -145,10 +145,56 @@ public sealed class CadToolWorkspaceBehaviorTests
         Assert.NotSame(vm.CadEditor.Document, request.Document);
         Assert.False(request.Options.DrawGripHandles);
 
-        Assert.True(await workspace.PrintDocumentAsync(created.DocumentId, default));
+        Assert.Equal(CadToolPrintStatus.Spooled, (await workspace.PrintDocumentAsync(created.DocumentId, default)).Status);
         var printed = Assert.Single(printer.Requests);
         Assert.NotSame(vm.CadEditor.Document, printed.Document);
         Assert.Single(printed.Document.Entities.Values);
+    }
+
+    // The AI/MCP print tool learns what became of a submitted job, the same in both hosts. Avalonia waited for the
+    // job and returned false for one canceled in the print queue, which the tool told as "no job was submitted".
+    [Theory]
+    [InlineData(CadPrintCompletionStatus.Completed, CadToolPrintStatus.Spooled)]
+    [InlineData(CadPrintCompletionStatus.Cancelled, CadToolPrintStatus.Cancelled)]
+    [InlineData(CadPrintCompletionStatus.Failed, CadToolPrintStatus.Failed)]
+    [InlineData(CadPrintCompletionStatus.Unknown, CadToolPrintStatus.Unknown)]
+    public async Task PrintingReportsTheSubmittedJobsOutcome(CadPrintCompletionStatus outcome, CadToolPrintStatus expected)
+    {
+        using var context = new MainWindowTestContext();
+        var printer = new RecordingPrintService { Outcome = new(outcome, outcome == CadPrintCompletionStatus.Failed ? "Out of paper" : null) };
+        var workspace = context.CreateToolWorkspace(new RecordingCaptureService(), printer);
+        var created = workspace.CreateDocument("Printed");
+
+        var result = await workspace.PrintDocumentAsync(created.DocumentId, default);
+
+        Assert.True(result.Submitted);
+        Assert.Equal(expected, result.Status);
+        Assert.Equal(outcome == CadPrintCompletionStatus.Failed ? "Out of paper" : null, result.Error);
+    }
+
+    // A job whose status never comes must not hold the AI request: canceling it ends the wait (the job stays
+    // submitted), and a cancel before anything was submitted that the caller did not ask for says nothing was.
+    [Fact]
+    public async Task PrintingStopsWaitingForTheJobWhenTheRequestIsCanceled()
+    {
+        using var context = new MainWindowTestContext();
+        var pending = new TaskCompletionSource<CadPrintCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var printer = new RecordingPrintService { Completion = pending.Task };
+        var workspace = context.CreateToolWorkspace(new RecordingCaptureService(), printer);
+        var created = workspace.CreateDocument("Waiting");
+        using var cancellation = new CancellationTokenSource();
+
+        var printing = workspace.PrintDocumentAsync(created.DocumentId, cancellation.Token);
+        await printer.Submitted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(printing.IsCompleted);
+        cancellation.Cancel();
+        var result = await printing.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(CadToolPrintStatus.Unknown, result.Status);
+        Assert.True(result.Submitted);
+
+        printer.Failure = new OperationCanceledException("The operation was canceled by the user.");
+        Assert.Equal(CadToolPrintStatus.NotSubmitted, (await workspace.PrintDocumentAsync(created.DocumentId, default)).Status);
     }
 
     [Fact]
@@ -194,13 +240,19 @@ public sealed class CadToolWorkspaceBehaviorTests
     private sealed class RecordingPrintService : ICadPrintService
     {
         public List<CadPrintRequest> Requests { get; } = [];
+        public CadPrintCompletion Outcome { get; set; } = new(CadPrintCompletionStatus.Completed);
+        public Task<CadPrintCompletion>? Completion { get; set; }
+        public Exception? Failure { get; set; }
+        public TaskCompletionSource Submitted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task<bool> PrintAsync(CadPrintRequest request, Action? onPrintStarted = null, Action<bool>? onBusyChanged = null,
-            Action? onPrintCompleted = null, Action<CadPrintCompletion>? onPrintFinished = null,
+        public Task<CadPrintResult> PrintAsync(CadPrintRequest request, Action? onPrintStarted = null, Action<bool>? onBusyChanged = null,
             CancellationToken cancellationToken = default)
         {
             Requests.Add(request);
-            return Task.FromResult(true);
+            Submitted.TrySetResult();
+            return Failure is not null
+                ? Task.FromException<CadPrintResult>(Failure)
+                : Task.FromResult(CadPrintResult.Submitted(Completion ?? Task.FromResult(Outcome)));
         }
     }
 }

@@ -18,7 +18,7 @@ public sealed partial class CadDxfStorage
     /// One <see cref="Import"/> call: the group pairs and sections read from the file, the document being built and the
     /// budgets, layers, blocks and report shared by the steps that restore it.
     /// </summary>
-    private sealed class DxfImporter
+    private sealed partial class DxfImporter
     {
         private readonly CadDxfLimits _limits;
         private readonly Action<string>? _afterEncodingDetected;
@@ -31,12 +31,17 @@ public sealed partial class CadDxfStorage
         private readonly Dictionary<string, int> _report = [];
         private readonly Dictionary<string, LayerId> _layers = new(StringComparer.OrdinalIgnoreCase) { ["0"] = LayerId.Default };
         private int _total;
-        private readonly Dictionary<LayerId, string> _layerLineTypes = [];
+        private readonly Dictionary<LayerId, DxfLineType> _layerLineTypes = [];
         private readonly Dictionary<string, BlockId> _blocks = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, List<Record>> _blockItems = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, (int Depth, long ExpandedInstances)> _blockStats = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<CadColor, StyleId> _explicitColorStyles = [];
+        private readonly Dictionary<(CadColor Color, LineTypeId LineType), StyleId> _graphicStyles = [];
         private readonly Dictionary<CadColor, StyleId> _solidFillStyles = [];
+        // Gradient styles by every value but angle and scale, then by the angle's bucket (GradientFillStyle).
+        private readonly Dictionary<string, Dictionary<long, List<(double Angle, double Scale, StyleId Id)>>> _gradientFillStyles = new(StringComparer.Ordinal);
+        // Angles within this many radians and scales within ten times this share are one: far below what can be seen, far
+        // above the rounding noise (about 1e-11).
+        private const double GradientMatchTolerance = 1e-9;
         private readonly Dictionary<string, List<HatchPatternId>> _hatchPatterns = new(StringComparer.OrdinalIgnoreCase);
         private int _imported;
 
@@ -97,7 +102,9 @@ public sealed partial class CadDxfStorage
             }
             ReadSections();
             CreateDocument(path, sourceUnit);
-            ReadLayerTable();
+            var tables = Records(Section("TABLES"));
+            ReadLineTypeTable(tables);
+            ReadLayerTable(tables);
             ReadBlocks();
             foreach (var name in _blocks.Keys)
                 CheckBlock(name, []);
@@ -317,9 +324,9 @@ public sealed partial class CadDxfStorage
             return result;
         }
 
-        private void ReadLayerTable()
+        private void ReadLayerTable(List<Record> tables)
         {
-            foreach (var record in Records(Section("TABLES")))
+            foreach (var record in tables)
             {
                 if (record.Type != "LAYER")
                     continue;
@@ -330,7 +337,7 @@ public sealed partial class CadDxfStorage
                 layer.SetLocked((flags & 4) != 0);
                 layer.SetColor(ReadColor(record));
                 ReportColor(record, _report);
-                _layerLineTypes[layer.Id] = record.Get(6, "CONTINUOUS").ToUpperInvariant();
+                ReadLayerLineType(layer, record);
                 if (record.Number(370) > 0)
                     layer.SetLineWeight(new(record.Number(370) / 100));
             }
@@ -951,11 +958,116 @@ public sealed partial class CadDxfStorage
 
             var patternName = Decode(r.Get(2, "SOLID")).Trim();
             var isSolid = r.Integer(70, 1) == 1 || patternName.Equals("SOLID", StringComparison.OrdinalIgnoreCase);
-            // The pattern is read in full first: a bad value then skips the hatch before anything is added to the document.
-            var pattern = isSolid ? null : ReadHatchPattern(new Record(r.Type, values.Slice(idx)), patternName);
+            // The pattern and gradient are read in full first: a bad value then skips the hatch before anything is added
+            // to the document. A gradient is a solid hatch with gradient groups (450 = 1) at the end of AcDbHatch.
+            var tail = new Record(r.Type, values.Slice(idx));
+            var gradient = isSolid ? ReadHatchGradient(tail, fillColor) : null;
+            var pattern = isSolid ? null : ReadHatchPattern(tail, patternName);
             var region = _document.AddRegion(contours, layer);
-            region.SetFillStyleInternal(pattern is null ? SolidFillStyle(fillColor) : HatchFillStyle(pattern, fillColor, region.Bounds));
+            region.SetFillStyleInternal(
+                gradient is not null ? GradientFillStyle(gradient, CadGradientFillLayout.GetFrameBounds(region)) :
+                pattern is null ? SolidFillStyle(fillColor) :
+                HatchFillStyle(pattern, fillColor, region.Bounds));
             return region;
+        }
+
+        /// <summary>
+        /// The gradient groups of a HATCH tail, or null when there are none or they say solid (450 = 0). Each colour is a
+        /// 463 value followed by its ACI (63) and true colour (421); the true colour wins, and colours past the second
+        /// are ignored. A missing second colour (a one-colour gradient, 452 = 1, may leave it out) blends the first
+        /// towards black or white by the tint (462), as AutoCAD's GFCLRLUM: 0 is black, 0.5 the colour itself, 1 white.
+        /// Both colours take the hatch's opacity (440). A colour value out of range is substituted and reported, as a bad
+        /// ACI elsewhere is, so it cannot stop the import.
+        /// </summary>
+        private DxfGradient? ReadHatchGradient(Record tail, CadColor fillColor)
+        {
+            var values = tail.Values;
+            var start = 0;
+            while (start < values.Count && values[start].Code != 450)
+                start++;
+            if (start == values.Count || Parse(values[start], tail.Type) != 1)
+                return null;
+            double angle = 0, shift = 0, tint = 1;
+            var name = "LINEAR";
+            var colors = new (double? Aci, double? Rgb)[2];
+            var color = -1;
+            for (var i = start + 1; i < values.Count && values[i].Code < 1000; i++)
+            {
+                var pair = values[i];
+                switch (pair.Code)
+                {
+                    case 460: angle = Parse(pair, tail.Type); break;
+                    case 461: shift = Parse(pair, tail.Type); break;
+                    case 462: tint = Parse(pair, tail.Type); break;
+                    case 463: color++; break;
+                    case 63 or 421:
+                        // A writer that leaves out 463 starts the next colour with its first repeated group.
+                        if (color < 0 || color < colors.Length && (pair.Code == 63 ? colors[color].Aci : colors[color].Rgb) is not null)
+                            color++;
+                        var value = Math.Truncate(Parse(pair, tail.Type));
+                        if (color < colors.Length)
+                            colors[color] = pair.Code == 63 ? colors[color] with { Aci = value } : colors[color] with { Rgb = value };
+                        break;
+                    case 470: name = Decode(pair.Value).Trim(); break;
+                }
+                if (pair.Code == 470)
+                    break;
+            }
+            CadColor? Color((double? Aci, double? Rgb) entry)
+            {
+                // A true colour is a 32-bit value whose low 24 bits are the colour (writers may set the high byte); the sign
+                // of an ACI only turns its layer off. A value out of those ranges is substituted.
+                var rgb = entry.Rgb is >= int.MinValue and <= uint.MaxValue ? (long?)entry.Rgb.Value : null;
+                var aci = entry.Aci is { } index && Math.Abs(index) is >= 1 and <= 255 ? (int?)Math.Abs(index) : null;
+                if (entry.Rgb is not null && rgb is null || rgb is null && entry.Aci is not null && aci is null)
+                    Count(_report, "ACI color substituted");
+                return rgb is { } value ? CadColor.FromArgb(fillColor.A, (byte)(value >> 16), (byte)(value >> 8), (byte)value)
+                    : aci is { } valid ? WithAlpha(CadDxfAciPalette.ToColor(valid), fillColor.A)
+                    : null;
+            }
+            var color1 = Color(colors[0]) ?? fillColor;
+            var color2 = Color(colors[1]) ?? Tint(color1, double.IsFinite(tint) ? Math.Clamp(tint, 0, 1) : 1);
+            return new DxfGradient(name.Length == 0 ? "LINEAR" : name, angle, shift, color1, color2);
+        }
+
+        private static CadColor WithAlpha(CadColor color, byte alpha) => CadColor.FromArgb(alpha, color.R, color.G, color.B);
+
+        private static CadColor Tint(CadColor color, double tint)
+        {
+            var (target, amount) = tint < 0.5 ? (0.0, 1 - tint * 2) : (255.0, tint * 2 - 1);
+            byte Blend(byte channel) => (byte)Math.Round(channel + (target - channel) * amount);
+            return CadColor.FromArgb(color.A, Blend(color.R), Blend(color.G), Blend(color.B));
+        }
+
+        private StyleId GradientFillStyle(DxfGradient gradient, CadRectD frame)
+        {
+            var (kind, stops, angle, scale, isCentered, origin, isExact) = ImportedGradient(gradient, frame);
+            if (!isExact)
+                Count(_report, GradientApproximated);
+            // Hatches of one gradient share its style. The angle and scale are matched within a tolerance far below what
+            // can be seen: a linear gradient's angle in its frame comes from the drawing's angle through that frame's
+            // proportions, which leaves each frame different last digits, and this app's export rounds the drawing angle.
+            // The key holds every other value, and the angle's bucket of that tolerance, so lookups stay constant time.
+            var key = string.Create(Culture,
+                $"{kind}|{isCentered}|{origin.X:R}|{origin.Y:R}|{string.Join(";", stops.Select(stop => stop.Offset.ToString("R", Culture) + ":" + stop.Color))}");
+            if (!_gradientFillStyles.TryGetValue(key, out var buckets))
+                _gradientFillStyles[key] = buckets = [];
+            var bucket = (long)Math.Floor(angle / GradientMatchTolerance);
+            for (var near = bucket - 1; near <= bucket + 1; near++)
+            {
+                if (!buckets.TryGetValue(near, out var styles))
+                    continue;
+                foreach (var style in styles)
+                {
+                    if (Math.Abs(style.Angle - angle) <= GradientMatchTolerance && Math.Abs(style.Scale - scale) <= GradientMatchTolerance * 10 * scale)
+                        return style.Id;
+                }
+            }
+            var id = _document.CreateGradientFillStyle($"DXF-Gradient-{gradient.Name}-{_imported}", kind, stops, angle, scale, origin, isCentered);
+            if (!buckets.TryGetValue(bucket, out var list))
+                buckets[bucket] = list = [];
+            list.Add((angle, scale, id));
+            return id;
         }
 
         private StyleId SolidFillStyle(CadColor color)
@@ -1160,38 +1272,27 @@ public sealed partial class CadDxfStorage
                 _document.MoveEntityToBlock(entity.Id, owner);
             entity.SetVisible(r.Integer(60) == 0);
             ReportColor(r, _report);
+            // A graphic style holds both the colour and the line type, so an explicit colour also fixes the line type.
+            var (lineType, followsLayer) = EntityLineType(r, layer, owner);
             if (r.Get(420).Length > 0 || r.Integer(62, 256) is not (0 or 256))
             {
-                var color = ReadColor(r);
-                if (!_explicitColorStyles.TryGetValue(color, out var style))
-                {
-                    style = _document.CreateGraphicStyle(
-                        $"DXF-{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}",
-                        color,
-                        CadLineWeight.Default,
-                        LineTypeId.Continuous);
-                    _explicitColorStyles[color] = style;
-                }
-                (entity as ICadGraphicStyledEntity)?.SetGraphicStyleInternal(style);
+                (entity as ICadGraphicStyledEntity)?.SetGraphicStyleInternal(GraphicStyle(ReadColor(r), lineType.Id));
                 entity.SetColorSource(CadColorSource.Explicit);
             }
-            else if (r.Integer(62, 256) == 0)
-                entity.SetColorSource(CadColorSource.ByBlock);
+            else
+            {
+                if (r.Integer(62, 256) == 0)
+                    entity.SetColorSource(CadColorSource.ByBlock);
+                // Its own line type needs a style unless the layer gives the same one; on layer 0 in a block the layer is
+                // the reference's (Direct2DBlockReferenceStyleResolver.ResolveChildStroke), so it always does. The style's
+                // colour is not drawn for a ByLayer or ByBlock entity; it is the layer's in case that changes.
+                if (!followsLayer && (lineType.Id != _layerLineTypes.GetValueOrDefault(layer, ContinuousLineType).Id ||
+                                      layer == LayerId.Default && owner != BlockId.ModelSpace))
+                    (entity as ICadGraphicStyledEntity)?.SetGraphicStyleInternal(GraphicStyle(_document.GetLayer(layer).Color, lineType.Id));
+            }
             if (r.Number(370) > 0)
                 entity.SetLineWeight(new(r.Number(370) / 100));
-            var ltype = r.Get(6, "BYLAYER").ToUpperInvariant();
-            if (ltype == "BYLAYER")
-                ltype = _layerLineTypes.GetValueOrDefault(layer, "CONTINUOUS");
-            var dash = ltype.ToUpperInvariant() switch
-            {
-                "DASHED" => CadStrokeDashStyle.Dash,
-                "DOTTED" => CadStrokeDashStyle.Dot,
-                "DASHDOT" => CadStrokeDashStyle.DashDot,
-                _ => CadStrokeDashStyle.Solid
-            };
-            if (ltype is not ("BYLAYER" or "BYBLOCK" or "CONTINUOUS" or "DASHED" or "DOTTED" or "DASHDOT"))
-                Count(_report, "Custom line type substituted");
-            entity.SetStrokeStyle(entity.StrokeStyle with { DashStyle = dash });
+            entity.SetStrokeStyle(entity.StrokeStyle with { DashStyle = lineType.DashStyle });
         }
     }
 

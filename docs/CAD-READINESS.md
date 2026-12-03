@@ -44,13 +44,13 @@ Direct2dCad 已经具备可用的二维编辑器基础：实体模型、图层/�
 | 几何编辑 | typed geometry、移动、正比例统一缩放、旋转、镜像、复制、grip、多实体属性 | 变换能力依赖实体类型；不是任意二维仿射变换，见 G6 |
 | 输入与选择 | 点选、框选/跨选、候选切换、过滤、绝对/相对/极坐标输入、文档单位换算 | 鼠标吸附仅为网格吸附；Terminal 精确点提交有取整缺陷，见 F1 |
 | 测量 | 距离、长度、角度、面积、交点、最近点/投影及弦长工具 | 高级交点/投影结果标记 `approximate`，普通长度/面积尚需误差预算；不是关联尺寸标注；原点缺陷见 F2 |
-| 图层/块/布局 | 嵌套块引用、跨文档依赖导入、块编辑、纸空间和模型视口 | 已有 Layout 视口 `Scale`，最终打印仍会整纸 fit，见 G4 |
+| 图层/块/布局 | 嵌套块引用、跨文档依赖导入、块编辑、纸空间和模型视口 | 已有 Layout 视口 `Scale`；打印可选实际尺寸 / 指定比例（G4 已完成） |
 | 文件保存 | `.d2cad` 容器、section 版本与迁移、临时文件替换、保存排队、版本一致快照、取消保护 | 临时文件提交保护正常保存异常边界；不代表自动恢复、未知扩展保留或断电耐久性已验收 |
 | 打印 | 预览、打印机/纸张/方向/份数/DPI、Windows XPS 矢量输出；图像/OLE 使用栅格内容 | 没有实际尺寸/指定比例选项；后台失败反馈不完整，见 F4 |
-| 渲染与性能 | Direct2D 资源缓存、局部刷新、后台 geometry/LOD、设备失效重建、布局投影、基准程序 | 原生准备已有有界队列和消费预算；渐进首屏和某些后台录制线程边界仍待完善 |
+| 渲染与性能 | Direct2D 资源缓存、局部刷新、后台 geometry/LOD、设备失效重建、布局投影、基准程序 | 原生准备已有有界队列和消费预算；渐进首屏仍待完善（R7 的可选后台录制路径已删除） |
 | Terminal/AI | `HELP`、别名、历史、补全、工具 JSON；LM Studio/Codex 共用文档与实体工具 | 更多变换可通过 `TOOL` 调用，但没有完整 CAD 命令工作流；文件写入不属于图形 undo |
 
-主要依据：[绘图模式](../Direct2dCad.ViewModels.Abstractions/Enums/CadCanvasToolMode.cs)、[实体模型](../Direct2dCad.Db/Data/Entities/)、[变换能力契约](../Direct2dCad.Commands/CadEntityTransformRules.cs)、[几何工具](../Direct2dCad.Application/Tools/CadGeometryTools.cs)、[几何测量](../Direct2dCad.Application/Tools/CadDocumentToolExecutor.cs)、[矢量打印](../Direct2dCad.wpf/Services/Printing/Vector/CadVectorPrintRenderer.cs)。
+主要依据：[绘图模式](../Direct2dCad.ViewModels.Abstractions/Enums/CadCanvasToolMode.cs)、[实体模型](../Direct2dCad.Db/Data/Entities/)、[变换能力契约](../Direct2dCad.Commands/CadEntityTransformRules.cs)、[几何工具](../Direct2dCad.Application/Tools/CadGeometryTools.cs)、[几何测量](../Direct2dCad.Application/Tools/CadDocumentToolExecutor.cs)、[矢量打印](../Direct2dCad.Desktop/Printing/CadPrintPages.cs)。
 
 ## 已确认的代码问题
 
@@ -101,7 +101,7 @@ Direct2dCad 已经具备可用的二维编辑器基础：实体模型、图层/�
 | G1 / P1：对象捕捉与精确输入 | [SnapWorld](../Direct2dCad.ViewModels.Services/Snapping/CadSnapInteractionService.cs#L13)只查询原点与网格，不查询实体；未找到端点、中点、圆心、交点、垂足、相切捕捉和正交/极轴跟踪 | 先修 F1，再建立捕捉开关、屏幕容差、候选优先级及提示；第一批做端点/中点/圆心/交点 | 缩放、单位切换、嵌套块变换和近邻候选下仍落到正确模型坐标 |
 | G2 / P1：工程编辑命令 | [实体命令](../Direct2dCad.Commands/)、[Terminal 目录](../Direct2dCad.CommandLine/CadCommandLineService.cs#L45)和[工具目录](../Direct2dCad.Application/Tools/CadGeometryTools.cs)有绘制和基础变换，未找到完整 Trim/Extend/Offset/Fillet/Chamfer/Join/Break/Array 工作流 | 按直线/圆弧/多段线逐步建设偏移、修剪、延伸，再补圆角/倒角和拓扑编辑；与预览、撤销、属性、存储同步接入 | 多交点选择、闭合方向、零长段、极小半径、取消/失败回滚及重做保持几何一致 |
 | G3 / P1：尺寸标注与工程注释 | [实体模型](../Direct2dCad.Db/Data/Entities/)有普通文字和测量工具，未找到 Dimension/Leader/DimStyle 或几何关联更新 | 先做线性、对齐、角度、半径/直径标注和引线；建立尺寸样式、单位、精度与纸空间比例规则 | 改动被标注图形后标注跟随更新，复制/块/保存重开/打印后不失关联 |
-| G4 / P1：实际尺寸及指定比例打印 | [ResolvePageMetrics](../Direct2dCad.wpf/Services/Printing/CadPrintService.cs#L383)始终 fit 到可打印矩形，[矢量输出](../Direct2dCad.wpf/Services/Printing/Vector/CadVectorPrintRenderer.cs#L34)再缩放整纸；[打印选择](../Direct2dCad.wpf/Views/Dialogs/CadPrintPreviewDialog.xaml.cs#L93)没有实际尺寸/指定比例。Layout 视口虽有 Scale，整纸会再次缩放 | 明确“实际尺寸 / 指定比例 / 适合纸张”；按 mm 与 WPF DIP 换算，保留纸张物理尺寸和裁剪提示 | 输出 100 mm 校准线和 1:100 图样，用 PDF/实体打印测量验证；检查可选择文字、线宽及边距 |
+| G4 / P1：实际尺寸及指定比例打印（已完成） | 原 `CadPrintService.ResolvePageMetrics` 始终 fit 到可打印矩形，原 WPF 矢量输出再缩放整纸；打印选择没有实际尺寸/指定比例。Layout 视口虽有 Scale，整纸会再次缩放。现状：两个宿主共用 [CadPrintPages](../Direct2dCad.Desktop/Printing/CadPrintPages.cs)，可选实际尺寸 / 适合纸张 / 指定比例 | 明确“实际尺寸 / 指定比例 / 适合纸张”；按 mm 与 WPF DIP 换算，保留纸张物理尺寸和裁剪提示 | 输出 100 mm 校准线和 1:100 图样，用 PDF/实体打印测量验证；检查可选择文字、线宽及边距 |
 | G5 / P1：文件交换 | [文件对话框](../Direct2dCad.wpf/Services/Importing/FileDialogService.cs#L12)只打开/保存 `.d2cad`；未找到 DXF/DWG 实体交换实现。PDF 驱动、AI SVG 附件不等于 CAD 格式转换 | 优先做 DXF 读写，声明支持实体、图层、块、文字、单位、线型与未知对象策略；DWG 另评估 SDK/许可 | 用固定外部 CAD 样本双向往返，检查几何、单位、图层/块与文字；明确报告未支持内容 |
 | G6 / P2：曲线模型与变换覆盖 | [变换契约](../Direct2dCad.Commands/CadEntityTransformRules.cs#L30)限制椭圆/矩形为 90°旋转、45°倍数镜像轴；椭圆弧拒绝旋转/缩放/镜像。[样条](../Direct2dCad.Db/Data/Entities/CadSpline.cs)是拟合点插值，不是完整 NURBS 数据模型 | 为实体建立方向或受控转为混合路径；工程曲线运算制定模型容差和误差报告，随后考虑弧段多段线/NURBS | 任意支持角度下 bounds、命中、grip、复制、存储、打印一致；不能只放宽入口 guard |
 | G7 / P3：约束、模板和用户工作流 | 未找到完整几何/尺寸约束求解、关联设计或工程模板体系；[Terminal 帮助](../Direct2dCad.CommandLine/CadCommandLineService.cs#L47)及提示仍大量硬编码英文，圆弧子命令缺完整输入示例 | 先补用户命令参考、模板和工程样式；是否做参数约束根据机械草图或一般二维制图定位决定 | 常用任务能按文档独立完成；命令提示与中/日/英 UI 一致；约束变更能明确报告冲突 |
@@ -169,7 +169,9 @@ Direct2dCad 已经具备可用的二维编辑器基础：实体模型、图层/�
 
 这是源码线程设计风险，**没有复现错图或崩溃**。该优化默认关闭，且已有 generation 废弃结果、共享资源修改前等待和前台 fallback。建议 worker 全部使用独立值快照，或在实体修改前建立统一暂停边界，并补重叠执行压力测试。
 
-依据：[worker 引用](../Direct2dCad.Rendering.Direct2D/Scene/Direct2DChunkRecordingWorker.cs#L132)、[worker 消费](../Direct2dCad.Rendering.Direct2D/Scene/Direct2DChunkRecordingWorker.cs#L254)、[绘制读实体](../Direct2dCad.Rendering.Direct2D/Entities/Direct2DEntityRenderer.cs#L295)、[命令执行顺序](../Direct2dCad.Editor/Commands/CadDocumentCommandManager.cs#L46)、[缓存取消](../Direct2dCad.Rendering.Direct2D/Scene/Direct2DCommandListChunkCache.cs#L341)、[默认设置](../Direct2dCad.Client.Common/Settings/CadUserSettings.cs#L124)。
+**现状：** 这条可选后台 chunk 录制路径已在 c66979c 删除（原 `Direct2DChunkRecordingWorker` 不再存在），此风险随之消除。
+
+原依据：原 `Direct2DChunkRecordingWorker` 的引用与消费、[绘制读实体](../Direct2dCad.Rendering.Direct2D/Entities/Direct2DEntityRenderer.cs#L295)、[命令执行顺序](../Direct2dCad.Editor/Commands/CadDocumentCommandManager.cs#L46)、[缓存取消](../Direct2dCad.Rendering.Direct2D/Scene/Direct2DCommandListChunkCache.cs#L341)、[默认设置](../Direct2dCad.Client.Common/Settings/CadUserSettings.cs#L124)。
 
 ## 架构与发布维护
 

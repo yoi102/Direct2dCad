@@ -6,10 +6,10 @@
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
-    <StackPanel Margin="12,10" IsEnabled="{Binding IsEditable, Mode=OneWay}">
-        <TextBlock Style="{StaticResource PropertyTitle}" Text="{I18N {x:Static r:LangKeys.Text}}" FontWeight="SemiBold" Margin="0,0,0,8" />
-        <ep:EntityHeaderPropertySection ViewModel="{Binding}" />
-        <Grid Margin="0,4,0,6">
+    <StackPanel Margin="12,10">
+        <TextBlock IsEnabled="{Binding IsEditable, Mode=OneWay}" Style="{StaticResource PropertyTitle}" Text="{I18N {x:Static r:LangKeys.Text}}" FontWeight="SemiBold" Margin="0,0,0,8" />
+        <ep:EntityHeaderPropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}" />
+        <Grid IsEnabled="{Binding IsEditable, Mode=OneWay}" Margin="0,4,0,6">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="84" />
                 <ColumnDefinition Width="*" />
@@ -30,7 +30,7 @@
             <TextBlock Style="{StaticResource PropertyLabel}" Grid.Row="3" Grid.Column="0" Text="{I18N {x:Static r:LangKeys.Margin}}" VerticalAlignment="Center" TextWrapping="Wrap" />
             <mah:NumericUpDown Style="{DynamicResource PropertyNumericEditor}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.Margin}}" Grid.Row="3" Grid.Column="1" Value="{Binding InvertedMarginFactor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Minimum="0" StringFormat="F3" Interval="0.01" />
         </Grid>
-        <StackPanel>
+        <StackPanel IsEnabled="{Binding IsEditable, Mode=OneWay}">
             <Grid Margin="0,4,0,6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="84" />
@@ -70,6 +70,6 @@
                 </StackPanel>
             </ep:EntitySettingsPropertySection.Details>
         </ep:EntitySettingsPropertySection>
-        <ep:StrokeAppearancePropertySection ViewModel="{Binding}" />
+        <ep:StrokeAppearancePropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}" />
     </StackPanel>
 </UserControl>

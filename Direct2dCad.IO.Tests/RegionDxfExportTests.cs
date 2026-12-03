@@ -152,18 +152,22 @@ public sealed class RegionDxfExportTests
     [Fact]
     public async Task OutlineOnlyDoesNotAcquireFillAndUnsupportedFillIsReported()
     {
-        // Pattern fills are written as HATCH since they carry their line definitions; a gradient still cannot be.
+        // Pattern fills are written as HATCH since they carry their line definitions, and gradients as gradient HATCH
+        // (DxfGradientHatchTests); a fill without a HATCH form is reported, as fills of other entities are.
         var document = CadDocument.Create("outline");
         var region = document.AddRegion([new([CadPlanarPrimitive.Arc(default, 10, 0, 2 * Math.PI)])]);
         await WithExport(document, (_, path) => { Assert.DoesNotContain(ReadRecords(path), r => r.Type == "HATCH"); return Task.CompletedTask; });
-        var unsupportedFill = document.CreateGradientFillStyle("gradient", CadGradientKind.Linear, [new(0, CadColor.Red), new(1, CadColor.Blue)]);
-        region.SetFillStyleInternal(unsupportedFill);
+        var gradient = document.CreateGradientFillStyle("gradient", CadGradientKind.Linear, [new(0, CadColor.Red), new(1, CadColor.Blue)]);
+        region.SetFillStyleInternal(gradient);
         await WithExport(document, (io, path) =>
         {
-            Assert.Equal(1, io.AnalyzeExport(document)["Fill omitted"]);
-            Assert.DoesNotContain(ReadRecords(path), r => r.Type == "HATCH");
+            Assert.DoesNotContain("Fill omitted", io.AnalyzeExport(document).Keys);
+            Assert.Single(ReadRecords(path), r => r.Type == "HATCH");
             Assert.Single(ReadRecords(path), r => r.Type == "LWPOLYLINE"); return Task.CompletedTask;
         });
+        var circle = document.AddCircle(new CadPointD(50, 0), 10, fillStyleId: gradient);
+        Assert.Equal(1, new CadDxfStorage().AnalyzeExport(document)["Fill omitted"]);
+        circle.Erase();
     }
 
     [Fact]

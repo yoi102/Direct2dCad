@@ -2,6 +2,7 @@ using System.Numerics;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Cad.Settings;
 using Direct2dCad.Db.Data.Entities;
+using Direct2dCad.Rendering.Direct2D.Entities;
 using Direct2dCad.Rendering.Transient;
 using Vortice.Direct2D1;
 using Vortice.Mathematics;
@@ -14,7 +15,7 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
     private const float LevelOfDetailMiterLimit = 2.0f;
     private readonly Dictionary<CadColor, ResourceEntry<ID2D1SolidColorBrush>> _brushes = [];
     private readonly Dictionary<StrokeStyleKey, ResourceEntry<ID2D1StrokeStyle>> _strokeStyles = [];
-    private readonly Dictionary<(CadLineTypeDefinition LineType, int ScaleStep), StrokeStyleKey> _frameLineTypeKeys = [];
+    private readonly Dictionary<(CadLineTypeDefinition LineType, int ScaleStep, CadStrokeStyle Ends), StrokeStyleKey> _frameLineTypeKeys = [];
     private readonly HashSet<CadColor> _usedBrushes = [];
     private readonly HashSet<StrokeStyleKey> _usedStrokeStyles = [];
     private readonly HashSet<CadColor> _unleasedBrushes = [];
@@ -40,6 +41,9 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
     /// transform), so those draws take an equivalent vector form there. Screen drawing never sets it.
     /// </summary>
     public bool IsVectorOutput { get; set; }
+
+    /// <summary>The hatch line budget of the vector page being drawn (see Direct2DVectorHatchBudget), or null.</summary>
+    public Direct2DVectorHatchBudget? VectorHatchBudget { get; set; }
     private bool _disposed;
 
     public Direct2DStyleResourceCache()
@@ -102,11 +106,15 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
 
     public ID2D1StrokeStyle? GetStrokeStyle(ID2D1Factory? factory, CadTransientStyle style, CadViewport viewport)
     {
+        // As for committed entities: a line type gives the dashes, the stroke style its caps and join.
+        if (style.LineType is { IsContinuous: false } lineType)
+            return GetLineTypeStrokeStyle(factory, lineType, ResolveStrokeWidth(style, viewport), style.StrokeStyle ?? default);
+
         if (style.StrokeStyle is { } strokeStyle)
             return GetEntityStrokeStyle(factory, strokeStyle);
 
-        if (style.LineType is { } lineType)
-            return GetLineTypeStrokeStyle(factory, lineType, ResolveStrokeWidth(style, viewport));
+        if (style.LineType is not null)
+            return null;
 
         if (style.LinePattern == CadTransientLinePattern.Solid)
             return null;
@@ -142,14 +150,19 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
     /// stroke is drawn in). Line type lengths are document units, while Direct2D takes dashes in stroke widths:
     /// used as they were, dashes came out as long as their values times the line weight, unlike in print, and
     /// changed with zoom when line weights stay constant on screen. The scale is quantized to 1/64 octave so a
-    /// zoom gesture does not make a style per frame. Dashes shorter than the stroke width (dots, zero length)
-    /// become one stroke width long, taken from the gap after them: Direct2D draws nothing for them with flat
-    /// dash caps.
+    /// zoom gesture does not make a style per frame. With flat dash caps, dashes shorter than the stroke width
+    /// (dots, zero length) become one stroke width long, taken from the gap after them: Direct2D draws nothing for
+    /// them then. Other dash caps draw them as SVG and PDF export do.
+    /// <para>
+    /// The line type replaces only the dash style of <paramref name="strokeStyle"/> (the entity's own): its caps and
+    /// join apply to the dashes, as export writes them (CadExportGeometryHelper.TryResolveAppearance).
+    /// </para>
     /// </summary>
     public ID2D1StrokeStyle? GetLineTypeStrokeStyle(
         ID2D1Factory? factory,
         CadLineTypeDefinition lineType,
-        double strokeWidth)
+        double strokeWidth,
+        CadStrokeStyle strokeStyle = default)
     {
         if (factory is null || lineType.IsContinuous)
             return null;
@@ -157,7 +170,8 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
         if (!(strokeWidth > 0) || !double.IsFinite(strokeWidth))
             strokeWidth = 1;
         var scaleStep = (int)Math.Round(Math.Log2(1 / strokeWidth) * 64);
-        var cacheKey = (lineType, scaleStep);
+        var ends = strokeStyle with { DashStyle = CadStrokeDashStyle.Solid };
+        var cacheKey = (lineType, scaleStep, ends);
         if (!_frameLineTypeKeys.TryGetValue(cacheKey, out var styleKey))
         {
             var scale = Math.Pow(2, scaleStep / 64.0);
@@ -167,14 +181,14 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
                 dashes[index] = (float)Math.Max(Math.Abs(pattern[index]) * scale, 0.001);
             for (var index = 0; index < dashes.Length; index += 2)
             {
-                if (dashes[index] >= 1)
+                if (dashes[index] >= 1 || ends.DashCap != CadStrokeCap.Flat)
                     continue;
                 var added = 1 - dashes[index];
                 dashes[index] = 1;
                 if (index + 1 < dashes.Length)
                     dashes[index + 1] = Math.Max(dashes[index + 1] - added, 0.001f);
             }
-            styleKey = StrokeStyleKey.CreateCustom(dashes);
+            styleKey = StrokeStyleKey.CreateCustom(dashes, ends);
             if (_frameDepth > 0)
                 _frameLineTypeKeys[cacheKey] = styleKey;
         }
@@ -219,15 +233,20 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
             _releaseStrokeStyle);
     }
 
+    /// <summary>
+    /// The line type an entity holds, with its own caps and join (see <see cref="GetLineTypeStrokeStyle"/>, which
+    /// gives the stroke style it is drawn with at a given width).
+    /// </summary>
     public KeyedResourceLease<ID2D1StrokeStyle, StrokeStyleKey>? AcquireLineTypeStrokeStyle(
-        CadLineTypeDefinition lineType)
+        CadLineTypeDefinition lineType,
+        CadStrokeStyle strokeStyle)
     {
         ThrowIfDisposed();
         if (lineType.IsContinuous || _factory is null)
             return null;
 
         var dashes = lineType.DashPattern.Select(value => (float)Math.Max(Math.Abs(value), 0.001)).ToArray();
-        var key = StrokeStyleKey.CreateCustom(dashes);
+        var key = StrokeStyleKey.CreateCustom(dashes, strokeStyle);
         var entry = GetOrCreateStrokeStyle(key);
         entry.ReferenceCount++;
         _unleasedStrokeStyles.Remove(key);
@@ -668,11 +687,12 @@ internal sealed class Direct2DStyleResourceCache : IDisposable
             dashStyle,
             DefaultMiterLimit);
 
-        public static StrokeStyleKey CreateCustom(float[] dashes) => new(
-            CapStyle.Flat,
-            CapStyle.Flat,
-            CapStyle.Flat,
-            LineJoin.Miter,
+        /// <summary>Custom dashes with the caps and join of <paramref name="ends"/>; its dash style is left out.</summary>
+        public static StrokeStyleKey CreateCustom(float[] dashes, CadStrokeStyle ends) => new(
+            ToD2DCapStyle(ends.StartCap),
+            ToD2DCapStyle(ends.EndCap),
+            ToD2DCapStyle(ends.DashCap),
+            ToD2DLineJoin(ends.LineJoin),
             DashStyle.Custom,
             DefaultMiterLimit,
             dashes);

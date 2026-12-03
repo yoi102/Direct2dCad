@@ -12,7 +12,7 @@ namespace Direct2dCad.IO.Tests;
 /// <summary>
 /// SVG and PDF lay a rotated rectangle's or ellipse's hatch out in the shape's own frame, as the screen does
 /// (Direct2DEntityRenderer draws it unrotated under its rotation, Direct2DHatchRenderer anchors the pattern at the
-/// frame's top-left corner plus HatchOrigin) and WPF print does (CadVectorPrintRenderer). Both exporters used the
+/// frame's top-left corner plus HatchOrigin) and the print page does. Both exporters used the
 /// unrotated bounds of the turned shape, so the pattern stood still while the shape turned.
 /// </summary>
 public sealed partial class RotatedHatchExportTests

@@ -53,7 +53,10 @@ internal static class Direct2DBlockCacheKeyFactory
             options.KeepStrokeWidthScreenConstant,
             BitConverter.DoubleToInt64Bits(options.MinimumScreenStrokeWidth),
             BitConverter.DoubleToInt64Bits(options.EntityLineWeightWorldScale),
-            options.BackgroundColorOverride);
+            options.BackgroundColorOverride,
+            style.EffectiveLayerColor,
+            style.EffectiveLayerLineType?.Id ?? LineTypeId.Continuous,
+            style.EffectiveLayerStyle?.LineWeight);
     }
 
     public static double ResolveScaleMultiplier(CadRenderOptions options)

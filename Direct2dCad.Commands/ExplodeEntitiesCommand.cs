@@ -18,10 +18,11 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
     private readonly List<EntityId> _explodedIds = [];
     private readonly List<EntityId> _createdDirectIds = [];
     private readonly List<PasteEntitiesCommand> _blockPastes = [];
-    // Styles and hatch patterns made so exploded children keep their look. Undo removes them and redo adds the same
-    // instances back, so their ids stay valid for the children and for later commands.
+    // Styles, hatch patterns and line types made so exploded children keep their look. Undo removes them and redo adds
+    // the same instances back, so their ids stay valid for the children and for later commands.
     private readonly List<CadStyle> _createdStyles = [];
     private readonly List<CadHatchPatternDefinition> _createdHatchPatterns = [];
+    private readonly List<CadLineTypeDefinition> _createdLineTypes = [];
     // The pieces of each exploded entity, in the order they were created at the end of their owner's draw order.
     private readonly List<Placement> _placements = [];
     private bool _executed;
@@ -66,7 +67,7 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
         // Combined once at the end: combining per reference copied every earlier change each time, which grew with the
         // square of the reference count (8,000 references took 16 s and allocated 36 GB).
         var changes = new List<CadDocumentChangeSet>();
-        var appearance = new ExplodeBlockAppearance(document, _createdStyles, _createdHatchPatterns);
+        var appearance = new ExplodeBlockAppearance(document, _createdStyles, _createdHatchPatterns, _createdLineTypes);
         try
         {
             foreach (var entity in targets)
@@ -115,17 +116,20 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
             }
             for (var i = _createdDirectIds.Count - 1; i >= 0; i--)
                 document.RemoveEntity(_createdDirectIds[i]);
-            // Only the removed copies used these.
+            // Only the removed copies used these, and only the removed styles the line types.
             for (var i = _createdStyles.Count - 1; i >= 0; i--)
                 document.RemoveStyleCore(_createdStyles[i].Id);
             for (var i = _createdHatchPatterns.Count - 1; i >= 0; i--)
                 document.RemoveHatchPatternCore(_createdHatchPatterns[i].Id);
+            for (var i = _createdLineTypes.Count - 1; i >= 0; i--)
+                document.RemoveLineTypeCore(_createdLineTypes[i].Id);
             _explodedIds.Clear();
             _createdDirectIds.Clear();
             _blockPastes.Clear();
             _placements.Clear();
             _createdStyles.Clear();
             _createdHatchPatterns.Clear();
+            _createdLineTypes.Clear();
             CreatedEntityIds = [];
             document.RefreshBlockReferenceBounds();
             throw;
@@ -151,18 +155,39 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
         foreach (var group in _placements.GroupBy(placement => placement.OwnerBlockId))
             document.MoveEntitiesToEnd(group.Key, group.SelectMany(placement => placement.Pieces).ToArray());
 
-        // Erased children that still use them wait for a redo, which adds them back first.
-        for (var i = _createdStyles.Count - 1; i >= 0; i--)
+        // Erased children that still use them wait for a redo, which adds them back first. What is still used is
+        // found in one pass per table: asking per style scans every entity, and per line type every style (5,000
+        // references at distinct scales made 20,000 styles and 15,000 line types, and undo took 12 s).
+        if (_createdStyles.Count > 0)
         {
-            var styleId = _createdStyles[i].Id;
-            if (document.Styles.ContainsKey(styleId) && document.GetLiveStyleReferenceCount(styleId) == 0)
-                document.RemoveStyleCore(styleId);
+            var stylesInUse = document.GetLiveStyleIdsInUse();
+            for (var i = _createdStyles.Count - 1; i >= 0; i--)
+            {
+                var styleId = _createdStyles[i].Id;
+                if (document.Styles.ContainsKey(styleId) && !stylesInUse.Contains(styleId))
+                    document.RemoveStyleCore(styleId);
+            }
         }
-        for (var i = _createdHatchPatterns.Count - 1; i >= 0; i--)
+        if (_createdHatchPatterns.Count > 0)
         {
-            var patternId = _createdHatchPatterns[i].Id;
-            if (document.HatchPatterns.ContainsKey(patternId) && document.GetHatchPatternReferenceCount(patternId) == 0)
-                document.RemoveHatchPatternCore(patternId);
+            var patternsInUse = document.GetHatchPatternIdsInUse();
+            for (var i = _createdHatchPatterns.Count - 1; i >= 0; i--)
+            {
+                var patternId = _createdHatchPatterns[i].Id;
+                if (document.HatchPatterns.ContainsKey(patternId) && !patternsInUse.Contains(patternId))
+                    document.RemoveHatchPatternCore(patternId);
+            }
+        }
+        // Only styles use line types; one a kept style still uses stays with it.
+        if (_createdLineTypes.Count > 0)
+        {
+            var lineTypesInUse = document.GetLineTypeIdsInUse();
+            for (var i = _createdLineTypes.Count - 1; i >= 0; i--)
+            {
+                var lineTypeId = _createdLineTypes[i].Id;
+                if (document.LineTypes.ContainsKey(lineTypeId) && !lineTypesInUse.Contains(lineTypeId))
+                    document.RemoveLineTypeCore(lineTypeId);
+            }
         }
 
         return CadDocumentChangeSet.Combine([.. changes, BuildChangeSet(document, undo: true)]);
@@ -170,6 +195,8 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
 
     private CadDocumentChangeSet Redo(CadDocument document)
     {
+        // Their names are checked once for all of them, not each against every line type.
+        document.AddLineTypesCore(_createdLineTypes.Where(lineType => !document.LineTypes.ContainsKey(lineType.Id)).ToArray());
         foreach (var pattern in _createdHatchPatterns)
         {
             if (!document.HatchPatterns.ContainsKey(pattern.Id))
@@ -258,12 +285,13 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
         var posOffset = new CadVectorD(reference.Position.X, reference.Position.Y);
         var canInheritReferenceLayer = !reference.LayerId.Equals(LayerId.Default) &&
                                        CadEntityAccessPolicy.CanAddToLayer(document, reference.LayerId);
+        var (referenceStyle, ownerStyle) = appearance.ResolveStyles(reference);
 
         foreach (var createdId in paste.CreatedEntityIds)
         {
             var child = document.GetEntity(createdId);
             var fill = appearance.CaptureFill(child);
-            var drawnStyle = child.ColorSource == CadColorSource.ByBlock ? appearance.ResolveDrawnGraphicStyle(child) : null;
+            var drawn = appearance.CaptureColor(child, referenceStyle);
 
             if (!baseOffset.NearEquals(CadVectorD.Zero))
                 CadEntityTransform.Translate(child, baseOffset);
@@ -287,7 +315,7 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
             if (canInheritReferenceLayer && child.LayerId.Equals(LayerId.Default))
                 document.ChangeEntityLayer(child.Id, reference.LayerId);
 
-            appearance.ResolveByBlockColor(reference, child, drawnStyle);
+            appearance.ResolveStroke(child, drawn, ownerStyle, placement.UniformScale);
 
             allCreated.Add(createdId);
         }
@@ -377,7 +405,7 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
         foreach (var id in _createdDirectIds)
             changes.Add(new CadEntityChange(id, createdKind));
         var result = CadCommandGeometryChanges.Resolve(document, changes);
-        return _createdStyles.Count > 0 || _createdHatchPatterns.Count > 0
+        return _createdStyles.Count > 0 || _createdHatchPatterns.Count > 0 || _createdLineTypes.Count > 0
             ? result.WithTableChanges(CadDocumentTableChangeKind.Styles)
             : result;
     }

@@ -21,7 +21,6 @@ using Direct2dCad.ViewModels.Services.Styling;
 using Direct2dCad.Client.Common.Settings;
 using Direct2dCad.Editor;
 using Direct2dCad.wpf.Services.Printing;
-using Direct2dCad.wpf.Services.Printing.Vector;
 using SharpGen.Runtime;
 using Vortice.Mathematics;
 
@@ -102,8 +101,8 @@ public sealed class Direct2DRenderHostIntegrationTests
         editor.DocumentCommands.Execute(new Direct2dCad.Commands.SetEntityOrientationCommand(entity.Id,.6));host.Render(CadRenderInvalidation.Full);var rotated=host.CaptureBackBufferPixels();Assert.NotEqual(original,rotated);
         var point=entity switch {CadEllipse e=>e.GetPointAtAngle(.1),CadEllipseArc e=>e.StartPoint,CadRectangle r=>r.GeometryTransform.TransformPoint(new(r.FrameBounds.MaxX,r.FrameBounds.MinY)),_=>default};
         Assert.True(Direct2dCad.HitTesting.CadEntityHitTester.HitTestEdge(document,entity,point,.01,out _));
-        var geometry=CadVectorPrintGeometryFactory.Create(entity)!;Assert.True(geometry.StrokeContains(new Pen(Brushes.Black,.1),CadVectorPrintGeometryFactory.ToPoint(point)));
-        var shifted=CadVectorPrintGeometryFactory.Transform(geometry,CadMatrixD.CreateTranslation(20,30));Assert.True(shifted.StrokeContains(new Pen(Brushes.Black,.1),CadVectorPrintGeometryFactory.ToPoint(point+new CadVectorD(20,30))));
+        // The printed page draws the rotated outline through the same point.
+        Assert.True(PrintPageRaster.Render(document,viewport).HasInk(point),"the printed page misses the rotated outline");
         editor.Undo();host.Render(CadRenderInvalidation.Full);Assert.Equal(original,host.CaptureBackBufferPixels());editor.Redo();host.Render(CadRenderInvalidation.Full);Assert.Equal(rotated,host.CaptureBackBufferPixels());
     }
 
@@ -113,7 +112,8 @@ public sealed class Direct2DRenderHostIntegrationTests
         const int width=320,height=240;var document=CadDocument.Create("native edit");var source=document.AddLine(new(-30,0),new(30,0));var editor=new CadEditor(document);var viewport=editor.Viewport;viewport.SetSize(width,height);viewport.SetView(2,new(width/2,height/2));
         using var host=new Direct2DImageRenderHost();host.AttachImageSource(new RecordingImageSource(width,height));host.SetSize(width,height);host.SetScene(document,viewport,prepareResourcesInBackground:false);editor.RegisterGeometryResourceManager(host,rebuildExistingResources:false);host.SetRenderOptions(new(){DrawGrid=false,DrawOrigin=false,DrawGripHandles=false});host.Render(CadRenderInvalidation.Full);var original=host.CaptureBackBufferPixels();
         var command=new Direct2dCad.Commands.EditCurvesCommand("offset",Direct2dCad.Commands.CadCurveEditing.Offset(source,5,new(0,10)));editor.DocumentCommands.Execute(command);host.Render(CadRenderInvalidation.Full);Assert.NotEqual(original,host.CaptureBackBufferPixels());editor.Undo();host.Render(CadRenderInvalidation.Full);Assert.Equal(original,host.CaptureBackBufferPixels());
-        editor.Redo();host.Render(CadRenderInvalidation.Full);var final=host.CaptureBackBufferPixels();Assert.NotEqual(original,final);Assert.NotNull(CadVectorPrintGeometryFactory.Create(document.GetEntity(Assert.Single(command.ResultEntityIds))));
+        editor.Redo();host.Render(CadRenderInvalidation.Full);var final=host.CaptureBackBufferPixels();Assert.NotEqual(original,final);
+        var offset=document.GetEntity(Assert.Single(command.ResultEntityIds));Assert.True(PrintPageRaster.Render(document,viewport).HasInk(offset.Bounds.Center),"the printed page misses the offset curve");
     }
 
     [Theory]
@@ -419,8 +419,10 @@ public sealed class Direct2DRenderHostIntegrationTests
 
     [Fact]
     [Trait("Category", "WindowsIntegration")]
-    public void PrintPreview_KeepsCadGeometryVector()
+    public void PrintPreview_DrawsTheSharedPrintPageAtPreviewResolution()
     {
+        // The preview was WPF vector drawing with pictures embedded at 150 DPI; it is now the shared print page's
+        // pixels, at least that sharp for the sheet.
         var document = CadDocument.Create("Vector preview");
         document.AddLine(new CadPointD(-10, 0), new CadPointD(10, 0));
         var layout = document.GetLayout(LayoutId.Default);
@@ -430,17 +432,23 @@ public sealed class Direct2DRenderHostIntegrationTests
             layout.PaperBounds,
             layout.Id);
 
-        var preview = Assert.IsType<DrawingImage>(
+        var preview = Assert.IsAssignableFrom<System.Windows.Media.Imaging.BitmapSource>(
             CadPrintService.CreatePreviewImage(request));
-        var drawings = EnumerateDrawings(preview.Drawing).ToArray();
 
-        Assert.DoesNotContain(drawings, item => item is ImageDrawing);
-        Assert.True(drawings.Count(item => item is GeometryDrawing) >= 2);
+        Assert.True(preview.IsFrozen);
+        var expectedWidth = layout.PaperBounds.Width / 25.4 * Direct2dCad.Desktop.Printing.CadPrintPages.PreviewDpi;
+        var expectedHeight = layout.PaperBounds.Height / 25.4 * Direct2dCad.Desktop.Printing.CadPrintPages.PreviewDpi;
+        Assert.InRange(preview.PixelWidth, expectedWidth - 1, expectedWidth + 1);
+        Assert.InRange(preview.PixelHeight, expectedHeight - 1, expectedHeight + 1);
+        var pixels = new byte[preview.PixelWidth * preview.PixelHeight * 4];
+        preview.CopyPixels(pixels, preview.PixelWidth * 4, 0);
+        Assert.Contains(Enumerable.Range(0, pixels.Length / 4), index => pixels[index * 4 + 1] < 200 || pixels[index * 4 + 2] < 200);
     }
 
     [Fact]
     [Trait("Category", "WindowsIntegration")]
-    public void VectorPrintRenderer_KeepsCadGeometryOutOfPageBitmap()
+    [System.Runtime.Versioning.SupportedOSPlatform("windows10.0")]
+    public async Task SharedPrintPage_KeepsCadGeometryOutOfPageBitmap()
     {
         var document = CadDocument.Create("Vector printing");
         document.AddLine(new CadPointD(-10, 0), new CadPointD(10, 0));
@@ -451,43 +459,16 @@ public sealed class Direct2DRenderHostIntegrationTests
             layout.PaperBounds,
             layout.Id);
 
-        var visual = CadVectorPrintRenderer.CreateVisual(
-            request,
-            layout,
-            new System.Windows.Rect(0, 0, 816, 1056),
-            embeddedRasterDpi: 1200);
-        var drawing = VisualTreeHelper.GetDrawing(visual);
-        var drawings = EnumerateDrawings(drawing).ToArray();
+        var page = await XpsPageInspector.PrintFittedAsync(request, 816, 1056, printDpi: 1200);
 
-        Assert.DoesNotContain(drawings, item => item is ImageDrawing);
-        Assert.True(drawings.Count(item => item is GeometryDrawing) >= 2);
+        Assert.Equal(0, page.Images);
+        Assert.InRange(page.Paths, 1, int.MaxValue);
     }
 
     [Fact]
     [Trait("Category", "WindowsIntegration")]
-    public void VectorPrintPen_ConvertsMillimetersToOutputDips()
-    {
-        var document = CadDocument.Create("Physical line weight");
-        var style = new CadVectorPrintEntityStyle(
-            document.GetLayer(LayerId.Default),
-            CadColor.Green,
-            LineWeight: 25.4,
-            CadStrokeStyle.Default,
-            LineType: null,
-            FillStyle: null);
-
-        var pen = CadVectorPrintStyleResolver.CreatePen(
-            style,
-            paperScale: 4.0,
-            CadMatrixD.Identity);
-
-        Assert.Equal(24.0, pen.Thickness, 8);
-        Assert.Equal(96.0, pen.Thickness * 4.0, 8);
-    }
-
-    [Fact]
-    [Trait("Category", "WindowsIntegration")]
-    public void VectorPrintRenderer_KeepsCurvesTextHatchBlocksAndViewportsVector()
+    [System.Runtime.Versioning.SupportedOSPlatform("windows10.0")]
+    public async Task SharedPrintPage_KeepsCurvesTextHatchBlocksAndViewportsVector()
     {
         var document = CadDocument.Create("Vector entity printing");
         var hatchPatternId = document.CreateHatchPattern(
@@ -531,21 +512,17 @@ public sealed class Direct2DRenderHostIntegrationTests
             layout.PaperBounds,
             layout.Id);
 
-        var visual = CadVectorPrintRenderer.CreateVisual(
-            request,
-            layout,
-            new System.Windows.Rect(0, 0, 1120, 792),
-            embeddedRasterDpi: 1200);
-        var drawings = EnumerateDrawings(VisualTreeHelper.GetDrawing(visual)).ToArray();
+        var page = await XpsPageInspector.PrintFittedAsync(request, 1120, 792, printDpi: 1200);
 
-        Assert.DoesNotContain(drawings, item => item is ImageDrawing);
-        Assert.Contains(drawings, item => item is GlyphRunDrawing);
-        Assert.True(drawings.Count(item => item is GeometryDrawing) >= 11);
+        Assert.Equal(0, page.Images);
+        Assert.InRange(page.Glyphs, 1, int.MaxValue);
+        Assert.InRange(page.Paths, 11, int.MaxValue);
     }
 
     [Fact]
     [Trait("Category", "WindowsIntegration")]
-    public void VectorPrintRenderer_RasterizesOnlyImageAndOleContent()
+    [System.Runtime.Versioning.SupportedOSPlatform("windows10.0")]
+    public async Task SharedPrintPage_RasterizesOnlyImageAndOleContent()
     {
         var document = CadDocument.Create("Embedded raster printing");
         var image = document.AddImage(
@@ -585,27 +562,17 @@ public sealed class Direct2DRenderHostIntegrationTests
                     CreatePixels(oleRequest.PixelWidth, oleRequest.PixelHeight));
             });
 
-        var visual = CadVectorPrintRenderer.CreateVisual(
-            request,
-            layout,
-            new System.Windows.Rect(0, 0, 1120, 792),
-            embeddedRasterDpi: 1200);
-        var drawings = EnumerateDrawings(VisualTreeHelper.GetDrawing(visual)).ToArray();
-        var imageDrawings = drawings.OfType<ImageDrawing>().ToArray();
-        var imageDrawing = imageDrawings[0];
+        var page = await XpsPageInspector.PrintFittedAsync(request, 1120, 792, printDpi: 1200);
 
-        var bitmap = Assert.IsAssignableFrom<System.Windows.Media.Imaging.BitmapSource>(
-            imageDrawing.ImageSource);
-        Assert.Equal(2, bitmap.PixelWidth);
-        Assert.Equal(2, bitmap.PixelHeight);
-        Assert.Equal(1 + oleRequests.Count, imageDrawings.Length);
+        // The 2 x 2 picture, and the OLE object asked for in tiles of at most 1024 pixels at the print resolution.
         Assert.True(oleRequests.Count > 1);
         Assert.All(oleRequests, oleRequest =>
         {
             Assert.InRange(oleRequest.PixelWidth, 1, 1024);
             Assert.InRange(oleRequest.PixelHeight, 1, 1024);
         });
-        Assert.True(drawings.Count(item => item is GeometryDrawing) >= 2);
+        Assert.Equal(1 + oleRequests.Count, page.Images);
+        Assert.InRange(page.Paths - page.Images, 1, int.MaxValue);
     }
 
     [Fact]
@@ -751,21 +718,6 @@ public sealed class Direct2DRenderHostIntegrationTests
         }
 
         return false;
-    }
-
-    private static IEnumerable<Drawing> EnumerateDrawings(Drawing? drawing)
-    {
-        if (drawing is null)
-            yield break;
-
-        yield return drawing;
-        if (drawing is not DrawingGroup group)
-            yield break;
-        foreach (var child in group.Children)
-        {
-            foreach (var descendant in EnumerateDrawings(child))
-                yield return descendant;
-        }
     }
 
     private static bool ContainsGreenPixel(

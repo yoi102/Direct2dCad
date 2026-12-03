@@ -35,6 +35,35 @@ public sealed class PurgeCommandTests
     }
 
     [Fact]
+    public void PurgingThousandsOfUnusedLineTypesGrowsLinearly()
+    {
+        // Each line type's use was counted over every style, and undo put them back one name check at a time, so
+        // purging the scaled line types thousands of exploded references leave grew with the square of their count.
+        GrowthAssert.RoughlyLinear(1000, count =>
+        {
+            var document = CadDocument.Create("line types");
+            var kept = new List<StyleId>();
+            for (var i = 0; i < count; i++)
+            {
+                var used = document.CreateLineType($"Used {i}", [1 + i * 0.001, 0.5]);
+                kept.Add(document.CreateGraphicStyle($"Style {i}", CadColor.Red, CadLineWeight.Default, used));
+                document.CreateLineType($"Unused {i}", [2 + i * 0.001, 0.5]);
+            }
+            var purge = new PurgeDocumentCommand(() => new PurgeProtection(StyleIds: kept));
+            var lineTypes = document.LineTypes.Count;
+            return () =>
+            {
+                purge.Execute(document);
+                Assert.Equal(lineTypes - count, document.LineTypes.Count);
+                purge.Undo(document);
+                Assert.Equal(lineTypes, document.LineTypes.Count);
+                purge.Execute(document);
+                Assert.Equal(lineTypes - count, document.LineTypes.Count);
+            };
+        }, "Purging unused line types");
+    }
+
+    [Fact]
     public void AnEmptyLayerWithoutAPriorityComesBackWithoutOne()
     {
         var document = CadDocument.Create("priorities");

@@ -155,14 +155,43 @@ public sealed partial class HeadlessToolExecutionTests
     {
         using var workspace = new HeadlessWorkspace();
         workspace.CreateDocument("Print result");
-        workspace.PrintHandler = (_, _) => Task.FromResult(submitted);
+        workspace.PrintHandler = (_, _) => Task.FromResult(submitted ? new CadToolPrintResult(CadToolPrintStatus.Spooled) : CadToolPrintResult.NotSubmitted);
         var result = await Execute(new(workspace), "print_document", new { }, submitted);
         if (submitted)
         {
             Assert.True(result.GetProperty("result").GetProperty("submitted").GetBoolean());
+            Assert.Equal("spooled", result.GetProperty("result").GetProperty("status").GetString());
             Assert.False(result.GetProperty("result").GetProperty("completed").GetBoolean());
         }
-        else Assert.Equal("cancelled", result.GetProperty("code").GetString());
+        else
+        {
+            Assert.Equal("cancelled", result.GetProperty("code").GetString());
+            Assert.False(result.GetProperty("submitted").GetBoolean());
+        }
+    }
+
+    // A job canceled in the print queue was submitted: Avalonia's host returned false for it, which the tool told as
+    // "Print preview was cancelled; no job was submitted.". Failed and unreported jobs were submitted as well.
+    [Theory]
+    [InlineData(CadToolPrintStatus.Cancelled, false, "cancelled", "cancelled")]
+    [InlineData(CadToolPrintStatus.Failed, false, "failed", "print_failed")]
+    [InlineData(CadToolPrintStatus.Unknown, true, "unknown", null)]
+    public async Task PrintResultReportsWhatBecameOfASubmittedJob(CadToolPrintStatus status, bool success, string expected, string? code)
+    {
+        using var workspace = new HeadlessWorkspace();
+        workspace.CreateDocument("Print outcome");
+        workspace.PrintHandler = (_, _) => Task.FromResult(new CadToolPrintResult(status, status == CadToolPrintStatus.Failed ? "Out of paper" : null));
+        var result = await Execute(new(workspace), "print_document", new { }, success);
+        var body = success ? result.GetProperty("result") : result;
+        Assert.True(body.GetProperty("submitted").GetBoolean());
+        Assert.Equal(expected, body.GetProperty("status").GetString());
+        if (code is not null)
+        {
+            Assert.Equal(code, result.GetProperty("code").GetString());
+            Assert.DoesNotContain("no job was submitted", result.GetProperty("error").GetString());
+        }
+        if (status == CadToolPrintStatus.Failed)
+            Assert.Contains("Out of paper", result.GetProperty("error").GetString());
     }
 
     [Fact]
@@ -174,7 +203,7 @@ public sealed partial class HeadlessToolExecutionTests
         workspace.PrintHandler = (_, _) =>
         {
             cancellation.Cancel();
-            return Task.FromResult(true);
+            return Task.FromResult(new CadToolPrintResult(CadToolPrintStatus.Unknown));
         };
         var result = await new CadWorkspaceToolExecutor(workspace).ExecuteAsync(new("print", "print_document", "{}"), cancellation.Token);
         using var json = System.Text.Json.JsonDocument.Parse(result);

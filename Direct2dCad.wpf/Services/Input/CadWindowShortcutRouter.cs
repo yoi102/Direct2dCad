@@ -1,7 +1,12 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Media3D;
 using AvalonDock.Controls;
+using Direct2dCad.wpf.Controls;
+using MahApps.Metro.Controls;
 
 namespace Direct2dCad.wpf.Services.Input;
 
@@ -94,7 +99,8 @@ internal sealed class CadWindowShortcutRouter : IDisposable
 
     internal bool Process(Key key, ModifierKeys modifiers, DependencyObject? focusedElement)
     {
-        var shortcut = CadShortcutCatalog.Find(CadShortcutScope.Application, key, modifiers);
+        var shortcut = CadShortcutCatalog.Find(CadShortcutScope.Application, key, modifiers) ??
+                       DocumentHistoryShortcut(key, modifiers, focusedElement);
         if (shortcut is null || shortcut.Action is CadShortcutAction.Cancel or CadShortcutAction.Confirm) return false;
         if (_isModal()) return true;
         if (shortcut.Action is CadShortcutAction.NextPane or CadShortcutAction.PreviousPane)
@@ -108,6 +114,24 @@ internal sealed class CadWindowShortcutRouter : IDisposable
             !_commitProperty(focusedElement)) return true;
         command.Execute(null);
         return true;
+    }
+
+    /// <summary>
+    /// The canvas undo/redo gestures, which also undo the drawing from the panels around the canvas (properties,
+    /// layers), as the Avalonia window does. The canvas still handles its own. A text box keeps them for its own text
+    /// undo, except a numeric property editor's: what is typed there is already applied to the drawing.
+    /// </summary>
+    private static CadShortcut? DocumentHistoryShortcut(Key key, ModifierKeys modifiers, DependencyObject? focusedElement)
+    {
+        var shortcut = CadShortcutCatalog.Find(CadShortcutScope.Canvas, key, modifiers);
+        if (shortcut?.Action is not (CadShortcutAction.Undo or CadShortcutAction.Redo)) return null;
+        if (focusedElement is PasswordBox || focusedElement is TextBoxBase { TemplatedParent: not NumericUpDown }) return null;
+        for (var current = focusedElement; current is not null;
+             current = current is Visual or Visual3D ? VisualTreeHelper.GetParent(current) : LogicalTreeHelper.GetParent(current))
+        {
+            if (current is CadCanvas) return null;
+        }
+        return shortcut;
     }
 
     public void Dispose()

@@ -181,6 +181,9 @@ public partial class MainWindow
             CadShortcutAction.Print => tab?.PrintCommand,
             CadShortcutAction.CloseDocument => tab is null ? null : _viewModel.CloseCurrentEditorDocumentCommand,
             CadShortcutAction.OpenSettings => _viewModel.OpenUserSettingsDialogCommand,
+            // The canvas gestures the router accepts outside the canvas (see CadWindowShortcutRouter).
+            CadShortcutAction.Undo => tab?.UndoCommand,
+            CadShortcutAction.Redo => tab?.RedoCommand,
             _ => null
         };
     }

@@ -188,7 +188,7 @@ public sealed class CadPdfExporter
         private readonly Dictionary<PdfFont, int> _fonts = [];
         private readonly Dictionary<CadGradientFillStyle, (string Name, int Id)> _gradientShadings =
             new(ReferenceEqualityComparer.Instance);
-        private readonly Dictionary<(CadGradientFillStyle Gradient, int Opacity), (string Name, int Id)> _gradientMasks = [];
+        private readonly Dictionary<(CadGradientFillStyle Gradient, int Opacity, string Box), (string Name, int Id)> _gradientMasks = [];
         // Objects that pages refer to, written after the pages (a page's content stream is open while it is built).
         private readonly List<Action> _deferredObjects = [];
 
@@ -308,14 +308,19 @@ public sealed class CadPdfExporter
 
         /// <summary>
         /// A graphics state whose luminosity soft mask holds the stop alphas of <paramref name="gradient"/>, laid out
-        /// as its colour shading, with <paramref name="opacity"/> (0-255) on top.
+        /// as its colour shading, with <paramref name="opacity"/> (0-255) on top. <paramref name="shapeBox"/> is the
+        /// filled shape's frame in gradient space; outside the mask's box nothing would be painted.
         /// </summary>
-        public (string Name, int Id) GetGradientMaskState(CadGradientFillStyle gradient, int opacity)
+        public (string Name, int Id) GetGradientMaskState(CadGradientFillStyle gradient, int opacity, CadRectD shapeBox)
         {
-            if (!_gradientMasks.TryGetValue((gradient, opacity), out var state))
+            // The box leaves room around the shape. Shapes of one centred gradient share one box, and so one mask.
+            var margin = Math.Max(Math.Max(shapeBox.Width, shapeBox.Height), 1.0);
+            var box = shapeBox.Inflate(margin);
+            var boxText = $"{F(box.MinX)} {F(box.MinY)} {F(box.MaxX)} {F(box.MaxY)}";
+            if (!_gradientMasks.TryGetValue((gradient, opacity, boxText), out var state))
             {
                 state = ($"GM{_gradientMasks.Count + 1}", Reserve());
-                _gradientMasks[(gradient, opacity)] = state;
+                _gradientMasks[(gradient, opacity, boxText)] = state;
                 var stateId = state.Id;
                 var formId = Reserve();
                 var alphaId = Reserve();
@@ -324,9 +329,8 @@ public sealed class CadPdfExporter
                 {
                     WriteObject(stateId,
                         $"<< /Type /ExtGState /ca {F(opacity / 255.0)} /SMask << /Type /Mask /S /Luminosity /G {formId} 0 R >> >>");
-                    // The shape lies inside the unit square; the box leaves room around it.
                     WriteStream(formId,
-                        "/Type /XObject /Subtype /Form /BBox [-1 -1 2 2] /Group << /S /Transparency /CS /DeviceGray >> " +
+                        $"/Type /XObject /Subtype /Form /BBox [{boxText}] /Group << /S /Transparency /CS /DeviceGray >> " +
                         $"/Resources << /Shading << /A {alphaId} 0 R >> >> ",
                         compress: false,
                         static stream => stream.Write("/A sh\n"u8));
@@ -650,6 +654,14 @@ public sealed class CadPdfExporter
             if (_buffer.Length - _length < CadExportGeometryHelper.NumberBufferLength + 1)
                 Flush();
             _length += CadExportGeometryHelper.FormatNumber(value, _buffer.AsSpan(_length));
+            _buffer[_length++] = (byte)' ';
+        }
+
+        public void Num(double value, int decimals)
+        {
+            if (_buffer.Length - _length < CadExportGeometryHelper.NumberBufferLength + 1)
+                Flush();
+            _length += CadExportGeometryHelper.FormatNumber(value, decimals, _buffer.AsSpan(_length));
             _buffer[_length++] = (byte)' ';
         }
 
@@ -986,13 +998,18 @@ public sealed class CadPdfExporter
             _w.Op("Q\n"u8);
         }
 
-        // An axial or radial shading laid out in the unit square of CadGradientFillLayout (as the screen, print and
-        // SVG lay it out), painted through the entity's path. The first colour alone stood in for every gradient.
+        // An axial or radial shading laid out in the gradient space of CadGradientFillLayout and placed, scale and
+        // centre offset included, as the screen and SVG place it; /Extend continues the end colours as they do. It is
+        // painted through the entity's path. The first colour alone stood in for every gradient. The placement matrix
+        // keeps seven significant digits however small the gradient is on the page (CadExportGeometryHelper
+        // .MatrixDecimals); CadGradientFillLayout keeps its scale and offset within single precision.
         private void EmitGradientFill(
             CadEntity entity, CadGradientFillStyle gradient, CadMatrixD transform, double opacity, bool evenOdd)
         {
-            var unitSquareToPage = CadGradientFillLayout.GetUnitSquareToOwner(entity) * transform * _toPage;
-            if (!unitSquareToPage.TryInvert(out _))
+            var frame = CadGradientFillLayout.GetFrameBounds(entity);
+            var gradientToFrame = CadGradientFillLayout.GetGradientToFrame(frame, gradient);
+            var gradientToPage = gradientToFrame * CadGradientFillLayout.GetFrameToOwner(entity) * transform * _toPage;
+            if (!CadExportGeometryHelper.IsFiniteAndInvertible(gradientToPage) || !gradientToFrame.TryInvert(out var frameToGradient))
                 return;
             var (shadingName, shadingId) = file.GetGradientShading(gradient);
             Shadings[shadingName] = shadingId;
@@ -1000,7 +1017,13 @@ public sealed class CadPdfExporter
             _w.Op("q "u8);
             AppendEntityPath(entity, transform);
             _w.Op(evenOdd ? "W* n "u8 : "W n "u8);
-            AppendMatrix(unitSquareToPage);
+            var decimals = CadExportGeometryHelper.MatrixDecimals(gradientToPage);
+            _w.Num(gradientToPage.M11, decimals);
+            _w.Num(gradientToPage.M12, decimals);
+            _w.Num(gradientToPage.M21, decimals);
+            _w.Num(gradientToPage.M22, decimals);
+            _w.Num(gradientToPage.OffsetX, decimals);
+            _w.Num(gradientToPage.OffsetY, decimals);
             _w.Op("cm "u8);
             var alpha = gradient.Stops[0].Color.A;
             if (gradient.Stops.All(stop => stop.Color.A == alpha))
@@ -1009,10 +1032,10 @@ public sealed class CadPdfExporter
             }
             else
             {
-                // Stops of different opacity: a luminosity soft mask of their alphas, set in this unit-square space
-                // so the mask lies where the colours do.
+                // Stops of different opacity: a luminosity soft mask of their alphas, set in this gradient space so
+                // the mask lies where the colours do, over a box that holds the whole shape.
                 var (maskName, maskId) = file.GetGradientMaskState(
-                    gradient, Math.Clamp((int)Math.Round(opacity * 255), 0, 255));
+                    gradient, Math.Clamp((int)Math.Round(opacity * 255), 0, 255), frame.Transform(frameToGradient));
                 ExtGStates[maskName] = maskId;
                 _w.Byte((byte)'/');
                 _w.Op(Encoding.ASCII.GetBytes(maskName));

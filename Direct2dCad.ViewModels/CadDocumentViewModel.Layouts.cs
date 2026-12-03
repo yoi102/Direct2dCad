@@ -3,6 +3,7 @@ using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor;
+using Direct2dCad.Lang;
 using Direct2dCad.Rendering.Transient;
 using Direct2dCad.ViewModels.Enums;
 
@@ -81,7 +82,7 @@ public partial class CadDocumentViewModel
         RefreshPointerWorldStatus();
         RequestRender();
         RaiseInteractionStateChanged();
-        PublishInteractionActivity($"Activate layout viewport {viewport.Id.Value}");
+        PublishInteractionActivity(CadUiText.Format(LangKeys.InteractionActivateViewportFormat, viewport.Id.Value));
     }
 
     public void ExitLayoutViewport()
@@ -97,7 +98,7 @@ public partial class CadDocumentViewModel
         RefreshPointerWorldStatus();
         RequestRender();
         RaiseInteractionStateChanged();
-        PublishInteractionActivity("Return to paper space");
+        PublishInteractionActivity(CadUiText.Get(LangKeys.InteractionReturnToPaperSpace));
     }
 
     public void SetPreferredLayoutViewport(LayoutViewportId viewportId)
@@ -138,7 +139,7 @@ public partial class CadDocumentViewModel
             ExitLayoutViewport();
         SetToolMode(CadCanvasToolMode.LayoutViewport);
         _layoutViewportCreation.Begin();
-        PublishInteractionActivity("MVIEW: specify the first corner");
+        PublishInteractionActivity(CadUiText.Get(LangKeys.MviewFirstCornerPrompt));
         RequestRender();
     }
 
@@ -151,14 +152,14 @@ public partial class CadDocumentViewModel
             ActiveLayoutId is not { } layoutId ||
             IsLayoutViewportActive)
         {
-            StepInputError = "MVIEW requires an active paper layout and a pending corner step.";
+            StepInputError = CadUiText.Get(LangKeys.MviewNoPendingCorner);
             return false;
         }
 
         var layout = CadEditor.Document.GetLayout(layoutId);
         if (explicitInput && !layout.PaperBounds.Contains(raw))
         {
-            StepInputError = "The viewport corner must lie within the paper bounds.";
+            StepInputError = CadUiText.Get(LangKeys.MviewCornerOutsidePaper);
             return false;
         }
         var point = new CadPointD(
@@ -168,7 +169,7 @@ public partial class CadDocumentViewModel
         {
             _layoutViewportCreation.SetFirstCorner(point);
             _lastCommandLineInputPoint = new(point.X, point.Y);
-            PublishInteractionActivity("MVIEW: specify the opposite corner");
+            PublishInteractionActivity(CadUiText.Get(LangKeys.MviewOppositeCornerPrompt));
             RequestOverlayRender();
             return true;
         }
@@ -177,8 +178,7 @@ public partial class CadDocumentViewModel
         var minimumPaperSize = explicitInput ? 1e-9 : 8.0 / Math.Max(CadEditor.Viewport.Zoom, 1e-6);
         if (bounds.Width < minimumPaperSize || bounds.Height < minimumPaperSize)
         {
-            StepInputError = explicitInput ? "The viewport must have nonzero width and height."
-                : "The viewport must be at least eight screen pixels across.";
+            StepInputError = CadUiText.Get(explicitInput ? LangKeys.MviewEmptyViewport : LangKeys.MviewViewportTooSmall);
             return false;
         }
 
@@ -193,7 +193,7 @@ public partial class CadDocumentViewModel
         _layoutViewportCreation.BeginAdjusting(viewportId);
         ActivateLayoutViewport(viewportId);
         _lastCommandLineInputPoint = new(point.X, point.Y);
-        PublishInteractionActivity("MVIEW: use the wheel and right-drag to adjust; click to finish");
+        PublishInteractionActivity(CadUiText.Get(LangKeys.MviewAdjustPrompt));
         return true;
     }
 
@@ -206,7 +206,7 @@ public partial class CadDocumentViewModel
         if (IsLayoutViewportActive)
             ExitLayoutViewport();
         SetToolMode(CadCanvasToolMode.Select);
-        PublishInteractionActivity("MVIEW complete");
+        PublishInteractionActivity(CadUiText.Get(LangKeys.MviewComplete));
     }
 
     public bool CanActivateDoubleClickObjectOrSpace => CadCanvasToolMode == CadCanvasToolMode.Select &&

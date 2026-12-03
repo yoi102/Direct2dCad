@@ -153,7 +153,7 @@ public partial class EditorTabViewModel
             var snapshot = await CreateExportSnapshotAsync(title);
             if (_disposed)
                 return;
-            var options = CreateSvgExportOptions(ResolveExportSpace(), CreateOleRasterizer());
+            var options = CreateSvgExportOptions();
             var report = await Operation.RunAsync(title, ct => new CadSvgExporter().ExportToFileAsync(snapshot, path, options, expected, ct));
             await ShowExportLossesAsync(report, title);
             _snackbarService.Enqueue(string.Format(CultureInfo.CurrentCulture, CadUiText.Get("ExportedFormat"), Path.GetFileName(path)));
@@ -175,7 +175,7 @@ public partial class EditorTabViewModel
             var snapshot = await CreateExportSnapshotAsync(title);
             if (_disposed)
                 return;
-            var options = CreatePdfExportOptions(ResolveExportSpace(), CreateOleRasterizer());
+            var options = CreatePdfExportOptions();
             var report = await Operation.RunAsync(title, ct => new CadPdfExporter().ExportToFileAsync(snapshot, path, options, expected, ct));
             await ShowExportLossesAsync(report, title);
             _snackbarService.Enqueue(string.Format(CultureInfo.CurrentCulture, CadUiText.Get("ExportedFormat"), Path.GetFileName(path)));
@@ -220,6 +220,12 @@ public partial class EditorTabViewModel
     /// </summary>
     internal (LayoutId? LayoutId, BlockId OwnerBlockId) ResolveExportSpace() =>
         (CadDocumentViewModel.ActiveLayoutId, CadDocumentViewModel.CadEditor.ActiveOwnerBlockId);
+
+    /// <summary>The options of Export SVG; the export_svg tool exports with the same ones.</summary>
+    internal CadSvgExportOptions CreateSvgExportOptions() => CreateSvgExportOptions(ResolveExportSpace(), CreateOleRasterizer());
+
+    /// <summary>The options of Export PDF; the export_pdf tool exports with the same ones.</summary>
+    internal CadPdfExportOptions CreatePdfExportOptions() => CreatePdfExportOptions(ResolveExportSpace(), CreateOleRasterizer());
 
     internal static CadSvgExportOptions CreateSvgExportOptions(
         (LayoutId? LayoutId, BlockId OwnerBlockId) space,

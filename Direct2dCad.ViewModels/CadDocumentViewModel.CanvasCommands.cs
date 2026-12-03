@@ -45,7 +45,7 @@ public partial class CadDocumentViewModel
         ClearInteractionState(clearClipboard: false);
         EndPan();
         RaiseInteractionStateChanged(clearBlockDefinitionSelection: true);
-        PublishInteractionActivity("Cancel current interaction");
+        PublishInteractionActivity(CadUiText.Get(LangKeys.InteractionCancelCurrent));
         return new CadCanvasInteractionResult(
             true,
             ReleaseMouseCapture: true,
@@ -104,7 +104,7 @@ public partial class CadDocumentViewModel
         StepInputError = "";
         RaiseInteractionStateChanged();
         RequestOverlayRender();
-        PublishInteractionActivity("Undo current drawing point");
+        PublishInteractionActivity(CadUiText.Get(LangKeys.InteractionUndoDrawingPoint));
         return CadCanvasInteractionResult.HandledOnly;
     }
 

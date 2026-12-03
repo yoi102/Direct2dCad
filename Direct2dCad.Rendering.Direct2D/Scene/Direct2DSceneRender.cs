@@ -100,6 +100,13 @@ public sealed partial class Direct2DSceneRender : CadRender, ICadGeometryResourc
         set => _styleResources.IsVectorOutput = value;
     }
 
+    /// <summary>See <see cref="Direct2DStyleResourceCache.VectorHatchBudget"/>.</summary>
+    internal Direct2DVectorHatchBudget? VectorHatchBudget
+    {
+        get => _styleResources.VectorHatchBudget;
+        set => _styleResources.VectorHatchBudget = value;
+    }
+
     /// <summary>See <see cref="Direct2DOleRenderer.RasterPixelScale"/>.</summary>
     internal double OleRasterPixelScale
     {

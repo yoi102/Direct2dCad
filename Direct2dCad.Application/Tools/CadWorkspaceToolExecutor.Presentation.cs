@@ -365,18 +365,39 @@ public sealed partial class CadWorkspaceToolExecutor
     private async Task<string> PrintDocumentAsync(JsonElement args, CancellationToken token)
     {
         var document = ResolveDocument(args);
-        var submitted = await _workspace.PrintDocumentAsync(document.DocumentId, token);
-        if (!submitted) token.ThrowIfCancellationRequested();
-        return submitted ? Success(new { document_id = document.DocumentId, submitted = true, status = "submitted", completed = false }) :
-            Direct2dCad.AI.Contracts.CadJson.Serialize(new
+        var result = await _workspace.PrintDocumentAsync(document.DocumentId, token);
+        if (!result.Submitted) token.ThrowIfCancellationRequested();
+        // completed stays false: no status says the paper is out, only that the job spooled.
+        return result.Status switch
+        {
+            CadToolPrintStatus.Spooled => Success(new { document_id = document.DocumentId, submitted = true, status = "spooled", completed = false }),
+            CadToolPrintStatus.Unknown => Success(new
+            {
+                document_id = document.DocumentId,
+                submitted = true,
+                status = "unknown",
+                completed = false,
+                note = "The job was submitted but the print system did not report its outcome in time; check the print queue."
+            }),
+            CadToolPrintStatus.Cancelled => PrintFailure(document.DocumentId, "cancelled", "cancelled",
+                "The print job was submitted and then cancelled in the print queue."),
+            CadToolPrintStatus.Failed => PrintFailure(document.DocumentId, "failed", "print_failed",
+                string.IsNullOrWhiteSpace(result.Error)
+                    ? "The print job was submitted but the print system reported it failed."
+                    : $"The print job was submitted but failed: {result.Error}"),
+            _ => Direct2dCad.AI.Contracts.CadJson.Serialize(new
             {
                 success = false,
                 error = "Print preview was cancelled; no job was submitted.",
                 code = "cancelled",
                 document_id = document.DocumentId,
                 submitted = false
-            });
+            })
+        };
     }
+
+    private static string PrintFailure(string documentId, string status, string code, string error) =>
+        Direct2dCad.AI.Contracts.CadJson.Serialize(new { success = false, error, code, document_id = documentId, submitted = true, status });
 
     private static double PresentationNumber(JsonElement args, string key, double fallback) =>
         args.TryGetProperty(key, out var value) ? value.GetDouble() : fallback;

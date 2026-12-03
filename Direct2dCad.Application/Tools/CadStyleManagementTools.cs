@@ -302,8 +302,10 @@ internal static class CadStyleManagementTools
                 : CadGradientKind.Linear,
             stops,
             CadAngles.ToRadians(OptionalFinite(arguments, "angle_degrees", 0)),
-            OptionalPositive(arguments, "scale", 1),
-            new CadPointD(OptionalFinite(arguments, "origin_x", 0), OptionalFinite(arguments, "origin_y", 0)),
+            CadWorkspaceToolExecutor.OptionalGradientScale(arguments, "scale"),
+            new CadPointD(
+                CadWorkspaceToolExecutor.OptionalGradientOrigin(arguments, "origin_x"),
+                CadWorkspaceToolExecutor.OptionalGradientOrigin(arguments, "origin_y")),
             OptionalBool(arguments, "centered", true));
     }
 
@@ -454,6 +456,11 @@ internal static class CadStyleManagementTools
         }
     }
 
+    // A hatch pattern is anchored at the fill frame's top-left corner plus this offset; a gradient's centre moves by it.
+    private static string FillOriginDescription(string axis) =>
+        $"Hatch: offset of the pattern's anchor from the fill frame's top-left corner along {axis}, in millimetres. Gradient: " +
+        CadWorkspaceToolExecutor.GradientOriginDescription(axis);
+
     private static object FillCreationSchema() => new
     {
         type = "object",
@@ -464,10 +471,19 @@ internal static class CadStyleManagementTools
             ["mode"] = new { type = "string", @enum = new[] { "solid", "hatch", "gradient" } },
             ["color"] = StringSchema("Solid or hatch foreground color"),
             ["pattern"] = StringSchema("Existing hatch pattern name or ID"),
-            ["scale"] = new { type = "number", exclusiveMinimum = 0.0 },
-            ["angle_degrees"] = new { type = "number" },
-            ["origin_x"] = new { type = "number" },
-            ["origin_y"] = new { type = "number" },
+            ["scale"] = new
+            {
+                type = "number",
+                exclusiveMinimum = 0.0,
+                description = "Hatch: pattern scale. Gradient: " + CadWorkspaceToolExecutor.GradientScaleDescription
+            },
+            ["angle_degrees"] = new
+            {
+                type = "number",
+                description = "Hatch: pattern angle in counter-clockwise degrees. Gradient: " + CadWorkspaceToolExecutor.GradientAngleDescription
+            },
+            ["origin_x"] = new { type = "number", description = FillOriginDescription("X") },
+            ["origin_y"] = new { type = "number", description = FillOriginDescription("Y") },
             ["annotative"] = new { type = "boolean" },
             ["gradient_kind"] = new { type = "string", @enum = new[] { "linear", "radial" } },
             ["stops"] = new
@@ -480,7 +496,7 @@ internal static class CadStyleManagementTools
                     ["color"] = StringSchema("Stop color, #RRGGBB or #AARRGGBB")
                 }, ["offset", "color"])
             },
-            ["centered"] = new { type = "boolean" }
+            ["centered"] = new { type = "boolean", description = "Gradient only. " + CadWorkspaceToolExecutor.GradientCenteredDescription("origin_x/origin_y") }
         },
         required = new[] { "name", "mode" },
         allOf = new object[]

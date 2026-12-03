@@ -18,7 +18,10 @@ public interface IEntitySettingsPropertySectionViewModel
 {
     int ZIndex { get; set; }
     bool IsVisible { get; set; }
+    /// <summary>False for a locked entity (or one on a locked or frozen layer): the section is read-only but its lock.</summary>
+    bool IsEditable => true;
     bool SupportsEntityLock => false;
+    /// <summary>Whether the lock may change, whatever <see cref="IsEditable"/> says: a locked entity can be unlocked.</summary>
     bool CanChangeEntityLock => false;
     bool IsLocked { get => false; set { } }
     bool SupportsGeometryOrientation => false;

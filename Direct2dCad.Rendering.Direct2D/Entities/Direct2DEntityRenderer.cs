@@ -56,7 +56,8 @@ internal sealed class Direct2DEntityRenderer(
         CadRenderOptions options,
         ID2D1Brush? strokeBrushOverride = null,
         float? strokeWidthOverride = null,
-        CadColor? strokeColorOverride = null)
+        CadColor? strokeColorOverride = null,
+        Direct2DLineTypeOverride? lineTypeOverride = null)
     {
         // Most primitives already use the current world transform. Reapplying
         // it for every entity splits Direct2D's drawing batches unnecessarily.
@@ -66,7 +67,7 @@ internal sealed class Direct2DEntityRenderer(
         if (!TryGetGeometryRotation(entity, CadVectorD.Zero, out var rotation))
         {
             DrawCore(context, document, entity, resources, viewport, options,
-                strokeBrushOverride, strokeWidthOverride, strokeColorOverride);
+                strokeBrushOverride, strokeWidthOverride, strokeColorOverride, lineTypeOverride);
             return;
         }
 
@@ -75,7 +76,7 @@ internal sealed class Direct2DEntityRenderer(
         try
         {
             DrawCore(context, document, entity, resources, viewport, options,
-                strokeBrushOverride, strokeWidthOverride, strokeColorOverride);
+                strokeBrushOverride, strokeWidthOverride, strokeColorOverride, lineTypeOverride);
         }
         finally
         {
@@ -85,10 +86,13 @@ internal sealed class Direct2DEntityRenderer(
 
     private void DrawCore(ID2D1DeviceContext context, CadDocument document, CadEntity entity,
         Direct2DResourceCache.EntityResourceBucket resources, CadViewport viewport, CadRenderOptions options,
-        ID2D1Brush? strokeBrushOverride, float? strokeWidthOverride, CadColor? strokeColorOverride)
+        ID2D1Brush? strokeBrushOverride, float? strokeWidthOverride, CadColor? strokeColorOverride,
+        Direct2DLineTypeOverride? lineTypeOverride)
     {
         var strokeBrush = strokeBrushOverride ?? resources.StrokeBrush;
         var strokeWidth = strokeWidthOverride ?? resources.StrokeWidth;
+        var graphicLineType = Direct2DLineTypeOverride.Resolve(lineTypeOverride, resources);
+        var hasGraphicLineType = Direct2DLineTypeOverride.HasLineType(lineTypeOverride, resources);
         var transform = context.Transform;
         var renderDetail = Direct2DEntityLevelOfDetail.Resolve(
             entity,
@@ -118,7 +122,7 @@ internal sealed class Direct2DEntityRenderer(
             FillBounds(context, shapeText.InvertedBackgroundBounds, strokeBrush);
             var invertedBrush = styleResources.GetBrush(context, options.BackgroundColorOverride ?? document.ViewSettings.BackgroundColor);
             var resolvedStrokeWidth = ResolveStrokeWidth(strokeWidth, viewport, options, _blockStrokeScale);
-            if (resources.GraphicLineTypeStrokeStyle is not null ||
+            if (hasGraphicLineType ||
                 !options.EnableGeometryRealizations ||
                 !resourceCache.TryDrawStrokedGeometry(
                     context,
@@ -142,7 +146,7 @@ internal sealed class Direct2DEntityRenderer(
         switch (entity)
         {
             case CadLine line:
-                DrawLine(context, transform, line, resources, viewport, options, strokeBrush, strokeWidth);
+                DrawLine(context, transform, line, resources, viewport, options, strokeBrush, strokeWidth, graphicLineType);
                 return;
             case CadCircle circle:
                 DrawEllipse(
@@ -154,7 +158,8 @@ internal sealed class Direct2DEntityRenderer(
                     viewport,
                     options,
                     strokeBrush,
-                    strokeWidth);
+                    strokeWidth,
+                    graphicLineType);
                 return;
             case CadEllipse ellipse:
                 DrawEllipse(
@@ -166,7 +171,8 @@ internal sealed class Direct2DEntityRenderer(
                     viewport,
                     options,
                     strokeBrush,
-                    strokeWidth);
+                    strokeWidth,
+                    graphicLineType);
                 return;
             case CadArc { IsFullCircle: true } arc:
                 DrawEllipse(
@@ -178,10 +184,12 @@ internal sealed class Direct2DEntityRenderer(
                     viewport,
                     options,
                     strokeBrush,
-                    strokeWidth);
+                    strokeWidth,
+                    graphicLineType);
                 return;
             case CadRectangle rectangle:
-                DrawRectangle(context, transform, rectangle, resources, viewport, options, strokeBrush, strokeWidth);
+                DrawRectangle(context, transform, rectangle, resources, viewport, options, strokeBrush, strokeWidth,
+                    graphicLineType);
                 return;
             case CadImage image:
                 DrawImage(context, image, resources);
@@ -207,10 +215,12 @@ internal sealed class Direct2DEntityRenderer(
             var strokeStyle = ResolveStrokeStyleFromLod(
                 entity,
                 resources,
+                graphicLineType,
                 resolvedStrokeWidth,
                 useLevelOfDetailStrokeStyle);
-            if (Direct2DVisiblePolylineStroke.TryDraw(context, resourceCache.Factory, entity,
-                    geometry, resources, viewport, strokeBrush, resolvedStrokeWidth, strokeStyle))
+            if (!hasGraphicLineType &&
+                Direct2DVisiblePolylineStroke.TryDraw(context, resourceCache.Factory, entity,
+                    geometry, resources, viewport, strokeBrush, resolvedStrokeWidth, strokeStyle, lineTypeOverride))
                 return;
             // A custom graphic line type is not part of the realization key. Do
             // not reuse a realization built for another dash pattern; draw it
@@ -218,7 +228,7 @@ internal sealed class Direct2DEntityRenderer(
             // A screen-constant stroke on a very long path would be widened and
             // tessellated again for almost every zoom tick, exceeding the batch
             // budget in a single native call. Draw it directly instead.
-            var canUseStrokeRealization = resources.GraphicLineTypeStrokeStyle is null &&
+            var canUseStrokeRealization = !hasGraphicLineType &&
                 !(entity is CadPolyline { Points.Count: >= Direct2DVisiblePolylineStroke.MinimumPointCount } &&
                   StrokeWidthChangesWithScale(strokeWidth, resolvedStrokeWidth, options));
             if (!options.EnableGeometryRealizations ||
@@ -356,14 +366,15 @@ internal sealed class Direct2DEntityRenderer(
         CadViewport viewport,
         CadRenderOptions options,
         ID2D1Brush? strokeBrush,
-        float strokeWidth)
+        float strokeWidth,
+        CadLineTypeDefinition? graphicLineType)
     {
         if (strokeBrush is null)
             return;
         // A straight line is undone exactly by the block scale across it, also under a non-uniform scale.
         var width = ResolveStrokeWidth(strokeWidth, viewport, options, _blockStroke == Direct2DBlockStrokeTransform.Identity
             ? 1.0 : _blockStroke.LineScale(line.End.X - line.Start.X, line.End.Y - line.Start.Y));
-        var strokeStyle = ResolveStrokeStyle(transform, line, resources, options, width);
+        var strokeStyle = ResolveStrokeStyle(transform, line, resources, graphicLineType, options, width);
         // The mirrored CAD view puts DrawLine on Direct2D's slow path; a device-space stroke of the same
         // pixel width draws the identical line about six times faster. See Direct2DLineSubmission.
         if (Direct2DLineSubmission.TryGetMirroredSimilarityScale(transform, out var scale) &&
@@ -411,7 +422,8 @@ internal sealed class Direct2DEntityRenderer(
         CadViewport viewport,
         CadRenderOptions options,
         ID2D1Brush? strokeBrush,
-        float strokeWidth)
+        float strokeWidth,
+        CadLineTypeDefinition? graphicLineType)
     {
         if (resources.HatchBrush is not null && resources.Geometry is not null)
         {
@@ -439,7 +451,7 @@ internal sealed class Direct2DEntityRenderer(
                 ellipse,
                 strokeBrush,
                 resolvedStrokeWidth,
-                ResolveStrokeStyle(transform, entity, resources, options, resolvedStrokeWidth));
+                ResolveStrokeStyle(transform, entity, resources, graphicLineType, options, resolvedStrokeWidth));
         }
     }
 
@@ -451,7 +463,8 @@ internal sealed class Direct2DEntityRenderer(
         CadViewport viewport,
         CadRenderOptions options,
         ID2D1Brush? strokeBrush,
-        float strokeWidth)
+        float strokeWidth,
+        CadLineTypeDefinition? graphicLineType)
     {
         var bounds = rectangle.FrameBounds;
         if (bounds.IsEmpty)
@@ -478,6 +491,7 @@ internal sealed class Direct2DEntityRenderer(
                     transform,
                     rectangle,
                     resources,
+                    graphicLineType,
                     options,
                     resolvedStrokeWidth);
                 if (strokeStyle is null)
@@ -506,7 +520,7 @@ internal sealed class Direct2DEntityRenderer(
                 rect,
                 strokeBrush,
                 resolvedStrokeWidth,
-                ResolveStrokeStyle(transform, rectangle, resources, options, resolvedStrokeWidth));
+                ResolveStrokeStyle(transform, rectangle, resources, graphicLineType, options, resolvedStrokeWidth));
         }
     }
 
@@ -514,26 +528,32 @@ internal sealed class Direct2DEntityRenderer(
         Matrix3x2 transform,
         CadEntity entity,
         Direct2DResourceCache.EntityResourceBucket resources,
+        CadLineTypeDefinition? graphicLineType,
         CadRenderOptions options,
         float strokeWidth,
         bool geometrySimplified = false)
     {
-        if (resources.GraphicLineType is { } lineType)
-            return styleResources.GetLineTypeStrokeStyle(resourceCache.Factory, lineType, strokeWidth);
+        if (graphicLineType is not null)
+            return styleResources.GetLineTypeStrokeStyle(resourceCache.Factory, graphicLineType, strokeWidth, entity.StrokeStyle);
 
         var useLevelOfDetail = geometrySimplified ||
                                Direct2DEntityLevelOfDetail.ShouldSimplifyStrokeStyle(entity, transform, options);
-        return ResolveStrokeStyleFromLod(entity, resources, strokeWidth, useLevelOfDetail);
+        return ResolveStrokeStyleFromLod(entity, resources, graphicLineType, strokeWidth, useLevelOfDetail);
     }
 
+    // graphicLineType: the resources' own (Direct2DResourceCache.EntityResourceBucket.GraphicLineType), or the one a
+    // block gives its layer-0 child in its place. It replaces the entity's dash style only: the entity's caps and join
+    // stay, as in export (CadExportGeometryHelper.TryResolveAppearance), and at any level of detail, which must not
+    // turn a line type's dashes into a solid line.
     private ID2D1StrokeStyle? ResolveStrokeStyleFromLod(
         CadEntity entity,
         Direct2DResourceCache.EntityResourceBucket resources,
+        CadLineTypeDefinition? graphicLineType,
         float strokeWidth,
         bool useLevelOfDetail)
     {
-        if (resources.GraphicLineType is { } lineType)
-            return styleResources.GetLineTypeStrokeStyle(resourceCache.Factory, lineType, strokeWidth);
+        if (graphicLineType is not null)
+            return styleResources.GetLineTypeStrokeStyle(resourceCache.Factory, graphicLineType, strokeWidth, entity.StrokeStyle);
 
         return useLevelOfDetail
             ? styleResources.GetLevelOfDetailStrokeStyle(resourceCache.Factory, entity.StrokeStyle)
@@ -765,7 +785,8 @@ internal sealed class Direct2DEntityRenderer(
             statistics,
             styleResources.CanStrokeInDeviceSpace,
             viewMarginPixels: styleResources.ViewMarginPixels,
-            vectorOutput: styleResources.IsVectorOutput);
+            vectorOutput: styleResources.IsVectorOutput,
+            vectorHatchBudget: styleResources.VectorHatchBudget);
     }
 
     private static void FillBounds(ID2D1DeviceContext context, CadRectD bounds, ID2D1Brush brush)

@@ -1440,6 +1440,15 @@
   <data name="PrintFailed" xml:space="preserve">
     <value>打印失败</value>
   </data>
+  <data name="PrintFailedNoReason" xml:space="preserve">
+    <value>打印失败。打印系统未给出原因。</value>
+  </data>
+  <data name="PrintCancelled" xml:space="preserve">
+    <value>打印已取消。</value>
+  </data>
+  <data name="PrintOutcomeUnknown" xml:space="preserve">
+    <value>打印任务已提交，但打印系统未报告其是否完成。请查看打印队列。</value>
+  </data>
   <data name="SaveCompatibleCopy" xml:space="preserve"><value>另存兼容副本</value></data>
   <data name="CompatibilityReadOnly" xml:space="preserve"><value>此图纸包含当前版本未识别的内容，已只读打开。</value></data>
   <data name="CompatibilityCopyWarning" xml:space="preserve"><value>兼容副本仅保留已支持的内容，原图纸保持不变。</value></data>
@@ -1608,6 +1617,17 @@
   <data name="HelpTEXT" xml:space="preserve"><value>在属性中填写文字，点击放置。</value></data>
   <data name="HelpORIGIN" xml:space="preserve"><value>指定图纸原点。</value></data>
   <data name="HelpMVIEW" xml:space="preserve"><value>在图纸空间指定模型视口矩形。</value></data>
+  <data name="MviewFirstCornerPrompt" xml:space="preserve"><value>MVIEW：指定第一个角点</value></data>
+  <data name="MviewOppositeCornerPrompt" xml:space="preserve"><value>MVIEW：指定对角点</value></data>
+  <data name="MviewAdjustPrompt" xml:space="preserve"><value>MVIEW：用滚轮和右键拖动调整视图；单击完成</value></data>
+  <data name="MviewComplete" xml:space="preserve"><value>MVIEW 已完成</value></data>
+  <data name="MviewNoPendingCorner" xml:space="preserve"><value>MVIEW 需要当前的图纸空间布局和待指定的角点。</value></data>
+  <data name="MviewCornerOutsidePaper" xml:space="preserve"><value>视口角点必须位于纸张范围内。</value></data>
+  <data name="MviewEmptyViewport" xml:space="preserve"><value>视口的宽度和高度不能为零。</value></data>
+  <data name="MviewViewportTooSmall" xml:space="preserve"><value>视口的宽度和高度至少需要 8 个屏幕像素。</value></data>
+  <data name="MviewNeedsPaperLayout" xml:space="preserve"><value>MVIEW 需要当前处于图纸布局。</value></data>
+  <data name="InteractionActivateViewportFormat" xml:space="preserve"><value>激活布局视口 {0}</value></data>
+  <data name="InteractionReturnToPaperSpace" xml:space="preserve"><value>返回图纸空间</value></data>
   <data name="HelpDONE" xml:space="preserve"><value>完成当前步骤或结束连续操作。</value></data>
   <data name="HelpCANCEL" xml:space="preserve"><value>取消预览并返回选择；已提交编辑保留，可单独撤销。</value></data>
   <data name="HelpOFFSET" xml:space="preserve"><value>距离 → 对象 → 一侧预览 → 点击。DONE 结束；每次点击可单独撤销。</value></data>
@@ -1753,6 +1773,28 @@
   <data name="GripEditPrompt" xml:space="preserve"><value>移动控制点或按 Tab 修改数值；左键 / Enter 确认，Esc 取消</value></data>
   <data name="DrawingMorePointsRequired" xml:space="preserve"><value>还需指定 {0} 个点才能完成。</value></data>
   <data name="DrawingNoStepToUndo" xml:space="preserve"><value>当前没有可撤回的绘图点。</value></data>
+  <data name="DrawingStepNeedsCommand" xml:space="preserve"><value>请先开始绘图命令或粘贴预览，再输入点。</value></data>
+  <data name="DrawingStepAngleNotFinite" xml:space="preserve"><value>请输入有限的动态输入角度。</value></data>
+  <data name="InteractionCancelCurrent" xml:space="preserve"><value>取消当前操作</value></data>
+  <data name="InteractionUndoDrawingPoint" xml:space="preserve"><value>撤回当前绘图点</value></data>
+  <data name="InteractionToolModeFormat" xml:space="preserve"><value>工具模式：{0}</value></data>
+  <data name="InteractionPanView" xml:space="preserve"><value>平移视图</value></data>
+  <data name="InteractionCopySelectionFormat" xml:space="preserve"><value>复制选择集（{0} 个实体{1}）</value></data>
+  <data name="InteractionCopyBlockDetailsFormat" xml:space="preserve"><value>，{0} 个块参照，{1} 个块定义</value></data>
+  <data name="InteractionBeginPaste" xml:space="preserve"><value>开始粘贴预览</value></data>
+  <data name="TerminalLogInteraction" xml:space="preserve"><value>交互</value></data>
+  <data name="TerminalLogDocument" xml:space="preserve"><value>图纸</value></data>
+  <data name="TerminalLogEditor" xml:space="preserve"><value>编辑器</value></data>
+  <data name="TerminalLogExecute" xml:space="preserve"><value>执行</value></data>
+  <data name="TerminalLogUndo" xml:space="preserve"><value>撤销</value></data>
+  <data name="TerminalLogRedo" xml:space="preserve"><value>重做</value></data>
+  <data name="TerminalLogNothingAvailable" xml:space="preserve"><value>（没有可执行的操作）</value></data>
+  <data name="TerminalLogNoChanges" xml:space="preserve"><value>（无更改）</value></data>
+  <data name="TerminalLogEntriesOmittedFormat" xml:space="preserve"><value>[终端] 已省略 {0} 条缓冲记录。</value></data>
+  <data name="TerminalLogOutcomeStarted" xml:space="preserve"><value>开始</value></data>
+  <data name="TerminalLogOutcomeCompleted" xml:space="preserve"><value>完成</value></data>
+  <data name="TerminalLogOutcomeFailed" xml:space="preserve"><value>失败</value></data>
+  <data name="TerminalLogOutcomeCanceled" xml:space="preserve"><value>已取消</value></data>
   <data name="DrawingStepUndone" xml:space="preserve"><value>已撤回上一绘图点。</value></data>
   <data name="DrawingUndoStepHint" xml:space="preserve"><value>Backspace / BACK 撤回上一点</value></data>
   <data name="TerminalCommandCancellingFormat" xml:space="preserve"><value>正在取消终端命令：{0}</value></data>
@@ -2223,6 +2265,9 @@
   <data name="L10nDxfTextHeight" xml:space="preserve">
     <value>高度为零或负数的 TEXT</value>
   </data>
+  <data name="L10nDxfMTextHeight" xml:space="preserve">
+    <value>高度为零或负数的 MTEXT</value>
+  </data>
   <data name="L10nDxfTextFont" xml:space="preserve">
     <value>已替换文字字体</value>
   </data>
@@ -2241,6 +2286,21 @@
   <data name="L10nDxfLineTypeSubstituted" xml:space="preserve">
     <value>已替换自定义线型</value>
   </data>
+  <data name="L10nDxfLineTypeSimplified" xml:space="preserve">
+    <value>已简化复杂线型（省略其中的形和文字）</value>
+  </data>
+  <data name="L10nDxfLineTypeInvalid" xml:space="preserve">
+    <value>无效线型已替换为 Continuous</value>
+  </data>
+  <data name="L10nDxfLineTypeScaleOmitted" xml:space="preserve">
+    <value>已省略线型比例</value>
+  </data>
+  <data name="L10nDxfByBlockLineType" xml:space="preserve">
+    <value>随块（ByBlock）线型已近似为图层线型</value>
+  </data>
+  <data name="L10nDxfGradientApproximated" xml:space="preserve">
+    <value>AutoCAD 渐变已近似</value>
+  </data>
   <data name="L10nDxfAciColor" xml:space="preserve">
     <value>已替换 ACI 颜色</value>
   </data>
@@ -2255,6 +2315,9 @@
   </data>
   <data name="L10nDxfFillOmitted" xml:space="preserve">
     <value>已省略填充</value>
+  </data>
+  <data name="L10nDxfGradientSimplified" xml:space="preserve">
+    <value>渐变已简化为 AutoCAD 双色渐变</value>
   </data>
   <data name="L10nDxfLockOmitted" xml:space="preserve">
     <value>已省略实体锁定</value>
@@ -2271,8 +2334,11 @@
   <data name="L10nDxfNameReplaced" xml:space="preserve">
     <value>图层或块名称已改为有效的 DXF 名称</value>
   </data>
-  <data name="L10nDxfLineTypeOmitted" xml:space="preserve">
-    <value>已省略自定义线型</value>
+  <data name="L10nDxfLineTypeNameReplaced" xml:space="preserve">
+    <value>线型名称已改为有效的 DXF 名称</value>
+  </data>
+  <data name="L10nDxfLineTypeShortened" xml:space="preserve">
+    <value>线型已截短为 AutoCAD 上限的 12 段划线和间隔</value>
   </data>
   <data name="L10nDxfUnitless" xml:space="preserve">
     <value>图纸没有单位</value>

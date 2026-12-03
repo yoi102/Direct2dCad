@@ -38,6 +38,70 @@ public sealed class AvaloniaParityReviewTests
     }
 
     [Fact]
+    public void EveryEntityFormKeepsItsLockUsableWhileTheRestIsReadOnly()
+    {
+        // WPF shows an OLE object through ImagePropertyView, lock included. The generated OLE form was a hand-built
+        // list without a lock whose root bound IsEditable, so a locked OLE object could not be unlocked in Avalonia.
+        string[] expected =
+        [
+            "ArcPropertyView", "BlockReferencePropertyView", "CirclePropertyView", "CommonEntityPropertyView", "EllipsePropertyView",
+            "ImagePropertyView", "LinePropertyView", "MultiEntityPropertyView", "OleObjectPropertyView", "PolylinePropertyView",
+            "RectanglePropertyView", "SplinePropertyView", "TextPropertyView"
+        ];
+        var forms = GeneratedViews().Where(view => expected.Contains(view.Name)).ToArray();
+        Assert.Equal(expected.Length, forms.Length);
+        foreach (var (name, root) in forms)
+        {
+            var lockId = name == "MultiEntityPropertyView" ? "MultiEntityLockedCheckBox" : "EntityLockedCheckBox";
+            var lockBox = root.Descendants().SingleOrDefault(e => (string?)e.Attribute("AutomationProperties.AutomationId") == lockId);
+            Assert.True(lockBox is not null, $"{name} has no Locked checkbox.");
+            Assert.Equal(name == "MultiEntityPropertyView" ? "{Binding CanChangeLock}" : "{Binding CanChangeEntityLock}", (string?)lockBox.Attribute("IsEnabled"));
+            Assert.True(!lockBox.Ancestors().Any(EditableScope), $"{name}: the Locked checkbox follows IsEditable, so a locked entity stays locked.");
+            var unscoped = root.Descendants().Where(e => InputTags.Contains(e.Name.LocalName) && e != lockBox &&
+                    (string?)e.Attribute("IsReadOnly") != "True" && !e.AncestorsAndSelf().Any(EditableScope))
+                .Select(e => $"{e.Name.LocalName} {(string?)e.Attribute("AutomationProperties.Name")}").ToArray();
+            Assert.True(unscoped.Length == 0, $"{name}: editable while read-only: {string.Join(", ", unscoped)}");
+        }
+
+        static bool EditableScope(XElement element) => (string?)element.Attribute("IsEnabled") == "{Binding IsEditable}";
+    }
+
+    [Fact]
+    public void MultiSelectionFormShowsEveryWpfMultipleValuesHint()
+    {
+        // A mixed-colour selection showed the first entity's colour as if every entity had it: the generator dropped
+        // the WPF "Multiple values" lines.
+        var wpf = XElement.Load(Path.Combine(Root(), "Direct2dCad.wpf", "Views", "Toolboxes", "EntityProperty", "MultiEntityPropertyView.xaml"));
+        var wpfFlags = wpf.Descendants().Where(e => e.Name.LocalName == "TextBlock" && ((string?)e.Attribute("Text"))?.Contains("LangKeys.MultipleValues") == true)
+            .Select(e => Regex.Match((string?)e.Attribute("Visibility") ?? "", @"\{Binding (\w+)").Groups[1].Value).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(8, wpfFlags.Length);
+        Assert.All(wpfFlags, flag => Assert.StartsWith("HasMixed", flag));
+
+        var view = GeneratedViews().Single(entry => entry.Name == "MultiEntityPropertyView").Root;
+        var hints = view.Descendants().Where(e => e.Name.LocalName == "TextBlock" && (string?)e.Attribute("Text") == "{local:Loc MultipleValues}").ToArray();
+        Assert.Equal(wpfFlags, hints.Select(e => Regex.Match((string?)e.Attribute("IsVisible") ?? "", @"^\{Binding (\w+)\}$").Groups[1].Value)
+            .Order(StringComparer.Ordinal));
+        // Each sits right above the editor it describes, as in WPF.
+        Assert.All(hints, hint => Assert.Contains(hint.ElementsAfterSelf().FirstOrDefault()?.DescendantsAndSelf() ?? [],
+            e => InputTags.Contains(e.Name.LocalName)));
+    }
+
+    [Fact]
+    public void TerminalOutputCopiesItsSelectedLinesLikeWpf()
+    {
+        // WPF copies the selected output lines on Ctrl+C; the Avalonia output list had no copy at all. The headless smoke
+        // run presses Ctrl+C on the real view.
+        const string line = "$\"{entry.Timestamp:HH:mm:ss} {entry.Text}\"";
+        var wpf = Source("Direct2dCad.wpf", "Views", "Toolboxes", "CommandLineToolboxView.xaml.cs");
+        Assert.Contains("OutputList.KeyDown += OnOutputListKeyDown;", wpf);
+        Assert.Contains(line, wpf);
+        var avalonia = Source("Direct2dCad.Avalonia", "Views", "Toolboxes", "TerminalView.axaml.cs");
+        Assert.Matches(@"Output\.AddHandler\(KeyDownEvent,\s*CopyOutput", avalonia);
+        Assert.Matches(@"e\.Key != Key\.C \|\| e\.KeyModifiers != KeyModifiers\.Control", avalonia);
+        Assert.Contains(line, avalonia);
+    }
+
+    [Fact]
     public void EveryGeneratedViewIsReachable()
     {
         var client = Path.Combine(Root(), "Direct2dCad.Avalonia");

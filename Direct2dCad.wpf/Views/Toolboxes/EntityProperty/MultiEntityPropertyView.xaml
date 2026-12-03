@@ -10,8 +10,9 @@
     <StackPanel Margin="12,10">
         <TextBlock Style="{StaticResource PropertyTitle}" AutomationProperties.AutomationId="MultiEntitySelectionCount" FontWeight="SemiBold" Text="{Binding SelectionCountText}" />
         <TextBlock Margin="0,3,0,10" Opacity="0.7" Text="{Binding EntityTypeName}" />
-        <StackPanel IsEnabled="{Binding IsEditable, Mode=OneWay}">
-            <StackPanel>
+        <!-- Everything but the lock follows IsEditable: a selection with locked entities is read-only, yet unlockable. -->
+        <StackPanel>
+            <StackPanel IsEnabled="{Binding IsEditable, Mode=OneWay}">
                 <Grid Margin="0,4,0,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="84" />
@@ -27,7 +28,7 @@
                     </StackPanel>
                 </Grid>
             </StackPanel>
-            <Expander Style="{DynamicResource PropertySection}" Margin="0,0,0,4" Header="{I18N {x:Static r:LangKeys.Appearance}}" IsExpanded="True" Visibility="{Binding SupportsStrokeAppearance, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <Expander Style="{DynamicResource PropertySection}" Margin="0,0,0,4" Header="{I18N {x:Static r:LangKeys.Appearance}}" IsExpanded="True" IsEnabled="{Binding IsEditable, Mode=OneWay}" Visibility="{Binding SupportsStrokeAppearance, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <StackPanel>
                     <Grid Margin="0,4,0,6">
                         <Grid.ColumnDefinitions>
@@ -57,7 +58,7 @@
                     <property:StrokeStylePropertySection ViewModel="{Binding}" Visibility="{Binding SupportsStrokeStyle, Converter={StaticResource BooleanToVisibilityConverter}}" />
                 </StackPanel>
             </Expander>
-            <Expander Style="{DynamicResource PropertySection}" Margin="0,0,0,4" Header="{I18N {x:Static r:LangKeys.Fill}}" IsExpanded="False" Visibility="{Binding SupportsFill, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <Expander Style="{DynamicResource PropertySection}" Margin="0,0,0,4" Header="{I18N {x:Static r:LangKeys.Fill}}" IsExpanded="False" IsEnabled="{Binding IsEditable, Mode=OneWay}" Visibility="{Binding SupportsFill, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <Grid Margin="0,4,0,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="84" />
@@ -79,7 +80,7 @@
                     </StackPanel>
                 </Grid>
             </Expander>
-            <Expander Style="{DynamicResource PropertySection}" Header="{I18N {x:Static r:LangKeys.Appearance}}" IsExpanded="True" Visibility="{Binding SupportsOpacity, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <Expander Style="{DynamicResource PropertySection}" Header="{I18N {x:Static r:LangKeys.Appearance}}" IsExpanded="True" IsEnabled="{Binding IsEditable, Mode=OneWay}" Visibility="{Binding SupportsOpacity, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <Grid Margin="0,4,0,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="84" />
@@ -101,11 +102,11 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <TextBlock Style="{StaticResource PropertyLabel}" Grid.Row="0" VerticalAlignment="Center" Text="{I18N {x:Static r:LangKeys.DrawOrder}}" TextWrapping="Wrap" />
-                    <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,4">
+                    <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,4" IsEnabled="{Binding IsEditable, Mode=OneWay}">
                         <TextBlock Margin="0,0,0,3" FontStyle="Italic" Opacity="0.7" Text="{I18N {x:Static r:LangKeys.MultipleValues}}" Visibility="{Binding HasMixedZIndex, Converter={StaticResource BooleanToVisibilityConverter}}" />
                         <mah:NumericUpDown Style="{DynamicResource PropertyNumericEditor}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.DrawOrder}}" Interval="1" StringFormat="F0" Value="{Binding ZIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                     </StackPanel>
-                    <StackPanel Grid.Row="1" Grid.ColumnSpan="2">
+                    <StackPanel Grid.Row="1" Grid.ColumnSpan="2" IsEnabled="{Binding IsEditable, Mode=OneWay}">
                         <TextBlock Margin="0,0,0,3" FontStyle="Italic" Opacity="0.7" Text="{I18N {x:Static r:LangKeys.MultipleValues}}" Visibility="{Binding HasMixedVisibility, Converter={StaticResource BooleanToVisibilityConverter}}" />
                         <CheckBox Style="{DynamicResource PropertyCheckBox}" FontSize="12" MinHeight="24" Content="{I18N {x:Static r:LangKeys.Visible}}" IsChecked="{Binding IsVisible, Mode=TwoWay}" IsThreeState="True" />
                     </StackPanel>

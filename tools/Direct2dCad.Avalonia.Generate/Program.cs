@@ -281,6 +281,8 @@ string NameLabel(string name, string owner)
 static bool IsMultipleValuesHint(XElement element) =>
     element.Name.LocalName == "TextBlock" &&
     element.Attribute("Text")?.Value.Contains("LangKeys.MultipleValues", StringComparison.Ordinal) == true;
+// The "Multiple values" hints placed above their editors; a hint left out is reported in the audit.
+var placedHints = new HashSet<XElement>();
 static bool IsInputControl(XElement element) =>
     element.Name.LocalName is "TextBox" or "NumericUpDown" or "Slider" or "CheckBox" or "ToggleButton" or "RadioButton" or "ToggleSwitch" or "ColorPicker" or "ComboBox" or "ListBox" or "ItemsControl" or "DataGrid" or "EditableTextBlock";
 string Label(XElement node, string fallback, Type? model = null)
@@ -415,7 +417,16 @@ string VisibilityAttribute(XElement node, Type model)
         return $" IsVisible=\"{{Binding {condition}, Converter={{x:Static conv:ObjectConverters.IsNull}}}}\"";
     return "";
 }
-string Controls(XElement source, Type model, bool ribbon = false, bool deferTextCommit = false)
+// enabledScopes: the WPF view binds IsEnabled on parts of itself rather than on the whole view, so each row takes the
+// IsEnabled bindings of its WPF ancestors, as it takes their Visibility. editableAtRoot: the generated view's root
+// already binds IsEditable, so a row's own IsEditable binding would only repeat it.
+string Controls(
+    XElement source,
+    Type model,
+    bool ribbon = false,
+    bool deferTextCommit = false,
+    bool enabledScopes = false,
+    bool editableAtRoot = false)
 {
     var seen = new HashSet<string>();
     var content = new StringBuilder();
@@ -459,6 +470,11 @@ string Controls(XElement source, Type model, bool ribbon = false, bool deferText
                     e => e.Name.LocalName == "DataTemplate"
                         && e.Attributes().Any(a => a.Name.LocalName == "Key" && a.Value == templateKey.Groups[1].Value)) is { } keyedTemplate)
             {
+                // WPF builds the template only under the trigger, so a template binding what this model lacks is never
+                // shown for it (the image rotation row in the OLE form, whose SupportsRotation is always false).
+                if (keyedTemplate.Descendants().SelectMany(e => e.Attributes()).Select(a => BindingPath(a.Value))
+                    .Any(p => p.Length > 0 && Property(model, p) is null))
+                    continue;
                 if ((string?)trigger.Attribute("Value") == "True" && BindingPath(trigger.Attribute("Binding")?.Value) is { Length: > 0 } triggerPath)
                     node.SetAttributeValue("Visibility", "{Binding " + triggerPath + "}");
                 node.ReplaceNodes(keyedTemplate.Elements().Select(n => new XElement(n)));
@@ -479,7 +495,7 @@ string Controls(XElement source, Type model, bool ribbon = false, bool deferText
             content.Append(
                 Visible(
                     node,
-                    $"<StackPanel Spacing=\"4\" Margin=\"0,8,0,8\"><TextBlock Text=\"{E(Label(node, "", model))}\" FontWeight=\"SemiBold\" Margin=\"0,0,0,6\" /><StackPanel Spacing=\"4\">{Controls(node, model, false, deferTextCommit)}</StackPanel></StackPanel>") + "\n");
+                    $"<StackPanel Spacing=\"4\" Margin=\"0,8,0,8\"><TextBlock Text=\"{E(Label(node, "", model))}\" FontWeight=\"SemiBold\" Margin=\"0,0,0,6\" /><StackPanel Spacing=\"4\">{Controls(node, model, false, deferTextCommit, enabledScopes, editableAtRoot)}</StackPanel></StackPanel>") + "\n");
             continue;
         }
         if (!ribbon && tag == "Expander")
@@ -489,7 +505,7 @@ string Controls(XElement source, Type model, bool ribbon = false, bool deferText
             content.Append(
                 Visible(
                     node,
-                    $"<Expander Header=\"{E(Label(node, "", model))}\" IsExpanded=\"{expanded}\" HorizontalAlignment=\"Stretch\" HorizontalContentAlignment=\"Stretch\" Margin=\"0,2,0,4\"" + (expanderId is null ? "" : $" AutomationProperties.AutomationId=\"{E(expanderId)}\"") + $"><StackPanel Spacing=\"4\">{Controls(node, model, false, deferTextCommit)}</StackPanel></Expander>") + "\n");
+                    $"<Expander Header=\"{E(Label(node, "", model))}\" IsExpanded=\"{expanded}\" HorizontalAlignment=\"Stretch\" HorizontalContentAlignment=\"Stretch\" Margin=\"0,2,0,4\"" + (expanderId is null ? "" : $" AutomationProperties.AutomationId=\"{E(expanderId)}\"") + $"><StackPanel Spacing=\"4\">{Controls(node, model, false, deferTextCommit, enabledScopes, editableAtRoot)}</StackPanel></Expander>") + "\n");
             continue;
         }
         if (!ribbon && tag == "TextBlock" && BindingPath(node.Attribute("Text")?.Value).Length == 0 &&
@@ -708,7 +724,7 @@ string Controls(XElement source, Type model, bool ribbon = false, bool deferText
             enabled = BindingPath(
                 node.Descendants().FirstOrDefault(n => n.Name.LocalName == "Setter" && (string?)n.Attribute("Property") == "IsEnabled")?.Attribute(
                     "Value")?.Value);
-        if (Property(model, enabled)?.PropertyType == typeof(bool))
+        if (Property(model, enabled)?.PropertyType == typeof(bool) && !(editableAtRoot && enabled == "IsEditable"))
             field = field.Insert(field.IndexOf(' '), $" IsEnabled=\"{{Binding {enabled}}}\"");
         var tip = BindingPath(node.Attribute("ToolTip")?.Value);
         if (Property(model, tip) is not null)
@@ -719,6 +735,21 @@ string Controls(XElement source, Type model, bool ribbon = false, bool deferText
             var enabledBinding = Property(model, enabled)?.PropertyType == typeof(bool) ? $"<Binding Path=\"{enabled}\" />" : "";
             field =
                 $"<Border><Border.IsEnabled><MultiBinding Converter=\"{{x:Static local:CadColorEditorEnabledConverter.Instance}}\"><Binding Path=\"SupportsColorSourceSelection\" /><Binding Path=\"IsExplicitColorSource\" />{enabledBinding}</MultiBinding></Border.IsEnabled>{field}</Border>";
+        }
+        // A multi-selection editor whose entities disagree shows the WPF "Multiple values" line above it (the TextBlock
+        // before it, shown by a HasMixed* flag); without it the editor shows the first entity's value as everyone's.
+        if (node.ElementsBeforeSelf().LastOrDefault() is { } hint && IsMultipleValuesHint(hint))
+        {
+            var mixed = VisibilityAttribute(hint, model);
+            if (mixed.Length == 0)
+            {
+                audit.Add($"{model.Name}: unresolved multiple-values hint {(string?)hint.Attribute("Visibility")}");
+            }
+            else
+            {
+                field = $"<StackPanel><TextBlock Text=\"{{local:Loc MultipleValues}}\" FontStyle=\"Italic\" Opacity=\"0.7\" FontSize=\"12\" Margin=\"0,0,0,3\"{mixed} />{field}</StackPanel>";
+                placedHints.Add(hint);
+            }
         }
         var settingsForm = model.Namespace?.Contains(".Settings") == true;
         var labelWidth = settingsForm ? "190" : "84";
@@ -733,12 +764,27 @@ string Controls(XElement source, Type model, bool ribbon = false, bool deferText
                     : $"<Grid ColumnDefinitions=\"{labelWidth},*\" Margin=\"0,3\"><TextBlock Text=\"{E(labelText)}\" Opacity=\"0.75\" FontSize=\"12\" VerticalAlignment=\"Center\" TextWrapping=\"Wrap\" /><Border Grid.Column=\"1\">{field}</Border></Grid>\n";
         if (tag == "TextBlock" && labelText.Length == 0)
             row = field + "\n";
-        content.Append(Visible(node, row));
+        content.Append(Visible(node, row, ownEnabledApplied: true));
     }
     return content.ToString();
-    // Wraps a row in the visibility conditions of the WPF element and its ancestors.
-    string Visible(XElement node, string row)
+    // Wraps a row in the visibility conditions of the WPF element and its ancestors, and with enabledScopes in their
+    // IsEnabled conditions (a field has applied its own already).
+    string Visible(XElement node, string row, bool ownEnabledApplied = false)
     {
+        if (enabledScopes)
+        {
+            var enabledConditions = new List<string>();
+            foreach (var ancestor in node.AncestorsAndSelf())
+            {
+                if (ancestor == source && source.Name.LocalName is "Expander" or "GroupBox")
+                    break;
+                var condition = BindingPath((string?)ancestor.Attribute("IsEnabled"));
+                if ((ancestor != node || !ownEnabledApplied) && Property(model, condition)?.PropertyType == typeof(bool))
+                    enabledConditions.Add(condition);
+            }
+            foreach (var condition in enabledConditions.Distinct())
+                row = $"<Border IsEnabled=\"{{Binding {condition}}}\">{row}</Border>";
+        }
         var conditions = new List<string>();
         foreach (var ancestor in node.AncestorsAndSelf())
         {
@@ -835,18 +881,17 @@ var handWrittenSources = string.Join("\n", Directory.EnumerateFiles(hostSource, 
             && Path.GetFileName(f) != "GeneratedViews.cs")
     .Order(StringComparer.Ordinal).Select(File.ReadAllText));
 bool ReferencedByName(string view) => Regex.IsMatch(handWrittenSources, $@"(?:Generated\.|\b\w+:){view}\b");
+// WPF has no OLE view of its own: EntityPropertiesToolboxView shows an OLE object through the view its template names
+// (ImagePropertyView). The OLE form is that view for the OLE model, so it keeps per-row IsEditable and the Locked
+// checkbox that unlocks a locked object. A hand-built list here had disabled the whole form, lock included.
 var oleFile = Path.Combine(client, "OleObjectPropertyView.xml");
-var oleRoot = new XElement("UserControl", new XAttribute("DataContext", "{d:DesignInstance Type=vm:OleObjectPropertyViewModel}"),
-    new XElement("EntityHeaderPropertySection"));
-oleRoot.Add(new XElement("TextBox", new XAttribute("Text", "{Binding SourceName, Mode=OneWay}"), new XAttribute("IsReadOnly", "True"), new XAttribute("AutomationProperties.Name", "{I18N {x:Static r:LangKeys.Source}}")));
-oleRoot.Add(new XElement("TextBox", new XAttribute("Text", "{Binding ContentType, Mode=OneWay}"), new XAttribute("IsReadOnly", "True"), new XAttribute("AutomationProperties.Name", "{I18N {x:Static r:LangKeys.ContentType}}")));
-oleRoot.Add(new XElement("NumericUpDown", new XAttribute("Value", "{Binding Width, Mode=TwoWay}"), new XAttribute("Minimum", "{Binding MinimumPositiveLength}"), new XAttribute("Interval", "1"), new XAttribute("AutomationProperties.Name", "{I18N {x:Static r:LangKeys.Width}}")));
-oleRoot.Add(new XElement("NumericUpDown", new XAttribute("Value", "{Binding Height, Mode=TwoWay}"), new XAttribute("Minimum", "{Binding MinimumPositiveLength}"), new XAttribute("Interval", "1"), new XAttribute("AutomationProperties.Name", "{I18N {x:Static r:LangKeys.Height}}")));
-foreach (var path in new[] { "CenterX", "CenterY", "Left", "Bottom", "Right", "Top" })
-    oleRoot.Add(new XElement("NumericUpDown", new XAttribute("Value", "{Binding " + path + ", Mode=TwoWay}"), new XAttribute("Interval", "1"), new XAttribute("AutomationProperties.Name", "{I18N {x:Static r:LangKeys." + path + "}}")));
-oleRoot.Add(new XElement("NumericUpDown", new XAttribute("Value", "{Binding ZIndex, Mode=TwoWay}"), new XAttribute("Interval", "1"), new XAttribute("AutomationProperties.Name", "{I18N {x:Static r:LangKeys.ZIndex}}")));
-oleRoot.Add(new XElement("CheckBox", new XAttribute("IsChecked", "{Binding IsVisible, Mode=TwoWay}"), new XAttribute("AutomationProperties.Name", "{I18N {x:Static r:LangKeys.IsVisible}}")));
-oleRoot.Add(new XElement("NumericUpDown", new XAttribute("Value", "{Binding Opacity, Mode=TwoWay}"), new XAttribute("Minimum", "0"), new XAttribute("Maximum", "1"), new XAttribute("Interval", "0.05"), new XAttribute("StringFormat", "F2"), new XAttribute("AutomationProperties.Name", "{I18N {x:Static r:LangKeys.Opacity}}")));
+var oleModel = typeof(Direct2dCad.ViewModels.Toolboxes.EntityProperty.OleObjectPropertyViewModel).Name;
+var oleView = XDocument.Load(Path.Combine(repo, "Direct2dCad.wpf", "Views", "Toolboxes", "EntityPropertiesToolboxView.xaml")).Descendants()
+    .Single(e => e.Name.LocalName == "DataTemplate" && ((string?)e.Attribute("DataType"))?.EndsWith(":" + oleModel + "}", StringComparison.Ordinal) == true)
+    .Elements().Single().Name.LocalName;
+var oleRoot = XDocument.Load(viewFiles.Single(f => Path.GetFileNameWithoutExtension(f) == oleView)).Root!;
+var oleDesign = oleRoot.Attributes().Single(a => a.Name.LocalName == "DataContext");
+oleDesign.Value = Regex.Replace(oleDesign.Value, @"(Type=\w+:)\w+", "${1}" + oleModel);
 new XDocument(oleRoot).Save(oleFile);
 viewFiles.Add(oleFile);
 var layoutFile = Path.Combine(client, "LayoutOptions.source.xml");
@@ -934,7 +979,15 @@ foreach (var file in viewFiles)
         continue;
     namespaces.Clear();
     var ribbon = name == "MainRibbonView";
-    var editable = model.GetProperty("IsEditable") is not null
+    // A view that binds IsEditable on parts of itself rather than on its root panel keeps its other parts usable
+    // when its model is not editable (the lock of a locked entity): its rows take their WPF ancestors' IsEnabled.
+    // Views that never bind it are disabled as a whole.
+    var rootPanel = root.Elements().FirstOrDefault(e => !e.Name.LocalName.Contains('.'));
+    var enabledScopes = model.GetProperty("IsEditable") is not null &&
+                        BindingPath((string?)rootPanel?.Attribute("IsEnabled")) != "IsEditable" &&
+                        root.Descendants().Any(e => BindingPath((string?)e.Attribute("IsEnabled")) == "IsEditable");
+    var editableAtRoot = model.GetProperty("IsEditable") is not null && !enabledScopes;
+    var editable = editableAtRoot
         ? " IsEnabled=\"{Binding IsEditable}\""
         : name == "CadAnnotationParametersView" ? " IsEnabled=\"{Binding CanEditDimensionParameters}\"" : "";
     var propertyForm = name.EndsWith("PropertyView", StringComparison.Ordinal);
@@ -949,7 +1002,9 @@ foreach (var file in viewFiles)
                         tab =>
                             $"<TabItem Header=\"{E(Label(tab, "Tools"))}\"{VisibilityAttribute(tab, typeof(MainViewModel))}><ScrollViewer HorizontalScrollBarVisibility=\"Auto\" VerticalScrollBarVisibility=\"Disabled\" AllowAutoHide=\"False\">{RibbonNode(tab)}</ScrollViewer></TabItem>"))
             + "</TabControl>"
-        : $"<ScrollViewer><StackPanel Spacing=\"4\" Margin=\"12,8\"{editable}>{Controls(root, model, false, deferTextCommit)}</StackPanel></ScrollViewer>";
+        : $"<ScrollViewer><StackPanel Spacing=\"4\" Margin=\"12,8\"{editable}>{Controls(root, model, false, deferTextCommit, enabledScopes, editableAtRoot)}</StackPanel></ScrollViewer>";
+    foreach (var hint in root.Descendants().Where(IsMultipleValuesHint).Where(hint => !placedHints.Contains(hint)))
+        audit.Add($"{name}: multiple-values hint without an editor {(string?)hint.Attribute("Visibility")}");
     if (propertyForm)
         content = content.Replace("Spacing=\"4\"", "Spacing=\"2\"")
             .Replace("Margin=\"0,3\"", "Margin=\"0,1\"")

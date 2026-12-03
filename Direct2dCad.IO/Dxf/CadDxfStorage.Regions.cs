@@ -10,13 +10,21 @@ public sealed partial class CadDxfStorage
 {
     /// <summary>
     /// A region fill as HATCH holds it: SOLID without lines, or pattern lines as drawn, already multiplied by the scale,
-    /// turned by the angle, laid through the hatch origin and in drawing units, next to that scale and angle.
+    /// turned by the angle, laid through the hatch origin and in drawing units, next to that scale and angle. A gradient
+    /// is a SOLID hatch with its gradient groups.
     /// </summary>
-    private sealed record DxfHatchFill(CadColor Color, string Name, double Scale, double AngleDegrees, IReadOnlyList<DxfHatchLine> Lines)
+    private sealed record DxfHatchFill(CadColor Color, string Name, double Scale, double AngleDegrees, IReadOnlyList<DxfHatchLine> Lines,
+        DxfGradient? Gradient = null)
     {
         public bool IsSolid => Lines.Count == 0;
     }
     private sealed record DxfHatchLine(double AngleDegrees, CadPointD Base, CadVectorD Offset, IReadOnlyList<double> Dashes);
+
+    /// <summary>
+    /// The gradient groups of HATCH: the gradient name (470), its angle in radians (460), the shift (461; 0 is AutoCAD's
+    /// "Centered", 1 its shifted definition) and its two colours (421), with the HATCH's 440 as their opacity.
+    /// </summary>
+    private sealed record DxfGradient(string Name, double Angle, double Shift, CadColor Color1, CadColor Color2);
 
     /// <summary>The fill of <paramref name="region"/> in drawing units (<paramref name="factor"/> per millimetre), unless DXF cannot hold it.</summary>
     private static bool TryRegionFill(CadDocument document, CadRegion region, double factor, out DxfHatchFill fill)
@@ -27,6 +35,11 @@ public sealed partial class CadDxfStorage
         if (style is CadGradientFillStyle { IsSolid: true } solid)
         {
             fill = new(solid.Stops[0].Color, "SOLID", 1, 0, []);
+            return true;
+        }
+        if (style is CadGradientFillStyle { Stops.Count: > 0 } gradient)
+        {
+            fill = GradientFill(gradient, CadGradientFillLayout.GetFrameBounds(region));
             return true;
         }
         if (style is not CadHatchFillStyle hatch || !document.TryGetHatchPattern(hatch.PatternId, out var pattern) || pattern is not { Lines.Count: > 0 })
@@ -52,6 +65,231 @@ public sealed partial class CadDxfStorage
                 Place(line.Offset),
                 line.DashPattern.Select(dash => dash * scale).ToArray())).ToArray());
         return true;
+    }
+
+    // How AutoCAD draws its gradients, measured on plots from AutoCAD 2026's core console. Every name is laid out over the
+    // hatch's extents (its bounding box in the drawing's axes), turned by the angle (460, radians, counter-clockwise) about
+    // their centre. LINEAR runs straight from colour 1 to colour 2 across the extents along the angle, with lines of equal
+    // colour square to it; CYLINDER has colour 1 at both ends and colour 2 in the middle. The spheres are circles in a
+    // square whose side is the larger width of the extents along the turned axes (AutoCadSquareSide): SPHERICAL has
+    // colour 2 at the centre and colour 1 at the inscribed circle, HEMISPHERICAL is centred on the square's bottom edge
+    // and reaches its top edge. CURVED runs from colour 2 at the bottom to colour 1 at the top along bent lines. The INV
+    // names swap the two colours. Any shift (461 above 0; 0.25, 0.5 and 1 draw alike) moves SPHERICAL's centre up and
+    // left by a quarter of the square, and bends the blend of the other names. All but LINEAR blend along a smoother curve
+    // than ours, a straight blend between stops; that difference is accepted both ways. Our radial gradient is stretched
+    // over the frame, so it holds an AutoCAD sphere exactly only on a square frame (SphereLayout).
+
+    // An AutoCAD gradient the import draws differently: a bent blend, a shift other than SPHERICAL's, a sphere on a frame
+    // that is not square, or an unknown name.
+    private const string GradientApproximated = "Gradient approximated";
+
+    /// <summary>Where a shifted SPHERICAL's centre lies in AutoCAD's square of side 1, before the angle turns it.</summary>
+    private static CadVectorD SphereShift => new(-0.25, 0.25);
+
+    /// <summary>Where HEMISPHERICAL's centre lies in AutoCAD's square of side 1, before the angle turns it.</summary>
+    private static CadVectorD HemisphereCenter => new(0, -0.5);
+
+    /// <summary>
+    /// The HATCH gradient closest to <paramref name="gradient"/> on a region whose frame is <paramref name="frame"/>, the
+    /// inverse of <see cref="ImportedGradient"/> (see the notes above). HATCH holds two colours: a linear gradient of two
+    /// stops becomes LINEAR and one of three whose end stops match becomes CYLINDER, at the angle whose lines of equal
+    /// colour lie as ours do. A radial gradient becomes the SPHERICAL, shifted SPHERICAL or HEMISPHERICAL whose layout it
+    /// has, else an unturned SPHERICAL. Other stops, scales and centres have no AutoCAD equivalent and are dropped, and the
+    /// stops' opacities share the HATCH's one transparency (440); <see cref="IsExactGradient"/> tells.
+    /// </summary>
+    private static DxfHatchFill GradientFill(CadGradientFillStyle gradient, CadRectD frame)
+    {
+        var dxf = ExportedGradient(gradient, frame).Gradient;
+        var alpha = (byte)Math.Round((dxf.Color1.A + dxf.Color2.A) / 2.0);
+        return new DxfHatchFill(CadColor.FromArgb(alpha, dxf.Color1.R, dxf.Color1.G, dxf.Color1.B), "SOLID", 1, 0, [], dxf);
+    }
+
+    /// <summary>Whether AutoCAD draws the HATCH gradient of <paramref name="gradient"/> as we draw it (up to its smoother blend).</summary>
+    private static bool IsExactGradient(CadGradientFillStyle gradient, CadRectD frame) => ExportedGradient(gradient, frame).IsExact;
+
+    private static (DxfGradient Gradient, bool IsExact) ExportedGradient(CadGradientFillStyle gradient, CadRectD frame)
+    {
+        var stops = gradient.Stops;
+        var centered = gradient.IsCentered || gradient.GradientOrigin == CadPointD.Origin;
+        // Rounded so that the angle read back and converted again writes the same digits.
+        static double Written(double angle) => Math.Round(NormalizeRadians(angle), 12);
+        if (gradient.GradientKind != CadGradientKind.Radial)
+        {
+            var cylinder = stops.Count == 3 && stops[0].Color == stops[2].Color && Math.Abs(stops[1].Offset - 0.5) <= 1e-9;
+            var (color1, color2) = (stops[0].Color, cylinder ? stops[1].Color : stops[^1].Color);
+            // AutoCAD runs it across the whole frame, as ours does at FrameExtentScale.
+            var exact = (cylinder || stops.Count == 2) && color1.A == color2.A && centered &&
+                        NearGradientValue(gradient.GradientScale, FrameExtentScale(gradient.GradientAngle), 1);
+            return (new DxfGradient(cylinder ? "CYLINDER" : "LINEAR", Written(DrawingAngle(gradient.GradientAngle, frame)), 0, color1, color2), exact);
+        }
+        // AutoCAD's colour 2 is the sphere's centre.
+        var (outer, inner) = (stops[^1].Color, stops[0].Color);
+        var exactColors = stops.Count == 2 && outer.A == inner.A && IsSquare(frame);
+        if (centered)
+        {
+            // The import's layout at the style's angle, else on a square frame the turn that gives this scale; any other
+            // sphere is written unturned, which AutoCAD draws closest to ours (a turn only makes its square larger).
+            var angle = gradient.GradientAngle;
+            if (!IsSphereLayout(gradient, angle, CadVectorD.Zero, 0.5, frame) && !(IsSquare(frame) && TryTurnForScale(gradient.GradientScale, out angle)))
+                angle = 0;
+            return (new DxfGradient("SPHERICAL", Written(angle), 0, outer, inner),
+                exactColors && IsSphereLayout(gradient, angle, CadVectorD.Zero, 0.5, frame));
+        }
+        // A radial gradient ignores its angle, which may have been left behind by an edit: the turn that puts the centre
+        // where it lies is tried too.
+        foreach (var (name, center, radius, shift) in new[] { ("SPHERICAL", SphereShift, 0.5, 1.0), ("HEMISPHERICAL", HemisphereCenter, 1.0, 0.0) })
+        {
+            foreach (var angle in new[] { gradient.GradientAngle, TurnOf(gradient.GradientOrigin, center, frame) })
+            {
+                if (IsSphereLayout(gradient, angle, center, radius, frame))
+                    return (new DxfGradient(name, Written(angle), shift, outer, inner), exactColors);
+            }
+        }
+        return (new DxfGradient("SPHERICAL", 0, 0, outer, inner), false);
+    }
+
+    /// <summary>
+    /// The scale at which our linear gradient at <paramref name="angle"/> runs from one corner of its frame to the
+    /// opposite one, as AutoCAD's LINEAR runs across the extents: 1 along an axis, the square root of 2 diagonally.
+    /// </summary>
+    private static double FrameExtentScale(double angle) => Math.Abs(Math.Cos(angle)) + Math.Abs(Math.Sin(angle));
+
+    /// <summary>
+    /// AutoCAD's angle, in the drawing's axes, of our linear gradient's angle in its frame: the stretch over a frame
+    /// that is not square turns the lines of equal colour, and AutoCAD's lie square to its angle.
+    /// </summary>
+    private static double DrawingAngle(double frameAngle, CadRectD frame) =>
+        HasArea(frame) ? Math.Atan2(frame.Width * Math.Sin(frameAngle), frame.Height * Math.Cos(frameAngle)) : frameAngle;
+
+    /// <summary>The inverse of <see cref="DrawingAngle"/>.</summary>
+    private static double FrameAngle(double drawingAngle, CadRectD frame) =>
+        HasArea(frame) ? Math.Atan2(frame.Height * Math.Sin(drawingAngle), frame.Width * Math.Cos(drawingAngle)) : drawingAngle;
+
+    /// <summary>
+    /// The side of the square AutoCAD lays a sphere out in at <paramref name="angle"/>: the larger width of the frame
+    /// along the turned axes. It is the frame's larger side at a multiple of 90 degrees, and grows in between.
+    /// </summary>
+    private static double AutoCadSquareSide(double angle, CadRectD frame)
+    {
+        var cos = Math.Abs(Math.Cos(angle));
+        var sin = Math.Abs(Math.Sin(angle));
+        return Math.Max(frame.Width * cos + frame.Height * sin, frame.Width * sin + frame.Height * cos);
+    }
+
+    /// <summary>
+    /// An AutoCAD sphere as our radial gradient on <paramref name="frame"/>: the circle of radius <paramref name="radius"/>
+    /// about <paramref name="center"/>, both in sides of AutoCAD's square and turned by <paramref name="angle"/>, squeezed
+    /// from that square into the frame along the frame's axes. That changes nothing on a square frame; on another it is the
+    /// closest our radial gradient, stretched over the frame, comes to AutoCAD's circle.
+    /// </summary>
+    private static (double Scale, CadPointD Origin) SphereLayout(double angle, CadVectorD center, double radius, CadRectD frame)
+    {
+        if (!HasArea(frame))
+            return (2 * radius, CadPointD.Origin);
+        var side = AutoCadSquareSide(angle, frame);
+        var larger = Math.Max(frame.Width, frame.Height);
+        var cos = Math.Cos(angle);
+        var sin = Math.Sin(angle);
+        var x = (center.X * cos - center.Y * sin) * side;
+        var y = (center.X * sin + center.Y * cos) * side;
+        // Our last stop lies half the frame times the scale from the centre.
+        return (2 * radius * side / larger, new CadPointD(x * frame.Width / larger, y * frame.Height / larger));
+    }
+
+    /// <summary>Whether <paramref name="gradient"/> is laid out as <see cref="SphereLayout"/> lays out that sphere.</summary>
+    private static bool IsSphereLayout(CadGradientFillStyle gradient, double angle, CadVectorD center, double radius, CadRectD frame)
+    {
+        if (!HasArea(frame) || !double.IsFinite(angle))
+            return false;
+        var (scale, origin) = SphereLayout(angle, center, radius, frame);
+        var offset = gradient.IsCentered ? CadPointD.Origin : gradient.GradientOrigin;
+        var size = Math.Max(frame.Width, frame.Height);
+        return NearGradientValue(gradient.GradientScale, scale, 1) && NearGradientValue(offset.X, origin.X, size) &&
+               NearGradientValue(offset.Y, origin.Y, size);
+    }
+
+    /// <summary>The turn at which <see cref="SphereLayout"/> puts a sphere's <paramref name="center"/> at <paramref name="origin"/>.</summary>
+    private static double TurnOf(CadPointD origin, CadVectorD center, CadRectD frame)
+    {
+        if (!HasArea(frame))
+            return double.NaN;
+        var larger = Math.Max(frame.Width, frame.Height);
+        return Math.Atan2(origin.Y * larger / frame.Height, origin.X * larger / frame.Width) - Math.Atan2(center.Y, center.X);
+    }
+
+    /// <summary>
+    /// The turn at which a centred SPHERICAL on a square frame has <paramref name="scale"/>: its square's side is the
+    /// frame's times |cos a| + |sin a|, so scales from 1 (unturned) to the square root of 2 (45 degrees) have one.
+    /// </summary>
+    private static bool TryTurnForScale(double scale, out double angle)
+    {
+        var sine = scale * scale - 1;
+        angle = Math.Asin(Math.Clamp(sine, 0, 1)) / 2;
+        return sine is >= -1e-9 and <= 1 + 1e-9;
+    }
+
+    /// <summary>Whether the frame is square, where our radial gradient is a circle as AutoCAD's spheres always are.</summary>
+    private static bool IsSquare(CadRectD frame) =>
+        HasArea(frame) && NearGradientValue(frame.Width, frame.Height, Math.Max(frame.Width, frame.Height));
+
+    private static bool NearGradientValue(double a, double b, double size) => Math.Abs(a - b) <= 1e-9 * Math.Max(size, 1);
+
+    private static bool HasArea(CadRectD frame) =>
+        !frame.IsEmpty && frame.Width > 1e-12 && frame.Height > 1e-12 && double.IsFinite(frame.Width) && double.IsFinite(frame.Height);
+
+    private static double NormalizeRadians(double angle)
+    {
+        if (!double.IsFinite(angle))
+            return 0;
+        var normalized = angle % (2 * Math.PI);
+        if (normalized < 0)
+            normalized += 2 * Math.PI;
+        // A full turn that rounding left just short of 2 pi is no turn.
+        return 2 * Math.PI - normalized < 1e-12 ? 0 : normalized;
+    }
+
+    /// <summary>
+    /// Our gradient closest to a HATCH gradient on a region whose frame is <paramref name="frame"/>, laid out as AutoCAD
+    /// draws each name (see the notes above <see cref="GradientFill"/>), and whether it draws the same up to AutoCAD's
+    /// smoother blend: LINEAR as a linear gradient across the frame; CYLINDER as a linear gradient with colour 2 at its
+    /// middle stop; SPHERICAL and HEMISPHERICAL as a radial gradient from colour 2 at AutoCAD's centre
+    /// (<see cref="SphereLayout"/>), the same only on a square frame; CURVED as a linear gradient from colour 2 at the
+    /// bottom to colour 1 at the top, without its bend. The INV names swap the colours, and an unknown name reads as
+    /// LINEAR. Only SPHERICAL keeps a shift: AutoCAD bends the other names' shifted blend, which our stops do not follow.
+    /// </summary>
+    private static (CadGradientKind Kind, CadGradientStop[] Stops, double Angle, double Scale, bool IsCentered, CadPointD Origin, bool IsExact)
+        ImportedGradient(DxfGradient dxf, CadRectD frame)
+    {
+        var name = dxf.Name.Trim().ToUpperInvariant();
+        var inverted = name.StartsWith("INV", StringComparison.Ordinal);
+        var (c1, c2) = inverted ? (dxf.Color2, dxf.Color1) : (dxf.Color1, dxf.Color2);
+        var a = NormalizeRadians(dxf.Angle);
+        var shifted = dxf.Shift > 1e-9;
+        switch (inverted ? name[3..] : name)
+        {
+            case "SPHERICAL":
+                var moved = shifted && HasArea(frame);
+                var (scale, origin) = SphereLayout(a, moved ? SphereShift : CadVectorD.Zero, 0.5, frame);
+                return (CadGradientKind.Radial, [new(0, c2), new(1, c1)], a, scale, !moved, origin, IsSquare(frame));
+            case "HEMISPHERICAL":
+                var (hemisphereScale, hemisphereOrigin) = SphereLayout(a, HemisphereCenter, 1, frame);
+                return (CadGradientKind.Radial, [new(0, c2), new(1, c1)], a, hemisphereScale, false, hemisphereOrigin,
+                    IsSquare(frame) && !shifted);
+            case "CYLINDER":
+                return Linear([new(0, c1), new(0.5, c2), new(1, c1)], a, !shifted);
+            case "CURVED":
+                return Linear([new(0, c2), new(1, c1)], a + Math.PI / 2, false);
+            case "LINEAR":
+                return Linear([new(0, c1), new(1, c2)], a, !shifted);
+            default:
+                return Linear([new(0, c1), new(1, c2)], a, false);
+        }
+
+        (CadGradientKind, CadGradientStop[], double, double, bool, CadPointD, bool) Linear(CadGradientStop[] stops, double drawingAngle, bool exact)
+        {
+            var angle = NormalizeRadians(FrameAngle(drawingAngle, frame));
+            return (CadGradientKind.Linear, stops, angle, FrameExtentScale(angle), true, CadPointD.Origin, exact);
+        }
     }
 
     /// <summary>
@@ -111,6 +349,23 @@ public sealed partial class CadDxfStorage
             }
         }
         pair(98, 0);
+        if (fill.Gradient is { } gradient)
+        {
+            // In the order AutoCAD writes them (and ezdxf after it): gradient, reserved, angle, shift, two colours (not
+            // one colour and a tint), tint, colour count, each colour's value and true colour, and the name last.
+            pair(450, 1);
+            pair(451, 0);
+            pair(460, gradient.Angle);
+            pair(461, gradient.Shift);
+            pair(452, 0);
+            pair(462, 1d);
+            pair(453, 2);
+            pair(463, 0d);
+            pair(421, (gradient.Color1.R << 16) | (gradient.Color1.G << 8) | gradient.Color1.B);
+            pair(463, 1d);
+            pair(421, (gradient.Color2.R << 16) | (gradient.Color2.G << 8) | gradient.Color2.B);
+            pair(470, gradient.Name);
+        }
     }
 
     private static IReadOnlyList<(CadPointD Point, double Bulge)> RegionVertices(CadRegionContour contour, CancellationToken token)

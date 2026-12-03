@@ -6,10 +6,10 @@
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
-    <StackPanel Margin="12,10" IsEnabled="{Binding IsEditable, Mode=OneWay}">
-        <TextBlock Style="{StaticResource PropertyTitle}" Text="{I18N {x:Static r:LangKeys.Rectangle}}" FontWeight="SemiBold" Margin="0,0,0,8" />
-        <ep:EntityHeaderPropertySection ViewModel="{Binding}" />
-        <StackPanel>
+    <StackPanel Margin="12,10">
+        <TextBlock IsEnabled="{Binding IsEditable, Mode=OneWay}" Style="{StaticResource PropertyTitle}" Text="{I18N {x:Static r:LangKeys.Rectangle}}" FontWeight="SemiBold" Margin="0,0,0,8" />
+        <ep:EntityHeaderPropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}" />
+        <StackPanel IsEnabled="{Binding IsEditable, Mode=OneWay}">
             <Grid Margin="0,4,0,6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="84" />
@@ -64,11 +64,11 @@
                 </StackPanel>
             </ep:EntitySettingsPropertySection.Details>
         </ep:EntitySettingsPropertySection>
-        <ep:StrokeAppearancePropertySection ViewModel="{Binding}">
+        <ep:StrokeAppearancePropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}">
             <ep:StrokeAppearancePropertySection.AdditionalContent>
                 <ep:StrokeStylePropertySection ViewModel="{Binding}" />
             </ep:StrokeAppearancePropertySection.AdditionalContent>
         </ep:StrokeAppearancePropertySection>
-        <ep:FillPropertySection ViewModel="{Binding}" />
+        <ep:FillPropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}" />
     </StackPanel>
 </UserControl>

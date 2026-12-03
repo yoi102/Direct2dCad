@@ -624,24 +624,21 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
                 onPrintStarted: () => _snackbarService.Enqueue(
                     Strings.PrintStarted,
                     neverConsiderToBeDuplicate: true),
-                onBusyChanged: SetPrintBusy,
-                onPrintCompleted: () => _snackbarService.Enqueue(
-                    Strings.PrintCompleted,
-                    neverConsiderToBeDuplicate: true),
-                onPrintFinished: result =>
-                {
-                    if (_disposed) return;
-                    if (result.Status == CadPrintCompletionStatus.Failed)
-                        _snackbarService.Enqueue($"{Strings.PrintFailed}: {result.Error}", neverConsiderToBeDuplicate: true);
-                    else if (result.Status == CadPrintCompletionStatus.Cancelled)
-                        _snackbarService.Enqueue(Strings.AiCancelled, neverConsiderToBeDuplicate: true);
-                });
-            if (printed)
+                onBusyChanged: SetPrintBusy);
+            if (printed.Completion is { } completion)
             {
                 _snackbarService.Enqueue(
                     Strings.PrintSubmitted,
                     neverConsiderToBeDuplicate: true);
+                // The job's own outcome follows, after the command (and its busy indicator) has finished.
+                _ = ReportPrintOutcomeAsync(completion);
             }
+        }
+        // Canceled before anything was submitted (a driver's save prompt, say): the user's choice, not an error.
+        catch (OperationCanceledException)
+        {
+            if (!_disposed)
+                _snackbarService.Enqueue(Strings.PrintCancelled, neverConsiderToBeDuplicate: true);
         }
         catch (Exception ex)
         {
@@ -650,6 +647,34 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         finally
         {
             progressDialog?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Reports a submitted print job's final status once, the same in both hosts: spooled, canceled in the print
+    /// queue, failed (with the print system's reason when it gave one) or not reported in time.
+    /// </summary>
+    private async Task ReportPrintOutcomeAsync(Task<CadPrintCompletion> completion)
+    {
+        var result = await completion;
+        if (_disposed)
+            return;
+        switch (result.Status)
+        {
+            case CadPrintCompletionStatus.Completed:
+                _snackbarService.Enqueue(Strings.PrintCompleted, neverConsiderToBeDuplicate: true);
+                break;
+            case CadPrintCompletionStatus.Cancelled:
+                _snackbarService.Enqueue(Strings.PrintCancelled, neverConsiderToBeDuplicate: true);
+                break;
+            case CadPrintCompletionStatus.Unknown:
+                _snackbarService.Enqueue(Strings.PrintOutcomeUnknown, neverConsiderToBeDuplicate: true, level: CadMessageLevel.Warning);
+                break;
+            default:
+                _snackbarService.Enqueue(
+                    string.IsNullOrWhiteSpace(result.Error) ? Strings.PrintFailedNoReason : $"{Strings.PrintFailed}: {result.Error}",
+                    neverConsiderToBeDuplicate: true, level: CadMessageLevel.Error);
+                break;
         }
     }
 

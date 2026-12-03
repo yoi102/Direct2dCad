@@ -7,16 +7,16 @@
             <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
         </ResourceDictionary>
     </UserControl.Resources>
-    <StackPanel Margin="12,10" IsEnabled="{Binding IsEditable, Mode=OneWay}">
-        <TextBlock Style="{StaticResource PropertyTitle}" Margin="0,0,0,8" FontWeight="SemiBold" Text="{Binding Title, Mode=OneWay}" />
-        <ep:EntityHeaderPropertySection ViewModel="{Binding}" />
-        <TextBlock Margin="0,0,0,4" TextWrapping="Wrap" Text="{Binding RegionSummary}" Visibility="{Binding IsRegion, Converter={StaticResource BooleanToVisibilityConverter}}" />
+    <StackPanel Margin="12,10">
+        <TextBlock IsEnabled="{Binding IsEditable, Mode=OneWay}" Style="{StaticResource PropertyTitle}" Margin="0,0,0,8" FontWeight="SemiBold" Text="{Binding Title, Mode=OneWay}" />
+        <ep:EntityHeaderPropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}" />
+        <TextBlock IsEnabled="{Binding IsEditable, Mode=OneWay}" Margin="0,0,0,4" TextWrapping="Wrap" Text="{Binding RegionSummary}" Visibility="{Binding IsRegion, Converter={StaticResource BooleanToVisibilityConverter}}" />
         <ep:EntitySettingsPropertySection ViewModel="{Binding}" EntityIdText="{Binding EntityIdText, Mode=OneWay}" />
-        <ep:StrokeAppearancePropertySection ViewModel="{Binding}" Visibility="{Binding SupportsStrokeAppearance, Converter={StaticResource BooleanToVisibilityConverter}}">
+        <ep:StrokeAppearancePropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}" Visibility="{Binding SupportsStrokeAppearance, Converter={StaticResource BooleanToVisibilityConverter}}">
             <ep:StrokeAppearancePropertySection.AdditionalContent>
                 <ep:StrokeStylePropertySection ViewModel="{Binding}" Visibility="{Binding SupportsStrokeStyle, Converter={StaticResource BooleanToVisibilityConverter}}" />
             </ep:StrokeAppearancePropertySection.AdditionalContent>
         </ep:StrokeAppearancePropertySection>
-        <ep:FillPropertySection ViewModel="{Binding}" Visibility="{Binding IsRegion, Converter={StaticResource BooleanToVisibilityConverter}}" />
+        <ep:FillPropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}" Visibility="{Binding IsRegion, Converter={StaticResource BooleanToVisibilityConverter}}" />
     </StackPanel>
 </UserControl>

@@ -804,14 +804,15 @@ internal sealed class Direct2DResourceCache : IDisposable
             }
             if (UsesStrokeStyle(entity))
             {
+                // Both: a line type gives the dashes with the entity's caps and join, its own stroke style (and dash
+                // style) draws it without one, as when a block hands its layer-0 child a continuous line type.
                 bucket.StrokeStyleLease = _styleResources.AcquireStrokeStyle(entity.StrokeStyle);
-                if (bucket.StrokeStyleLease is null &&
-                    graphic is not null &&
+                if (graphic is not null &&
                     graphic.LineTypeId != LineTypeId.Continuous &&
                     document.LineTypes.TryGetValue(graphic.LineTypeId, out var lineType))
                 {
-                    bucket.GraphicLineTypeLease = _styleResources.AcquireLineTypeStrokeStyle(lineType);
-                    bucket.GraphicLineType = lineType;
+                    bucket.GraphicLineTypeLease = _styleResources.AcquireLineTypeStrokeStyle(lineType, entity.StrokeStyle);
+                    bucket.GraphicLineType = bucket.GraphicLineTypeLease is null ? null : lineType;
                 }
             }
 
@@ -919,13 +920,13 @@ internal sealed class Direct2DResourceCache : IDisposable
             }
             if (UsesStrokeStyle(entity))
             {
+                // As in CreateEntityResources: the entity's own stroke style and its line type, each kept.
                 strokeStyleLease = _styleResources.AcquireStrokeStyle(entity.StrokeStyle);
-                if (strokeStyleLease is null &&
-                    graphic is not null &&
+                if (graphic is not null &&
                     graphic.LineTypeId != LineTypeId.Continuous &&
                     document.LineTypes.TryGetValue(graphic.LineTypeId, out var lineType))
                 {
-                    graphicLineTypeLease = _styleResources.AcquireLineTypeStrokeStyle(lineType);
+                    graphicLineTypeLease = _styleResources.AcquireLineTypeStrokeStyle(lineType, entity.StrokeStyle);
                     graphicLineType = lineType;
                 }
             }
@@ -1304,7 +1305,8 @@ internal sealed class Direct2DResourceCache : IDisposable
             CadShapeText;
     }
 
-    private static bool UsesStrokeStyle(CadEntity entity)
+    /// <summary>True for entities stroked with their stroke style (caps, join, dash style) and graphic line type.</summary>
+    internal static bool UsesStrokeStyle(CadEntity entity)
     {
         return entity is CadLine or
             CadCircle or
@@ -1479,9 +1481,11 @@ internal sealed class Direct2DResourceCache : IDisposable
         internal KeyedResourceLease<ID2D1SolidColorBrush, CadColor>? HatchBrushLease { get; set; }
         public ID2D1Brush? StrokeBrush => StrokeBrushLease?.Resource;
         public CadColor? StrokeColor { get; set; }
+        // The entity's own stroke style, which draws it when it has no line type (or a block hands it none).
         public ID2D1StrokeStyle? StrokeStyle => StrokeStyleLease?.Resource;
         public ID2D1StrokeStyle? GraphicLineTypeStrokeStyle => GraphicLineTypeLease?.Resource;
-        // Its stroke style depends on the drawn width; see Direct2DStyleResourceCache.GetLineTypeStrokeStyle.
+        // Drawn in place of the dash style of StrokeStyle, with its caps and join. Its stroke style depends on the drawn
+        // width; see Direct2DStyleResourceCache.GetLineTypeStrokeStyle. Null when continuous.
         public CadLineTypeDefinition? GraphicLineType { get; set; }
         public ID2D1Brush? FillBrush => FillBrushLease?.Resource ?? GradientFillBrush;
         // A gradient brush belongs to this entity alone: it is stretched over the entity's frame.

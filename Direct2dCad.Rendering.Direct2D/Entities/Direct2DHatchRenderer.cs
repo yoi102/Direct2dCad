@@ -15,6 +15,15 @@ internal static class Direct2DHatchRenderer
     private const int MaxLineSetsPerFamily = 4096;
     private const int MaximumLodDashSubmissionsPerFamily = 16_384;
     private const int MaximumDashSubmissionsPerFamily = 65_536;
+    // A vector page goes to paper, which shows lines the screen budget above drops: it keeps every line of a family
+    // its stroke can separate (continuous lines closer than that are the solid ink of one fill). This cap only bounds
+    // the page's memory and spool size, as Direct2DVectorHatchBudget bounds the whole page's. A dashed family draws
+    // each line as one dashed stroke, so it needs no dash budget.
+    internal const int MaxVectorOutputLineSetsPerFamily = 65_536;
+    // Shortest dash or gap (in stroke widths) of a vector page's dash array, as Direct2DStyleResourceCache uses.
+    private const float MinimumVectorDashStrokeWidths = 0.001f;
+    // Ink or gaps along a line shorter than this (in local units) are nothing, as in DrawDashedLine.
+    private const double DashLengthTolerance = 1e-6;
 
     public static void Draw(
         ID2D1DeviceContext deviceContext,
@@ -29,7 +38,8 @@ internal static class Direct2DHatchRenderer
         Direct2DRenderStatisticsCollector? statistics = null,
         bool allowDeviceSpaceLines = true,
         double viewMarginPixels = 0,
-        bool vectorOutput = false)
+        bool vectorOutput = false,
+        Direct2DVectorHatchBudget? vectorHatchBudget = null)
     {
         if (hatchFill.Lines.Count == 0 || geometryBounds.IsEmpty)
             return;
@@ -78,6 +88,7 @@ internal static class Direct2DHatchRenderer
         var previousPrimitiveBlend = deviceContext.PrimitiveBlend;
         var worldTransform = deviceContext.Transform;
         var lines = new HatchLineSink(deviceContext, worldTransform, allowDeviceSpaceLines);
+        using var dashStyles = vectorOutput ? new VectorDashStrokeStyles(deviceContext) : null;
         var layerPushed = false;
         try
         {
@@ -104,7 +115,9 @@ internal static class Direct2DHatchRenderer
                     hatchBrush,
                     strokeWidth,
                     screenScale,
-                    isLevelOfDetailEnabled);
+                    isLevelOfDetailEnabled,
+                    dashStyles,
+                    vectorHatchBudget);
                 statistics?.RecordHatchLineSubmissions(result.LineSubmissions);
                 if (result.WasSimplified)
                     statistics?.RecordHatchSimplifiedLineFamily();
@@ -147,19 +160,74 @@ internal static class Direct2DHatchRenderer
 
         public bool DeviceSpace { get; }
 
-        public void Draw(Vector2 start, Vector2 end, ID2D1Brush brush, float strokeWidth)
+        public void Draw(Vector2 start, Vector2 end, ID2D1Brush brush, float strokeWidth, ID2D1StrokeStyle? strokeStyle = null)
         {
+            // Dash lengths are in stroke widths, so a dashed line keeps them in device space too.
             if (DeviceSpace)
             {
                 _context.DrawLine(
                     Vector2.Transform(start, _toDevice),
                     Vector2.Transform(end, _toDevice),
                     brush,
-                    strokeWidth * _widthScale);
+                    strokeWidth * _widthScale,
+                    strokeStyle);
                 return;
             }
 
-            _context.DrawLine(start, end, brush, strokeWidth);
+            _context.DrawLine(start, end, brush, strokeWidth, strokeStyle);
+        }
+
+        public void Fill(CadRectD bounds, ID2D1Brush brush)
+        {
+            if (!DeviceSpace)
+            {
+                _context.FillRectangle(ToRawRect(bounds), brush);
+                return;
+            }
+
+            _context.Transform = _toDevice;
+            _context.FillRectangle(ToRawRect(bounds), brush);
+            _context.Transform = Matrix3x2.Identity;
+        }
+    }
+
+    /// <summary>
+    /// The dash stroke styles a vector page draws this hatch's dashed families with. The recording keeps its own
+    /// reference to each, so they are released once the hatch is drawn.
+    /// </summary>
+    private sealed class VectorDashStrokeStyles(ID2D1DeviceContext context) : IDisposable
+    {
+        private ID2D1Factory? _factory;
+        private List<ID2D1StrokeStyle>? _styles;
+
+        public ID2D1StrokeStyle Create(float[] dashes)
+        {
+            _factory ??= context.Factory;
+            var style = _factory.CreateStrokeStyle(new StrokeStyleProperties
+            {
+                StartCap = CapStyle.Flat,
+                EndCap = CapStyle.Flat,
+                DashCap = CapStyle.Flat,
+                LineJoin = LineJoin.Miter,
+                MiterLimit = 10,
+                DashStyle = DashStyle.Custom,
+                DashOffset = 0
+            }, dashes);
+            (_styles ??= []).Add(style);
+            return style;
+        }
+
+        public void Dispose()
+        {
+            if (_styles is not null)
+            {
+                foreach (var style in _styles)
+                    style.Dispose();
+                _styles = null;
+            }
+
+            _factory?.Dispose();
+            _factory = null;
         }
     }
 
@@ -172,7 +240,9 @@ internal static class Direct2DHatchRenderer
         ID2D1Brush brush,
         float strokeWidth,
         double zoom,
-        bool isLevelOfDetailEnabled)
+        bool isLevelOfDetailEnabled,
+        VectorDashStrokeStyles? vectorDashStyles,
+        Direct2DVectorHatchBudget? vectorHatchBudget)
     {
         var hatchRotation = hatchStyle.HatchAngle; // radians, as every writer stores it; line angles are degrees
         var angleRadians = DegreesToRadians(line.Angle) + hatchRotation;
@@ -223,7 +293,6 @@ internal static class Direct2DHatchRenderer
         var startIndex = Math.Floor(Math.Min(firstIndex, lastIndex)) - 1.0;
         var endIndex = Math.Ceiling(Math.Max(firstIndex, lastIndex)) + 1.0;
         var lineSetCount = Math.Max(1.0, endIndex - startIndex + 1.0);
-        var indexStep = Math.Max(1.0, Math.Ceiling(lineSetCount / MaxLineSetsPerFamily));
         var dashPatternLength = line.IsSolidLine
             ? 0.0
             : ResolveDashPatternLength(line.DashPattern, hatchStyle.HatchScale);
@@ -231,8 +300,43 @@ internal static class Direct2DHatchRenderer
                               isLevelOfDetailEnabled &&
                               dashPatternLength * Math.Max(zoom, double.Epsilon) <=
                               SolidLodPixelThreshold;
+        var simplified = !line.IsSolidLine && drawAsSolidLine;
         var alongStep = offset.Dot(direction);
-        if (!drawAsSolidLine)
+        var vectorDashes = default(VectorDashPattern);
+        ID2D1StrokeStyle? vectorDashStyle = null;
+        double indexStep;
+        if (vectorDashStyles is not null)
+        {
+            if (!drawAsSolidLine)
+            {
+                vectorDashes = ResolveVectorDashPattern(line.DashPattern, hatchStyle.HatchScale, dashPatternLength, strokeWidth);
+                if (vectorDashes.Kind == VectorDashKind.Empty)
+                    return default;
+                drawAsSolidLine = vectorDashes.Kind == VectorDashKind.Solid;
+            }
+
+            var spacingStrokeWidths = spacing / strokeWidth;
+            if (drawAsSolidLine && !(spacingStrokeWidths > 1) && Math.Abs(offset.Dot(normal)) > 1e-6)
+            {
+                // Continuous lines closer than their own stroke overlap into solid ink, which one fill draws exactly.
+                // Thinned to a stroke width apart they still came to thousands of lines, whose abutting antialiased
+                // edges left faint stripes where a preview has less than a pixel a DIP.
+                lines.Fill(bounds, brush);
+                return new HatchLineSetResult(0, simplified);
+            }
+
+            var minimumSpacing = vectorHatchBudget?.MinimumSpacingStrokeWidths ?? 1.0;
+            indexStep = ResolveLineSetStep(lineSetCount, spacingStrokeWidths, vectorOutput: true, !drawAsSolidLine, minimumSpacing);
+            simplified |= indexStep > ResolveLineSetStep(lineSetCount, spacingStrokeWidths, vectorOutput: true, !drawAsSolidLine);
+            if (!drawAsSolidLine)
+                vectorDashStyle = vectorDashStyles.Create(vectorDashes.Dashes);
+        }
+        else
+        {
+            indexStep = ResolveLineSetStep(lineSetCount, spacing / strokeWidth, vectorOutput: false);
+        }
+
+        if (!drawAsSolidLine && vectorDashStyle is null)
         {
             var renderedLineSetCount = Math.Ceiling(lineSetCount / indexStep);
             var alongSpan = Math.Max(0.0, maxAlongOrigin - minAlongOrigin + margin * 2.0);
@@ -242,7 +346,7 @@ internal static class Direct2DHatchRenderer
             var submissionBudget = isLevelOfDetailEnabled
                 ? MaximumLodDashSubmissionsPerFamily
                 : MaximumDashSubmissionsPerFamily;
-            drawAsSolidLine = estimatedDashSubmissions > submissionBudget;
+            drawAsSolidLine = simplified = estimatedDashSubmissions > submissionBudget;
         }
 
         var lineSubmissions = 0;
@@ -260,6 +364,20 @@ internal static class Direct2DHatchRenderer
                     ToVector2(basePoint + direction * endDistance),
                     brush,
                     strokeWidth);
+                lineSubmissions++;
+            }
+            else if (vectorDashStyle is not null)
+            {
+                // One dashed stroke, begun at a cycle's first dash at or before the start: dashes stay where
+                // DrawDashedLine lays them, a whole number of cycles from the family's origin.
+                var dashedStart = startDistance -
+                                  PositiveModulo(startDistance - vectorDashes.Phase, dashPatternLength);
+                lines.Draw(
+                    ToVector2(basePoint + direction * dashedStart),
+                    ToVector2(basePoint + direction * endDistance),
+                    brush,
+                    strokeWidth,
+                    vectorDashStyle);
                 lineSubmissions++;
             }
             else
@@ -284,9 +402,146 @@ internal static class Direct2DHatchRenderer
             index = nextIndex;
         }
 
-        return new HatchLineSetResult(
-            lineSubmissions,
-            !line.IsSolidLine && drawAsSolidLine);
+        vectorHatchBudget?.Record(lineSetCount, spacing / strokeWidth, vectorDashStyle is not null, lineSubmissions);
+        return new HatchLineSetResult(lineSubmissions, simplified);
+    }
+
+    /// <summary>
+    /// How many line sets a family advances per drawn line. The screen draws at most
+    /// <see cref="MaxLineSetsPerFamily"/> lines of a family. A vector page keeps every line its stroke can separate,
+    /// within <see cref="MaxVectorOutputLineSetsPerFamily"/>: only continuous lines closer than their own stroke width
+    /// (<paramref name="spacingStrokeWidths"/> below 1), which overlap into solid ink at any resolution, are kept at
+    /// most a stroke width apart (and drawn as one fill where they can be, see DrawLineSet). It thinned by printer
+    /// pixels instead, which kept up to dpi / 96 times the lines for the same ink, and a preview below a pixel a DIP
+    /// spaced 1-DIP lines into grey stripes where the page printed solid. Dashed lines that close fill each other's
+    /// gaps, so dropping some would lighten the fill: they are thinned, like continuous lines up to
+    /// <paramref name="minimumSpacingStrokeWidths"/> apart, only on a page over its hatch budget
+    /// (<see cref="Direct2DVectorHatchBudget"/>).
+    /// </summary>
+    internal static double ResolveLineSetStep(
+        double lineSetCount,
+        double spacingStrokeWidths,
+        bool vectorOutput,
+        bool dashed = false,
+        double minimumSpacingStrokeWidths = 1)
+    {
+        if (!vectorOutput)
+            return Math.Max(1.0, Math.Ceiling(lineSetCount / MaxLineSetsPerFamily));
+
+        var minimumSpacing = dashed && !(minimumSpacingStrokeWidths > 1)
+            ? 0.0
+            : Math.Max(1.0, minimumSpacingStrokeWidths);
+        var spacingStep = double.IsFinite(spacingStrokeWidths) &&
+                          spacingStrokeWidths > 0 &&
+                          spacingStrokeWidths < minimumSpacing
+            ? Math.Floor(minimumSpacing / spacingStrokeWidths)
+            : 1.0;
+        return Math.Max(
+            Math.Max(1.0, spacingStep),
+            Math.Ceiling(lineSetCount / MaxVectorOutputLineSetsPerFamily));
+    }
+
+    /// <summary>
+    /// One cycle of a dashed family as a vector page draws it: the ink <see cref="DrawDashedLine"/> lays along a
+    /// cycle (a dash from where it starts, a dot <c>max(stroke width, 0.01)</c> long from where it sits, as Direct2D
+    /// draws nothing for a zero-length dash under flat caps), merged where it touches or wraps into the next cycle,
+    /// as dash and gap lengths in stroke widths that begin with a dash <see cref="VectorDashPattern.Phase"/> into
+    /// the cycle. A cycle that is all ink draws solid and one without ink draws nothing.
+    /// </summary>
+    internal static VectorDashPattern ResolveVectorDashPattern(
+        IReadOnlyList<double> dashPattern,
+        double scale,
+        double cycleLength,
+        float strokeWidth)
+    {
+        // The line path draws nothing for so short a cycle; its dash budget then drew the family solid.
+        if (!double.IsFinite(cycleLength) || cycleLength <= DashLengthTolerance)
+            return new VectorDashPattern(VectorDashKind.Solid, [], 0);
+
+        var absoluteScale = Math.Abs(scale);
+        var dotLength = (double)Math.Max(strokeWidth, 0.01f);
+        var ink = new List<(double Start, double End)>(dashPattern.Count + 1);
+        var position = 0.0;
+        var full = false;
+        foreach (var dash in dashPattern)
+        {
+            var length = Math.Abs(dash) * absoluteScale;
+            if (length <= DashLengthTolerance)
+            {
+                if (dash >= 0)
+                    AddInk(position, position + dotLength);
+                continue;
+            }
+
+            if (dash > 0)
+                AddInk(position, position + length);
+            position += length;
+        }
+
+        if (full)
+            return new VectorDashPattern(VectorDashKind.Solid, [], 0);
+        ink.Sort(static (first, second) => first.Start.CompareTo(second.Start));
+        var merged = new List<(double Start, double End)>(ink.Count);
+        foreach (var (start, end) in ink)
+        {
+            if (end - start <= 0)
+                continue;
+            if (merged.Count > 0 && start <= merged[^1].End + DashLengthTolerance)
+                merged[^1] = (merged[^1].Start, Math.Max(merged[^1].End, end));
+            else
+                merged.Add((start, end));
+        }
+
+        if (merged.Count == 0)
+            return new VectorDashPattern(VectorDashKind.Empty, [], 0);
+        // Ink that ends a cycle runs on into the ink that starts the next.
+        if (merged.Count > 1 &&
+            merged[0].Start <= DashLengthTolerance &&
+            merged[^1].End >= cycleLength - DashLengthTolerance)
+        {
+            merged[0] = (merged[^1].Start - cycleLength, merged[0].End);
+            merged.RemoveAt(merged.Count - 1);
+        }
+
+        if (merged[0].End - merged[0].Start >= cycleLength - DashLengthTolerance)
+            return new VectorDashPattern(VectorDashKind.Solid, [], 0);
+
+        var dashes = new float[merged.Count * 2];
+        for (var index = 0; index < merged.Count; index++)
+        {
+            var nextStart = index + 1 < merged.Count ? merged[index + 1].Start : merged[0].Start + cycleLength;
+            dashes[index * 2] = StrokeWidths(merged[index].End - merged[index].Start);
+            dashes[index * 2 + 1] = StrokeWidths(nextStart - merged[index].End);
+        }
+
+        return new VectorDashPattern(VectorDashKind.Dashed, dashes, merged[0].Start);
+
+        void AddInk(double start, double end)
+        {
+            if (end - start >= cycleLength)
+            {
+                full = true;
+                return;
+            }
+
+            if (start >= cycleLength)
+            {
+                start -= cycleLength;
+                end -= cycleLength;
+            }
+
+            if (end <= cycleLength)
+            {
+                ink.Add((start, end));
+                return;
+            }
+
+            ink.Add((start, cycleLength));
+            ink.Add((0, end - cycleLength));
+        }
+
+        float StrokeWidths(double length) =>
+            (float)Math.Max(length / strokeWidth, MinimumVectorDashStrokeWidths);
     }
 
     private static int DrawDashedLine(
@@ -529,3 +784,13 @@ internal static class Direct2DHatchRenderer
         int LineSubmissions,
         bool WasSimplified);
 }
+
+internal enum VectorDashKind
+{
+    Dashed,
+    Solid,
+    Empty
+}
+
+/// <summary>See <see cref="Direct2DHatchRenderer.ResolveVectorDashPattern"/>.</summary>
+internal readonly record struct VectorDashPattern(VectorDashKind Kind, float[] Dashes, double Phase);

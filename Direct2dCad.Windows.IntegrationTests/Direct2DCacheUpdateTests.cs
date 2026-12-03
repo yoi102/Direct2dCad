@@ -153,6 +153,42 @@ public sealed class Direct2DCacheUpdateTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BlockReferencesAreRecordedByTheLineTypeTheyHandTheirLayerZeroChildren(bool layerZeroDashed)
+    {
+        // A long continuous polyline is left out of recordings, which cannot cull it to the view; a dashed one keeps
+        // its recording and dash phase. A layer-0 child of a block is dashed by the reference layer's line type, not
+        // by layer 0's that its resources hold (Direct2DBlockReferenceStyleResolver.ResolveChildStroke).
+        using var fixture = new CacheFixture();
+        var document = CadDocument.Create("Layer-0 child recording");
+        var dash = document.CreateLineType("Dash", [4, -2]);
+        document.SetLayerDefaultGraphicStyle(LayerId.Default, document.CreateGraphicStyle(
+            "0 pen", CadColor.White, CadLineWeight.ByLayer, layerZeroDashed ? dash : LineTypeId.Continuous));
+        var layer = document.CreateLayer("A", CadColor.Red, new CadLineWeight(0.25), document.CreateGraphicStyle(
+            "A pen", CadColor.Red, CadLineWeight.ByLayer, layerZeroDashed ? LineTypeId.Continuous : dash));
+        var block = document.CreateBlockDefinition("Long", CadPointD.Origin);
+        var path = document.AddPolyline(Enumerable.Range(0, 600).Select(i => new CadPointD(i, i % 2)));
+        document.MoveEntityToBlock(path.Id, block);
+        var reference = document.AddBlockReference(block, new CadPointD(0, 20), layer);
+        CadEntity[] lines = Enumerable.Range(0, 1100).Select(i =>
+            document.AddLine(new CadPointD(i, 0), new CadPointD(i + 1, 1))).ToArray();
+        CadEntity[] entities = [.. lines, reference];
+        fixture.Resources.RebuildAll(document);
+        using var order = new Direct2DEntityOrderCache();
+        using var cache = new Direct2DCommandListChunkCache(fixture.Resources, order, fixture.Statistics);
+        var recorded = new HashSet<EntityId>();
+        for (var i = 0; i < 200; i++)
+            if (!cache.Prepare(fixture.Target.Context!, document, Viewport(), new CadRenderOptions(), entities, entities.Length,
+                    (_, _, entity, _, _) => recorded.Add(entity.Id), true))
+                break;
+
+        Assert.Contains(lines[0].Id, recorded);
+        // Through the reference on A the child is continuous exactly when layer 0 is dashed.
+        Assert.Equal(!layerZeroDashed, recorded.Contains(reference.Id));
+    }
+
+    [Theory]
     [InlineData(20)]
     [InlineData(-20)]
     public void TileBatchInvalidatesOldAndNewLocationsWithoutDuplicates(double x)

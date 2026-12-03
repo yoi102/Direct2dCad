@@ -1,5 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Direct2dCad.ViewModels.Services.Input;
@@ -14,6 +16,7 @@ public partial class TerminalView : UserControl
     public TerminalView()
     {
         InitializeComponent();
+        Output.AddHandler(KeyDownEvent, CopyOutput, RoutingStrategies.Tunnel);
         _timer.Tick += (_, _) =>
         {
             AttachScroll();
@@ -69,6 +72,20 @@ public partial class TerminalView : UserControl
             _outputScroll?.ScrollToEnd();
         Dispatcher.UIThread.Post(() => _programmaticScroll = false, DispatcherPriority.Background);
     }
+    // Ctrl+C copies the selected output lines with their times, as in the WPF terminal. Text selected inside one line
+    // is left to that line's own copy.
+    private void CopyOutput(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled || e.Key != Key.C || e.KeyModifiers != KeyModifiers.Control || e.Source is SelectableTextBlock { SelectedText.Length: > 0 })
+            return;
+        var text = OutputText(Output.SelectedItems?.OfType<CadCommandLineEntryViewModel>() ?? []);
+        if (text.Length == 0 || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+            return;
+        _ = clipboard.SetTextAsync(text);
+        e.Handled = true;
+    }
+    internal static string OutputText(IEnumerable<CadCommandLineEntryViewModel> entries) =>
+        string.Join(Environment.NewLine, entries.Select(entry => $"{entry.Timestamp:HH:mm:ss} {entry.Text}"));
     private void FollowOutput(object? sender, global::Avalonia.Interactivity.RoutedEventArgs e)
     {
         _following = true;

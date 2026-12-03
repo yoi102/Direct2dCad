@@ -45,30 +45,27 @@ public sealed partial class CadWorkspaceToolExecutor
             return Success(new { exported = true, file_path = export.Path, losses, document_id = export.Document.DocumentId, document_version = export.Version });
         }, token);
 
-    // Vector exports of the active space, as the Export SVG and Export PDF commands write them.
-    private Task<string> ExportSvgAsync(JsonElement args, CancellationToken token)
-    {
-        var layoutId = ResolveDocument(args).Session.ActiveLayoutId;
-        return ExportSnapshotAsync(args, "SVG", async (export, ct) =>
+    // Vector exports with the options the host's Export SVG and Export PDF commands use (the space the user is looking
+    // at, OLE content drawn by the host), returning the losses those commands show the user.
+    private Task<string> ExportSvgAsync(JsonElement args, CancellationToken token) =>
+        ExportSnapshotAsync(args, "SVG", async (export, ct) =>
         {
             var expected = await CaptureExportDestinationAsync(args, export.Path, ct);
+            var options = _workspace.CreateSvgExportOptions(export.Document.DocumentId);
             if (!export.IsCurrent()) throw new CadSnapshotChangedException();
-            await new CadSvgExporter().ExportToFileAsync(export.Snapshot, export.Path, new CadSvgExportOptions(LayoutId: layoutId), expected, ct);
-            return ExportedResult(export, layoutId);
+            var report = await new CadSvgExporter().ExportToFileAsync(export.Snapshot, export.Path, options, expected, ct);
+            return ExportedResult(export, options.LayoutId, options.OwnerBlockId, report.Losses);
         }, token);
-    }
 
-    private Task<string> ExportPdfAsync(JsonElement args, CancellationToken token)
-    {
-        var layoutId = ResolveDocument(args).Session.ActiveLayoutId;
-        return ExportSnapshotAsync(args, "PDF", async (export, ct) =>
+    private Task<string> ExportPdfAsync(JsonElement args, CancellationToken token) =>
+        ExportSnapshotAsync(args, "PDF", async (export, ct) =>
         {
             var expected = await CaptureExportDestinationAsync(args, export.Path, ct);
+            var options = _workspace.CreatePdfExportOptions(export.Document.DocumentId);
             if (!export.IsCurrent()) throw new CadSnapshotChangedException();
-            await new CadPdfExporter().ExportToFileAsync(export.Snapshot, export.Path, new CadPdfExportOptions(LayoutId: layoutId), expected, ct);
-            return ExportedResult(export, layoutId);
+            var report = await new CadPdfExporter().ExportToFileAsync(export.Snapshot, export.Path, options, expected, ct);
+            return ExportedResult(export, options.LayoutId, options.OwnerBlockId, report.Losses);
         }, token);
-    }
 
     // A raster needs the host's renderer; a host without one says so instead of failing inside the export. The path
     // is still checked first, as every path-taking tool refuses a network or device path before anything else.
@@ -83,26 +80,44 @@ public sealed partial class CadWorkspaceToolExecutor
                 error = "export_png is not available in this host: PNG export needs the desktop application's renderer. " +
                     "Use export_svg or export_pdf for a vector export."
             }));
-        var layoutId = ResolveDocument(args).Session.ActiveLayoutId;
         return ExportSnapshotAsync(args, "PNG", async (export, ct) =>
         {
             var expected = await CaptureExportDestinationAsync(args, export.Path, ct);
+            // What the host renders: the active layout's paper, else the active owner block.
+            var session = export.Document.Session;
+            var (layoutId, owner) = (session.ActiveLayoutId, session.CadEditor.ActiveOwnerBlockId);
             var png = await _workspace.RenderPngExportAsync(export.Document.DocumentId, export.Snapshot, ct);
             if (!export.IsCurrent()) throw new CadSnapshotChangedException();
             await CadPngWriter.WriteFileAtomicallyAsync(export.Path, png, expected, ct);
-            return ExportedResult(export, layoutId);
+            return ExportedResult(export, layoutId, owner, losses: null);
         }, token);
     }
 
-    private static string ExportedResult(ExportSnapshot export, LayoutId? layoutId) => Success(new
+    /// <summary>
+    /// The space written, as the exporters choose it: the layout's sheet, else the owner block (model space or the
+    /// block being edited). Vector exports add their losses, keyed like export_dxf's.
+    /// </summary>
+    private static string ExportedResult(ExportSnapshot export, LayoutId? layoutId, BlockId ownerBlockId, IReadOnlyDictionary<string, int>? losses)
     {
-        exported = true,
-        file_path = export.Path,
-        space = layoutId is null ? "model_space" : "layout",
-        layout_id = layoutId?.Value,
-        document_id = export.Document.DocumentId,
-        document_version = export.Version
-    });
+        var block = layoutId is null && ownerBlockId != BlockId.ModelSpace ? ownerBlockId : (BlockId?)null;
+        var result = new Dictionary<string, object?>
+        {
+            ["exported"] = true,
+            ["file_path"] = export.Path,
+            ["space"] = layoutId is not null ? "layout" : block is not null ? "block_edit" : "model_space",
+            ["layout_id"] = layoutId?.Value
+        };
+        if (block is { } blockId)
+        {
+            result["block_id"] = blockId.Value;
+            result["block_name"] = export.Snapshot.TryGetBlock(blockId, out var definition) ? definition?.Name : null;
+        }
+        if (losses is not null)
+            result["losses"] = losses;
+        result["document_id"] = export.Document.DocumentId;
+        result["document_version"] = export.Version;
+        return Success(result);
+    }
 
     /// <summary>
     /// The rules every export_* tool shares: an absolute destination other than the drawing's own file, and an

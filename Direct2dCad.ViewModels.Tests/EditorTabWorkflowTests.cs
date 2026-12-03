@@ -207,6 +207,57 @@ public sealed class EditorTabWorkflowTests
         Assert.Equal(0, dialogs.OpenProgressCount);
     }
 
+    // A print canceled before anything was submitted (a driver's save prompt the user closed) is the user's choice:
+    // the WPF job faulted with the cancel and the tab showed it in an error dialog.
+    [Fact]
+    public async Task APrintCanceledBeforeSubmittingIsReportedAsCanceledNotAsAnError()
+    {
+        using var context = new CadToolboxTestContext();
+        var dialogs = new RecordingDialogService();
+        var printer = new RecordingPrintService { Failure = new OperationCanceledException("The operation was canceled by the user.") };
+        using var tab = context.CreateEditorTab(dialogs, new RecordingFileDialogs(), new RecordingDocumentWriter(), printer);
+        tab.CadDocumentViewModel.SetViewportSize(800, 600);
+
+        await tab.PrintCommand.ExecuteAsync(null);
+
+        Assert.Empty(dialogs.Errors);
+        Assert.Equal(0, dialogs.OpenProgressCount);
+        Assert.Contains(context.Platform.SnackbarMessages, message => Equals(message.Content, Strings.PrintCancelled));
+    }
+
+    // Both hosts report a submitted job's outcome through the result, once, after "submitted": a queue cancel is a
+    // print cancel (it showed the AI panel's "Cancelled"), a failure without a reason is said in the UI language (it
+    // showed the print system's English fallback), and a job whose status never came is said to be unknown.
+    [Theory]
+    [InlineData(CadPrintCompletionStatus.Completed, null)]
+    [InlineData(CadPrintCompletionStatus.Cancelled, null)]
+    [InlineData(CadPrintCompletionStatus.Failed, null)]
+    [InlineData(CadPrintCompletionStatus.Failed, "Out of paper")]
+    [InlineData(CadPrintCompletionStatus.Unknown, null)]
+    public async Task ASubmittedJobsOutcomeIsReportedOnceAfterTheSubmission(CadPrintCompletionStatus status, string? error)
+    {
+        using var context = new CadToolboxTestContext();
+        var dialogs = new RecordingDialogService();
+        var printer = new RecordingPrintService { Outcome = new(status, error) };
+        using var tab = context.CreateEditorTab(dialogs, new RecordingFileDialogs(), new RecordingDocumentWriter(), printer);
+        tab.CadDocumentViewModel.SetViewportSize(800, 600);
+
+        await tab.PrintCommand.ExecuteAsync(null);
+
+        var expected = status switch
+        {
+            CadPrintCompletionStatus.Completed => Strings.PrintCompleted,
+            CadPrintCompletionStatus.Cancelled => Strings.PrintCancelled,
+            CadPrintCompletionStatus.Unknown => Strings.PrintOutcomeUnknown,
+            _ => error is null ? Strings.PrintFailedNoReason : $"{Strings.PrintFailed}: {error}"
+        };
+        var messages = context.Platform.SnackbarMessages.Select(message => message.Content as string)
+            .SkipWhile(message => message != Strings.PrintStarted).ToList();
+        Assert.Equal(new string?[] { Strings.PrintStarted, Strings.PrintSubmitted, expected }, messages);
+        Assert.DoesNotContain(Strings.AiCancelled, messages);
+        Assert.Empty(dialogs.Errors);
+    }
+
     [Fact]
     public void ToolbarViewSettingsAreUndoableDocumentEdits()
     {
@@ -339,21 +390,20 @@ public sealed class EditorTabWorkflowTests
     private sealed class RecordingPrintService : ICadPrintService
     {
         public bool Result { get; set; } = true;
+        public CadPrintCompletion Outcome { get; set; } = new(CadPrintCompletionStatus.Completed);
         public Exception? Failure { get; set; }
         public List<CadPrintRequest> Requests { get; } = [];
 
-        public Task<bool> PrintAsync(CadPrintRequest request, Action? onPrintStarted = null, Action<bool>? onBusyChanged = null,
-            Action? onPrintCompleted = null, Action<CadPrintCompletion>? onPrintFinished = null,
+        public Task<CadPrintResult> PrintAsync(CadPrintRequest request, Action? onPrintStarted = null, Action<bool>? onBusyChanged = null,
             CancellationToken cancellationToken = default)
         {
             Requests.Add(request);
             onBusyChanged?.Invoke(true);
             if (Failure is not null)
-                return Task.FromException<bool>(Failure);
+                return Task.FromException<CadPrintResult>(Failure);
             onPrintStarted?.Invoke();
             onBusyChanged?.Invoke(false);
-            onPrintFinished?.Invoke(new CadPrintCompletion(Result ? CadPrintCompletionStatus.Completed : CadPrintCompletionStatus.Cancelled));
-            return Task.FromResult(Result);
+            return Task.FromResult(Result ? CadPrintResult.Submitted(Task.FromResult(Outcome)) : CadPrintResult.NotSubmitted);
         }
     }
 }

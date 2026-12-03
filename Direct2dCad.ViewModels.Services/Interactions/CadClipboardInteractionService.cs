@@ -297,7 +297,8 @@ internal readonly struct CadClipboardInteractionService(
         CadStrokeStyle? strokeStyle = item.Entity.State.StrokeStyle == CadStrokeStyle.Default
             ? null
             : item.Entity.State.StrokeStyle;
-        var lineType = strokeStyle is null && graphic is not null
+        // A line type gives the dashes and the entity's own caps and join still apply, as the renderer draws it.
+        var lineType = graphic is not null
             ? lineTypes.Resolve(graphic)
             : null;
 
@@ -319,7 +320,13 @@ internal readonly struct CadClipboardInteractionService(
     private static CadTransientGradientFill? ResolvePreviewGradientFill(CadStyleClipboardSnapshot? fillStyle) =>
         fillStyle is CadGradientFillStyleClipboardSnapshot { Stops.Count: > 0 } gradient &&
         !gradient.Stops.All(x => x.Color == gradient.Stops[0].Color)
-            ? new CadTransientGradientFill(gradient.GradientKind, gradient.Stops.ToArray(), gradient.GradientAngle)
+            ? new CadTransientGradientFill(
+                gradient.GradientKind,
+                gradient.Stops.ToArray(),
+                gradient.GradientAngle,
+                gradient.GradientScale,
+                gradient.IsCentered,
+                gradient.GradientOrigin)
             : null;
 
     private static double ResolveStrokeWidth(

@@ -1,3 +1,4 @@
+using Direct2dCad.Application.Tools;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles.FillStyles;
@@ -92,6 +93,74 @@ public sealed class FillToolTests
         Assert.Equal(styleId, circles[0].FillStyleId);
         Assert.Null(circles[1].FillStyleId);
         Assert.Equal(stylesBefore, workspace.Document.Styles.Count);
+    }
+
+    [Theory]
+    [InlineData("set_entity_fill", "gradient_scale", "gradient_origin_x", "gradient_centered")]
+    [InlineData("create_fill_style", "scale", "origin_x", "centered")]
+    public void GradientScaleAndCentreArgumentsSayWhatTheyDo(string tool, string scale, string origin, string centered)
+    {
+        // The arguments were accepted and stored without a word on what they mean; an agent could not tell that the
+        // origin is an offset from the shape's centre in millimetres that applies only to an uncentred gradient.
+        var properties = CadWorkspaceToolExecutor.ToolDefinitions.Single(definition => definition.Name == tool)
+            .Parameters.GetProperty("properties");
+        string Description(string name) => properties.GetProperty(name).GetProperty("description").GetString()!;
+
+        Assert.Contains("about its centre", Description(scale), StringComparison.Ordinal);
+        Assert.Contains("only when the gradient is not centred", Description(origin), StringComparison.Ordinal);
+        Assert.Contains("millimetres", Description(origin), StringComparison.Ordinal);
+        Assert.Contains("fill frame's centre", Description(origin), StringComparison.Ordinal);
+        Assert.Contains("ignored", Description(centered), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("gradient_scale", 1e300, "between 0.000001 and 1000000")]
+    [InlineData("gradient_scale", 1e-8, "between 0.000001 and 1000000")]
+    [InlineData("gradient_origin_x", 1e12, "between -1000000000 and 1000000000 millimetres")]
+    [InlineData("gradient_origin_y", -1e300, "between -1000000000 and 1000000000 millimetres")]
+    public async Task GradientScaleAndOffsetOutsideWhatEveryOutputDrawsAlikeAreRefused(string name, double value, string message)
+    {
+        // Accepted before: the screen drew the middle or last colour, PDF no fill and SVG a singular transform.
+        using var workspace = new LayerToolTests.ToolWorkspace();
+        var fill = new Dictionary<string, object>
+        {
+            ["mode"] = "gradient",
+            ["stops"] = new object[] { new { offset = 0, color = "red" }, new { offset = 1, color = "blue" } },
+            ["gradient_centered"] = false,
+            [name] = value
+        };
+        await AddCircle(workspace, new { mode = "solid", color = "#00FF00" });
+        var circle = Circles(workspace)[0];
+        var styles = workspace.Document.Styles.Count;
+
+        var created = await AddCircle(workspace, fill, success: false);
+        var set = await workspace.Run("set_entity_fill", new Dictionary<string, object>(fill) { ["entity_ids"] = new[] { circle.Id.Value } }, success: false);
+        var style = await workspace.Run("create_fill_style", new Dictionary<string, object>
+        {
+            ["name"] = "Extreme",
+            ["mode"] = "gradient",
+            ["stops"] = fill["stops"],
+            [name.Replace("gradient_", "", StringComparison.Ordinal)] = value
+        }, success: false);
+
+        Assert.Contains(message, created.GetRawText(), StringComparison.Ordinal);
+        Assert.Contains(message, set.GetRawText(), StringComparison.Ordinal);
+        Assert.Contains(message, style.GetRawText(), StringComparison.Ordinal);
+        Assert.Equal(styles, workspace.Document.Styles.Count);
+        Assert.Single(Circles(workspace));
+    }
+
+    [Theory]
+    [InlineData("set_entity_fill", "gradient_scale", "gradient_origin_x")]
+    [InlineData("create_fill_style", "scale", "origin_x")]
+    public void GradientDescriptionsGiveTheBounds(string tool, string scale, string origin)
+    {
+        var properties = CadWorkspaceToolExecutor.ToolDefinitions.Single(definition => definition.Name == tool)
+            .Parameters.GetProperty("properties");
+        string Description(string name) => properties.GetProperty(name).GetProperty("description").GetString()!;
+
+        Assert.Contains("from 0.000001 to 1000000", Description(scale), StringComparison.Ordinal);
+        Assert.Contains("at most 1000000000 either way", Description(origin), StringComparison.Ordinal);
     }
 
     private static Task<System.Text.Json.JsonElement> AddCircle(LayerToolTests.ToolWorkspace workspace, object fill, bool success = true) =>

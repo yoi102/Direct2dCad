@@ -1440,6 +1440,15 @@
   <data name="PrintFailed" xml:space="preserve">
     <value>印刷に失敗しました</value>
   </data>
+  <data name="PrintFailedNoReason" xml:space="preserve">
+    <value>印刷に失敗しました。印刷システムから理由は報告されませんでした。</value>
+  </data>
+  <data name="PrintCancelled" xml:space="preserve">
+    <value>印刷はキャンセルされました。</value>
+  </data>
+  <data name="PrintOutcomeUnknown" xml:space="preserve">
+    <value>印刷ジョブは送信されましたが、完了したかどうかが印刷システムから報告されていません。印刷キューを確認してください。</value>
+  </data>
   <data name="SaveCompatibleCopy" xml:space="preserve"><value>互換コピーを保存</value></data>
   <data name="CompatibilityReadOnly" xml:space="preserve"><value>未対応の内容があるため読み取り専用です。</value></data>
   <data name="CompatibilityCopyWarning" xml:space="preserve"><value>互換コピーには対応する内容のみ保存されます。元の図面は変更されません。</value></data>
@@ -1608,6 +1617,17 @@
   <data name="HelpTEXT" xml:space="preserve"><value>プロパティで文字を入力し、クリックで配置。</value></data>
   <data name="HelpORIGIN" xml:space="preserve"><value>図面の原点を指定。</value></data>
   <data name="HelpMVIEW" xml:space="preserve"><value>ペーパー空間でビューポートの矩形を指定。</value></data>
+  <data name="MviewFirstCornerPrompt" xml:space="preserve"><value>MVIEW：最初の角を指定</value></data>
+  <data name="MviewOppositeCornerPrompt" xml:space="preserve"><value>MVIEW：対角を指定</value></data>
+  <data name="MviewAdjustPrompt" xml:space="preserve"><value>MVIEW：ホイールと右ドラッグで表示を調整、クリックで完了</value></data>
+  <data name="MviewComplete" xml:space="preserve"><value>MVIEW 完了</value></data>
+  <data name="MviewNoPendingCorner" xml:space="preserve"><value>MVIEW には現在のペーパー空間レイアウトと指定待ちの角が必要です。</value></data>
+  <data name="MviewCornerOutsidePaper" xml:space="preserve"><value>ビューポートの角は用紙の範囲内に指定してください。</value></data>
+  <data name="MviewEmptyViewport" xml:space="preserve"><value>ビューポートの幅と高さを 0 にはできません。</value></data>
+  <data name="MviewViewportTooSmall" xml:space="preserve"><value>ビューポートの幅と高さは画面上で 8 ピクセル以上必要です。</value></data>
+  <data name="MviewNeedsPaperLayout" xml:space="preserve"><value>MVIEW にはアクティブなペーパー レイアウトが必要です。</value></data>
+  <data name="InteractionActivateViewportFormat" xml:space="preserve"><value>レイアウト ビューポート {0} をアクティブにする</value></data>
+  <data name="InteractionReturnToPaperSpace" xml:space="preserve"><value>ペーパー空間に戻る</value></data>
   <data name="HelpDONE" xml:space="preserve"><value>現在の手順または連続操作を完了。</value></data>
   <data name="HelpCANCEL" xml:space="preserve"><value>プレビューを取消して選択に戻る。確定済みの編集は保持。</value></data>
   <data name="HelpOFFSET" xml:space="preserve"><value>距離 → 対象 → 側をプレビュー → クリック。DONE で終了。各操作を元に戻せます。</value></data>
@@ -1753,6 +1773,28 @@
   <data name="GripEditPrompt" xml:space="preserve"><value>グリップを移動、または Tab で数値入力。クリック / Enter で確定、Esc で取消</value></data>
   <data name="DrawingMorePointsRequired" xml:space="preserve"><value>完了するには、あと {0} 点を指定してください。</value></data>
   <data name="DrawingNoStepToUndo" xml:space="preserve"><value>取り消せる作図点はありません。</value></data>
+  <data name="DrawingStepNeedsCommand" xml:space="preserve"><value>点を入力する前に、作図コマンドまたは貼り付けプレビューを開始してください。</value></data>
+  <data name="DrawingStepAngleNotFinite" xml:space="preserve"><value>動的入力の角度には有限の値を入力してください。</value></data>
+  <data name="InteractionCancelCurrent" xml:space="preserve"><value>現在の操作をキャンセル</value></data>
+  <data name="InteractionUndoDrawingPoint" xml:space="preserve"><value>現在の作図点を元に戻す</value></data>
+  <data name="InteractionToolModeFormat" xml:space="preserve"><value>ツール モード: {0}</value></data>
+  <data name="InteractionPanView" xml:space="preserve"><value>画面移動</value></data>
+  <data name="InteractionCopySelectionFormat" xml:space="preserve"><value>選択をコピー（{0} 個のエンティティ{1}）</value></data>
+  <data name="InteractionCopyBlockDetailsFormat" xml:space="preserve"><value>、ブロック参照 {0} 個、ブロック定義 {1} 個</value></data>
+  <data name="InteractionBeginPaste" xml:space="preserve"><value>貼り付けプレビューを開始</value></data>
+  <data name="TerminalLogInteraction" xml:space="preserve"><value>操作</value></data>
+  <data name="TerminalLogDocument" xml:space="preserve"><value>図面</value></data>
+  <data name="TerminalLogEditor" xml:space="preserve"><value>エディター</value></data>
+  <data name="TerminalLogExecute" xml:space="preserve"><value>実行</value></data>
+  <data name="TerminalLogUndo" xml:space="preserve"><value>元に戻す</value></data>
+  <data name="TerminalLogRedo" xml:space="preserve"><value>やり直し</value></data>
+  <data name="TerminalLogNothingAvailable" xml:space="preserve"><value>（実行できる操作はありません）</value></data>
+  <data name="TerminalLogNoChanges" xml:space="preserve"><value>（変更なし）</value></data>
+  <data name="TerminalLogEntriesOmittedFormat" xml:space="preserve"><value>[ターミナル] バッファーの {0} 件を省略しました。</value></data>
+  <data name="TerminalLogOutcomeStarted" xml:space="preserve"><value>開始</value></data>
+  <data name="TerminalLogOutcomeCompleted" xml:space="preserve"><value>完了</value></data>
+  <data name="TerminalLogOutcomeFailed" xml:space="preserve"><value>失敗</value></data>
+  <data name="TerminalLogOutcomeCanceled" xml:space="preserve"><value>キャンセル</value></data>
   <data name="DrawingStepUndone" xml:space="preserve"><value>直前の作図点を取り消しました。</value></data>
   <data name="DrawingUndoStepHint" xml:space="preserve"><value>Backspace / BACK：直前の点を取り消す</value></data>
   <data name="TerminalCommandCancellingFormat" xml:space="preserve"><value>ターミナルコマンドをキャンセル中：{0}</value></data>
@@ -2223,6 +2265,9 @@
   <data name="L10nDxfTextHeight" xml:space="preserve">
     <value>高さがゼロまたは負の TEXT</value>
   </data>
+  <data name="L10nDxfMTextHeight" xml:space="preserve">
+    <value>高さがゼロまたは負の MTEXT</value>
+  </data>
   <data name="L10nDxfTextFont" xml:space="preserve">
     <value>文字フォントを置換</value>
   </data>
@@ -2241,6 +2286,21 @@
   <data name="L10nDxfLineTypeSubstituted" xml:space="preserve">
     <value>カスタム線種を置換</value>
   </data>
+  <data name="L10nDxfLineTypeSimplified" xml:space="preserve">
+    <value>複合線種を簡略化（シェイプと文字を省略）</value>
+  </data>
+  <data name="L10nDxfLineTypeInvalid" xml:space="preserve">
+    <value>無効な線種を Continuous に置換</value>
+  </data>
+  <data name="L10nDxfLineTypeScaleOmitted" xml:space="preserve">
+    <value>線種尺度を省略</value>
+  </data>
+  <data name="L10nDxfByBlockLineType" xml:space="preserve">
+    <value>ByBlock の線種をレイヤーの線種で近似</value>
+  </data>
+  <data name="L10nDxfGradientApproximated" xml:space="preserve">
+    <value>AutoCAD のグラデーションを近似</value>
+  </data>
   <data name="L10nDxfAciColor" xml:space="preserve">
     <value>ACI 色を置換</value>
   </data>
@@ -2255,6 +2315,9 @@
   </data>
   <data name="L10nDxfFillOmitted" xml:space="preserve">
     <value>塗りつぶしを省略</value>
+  </data>
+  <data name="L10nDxfGradientSimplified" xml:space="preserve">
+    <value>グラデーションを AutoCAD の 2 色グラデーションに簡略化</value>
   </data>
   <data name="L10nDxfLockOmitted" xml:space="preserve">
     <value>エンティティのロックを省略</value>
@@ -2271,8 +2334,11 @@
   <data name="L10nDxfNameReplaced" xml:space="preserve">
     <value>レイヤー名またはブロック名を有効な DXF 名に変更</value>
   </data>
-  <data name="L10nDxfLineTypeOmitted" xml:space="preserve">
-    <value>カスタム線種を省略</value>
+  <data name="L10nDxfLineTypeNameReplaced" xml:space="preserve">
+    <value>線種名を有効な DXF 名に変更</value>
+  </data>
+  <data name="L10nDxfLineTypeShortened" xml:space="preserve">
+    <value>線種を AutoCAD の上限である 12 個の線分と間隔に短縮</value>
   </data>
   <data name="L10nDxfUnitless" xml:space="preserve">
     <value>図面に単位がありません</value>

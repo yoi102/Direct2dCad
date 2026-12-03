@@ -100,7 +100,7 @@ Windows x64 と .NET 11 SDK が必要です。リポジトリの `global.json` �
 dotnet build .\Direct2dCad.slnx -c Release
 dotnet run -c Release --project .\Direct2dCad.wpf\Direct2dCad.wpf.csproj
 ```
-基本操作
+
 ランタイムを含む発行用フォルダーを作成するには、次のコマンドを実行します。
 
 ```powershell

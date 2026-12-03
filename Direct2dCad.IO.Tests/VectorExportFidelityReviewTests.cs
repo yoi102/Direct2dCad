@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
+using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.IO.Pdf;
@@ -151,6 +152,53 @@ public sealed partial class VectorExportFidelityReviewTests
         var svgLine = Assert.Single(ExportSvg(doc).Descendants(Svg + "line"));
         Assert.Equal("12 6", (string?)svgLine.Attribute("stroke-dasharray"));
         Assert.Equal("0.25", (string?)svgLine.Attribute("stroke-width"));
+    }
+
+    [Theory]
+    // Flat caps: Direct2D draws dashes 2 on 2 off and dots 1 on 1 off (pen widths), so dots are written a pen long.
+    [InlineData(CadStrokeDashStyle.DashDot, CadStrokeCap.Flat, CadStrokeCap.Flat, "1 1 0.5 0.5")]
+    [InlineData(CadStrokeDashStyle.Dot, CadStrokeCap.Flat, CadStrokeCap.Flat, "0.5 0.5")]
+    // Round caps everywhere: the export's round cap adds the half pens Direct2D adds, so the nominal lengths are written.
+    [InlineData(CadStrokeDashStyle.Dash, CadStrokeCap.Round, CadStrokeCap.Round, "1 1")]
+    // Flat line ends but square dash caps: Direct2D draws dashes 3 on 1 off, which a butt cap needs written out.
+    [InlineData(CadStrokeDashStyle.Dash, CadStrokeCap.Flat, CadStrokeCap.Square, "1.5 0.5")]
+    // Round line ends but flat dash caps: the export's round cap would lengthen every dash, so it is written shorter.
+    [InlineData(CadStrokeDashStyle.DashDotDot, CadStrokeCap.Round, CadStrokeCap.Flat, "0.5 1.5 0.0005 1 0.0005 1")]
+    public void StrokeDashStylesExportAtTheLengthsTheScreenDraws(
+        CadStrokeDashStyle dashStyle, CadStrokeCap lineCap, CadStrokeCap dashCap, string expected)
+    {
+        // Export wrote the removed WPF print renderer's lengths (dash 4 on 2 off, dots a tenth of a pen), while the
+        // screen and print page draw Direct2D's dash styles.
+        var doc = CadDocument.Create("dash styles");
+        var style = doc.CreateGraphicStyle("Pen", CadColor.Black, new CadLineWeight(0.5), LineTypeId.Continuous);
+        var line = doc.AddLine(new(0, 0), new(50, 0), graphicStyleId: style);
+        line.SetStrokeStyle(new CadStrokeStyle(lineCap, lineCap, dashCap, dashStyle, CadStrokeLineJoin.Miter));
+
+        var written = (string?)Assert.Single(ExportSvg(doc).Descendants(Svg + "line")).Attribute("stroke-dasharray");
+
+        Assert.Equal(expected, written);
+    }
+
+    [Fact]
+    public void DimensionsStaySolidOnADashedLayerAsOnScreen()
+    {
+        // The screen and the print page draw dimensions solid; the export dashed them with their layer's line type,
+        // and after an EXPLODE of a scaled block those dashes changed length.
+        var doc = CadDocument.Create("dimension dashes");
+        var lineType = doc.CreateLineType("Dash63", [6.0, -3.0]);
+        var dashed = doc.CreateGraphicStyle("Dashed", CadColor.Blue, new CadLineWeight(0.25), lineType);
+        var layer = doc.CreateLayer("Dashed", CadColor.Blue, CadLineWeight.Default, dashed);
+        doc.AddLine(new(0, 20), new(80, 20), layer);
+        doc.AddDimension(new CadDimensionDefinition(
+            CadDimensionKind.LinearX,
+            [new CadDimensionAnchor(new(0, 0)), new CadDimensionAnchor(new(80, 0))],
+            new CadPointD(40, -10),
+            CadDimensionStyles.Get("ISO", doc.DocumentSettings.Unit)), layer);
+
+        var svg = ExportSvg(doc);
+        var dashedElements = svg.Descendants().Where(e => e.Attribute("stroke-dasharray") is not null).ToList();
+        // Only the line on the layer is dashed (PDF takes its dashes from the same appearance).
+        Assert.Equal("6 3", (string?)Assert.Single(dashedElements).Attribute("stroke-dasharray"));
     }
 
     // ---- 3. Layers ----

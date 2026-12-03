@@ -344,7 +344,7 @@ WPF 与 Avalonia 两个可执行宿主共用的装配层，项目文件为 `Dire
 - `AddDirect2dCadDesktop` 注册两个宿主相同的服务：ViewModel、MessagePipe（`CadMessagePipe` 显式注册全部消息类型，NativeAOT 下不能依赖开放泛型）、Direct2D 会话工厂与资源预算、用户/工作区/面板/AI 设置存储、MCP、命令行、消息日志和 AI 后端。
 - 宿主只传入差异：UI 线程 `SynchronizationContext`、设置目录（WPF `%APPDATA%\Direct2dCad`，Avalonia `%APPDATA%\Direct2dCad\Avalonia`）和 AI 设置文件路径。
 - 面板顺序由 `Direct2dCad.ViewModels` 的 `CadToolboxCatalog` 决定，各宿主用 `ICadToolboxRegistrar` 映射到 AvalonDock 或 Dock.Avalonia。
-- 对话框、剪贴板、OLE、打印、主题、语言、字体、图标和停靠布局等平台服务仍由各宿主注册。
+- 对话框、剪贴板、OLE、打印、主题、语言、字体、图标和停靠布局等平台服务仍由各宿主注册。两个宿主的打印服务预览和提交同一张页面：`Printing/CadPrintPages` 用共享 Direct2D 渲染器记录页面，`Direct2dCad.Windows.Interop` 的 `VectorPrinting` 提交；只有打印对话框各自实现。
 
 ### Direct2dCad.wpf.Controls
 

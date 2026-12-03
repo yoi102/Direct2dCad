@@ -30,7 +30,7 @@ public sealed class EngineeringPrintIntegrationTests
         var custom=await CadPrintService.ValidatePreviewAsync(request,selection with{Scaling=CadPaperScaling.Custom,Percent=50});
         Assert.Equal(CadPrintPlacement.DipsPerMillimeter,actual.Selection.Placement!.Scale,10);Assert.True(actual.Selection.Placement.IsClipped);
         Assert.False(fit.Selection.Placement!.IsClipped);Assert.Equal(actual.Selection.Placement.Scale/2,custom.Selection.Placement!.Scale,10);
-        Assert.True(actual.Image.IsFrozen);Assert.NotEmpty(actual.Selection.ValidatedTicket!);
+        Assert.True(actual.Image!.IsFrozen);Assert.NotEmpty(actual.Selection.ValidatedTicket!);
         using var bytes=new MemoryStream(actual.Selection.ValidatedTicket!);var ticket=new PrintTicket(bytes);Assert.Equal(PageOrientation.Landscape,ticket.PageOrientation);
         var model=request with {IsModelSpace=true,PaperBounds=CadRectD.FromXYWH(0,0,100,20),CurrentViewBounds=CadRectD.FromXYWH(0,0,50,20)};
         var current=await CadPrintService.ValidatePreviewAsync(model,selection with {UseCurrentView=true});Assert.Equal(50*CadPrintPlacement.DipsPerMillimeter,current.Selection.Placement!.Output.Width,8);
@@ -40,7 +40,7 @@ public sealed class EngineeringPrintIntegrationTests
             Directory.CreateDirectory(evidence);
             await CadPrintService.RunOnStaThreadAsync(()=>
             {
-                var visual=new DrawingVisual();using(var dc=visual.RenderOpen())dc.DrawImage(actual.Image,new Rect(0,0,actual.Selection.PageWidth,actual.Selection.PageHeight));
+                var visual=new DrawingVisual();using(var dc=visual.RenderOpen())dc.DrawImage(actual.Image!,new Rect(0,0,actual.Selection.PageWidth,actual.Selection.PageHeight));
                 var image=new RenderTargetBitmap((int)Math.Ceiling(actual.Selection.PageWidth),(int)Math.Ceiling(actual.Selection.PageHeight),96,96,PixelFormats.Pbgra32);image.Render(visual);
                 var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(image));using var file=File.Create(Path.Combine(evidence,"a3-on-a4-clipping-preview.png"));encoder.Save(file);return true;
             });

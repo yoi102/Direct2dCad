@@ -24,10 +24,10 @@ public partial class CadDocumentViewModel
 
         var blockReferenceCount = snapshot.Items.Count(item => item.Entity is CadBlockReferenceClipboardSnapshot);
         var blockDetails = blockReferenceCount > 0
-            ? $", {blockReferenceCount} block references, {snapshot.BlockDefinitions.Count} block definitions"
+            ? CadUiText.Format(LangKeys.InteractionCopyBlockDetailsFormat, blockReferenceCount, snapshot.BlockDefinitions.Count)
             : string.Empty;
         PublishInteractionActivity(
-            $"Copy selection ({snapshot.Items.Count} entities{blockDetails})");
+            CadUiText.Format(LangKeys.InteractionCopySelectionFormat, snapshot.Items.Count, blockDetails));
         return snapshot;
     }
 
@@ -147,7 +147,7 @@ public partial class CadDocumentViewModel
         OnPropertyChanged(nameof(IsPastePreviewActive));
         OnPropertyChanged(nameof(ActivePasteSnapshot));
         RaiseInteractionStateChanged();
-        PublishInteractionActivity("Begin paste preview");
+        PublishInteractionActivity(CadUiText.Get(LangKeys.InteractionBeginPaste));
         RequestOverlayRender();
         return new CadCanvasInteractionResult(true, Cursor: CanvasCursor);
     }

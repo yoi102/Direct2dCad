@@ -272,9 +272,13 @@ public sealed class LocalizationReviewTests
         line.SetLocked(true);
         line.SetStrokeStyle(CadStrokeStyle.Default with { DashStyle = CadStrokeDashStyle.DashDotDot, EndCap = CadStrokeCap.Round });
         document.DocumentSettings.SetUnit(CadUnit.Unitless);
+        // A gradient of three stops, which AutoCAD's two-colour gradient cannot hold.
+        var gradient = document.CreateGradientFillStyle("Three", Direct2dCad.Db.Data.Styles.FillStyles.CadGradientKind.Linear,
+            [new(0, Direct2dCad.Db.Cad.CadColor.Red), new(0.5, Direct2dCad.Db.Cad.CadColor.Green), new(1, Direct2dCad.Db.Cad.CadColor.Blue)]);
+        document.AddRegion([new([CadPlanarPrimitive.Arc(default, 10, 0, 2 * Math.PI)])], fillStyleId: gradient);
         var losses = new Direct2dCad.IO.Dxf.CadDxfStorage().AnalyzeExport(document);
 
-        Assert.NotEmpty(losses);
+        Assert.Contains("Gradient simplified to two colours", losses.Keys);
         InCulture("ja-JP", () =>
         {
             Assert.All(losses.Keys, key => Assert.NotEqual(key, CadDxfReportText.Describe(key)));

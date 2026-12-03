@@ -169,6 +169,50 @@ public sealed partial class ShortcutRoutingTests
         owner.Close();
     });
 
+    [Theory]
+    [InlineData(Key.Z, ModifierKeys.Control, false)]
+    [InlineData(Key.Y, ModifierKeys.Control, true)]
+    [InlineData(Key.Z, ModifierKeys.Control | ModifierKeys.Shift, true)]
+    public void UndoGesturesUndoTheDrawingFromPanelsButLeaveTextBoxesAndTheCanvasTheirOwn(Key key, ModifierKeys modifiers, bool redo) => RunSta(() =>
+    {
+        // WPF undid the drawing only while the canvas had focus; Avalonia also from the property and layer panels.
+        var owner = new Window(); var undoCommand = new RecordingCommand(); var redoCommand = new RecordingCommand();
+        using var router = new CadWindowShortcutRouter(owner,
+            shortcut => shortcut.Action switch { CadShortcutAction.Undo => undoCommand, CadShortcutAction.Redo => redoCommand, _ => null },
+            () => false, _ => throw new Exception("Unexpected commit"));
+        var expected = redo ? redoCommand : undoCommand;
+        var other = redo ? undoCommand : redoCommand;
+        // A property form's numeric editor, templated by the form's own styles.
+        var form = new ImagePropertyView();
+        form.Measure(new Size(400, 2000)); form.Arrange(new Rect(0, 0, 400, 2000)); Flush();
+        var numeric = Descendants(form).OfType<MahApps.Metro.Controls.NumericUpDown>().First();
+        numeric.ApplyTemplate();
+        var numericText = Assert.IsAssignableFrom<TextBox>(numeric.Template.FindName("PART_TextBox", numeric));
+
+        // A layer list, a check box, a numeric property editor (its typing is already in the drawing), nothing focused.
+        foreach (var panel in new DependencyObject?[] { new ListBox(), new CheckBox(), numericText, null })
+            Assert.True(router.Process(key, modifiers, panel), panel?.GetType().Name);
+        Assert.Equal(4, expected.Calls);
+
+        // Text keeps its own undo; the canvas handles the gesture itself.
+        using var context = new Context(); using var canvas = new CadCanvas { DocumentViewModel = context.Document };
+        foreach (var own in new DependencyObject[] { new TextBox { Text = "draft" }, new PasswordBox(), canvas })
+            Assert.False(router.Process(key, modifiers, own), own.GetType().Name);
+        Assert.Equal(4, expected.Calls); Assert.Equal(0, other.Calls);
+        owner.Close();
+    });
+
+    [Fact]
+    public void PanelUndoIsSwallowedWhileModalOrWithNothingToUndo() => RunSta(() =>
+    {
+        var owner = new Window(); var command = new RecordingCommand { Enabled = false }; var modal = false;
+        using var router = new CadWindowShortcutRouter(owner, _ => command, () => modal, _ => true);
+        Assert.True(router.Process(Key.Z, ModifierKeys.Control, new ListBox())); Assert.Equal(0, command.Calls);
+        modal = true; command = new RecordingCommand();
+        Assert.True(router.Process(Key.Z, ModifierKeys.Control, new ListBox())); Assert.Equal(0, command.Calls);
+        owner.Close();
+    });
+
     [Fact]
     public void CanvasUndoThenControlShiftZRestoresTheEntity() => RunSta(() =>
     {

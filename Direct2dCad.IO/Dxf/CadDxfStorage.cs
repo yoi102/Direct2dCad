@@ -5,7 +5,7 @@ using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Cad.Settings;
 using Direct2dCad.Db.Data.Entities;
-using Direct2dCad.Db.Data.Styles;
+using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 
 namespace Direct2dCad.IO.Dxf;
@@ -38,6 +38,8 @@ public sealed partial class CadDxfStorage
     internal Action<string>? AfterEncodingDetected { get; init; }
     private static readonly CultureInfo Culture = CultureInfo.InvariantCulture;
     private const string PaperSpaceContent = "Paper space layout content";
+    // AutoCAD's gradient holds two colours, a name, an angle and a shift: more stops, other scales and centre offsets are lost.
+    private const string GradientSimplified = "Gradient simplified to two colours";
     // Line is the 1-based line of the group code, or 0 for groups synthesized while folding legacy polylines.
     private readonly record struct Pair(int Code, string Value, int Line = 0);
     private sealed record Record(string Type, ArraySegment<Pair> Values)
@@ -382,6 +384,10 @@ public sealed partial class CadDxfStorage
                         : "Region converted to boundary polylines");
                 if (region.FillStyleId is not null && !TryRegionFill(doc, region, 1, out _))
                     Count(report, "Fill omitted");
+                else if (region.FillStyleId is { } fillId && doc.TryGetStyle(fillId, out var fill) &&
+                         fill is CadGradientFillStyle { IsSolid: false } gradient &&
+                         !IsExactGradient(gradient, CadGradientFillLayout.GetFrameBounds(region)))
+                    Count(report, GradientSimplified);
             }
             else if (e is not (CadLine
                 or CadCircle
@@ -410,9 +416,6 @@ public sealed partial class CadDxfStorage
                 Count(report, "Fill omitted");
             if (!e.UseLayerLineWeight && e.LineWeight is { IsByLayer: false } weight && !IsStandardLineWeight(weight.Value))
                 Count(report, LineWeightRounded);
-            var style = e.GetGraphicStyleId() ?? doc.GetLayer(e.LayerId).DefaultGraphicStyleId;
-            if (style is { } id && doc.TryGetStyle(id, out var value) && value is CadGraphicStyle g && g.LineTypeId != LineTypeId.Continuous)
-                Count(report, "Custom line type omitted");
         }
         foreach (var layer in doc.Layers.Values)
         {
@@ -428,6 +431,14 @@ public sealed partial class CadDxfStorage
         {
             if (doc.GetBlock(id).Kind != CadBlockKind.SystemSpace && name != doc.GetBlock(id).Name)
                 Count(report, NameReplaced);
+        }
+        foreach (var (id, name) in LineTypeNames(doc).Document)
+        {
+            var lineType = doc.GetLineType(id);
+            if (name != lineType.Name)
+                Count(report, LineTypeNameReplaced);
+            if (LineTypeElementCount(lineType.DashPattern) > MaximumDxfLineTypeElements)
+                Count(report, LineTypeShortened);
         }
         if (doc.DocumentSettings.Unit == CadUnit.Unitless)
             Count(report, "Unitless drawing");

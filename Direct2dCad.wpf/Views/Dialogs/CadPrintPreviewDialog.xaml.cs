@@ -17,6 +17,9 @@ public partial class CadPrintPreviewDialog
     private int _previewVersion;
     private bool _closed;
     private readonly SemaphoreSlim _previewGate = new(1, 1);
+    // The printer driver's settings the user confirmed for the selected printer, and the last validated preview.
+    private byte[]? _driverTicket;
+    private CadValidatedPrintPreview? _preview;
 
     internal CadPrintPreviewDialog(
         ImageSource preview,
@@ -53,6 +56,9 @@ public partial class CadPrintPreviewDialog
         if (PrinterCombo.SelectedItem is not CadPrinterChoice printer)
             return;
 
+        // Driver settings belong to the printer they were made for.
+        _driverTicket = null;
+        DriverSettingsButton.IsEnabled = true;
         PaperSizeCombo.ItemsSource = printer.PaperSizes;
         PaperSizeCombo.SelectedItem = printer.PaperSizes.FirstOrDefault(paper => paper.IsDefault) ??
                                       printer.PaperSizes.FirstOrDefault();
@@ -80,27 +86,66 @@ public partial class CadPrintPreviewDialog
         {
             await Task.Delay(100);
             if (_closed || version != _previewVersion) return;
-            var candidate = new CadPrintPreviewSelection(printer.QueueName, paper.MediaSize, orientation,
-                Math.Clamp((int)Math.Round(CopiesInput.Value ?? 1), 1, 999), Math.Clamp((int)Math.Round(DpiInput.Value ?? 300), 72, 1200))
-            {
-                Scaling = (CadPaperScaling)Math.Max(0, ScalingCombo.SelectedIndex),
-                Percent = PercentInput.Value ?? 100,
-                UseCurrentView = RangeCombo.SelectedIndex == 1
-            };
+            var candidate = CreateCandidate(printer, paper, orientation);
             await _previewGate.WaitAsync();
             CadValidatedPrintPreview result;
             try
             {
                 if (_closed || version != _previewVersion) return;
-                result = await CadPrintService.ValidatePreviewAsync(_request, candidate);
+                result = await CadPrintService.ValidatePreviewAsync(_request, candidate, _preview);
             }
             finally { _previewGate.Release(); }
             if (_closed || version != _previewVersion) return;
+            _preview = result;
+            // A preview that could not be drawn says why, but the validated settings still print.
             Selection = result.Selection; PreviewImage.Source = result.Image; PrintButton.IsEnabled = true;
-            ClippingText.Text = CadUiText.Get(result.Selection.Placement!.IsClipped ? "PrintClipped" : "PrintInsideBounds");
+            ClippingText.Text = result.PreviewError ??
+                CadUiText.Get(result.Selection.Placement!.IsClipped ? "PrintClipped" : "PrintInsideBounds");
             SetPageAspect(result.Selection.PageWidth, result.Selection.PageHeight);
         }
         catch (Exception ex) { if (!_closed && version == _previewVersion) ClippingText.Text = ex.Message; }
+    }
+
+    private CadPrintPreviewSelection CreateCandidate(CadPrinterChoice printer, CadPaperSizeChoice paper, PageOrientation orientation) =>
+        new(printer.QueueName, paper.MediaSize, orientation,
+            Math.Clamp((int)Math.Round(CopiesInput.Value ?? 1), 1, 999), Math.Clamp((int)Math.Round(DpiInput.Value ?? 300), 72, 1200))
+        {
+            Scaling = (CadPaperScaling)Math.Max(0, ScalingCombo.SelectedIndex),
+            Percent = PercentInput.Value ?? 100,
+            UseCurrentView = RangeCombo.SelectedIndex == 1,
+            DriverTicket = _driverTicket
+        };
+
+    // The driver's own printing preferences (tray, duplex, colour, quality...), as the Avalonia preview offers them.
+    private void DriverSettings_Click(object sender, RoutedEventArgs e)
+    {
+        if (PrinterCombo.SelectedItem is not CadPrinterChoice printer ||
+            PaperSizeCombo.SelectedItem is not CadPaperSizeChoice paper ||
+            OrientationCombo.SelectedValue is not PageOrientation orientation)
+        {
+            return;
+        }
+
+        try
+        {
+            var owner = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            var current = CreateCandidate(printer, paper, orientation);
+            if (CadPrintService.EditDriverSettings(current, owner) is not { } choice)
+                return;
+            var chosen = CadPrintService.ApplyDriverChoice(current, choice);
+            _driverTicket = chosen.DriverTicket;
+            // Show what the driver chose; the next validation starts from its ticket.
+            OrientationCombo.SelectedValue = chosen.Orientation;
+            if (printer.PaperSizes.FirstOrDefault(size => CadPrintService.IsSamePaperSize(size.MediaSize, chosen.MediaSize)) is { } chosenPaper)
+                PaperSizeCombo.SelectedItem = chosenPaper;
+            CopiesInput.Value = chosen.Copies;
+            DpiInput.Value = chosen.RenderDpi;
+            UpdatePreviewPageSize();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ClippingText.Text = ex.Message;
+        }
     }
 
     private void OptionsChanged(object sender, RoutedEventArgs e) => UpdatePreviewPageSize();
@@ -166,9 +211,13 @@ internal sealed record CadPrintPreviewSelection(
     public CadPaperScaling Scaling { get; init; } = CadPaperScaling.ActualSize;
     public double Percent { get; init; } = 100;
     public bool UseCurrentView { get; init; }
+    /// <summary>The settings confirmed in the printer driver's own dialog (PrintTicket XML): the ticket's baseline.</summary>
+    public byte[]? DriverTicket { get; init; }
     public byte[]? ValidatedTicket { get; init; }
     public CadPrintPlacement? Placement { get; init; }
     public double PageWidth { get; init; }
     public double PageHeight { get; init; }
 }
-internal sealed record CadValidatedPrintPreview(CadPrintPreviewSelection Selection, ImageSource Image);
+
+/// <summary>A validated selection and its preview; <see cref="PreviewError"/> instead of an image when it could not be drawn.</summary>
+internal sealed record CadValidatedPrintPreview(CadPrintPreviewSelection Selection, ImageSource? Image, string? PreviewError = null);

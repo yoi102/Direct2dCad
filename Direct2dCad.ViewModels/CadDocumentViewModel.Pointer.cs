@@ -296,7 +296,7 @@ public partial class CadDocumentViewModel
         if (hasMoved)
         {
             RecordViewChange(panStart);
-            PublishInteractionActivity("Pan View");
+            PublishInteractionActivity(CadUiText.Get(LangKeys.InteractionPanView));
         }
         if (hadViewportPreview && hasMoved)
             RequestRender(CadRenderInvalidation.Full, updateHandleScene: false);
@@ -379,7 +379,7 @@ public partial class CadDocumentViewModel
         }
         if (CadCanvasToolMode == CadCanvasToolMode.Select)
         {
-            StepInputError = "Start a drawing command or paste preview before entering a point.";
+            StepInputError = CadUiText.Get(LangKeys.DrawingStepNeedsCommand);
             return false;
         }
         if (IsBooleanTool) return HandleBooleanClick(world);

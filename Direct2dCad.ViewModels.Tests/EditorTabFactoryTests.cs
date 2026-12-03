@@ -170,8 +170,7 @@ public sealed class EditorTabFactoryTests
 
     private sealed class NullPrintService : ICadPrintService
     {
-        public Task<bool> PrintAsync(CadPrintRequest request, Action? onPrintStarted = null,
-            Action<bool>? onBusyChanged = null, Action? onPrintCompleted = null,
-            Action<CadPrintCompletion>? onPrintFinished = null, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task<CadPrintResult> PrintAsync(CadPrintRequest request, Action? onPrintStarted = null,
+            Action<bool>? onBusyChanged = null, CancellationToken cancellationToken = default) => Task.FromResult(CadPrintResult.NotSubmitted);
     }
 }

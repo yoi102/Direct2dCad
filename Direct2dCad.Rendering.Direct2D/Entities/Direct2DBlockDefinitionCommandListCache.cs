@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
+using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Rendering.Direct2D.Scene;
 using Vortice.Direct2D1;
 
@@ -397,7 +398,13 @@ internal readonly record struct Direct2DBlockDefinitionCacheKey(
     long MinimumScreenStrokeWidthBits,
     long EntityLineWeightWorldScaleBits,
     // Inverted text inside the block knocks out in it: model space and a layout's paper differ.
-    CadColor? BackgroundColorOverride = null);
+    CadColor? BackgroundColorOverride = null,
+    // The rest of what the effective layer hands layer-0 children (Direct2DBlockReferenceStyleResolver
+    // .ResolveChildStroke). A layer or style edit marks the references changed, not the recorded children, so a
+    // recording is told apart by these rather than invalidated.
+    CadColor EffectiveLayerColor = default,
+    LineTypeId EffectiveLayerLineTypeId = default,
+    CadLineWeight? EffectiveLayerStyleWeight = null);
 
 internal readonly record struct Direct2DBlockDefinitionCacheRequest(
     Direct2DBlockDefinitionCacheKey Key,
@@ -406,6 +413,14 @@ internal readonly record struct Direct2DBlockDefinitionCacheRequest(
     double BuildScreenScale,
     IReadOnlySet<EntityId> DependencyEntityIds);
 
+/// <summary>
+/// What a block reference hands its children: its effective layer (its own, or for a layer-0 reference inside a
+/// block that block's), the colour of its ByBlock children, and the effective layer's stroke colour, default
+/// graphic style and that style's line type (null when continuous), which its layer-0 children take.
+/// </summary>
 internal readonly record struct Direct2DBlockRenderStyle(
     CadLayer EffectiveLayer,
-    CadColor ReferenceColor);
+    CadColor ReferenceColor,
+    CadColor EffectiveLayerColor,
+    CadGraphicStyle? EffectiveLayerStyle,
+    CadLineTypeDefinition? EffectiveLayerLineType);

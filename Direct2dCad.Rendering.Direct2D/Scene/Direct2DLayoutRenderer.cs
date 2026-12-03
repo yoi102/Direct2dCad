@@ -244,7 +244,7 @@ internal sealed class Direct2DLayoutRenderer(
     /// The options the model is drawn with through <paramref name="layoutViewport"/>. Line weights are plotted
     /// millimetres on the sheet: <see cref="CadRenderOptions.EntityLineWeightWorldScale"/> of the sheet (1 on
     /// screen, see <see cref="Hosting.Direct2DVectorPage"/> for print) over the viewport scale. Inverted text knocks
-    /// out in the paper colour, as WPF print does (CadVectorPrintRenderer).
+    /// out in the paper colour, as on a printed sheet.
     /// </summary>
     internal static CadRenderOptions CreateModelViewportOptions(
         CadRenderOptions options,
@@ -280,8 +280,8 @@ internal sealed class Direct2DLayoutRenderer(
         };
 
     /// <summary>
-    /// The options a layout's paper space is drawn with. Inverted text knocks out in the paper colour, as in WPF
-    /// print (CadVectorPrintRenderer); the model background it took before is dark by default.
+    /// The options a layout's paper space is drawn with. Inverted text knocks out in the paper colour, as on a printed
+    /// sheet; the model background it took before is dark by default.
     /// </summary>
     internal static CadRenderOptions CreatePaperSpaceOptions(
         CadLayout layout,

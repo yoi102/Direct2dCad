@@ -1,5 +1,7 @@
 using AvalonDock.Core;
 using Direct2dCad.IO;
+using Direct2dCad.IO.Pdf;
+using Direct2dCad.IO.Svg;
 using Direct2dCad.Rendering;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.ViewModels.Services.Platform.Printing;
@@ -78,7 +80,14 @@ internal sealed class CadToolWorkspace(
         return renderer.RenderHighResPngAsync(request, cancellationToken);
     }
 
-    public async Task<bool> PrintDocumentAsync(string documentId, CancellationToken cancellationToken)
+    // The options of Export SVG and Export PDF: the space the user is looking at, OLE content drawn by the OLE host.
+    public CadSvgExportOptions CreateSvgExportOptions(string documentId) =>
+        ((EditorTabViewModel)GetRequiredDocument(documentId).Host).CreateSvgExportOptions();
+
+    public CadPdfExportOptions CreatePdfExportOptions(string documentId) =>
+        ((EditorTabViewModel)GetRequiredDocument(documentId).Host).CreatePdfExportOptions();
+
+    public async Task<CadToolPrintResult> PrintDocumentAsync(string documentId, CancellationToken cancellationToken)
     {
         var printer = serviceProvider.GetRequiredService<ICadPrintService>();
         var tab = (EditorTabViewModel)GetRequiredDocument(documentId).Host;
@@ -90,7 +99,35 @@ internal sealed class CadToolWorkspace(
             new(() => !vm.IsDisposed && ReferenceEquals(editor, vm.CadEditor) && editor.DocumentChangeVersion == version,
                 async token => await Task.Delay(1, token)), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        return await printer.PrintAsync(request with { Document = snapshot }, cancellationToken: cancellationToken);
+        CadPrintResult result;
+        try
+        {
+            result = await printer.PrintAsync(request with { Document = snapshot }, cancellationToken: cancellationToken);
+        }
+        // Canceled before anything was submitted by someone other than the caller (a driver's save prompt, say).
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return CadToolPrintResult.NotSubmitted;
+        }
+        if (result.Completion is not { } completion)
+            return CadToolPrintResult.NotSubmitted;
+        CadPrintCompletion outcome;
+        try
+        {
+            // The host bounds this wait; the caller's cancel ends it too, and the job stays submitted.
+            outcome = await completion.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new(CadToolPrintStatus.Unknown);
+        }
+        return outcome.Status switch
+        {
+            CadPrintCompletionStatus.Completed => new(CadToolPrintStatus.Spooled),
+            CadPrintCompletionStatus.Cancelled => new(CadToolPrintStatus.Cancelled),
+            CadPrintCompletionStatus.Failed => new(CadToolPrintStatus.Failed, outcome.Error),
+            _ => new(CadToolPrintStatus.Unknown)
+        };
     }
 
     public IReadOnlyList<CadToolWorkspaceDocument> GetDocuments()

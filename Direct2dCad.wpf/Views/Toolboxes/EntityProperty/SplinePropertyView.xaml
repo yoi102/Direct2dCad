@@ -7,12 +7,12 @@
             <BooleanToVisibilityConverter x:Key="SplineVisibility" />
         </ResourceDictionary>
     </UserControl.Resources>
-    <StackPanel Margin="12,10" IsEnabled="{Binding IsEditable, Mode=OneWay}">
-        <TextBlock Style="{StaticResource PropertyTitle}" Visibility="{Binding IsFitDefined, Converter={StaticResource SplineVisibility}}" Text="{I18N {x:Static r:LangKeys.SplineFit}}" FontWeight="SemiBold" Margin="0,0,0,8" />
-        <TextBlock Style="{StaticResource PropertyTitle}" Visibility="{Binding IsControlDefined, Converter={StaticResource SplineVisibility}}" Text="{I18N {x:Static r:LangKeys.SplineCv}}" FontWeight="SemiBold" Margin="0,0,0,8" />
-        <ep:EntityHeaderPropertySection ViewModel="{Binding}" />
-        <CheckBox Style="{DynamicResource PropertyCheckBox}" FontSize="12" MinHeight="24" Content="{I18N {x:Static r:LangKeys.Closed}}" IsChecked="{Binding IsClosed}" Margin="0,2,0,8" />
-        <StackPanel Visibility="{Binding IsFitDefined, Converter={StaticResource SplineVisibility}}">
+    <StackPanel Margin="12,10">
+        <TextBlock IsEnabled="{Binding IsEditable, Mode=OneWay}" Style="{StaticResource PropertyTitle}" Visibility="{Binding IsFitDefined, Converter={StaticResource SplineVisibility}}" Text="{I18N {x:Static r:LangKeys.SplineFit}}" FontWeight="SemiBold" Margin="0,0,0,8" />
+        <TextBlock IsEnabled="{Binding IsEditable, Mode=OneWay}" Style="{StaticResource PropertyTitle}" Visibility="{Binding IsControlDefined, Converter={StaticResource SplineVisibility}}" Text="{I18N {x:Static r:LangKeys.SplineCv}}" FontWeight="SemiBold" Margin="0,0,0,8" />
+        <ep:EntityHeaderPropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}" />
+        <CheckBox IsEnabled="{Binding IsEditable, Mode=OneWay}" Style="{DynamicResource PropertyCheckBox}" FontSize="12" MinHeight="24" Content="{I18N {x:Static r:LangKeys.Closed}}" IsChecked="{Binding IsClosed}" Margin="0,2,0,8" />
+        <StackPanel IsEnabled="{Binding IsEditable, Mode=OneWay}" Visibility="{Binding IsFitDefined, Converter={StaticResource SplineVisibility}}">
             <TextBlock Style="{StaticResource PropertyLabel}" Text="{I18N {x:Static r:LangKeys.FitPoints}}" />
             <Grid Margin="0,4,0,6">
                 <Grid.ColumnDefinitions>
@@ -48,7 +48,7 @@
                 </StackPanel>
             </Grid>
         </StackPanel>
-        <StackPanel Visibility="{Binding IsControlDefined, Converter={StaticResource SplineVisibility}}">
+        <StackPanel IsEnabled="{Binding IsEditable, Mode=OneWay}" Visibility="{Binding IsControlDefined, Converter={StaticResource SplineVisibility}}">
             <TextBlock Style="{StaticResource PropertyTitle}" Text="{I18N {x:Static r:LangKeys.ControlPoints}}" Margin="0,8,0,4" />
             <DataGrid Style="{DynamicResource PropertyPointGrid}" AutomationProperties.AutomationId="SplineControlPoints" ItemsSource="{Binding ControlPoints}" SelectedItem="{Binding SelectedControlPoint}" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" HeadersVisibility="Column" MaxHeight="220">
                 <DataGrid.Columns>
@@ -94,11 +94,11 @@
                 </StackPanel>
             </ep:EntitySettingsPropertySection.Details>
         </ep:EntitySettingsPropertySection>
-        <ep:StrokeAppearancePropertySection ViewModel="{Binding}">
+        <ep:StrokeAppearancePropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}">
             <ep:StrokeAppearancePropertySection.AdditionalContent>
                 <ep:StrokeStylePropertySection ViewModel="{Binding}" />
             </ep:StrokeAppearancePropertySection.AdditionalContent>
         </ep:StrokeAppearancePropertySection>
-        <ep:FillPropertySection ViewModel="{Binding}" />
+        <ep:FillPropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}" />
     </StackPanel>
 </UserControl>

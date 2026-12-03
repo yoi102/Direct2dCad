@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Direct2dCad.AI.Contracts;
 using Direct2dCad.Db.Cad;
+using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 
 
@@ -216,10 +217,7 @@ public sealed partial class CadWorkspaceToolExecutor
                 properties["stroke_style"] = Direct2dCad.AI.Contracts.CadJson.SerializeToNode(
                     ObjectSchema(CreationStrokeSchema(definition.Name)));
             if (definition.Name is "add_circle" or "add_ellipse" or "add_rectangle" or "add_polygon" or "add_polyline" or "add_spline" or "add_composite_path")
-                properties["fill"] = Direct2dCad.AI.Contracts.CadJson.SerializeToNode(ObjectSchema(
-                    FillSchema(false),
-                    ["mode"],
-                    allOf: FillRequirements()));
+                properties["fill"] = Direct2dCad.AI.Contracts.CadJson.SerializeToNode(CreationFillSchema());
             if (definition.Name == "add_text")
             {
                 properties["text_style"] = Direct2dCad.AI.Contracts.CadJson.SerializeToNode(
@@ -440,6 +438,16 @@ public sealed partial class CadWorkspaceToolExecutor
         return properties;
     }
 
+    /// <summary>
+    /// The fill argument of every creation tool that takes one (the closed shapes, add_composite_path and each
+    /// add_entities item): one builder, so their descriptions and rules cannot drift apart from set_entity_fill's.
+    /// </summary>
+    internal static object CreationFillSchema() => ObjectSchema(FillSchema(false), ["mode"], allOf: FillRequirements());
+
+    // The renderer anchors a hatch pattern at the fill frame's top-left corner plus this offset (Direct2DHatchRenderer.ResolveOrigin).
+    private static string HatchOriginDescription(string axis) =>
+        $"Hatch only: offset of the pattern's anchor from the fill frame's top-left corner along {axis}, in millimetres.";
+
     private static Dictionary<string, object> FillSchema(bool includeEntityIds)
     {
         var properties = new Dictionary<string, object>();
@@ -454,8 +462,8 @@ public sealed partial class CadWorkspaceToolExecutor
         properties["pattern"] = StringSchema("Hatch pattern name or ID; defaults to the entity's current hatch pattern, else ANSI31");
         properties["scale"] = new { type = "number", exclusiveMinimum = 0.0 };
         properties["angle_degrees"] = new { type = "number" };
-        properties["origin_x"] = new { type = "number" };
-        properties["origin_y"] = new { type = "number" };
+        properties["origin_x"] = new { type = "number", description = HatchOriginDescription("X") };
+        properties["origin_y"] = new { type = "number", description = HatchOriginDescription("Y") };
         properties["gradient_kind"] = EnumSchema("linear", "radial");
         properties["stops"] = new
         {
@@ -473,13 +481,37 @@ public sealed partial class CadWorkspaceToolExecutor
                 additionalProperties = false
             }
         };
-        properties["gradient_scale"] = new { type = "number", exclusiveMinimum = 0.0 };
-        properties["gradient_angle_degrees"] = new { type = "number" };
-        properties["gradient_origin_x"] = new { type = "number" };
-        properties["gradient_origin_y"] = new { type = "number" };
-        properties["gradient_centered"] = new { type = "boolean" };
+        properties["gradient_scale"] = new { type = "number", exclusiveMinimum = 0.0, description = GradientScaleDescription };
+        properties["gradient_angle_degrees"] = new { type = "number", description = GradientAngleDescription };
+        properties["gradient_origin_x"] = new { type = "number", description = GradientOriginDescription("X") };
+        properties["gradient_origin_y"] = new { type = "number", description = GradientOriginDescription("Y") };
+        properties["gradient_centered"] = new { type = "boolean", description = GradientCenteredDescription("gradient_origin_x/gradient_origin_y") };
         return properties;
     }
+
+    // How a gradient lies on its shape (CadGradientFillLayout), shared by set_entity_fill, the creation tools' fill
+    // arguments and create_fill_style. The fill frame is what the gradient is stretched over. The bounds are the
+    // layout's: beyond them a gradient looks no different, but the screen, PDF and SVG could not draw it alike.
+    // A property: the tool definitions are built by a static initializer that may run before a field's.
+    internal static string GradientScaleDescription =>
+        $"Gradient size about its centre; default 1, from {FormatBound(CadGradientFillLayout.MinimumScale)} to " +
+        $"{FormatBound(CadGradientFillLayout.MaximumScale)}. At 1 a linear gradient runs across the fill frame (left edge to right " +
+        "edge at angle 0) and a radial gradient's last stop lies on the frame's inscribed ellipse; 2 makes the stops spread " +
+        "twice as far, 0.5 half as far. The end colours continue beyond the first and last stop.";
+
+    internal const string GradientAngleDescription =
+        "Linear gradient direction in counter-clockwise degrees within the fill frame; 0 runs from the frame's left edge to " +
+        "its right edge. Default 0.";
+
+    internal static string GradientCenteredDescription(string originArguments) =>
+        $"True (default): the gradient is centred on the fill frame and {originArguments} are ignored. False: its centre is " +
+        $"the frame's centre moved by {originArguments}.";
+
+    internal static string GradientOriginDescription(string axis) =>
+        $"Used only when the gradient is not centred: offset of the gradient's centre from the fill frame's centre along the " +
+        $"shape's own {axis} axis, in millimetres like other coordinates, at most {FormatBound(CadGradientFillLayout.MaximumOriginOffset)} " +
+        "either way (it turns with a rotated rectangle or ellipse and with a block reference, and rotate, scale and mirror " +
+        "move it with the shape). Default 0. The fill frame is the shape's bounds in its own axes.";
 
     private static object[] FillRequirements() =>
 

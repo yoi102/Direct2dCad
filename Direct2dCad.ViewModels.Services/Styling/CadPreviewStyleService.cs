@@ -90,9 +90,9 @@ internal readonly struct CadPreviewStyleService(
         CadStrokeStyle? strokeStyle = entity.StrokeStyle == CadStrokeStyle.Default
             ? null
             : entity.StrokeStyle;
+        // A line type gives the dashes and the entity's own caps and join still apply, as the renderer draws it.
         CadLineTypeDefinition? lineType = null;
-        if (strokeStyle is null &&
-            graphic is not null &&
+        if (graphic is not null &&
             graphic.LineTypeId != LineTypeId.Continuous &&
             document.LineTypes.TryGetValue(graphic.LineTypeId, out var resolvedLineType))
         {
@@ -167,12 +167,7 @@ internal readonly struct CadPreviewStyleService(
         // Several colours: the preview lays the gradient out over the shape as the committed entity does
         // (Direct2DGradientFillBrush); it showed no fill at all.
         if (style is CadGradientFillStyle { Stops.Count: > 0 } gradient)
-        {
-            return (null, null, new CadTransientGradientFill(
-                gradient.GradientKind,
-                gradient.Stops.ToArray(),
-                gradient.GradientAngle));
-        }
+            return (null, null, CadTransientGradientFill.From(gradient));
 
         if (style is CadHatchFillStyle hatchStyle &&
             document.TryGetHatchPattern(hatchStyle.PatternId, out var pattern) &&

@@ -7,7 +7,7 @@ using Avalonia.Media.Imaging;
 using Direct2dCad.Avalonia.Controls;
 using Direct2dCad.Avalonia.Services;
 using Direct2dCad.Db.Geometry;
-using Direct2dCad.Rendering;
+using Direct2dCad.Desktop.Printing;
 using Direct2dCad.ViewModels.Services.Platform.Printing;
 
 namespace Direct2dCad.Avalonia.Views;
@@ -36,7 +36,12 @@ internal sealed partial class WindowsPrintPreview : IDisposable
     private readonly Image _image = new() { Stretch = Stretch.Uniform };
     private readonly Button _print = new() { MinWidth = 112, IsDefault = true, IsEnabled = false };
     private Bitmap? _bitmap;
+    // What the shown preview was drawn for: copies and the print resolution leave the page as it is.
+    private (CadRectD, CadPrintPlacement, double, double)? _previewKey;
     private bool _syncing, _disposed;
+
+    /// <summary>How many times the page preview was drawn (the smoke harness checks what does not redraw it).</summary>
+    internal int PreviewRenderCount { get; private set; }
     private static string T(string key) => Direct2dCad.Lang.CadUiText.Get(key);
     internal WindowsPrintPreview(CadPrintRequest request)
     {
@@ -155,7 +160,9 @@ internal sealed partial class WindowsPrintPreview : IDisposable
                 var next = new WindowsPrinterSettings(name);
                 Printer?.Dispose();
                 Printer = next;
-                SynchronizeDriver();
+                // The preview starts in the drawing's orientation, as WPF's does, and keeps the user's choice across
+                // printers; only the driver's own settings dialog sets it from the driver.
+                SynchronizeDriver(_orientation.SelectedIndex < 0 ? CadPrintPages.PrefersLandscape(_request.PaperBounds) : _orientation.SelectedIndex == 1);
                 Update();
             }
             catch (Exception ex)
@@ -189,14 +196,14 @@ internal sealed partial class WindowsPrintPreview : IDisposable
         if (Printer is null)
             throw new IOException(_message.Text);
     }
-    private void SynchronizeDriver()
+    private void SynchronizeDriver(bool? landscape = null)
     {
         _syncing = true;
         try
         {
             _paper.ItemsSource = Printer.Papers;
             _paper.SelectedItem = Printer.Papers.FirstOrDefault(p => p.Id == Printer.PaperId) ?? Printer.Papers.FirstOrDefault();
-            _orientation.SelectedIndex = Printer.Landscape ? 1 : 0;
+            _orientation.SelectedIndex = (landscape ?? Printer.Landscape) ? 1 : 0;
             _copies.Value = Printer.Copies;
             if (Printer.Dpi is { } dpi)
                 _dpi.Value = dpi;
@@ -226,28 +233,37 @@ internal sealed partial class WindowsPrintPreview : IDisposable
                 throw new IOException("Invalid printable page.");
             Bounds = _request.IsModelSpace && _range.SelectedIndex == 1 ? _request.CurrentViewBounds ?? _request.PaperBounds : _request.PaperBounds;
             var placement = CadPrintPlacement.Calculate(Bounds, Printable, Scaling, Percent);
-            var ratio = 900 / Math.Max(PageWidth, PageHeight);
-            var width = Math.Max(1, (int)Math.Round(PageWidth * ratio));
-            var height = Math.Max(1, (int)Math.Round(PageHeight * ratio));
-            var viewport = new CadViewport();
-            viewport.SetSize(width, height);
-            viewport.SetView(
-                placement.Scale * ratio,
-                new CadPointD(
-                    (placement.Output.MinX - Bounds.MinX * placement.Scale) * ratio, (placement.Output.MinY + Bounds.MaxY * placement.Scale) * ratio));
-            var options = new CadRenderOptions
-            {
-                ActiveLayoutId = _request.IsModelSpace ? null : _request.ActiveLayoutId,
-                DrawGrid = false,
-                DrawOrigin = false,
-                DrawGripHandles = false,
-                DrawLayoutGuides = false,
-                KeepStrokeWidthScreenConstant = false,
-                // Line weights at their plotted width on the sheet, as the printed page draws them (Direct2DVectorPage).
-                EntityLineWeightWorldScale = CadLineWeightDisplay.DipsPerMillimeter / placement.Scale,
-                IsLevelOfDetailEnabled = false
-            };
-            var frame = WindowsPrintService.RenderPage(_request, viewport, options, width, height);
+            var clipped = placement.Output.MinX < Printable.MinX - .01
+                || placement.Output.MaxX > Printable.MaxX + .01
+                || placement.Output.MinY < Printable.MinY - .01
+                || placement.Output.MaxY > Printable.MaxY + .01;
+            _message.Text = T(clipped ? "PrintClipped" : "PrintInsideBounds");
+            // The settings are valid: a preview that cannot be drawn says why, but does not stop printing (as in WPF).
+            _print.IsEnabled = true;
+            // Copies and the print resolution reach the DEVMODE above but not the page: the preview has its own
+            // resolution (CadPrintPages.PreviewDpi), so it is drawn again only when the page changed.
+            var key = (Bounds, placement, PageWidth, PageHeight);
+            if (_bitmap is null || _previewKey != key)
+                DrawPreview(placement, key);
+        }
+        catch (Exception ex) { _message.Text = ex.Message; }
+        finally
+        {
+            if (dc != 0)
+                DeleteDC(dc);
+        }
+    }
+
+    private void DrawPreview(CadPrintPlacement placement, (CadRectD, CadPrintPlacement, double, double) key)
+    {
+        try
+        {
+            // The printed page itself (CadPrintPages), as the WPF preview draws it: only the range prints.
+            var page = CadRectD.FromXYWH(0, 0, PageWidth, PageHeight);
+            var frame = CadPrintPages.RenderPreview(_request, Bounds, placement, page, out var ratio);
+            PreviewRenderCount++;
+            var width = frame.PixelWidth;
+            var height = frame.PixelHeight;
             var left = Math.Clamp((int)Math.Ceiling(Printable.MinX * ratio), 0, width - 1);
             var right = Math.Clamp((int)Math.Floor(Printable.MaxX * ratio), left, width - 1);
             var top = Math.Clamp((int)Math.Ceiling(Printable.MinY * ratio), 0, height - 1);
@@ -282,20 +298,17 @@ internal sealed partial class WindowsPrintPreview : IDisposable
             _image.Source = next;
             _bitmap?.Dispose();
             _bitmap = next;
+            _previewKey = key;
             _image.Width = width;
             _image.Height = height;
-            var clipped = placement.Output.MinX < Printable.MinX - .01
-                || placement.Output.MaxX > Printable.MaxX + .01
-                || placement.Output.MinY < Printable.MinY - .01
-                || placement.Output.MaxY > Printable.MaxY + .01;
-            _message.Text = T(clipped ? "PrintClipped" : "PrintInsideBounds");
-            _print.IsEnabled = true;
         }
-        catch (Exception ex) { _message.Text = ex.Message; }
-        finally
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (dc != 0)
-                DeleteDC(dc);
+            _image.Source = null;
+            _bitmap?.Dispose();
+            _bitmap = null;
+            _previewKey = null;
+            _message.Text = ex.Message;
         }
     }
     public void Dispose()

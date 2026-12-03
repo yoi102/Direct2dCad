@@ -409,9 +409,15 @@ public sealed class CadSvgExporter
             if (_path.Length == 0)
                 return;
 
+            // A placement that cannot be inverted draws no gradient, as in PDF; a singular gradientTransform drew one
+            // made of zeros.
             string? gradientDefId = null;
-            if (closed && appearance.GradientFill is { } gradient && gradient.Stops.Count > 0)
-                gradientDefId = WriteGradientDef(gradient, CadGradientFillLayout.GetUnitSquareToOwner(entity) * transform * _toSvg);
+            if (closed && appearance.GradientFill is { } gradient && gradient.Stops.Count > 0 &&
+                CadGradientFillLayout.GetGradientToOwner(entity, gradient) * transform * _toSvg is var gradientToSvg &&
+                CadExportGeometryHelper.IsFiniteAndInvertible(gradientToSvg))
+            {
+                gradientDefId = WriteGradientDef(gradient, gradientToSvg);
+            }
 
             if (closed && appearance.HatchFill is { } hatch &&
                 document.TryGetHatchPattern(hatch.PatternId, out var pattern) && pattern is not null)
@@ -524,10 +530,12 @@ public sealed class CadSvgExporter
             return Math.Sqrt(v.X * v.X + v.Y * v.Y);
         }
 
-        // Laid out in the unit square of CadGradientFillLayout, as the screen and print lay it out, and placed by
-        // unitSquareToSvg. objectBoundingBox used the bounding box of the transformed path, which did not turn with
-        // a rotated rectangle, ellipse or block reference.
-        private string WriteGradientDef(CadGradientFillStyle gradient, CadMatrixD unitSquareToSvg)
+        // Laid out in the gradient space of CadGradientFillLayout, as the screen lays it out, and placed (scale and
+        // centre offset included) by gradientToSvg; SVG's default spread, pad, continues the end colours as the screen
+        // does. objectBoundingBox used the bounding box of the transformed path, which did not turn with a rotated
+        // rectangle, ellipse or block reference. The transform keeps seven significant digits however small the
+        // gradient is (8 decimals made a finely scaled gradient on a small shape singular).
+        private string WriteGradientDef(CadGradientFillStyle gradient, CadMatrixD gradientToSvg)
         {
             var id = NextDefId("grad");
             writer.WriteStartElement("defs");
@@ -551,7 +559,7 @@ public sealed class CadSvgExporter
                 WriteNumberAttribute("x2", end.X);
                 WriteNumberAttribute("y2", end.Y);
             }
-            WriteMatrixAttribute("gradientTransform", unitSquareToSvg);
+            WriteMatrixAttribute("gradientTransform", gradientToSvg, Math.Max(8, CadExportGeometryHelper.MatrixDecimals(gradientToSvg)));
             foreach (var stop in gradient.Stops)
             {
                 writer.WriteStartElement("stop");
@@ -638,7 +646,7 @@ public sealed class CadSvgExporter
             byte[] png;
             try
             {
-                // Image pixels are stored bottom row first (see CadVectorPrintRenderer.DrawImage).
+                // Image pixels are stored bottom row first (as the screen and the print page draw them).
                 png = CadPngWriter.EncodeBgra32(
                     image.PixelMemory.Span, image.PixelWidth, image.PixelHeight, image.Stride,
                     premultipliedAlpha: false, bottomUp: true);
@@ -792,17 +800,18 @@ public sealed class CadSvgExporter
                 WriteNumberAttribute(opacityName, alpha);
         }
 
-        private void WriteMatrixAttribute(string name, CadMatrixD m)
+        /// <param name="factorDecimals">Decimals of the four factors, if more than the 8 they get by default.</param>
+        private void WriteMatrixAttribute(string name, CadMatrixD m, int? factorDecimals = null)
         {
             writer.WriteStartAttribute(name);
             writer.WriteString("matrix(");
-            WriteNumber(m.M11, precise: true);
+            WriteFactor(m.M11, factorDecimals);
             writer.WriteString(" ");
-            WriteNumber(m.M12, precise: true);
+            WriteFactor(m.M12, factorDecimals);
             writer.WriteString(" ");
-            WriteNumber(m.M21, precise: true);
+            WriteFactor(m.M21, factorDecimals);
             writer.WriteString(" ");
-            WriteNumber(m.M22, precise: true);
+            WriteFactor(m.M22, factorDecimals);
             writer.WriteString(" ");
             WriteNumber(m.OffsetX);
             writer.WriteString(" ");
@@ -825,6 +834,17 @@ public sealed class CadSvgExporter
             if (suffix is not null)
                 writer.WriteString(suffix);
             writer.WriteEndAttribute();
+        }
+
+        private void WriteFactor(double value, int? decimals)
+        {
+            if (decimals is not { } count)
+            {
+                WriteNumber(value, precise: true);
+                return;
+            }
+            var length = CadExportGeometryHelper.FormatNumber(value, count, _number);
+            writer.WriteChars(_number, 0, length);
         }
 
         private void WriteNumber(double value, bool precise = false)

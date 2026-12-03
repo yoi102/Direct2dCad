@@ -6,10 +6,10 @@
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
-    <StackPanel Margin="12,10" IsEnabled="{Binding IsEditable, Mode=OneWay}">
-        <TextBlock Style="{StaticResource PropertyTitle}" Text="{I18N {x:Static r:LangKeys.Line}}" FontWeight="SemiBold" Margin="0,0,0,8" />
-        <ep:EntityHeaderPropertySection ViewModel="{Binding}" />
-        <Grid Margin="0,4,0,6">
+    <StackPanel Margin="12,10">
+        <TextBlock IsEnabled="{Binding IsEditable, Mode=OneWay}" Style="{StaticResource PropertyTitle}" Text="{I18N {x:Static r:LangKeys.Line}}" FontWeight="SemiBold" Margin="0,0,0,8" />
+        <ep:EntityHeaderPropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}" />
+        <Grid IsEnabled="{Binding IsEditable, Mode=OneWay}" Margin="0,4,0,6">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="84" />
                 <ColumnDefinition Width="*" />
@@ -36,7 +36,7 @@
             <mah:NumericUpDown Style="{DynamicResource PropertyNumericEditor}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.EndY}}" Grid.Row="5" Grid.Column="1" Value="{Binding EndY, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" StringFormat="F3" Interval="1" Margin="0,0,0,4" />
         </Grid>
         <ep:EntitySettingsPropertySection ViewModel="{Binding}" EntityIdText="{Binding EntityIdText, Mode=OneWay}" />
-        <ep:StrokeAppearancePropertySection ViewModel="{Binding}">
+        <ep:StrokeAppearancePropertySection IsEnabled="{Binding IsEditable, Mode=OneWay}" ViewModel="{Binding}">
             <ep:StrokeAppearancePropertySection.AdditionalContent>
                 <ep:StrokeStylePropertySection ViewModel="{Binding}" />
             </ep:StrokeAppearancePropertySection.AdditionalContent>

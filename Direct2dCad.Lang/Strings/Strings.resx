@@ -1669,6 +1669,15 @@
   <data name="PrintFailed" xml:space="preserve">
     <value>Print failed</value>
   </data>
+  <data name="PrintFailedNoReason" xml:space="preserve">
+    <value>Print failed. The print system did not give a reason.</value>
+  </data>
+  <data name="PrintCancelled" xml:space="preserve">
+    <value>Printing was cancelled.</value>
+  </data>
+  <data name="PrintOutcomeUnknown" xml:space="preserve">
+    <value>The print job was submitted, but the print system has not reported whether it finished. Check the print queue.</value>
+  </data>
   <data name="SaveCompatibleCopy" xml:space="preserve"><value>Save compatible copy</value></data>
   <data name="CompatibilityReadOnly" xml:space="preserve"><value>This drawing contains unsupported content and is read-only.</value></data>
   <data name="CompatibilityCopyWarning" xml:space="preserve"><value>The compatible copy contains only supported content. The original stays unchanged.</value></data>
@@ -1837,6 +1846,17 @@
   <data name="HelpTEXT" xml:space="preserve"><value>Click to place text using the properties panel.</value></data>
   <data name="HelpORIGIN" xml:space="preserve"><value>Specify the drawing origin.</value></data>
   <data name="HelpMVIEW" xml:space="preserve"><value>Specify a paper-space viewport rectangle.</value></data>
+  <data name="MviewFirstCornerPrompt" xml:space="preserve"><value>MVIEW: specify the first corner</value></data>
+  <data name="MviewOppositeCornerPrompt" xml:space="preserve"><value>MVIEW: specify the opposite corner</value></data>
+  <data name="MviewAdjustPrompt" xml:space="preserve"><value>MVIEW: use the wheel and right-drag to adjust; click to finish</value></data>
+  <data name="MviewComplete" xml:space="preserve"><value>MVIEW complete</value></data>
+  <data name="MviewNoPendingCorner" xml:space="preserve"><value>MVIEW requires an active paper layout and a pending corner step.</value></data>
+  <data name="MviewCornerOutsidePaper" xml:space="preserve"><value>The viewport corner must lie within the paper bounds.</value></data>
+  <data name="MviewEmptyViewport" xml:space="preserve"><value>The viewport must have nonzero width and height.</value></data>
+  <data name="MviewViewportTooSmall" xml:space="preserve"><value>The viewport must be at least eight screen pixels across.</value></data>
+  <data name="MviewNeedsPaperLayout" xml:space="preserve"><value>MVIEW requires an active paper layout.</value></data>
+  <data name="InteractionActivateViewportFormat" xml:space="preserve"><value>Activate layout viewport {0}</value></data>
+  <data name="InteractionReturnToPaperSpace" xml:space="preserve"><value>Return to paper space</value></data>
   <data name="HelpDONE" xml:space="preserve"><value>Complete the current step or continuous tool.</value></data>
   <data name="HelpCANCEL" xml:space="preserve"><value>Discard the preview; committed edits remain in history.</value></data>
   <data name="HelpOFFSET" xml:space="preserve"><value>Distance → source → side preview → click. DONE finishes; each click is undoable.</value></data>
@@ -1982,6 +2002,28 @@
   <data name="GripEditPrompt" xml:space="preserve"><value>Move the grip or Tab to edit values; click / Enter: confirm, Esc: cancel</value></data>
   <data name="DrawingMorePointsRequired" xml:space="preserve"><value>Specify {0} more point(s) to finish.</value></data>
   <data name="DrawingNoStepToUndo" xml:space="preserve"><value>There is no drawing point to undo.</value></data>
+  <data name="DrawingStepNeedsCommand" xml:space="preserve"><value>Start a drawing command or paste preview before entering a point.</value></data>
+  <data name="DrawingStepAngleNotFinite" xml:space="preserve"><value>Enter a finite dynamic-input angle.</value></data>
+  <data name="InteractionCancelCurrent" xml:space="preserve"><value>Cancel current interaction</value></data>
+  <data name="InteractionUndoDrawingPoint" xml:space="preserve"><value>Undo current drawing point</value></data>
+  <data name="InteractionToolModeFormat" xml:space="preserve"><value>Tool mode: {0}</value></data>
+  <data name="InteractionPanView" xml:space="preserve"><value>Pan View</value></data>
+  <data name="InteractionCopySelectionFormat" xml:space="preserve"><value>Copy selection ({0} entities{1})</value></data>
+  <data name="InteractionCopyBlockDetailsFormat" xml:space="preserve"><value>, {0} block references, {1} block definitions</value></data>
+  <data name="InteractionBeginPaste" xml:space="preserve"><value>Begin paste preview</value></data>
+  <data name="TerminalLogInteraction" xml:space="preserve"><value>Interaction</value></data>
+  <data name="TerminalLogDocument" xml:space="preserve"><value>Document</value></data>
+  <data name="TerminalLogEditor" xml:space="preserve"><value>Editor</value></data>
+  <data name="TerminalLogExecute" xml:space="preserve"><value>Execute</value></data>
+  <data name="TerminalLogUndo" xml:space="preserve"><value>Undo</value></data>
+  <data name="TerminalLogRedo" xml:space="preserve"><value>Redo</value></data>
+  <data name="TerminalLogNothingAvailable" xml:space="preserve"><value>(nothing available)</value></data>
+  <data name="TerminalLogNoChanges" xml:space="preserve"><value>(no changes)</value></data>
+  <data name="TerminalLogEntriesOmittedFormat" xml:space="preserve"><value>[Terminal] {0} buffered entries omitted.</value></data>
+  <data name="TerminalLogOutcomeStarted" xml:space="preserve"><value>Started</value></data>
+  <data name="TerminalLogOutcomeCompleted" xml:space="preserve"><value>Completed</value></data>
+  <data name="TerminalLogOutcomeFailed" xml:space="preserve"><value>Failed</value></data>
+  <data name="TerminalLogOutcomeCanceled" xml:space="preserve"><value>Canceled</value></data>
   <data name="DrawingStepUndone" xml:space="preserve"><value>Previous drawing point undone.</value></data>
   <data name="DrawingUndoStepHint" xml:space="preserve"><value>Backspace / BACK: undo previous point</value></data>
   <data name="TerminalCommandCancellingFormat" xml:space="preserve"><value>Cancelling terminal command: {0}</value></data>
@@ -2452,6 +2494,9 @@
   <data name="L10nDxfTextHeight" xml:space="preserve">
     <value>TEXT with zero or negative height</value>
   </data>
+  <data name="L10nDxfMTextHeight" xml:space="preserve">
+    <value>MTEXT with zero or negative height</value>
+  </data>
   <data name="L10nDxfTextFont" xml:space="preserve">
     <value>Text font substituted</value>
   </data>
@@ -2470,6 +2515,21 @@
   <data name="L10nDxfLineTypeSubstituted" xml:space="preserve">
     <value>Custom line type substituted</value>
   </data>
+  <data name="L10nDxfLineTypeSimplified" xml:space="preserve">
+    <value>Complex line type simplified (shapes and text omitted)</value>
+  </data>
+  <data name="L10nDxfLineTypeInvalid" xml:space="preserve">
+    <value>Invalid line type replaced by Continuous</value>
+  </data>
+  <data name="L10nDxfLineTypeScaleOmitted" xml:space="preserve">
+    <value>Line type scale omitted</value>
+  </data>
+  <data name="L10nDxfByBlockLineType" xml:space="preserve">
+    <value>ByBlock line type approximated by the layer's</value>
+  </data>
+  <data name="L10nDxfGradientApproximated" xml:space="preserve">
+    <value>AutoCAD gradient approximated</value>
+  </data>
   <data name="L10nDxfAciColor" xml:space="preserve">
     <value>ACI color substituted</value>
   </data>
@@ -2484,6 +2544,9 @@
   </data>
   <data name="L10nDxfFillOmitted" xml:space="preserve">
     <value>Fill omitted</value>
+  </data>
+  <data name="L10nDxfGradientSimplified" xml:space="preserve">
+    <value>Gradient simplified to AutoCAD's two colours</value>
   </data>
   <data name="L10nDxfLockOmitted" xml:space="preserve">
     <value>Entity lock omitted</value>
@@ -2500,8 +2563,11 @@
   <data name="L10nDxfNameReplaced" xml:space="preserve">
     <value>Layer or block name changed to a valid DXF name</value>
   </data>
-  <data name="L10nDxfLineTypeOmitted" xml:space="preserve">
-    <value>Custom line type omitted</value>
+  <data name="L10nDxfLineTypeNameReplaced" xml:space="preserve">
+    <value>Line type name changed to a valid DXF name</value>
+  </data>
+  <data name="L10nDxfLineTypeShortened" xml:space="preserve">
+    <value>Line type shortened to AutoCAD's 12 dashes and gaps</value>
   </data>
   <data name="L10nDxfUnitless" xml:space="preserve">
     <value>Drawing has no unit</value>

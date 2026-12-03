@@ -73,8 +73,9 @@ public sealed class UndoInvariantRegressionTests
         Assert.False(editor.DocumentCommands.CanRedo);
     }
 
-    // Guards the fixture: exploding its explicit, mirrored "Plate B" adds a stroke style for the ByBlock label, turned
-    // gradient and hatch styles and a mirrored hatch pattern, which the random sequences must undo and redo exactly.
+    // Guards the fixture: exploding its explicit, mirrored "Plate B" at scale 2 adds a stroke style for the ByBlock
+    // label (dashed: with a line type of twice its dash lengths), turned gradient and hatch styles and a mirrored hatch
+    // pattern, which the random sequences must undo and redo exactly.
     [Fact]
     public void ExplodingTheFixturePlateMakesStylesAndAPatternThatUndoAndRedoRoundTrip()
     {
@@ -82,12 +83,13 @@ public sealed class UndoInvariantRegressionTests
         var editor = new CadEditor(document);
         var plate = document.Entities.Values.Single(entity => entity.Name == "Plate B").Id;
         var original = CanonicalDocumentSnapshot.Capture(document);
-        var (styles, patterns) = (document.Styles.Count, document.HatchPatterns.Count);
+        var (styles, patterns, lineTypes) = (document.Styles.Count, document.HatchPatterns.Count, document.LineTypes.Count);
 
         editor.ExplodeEntities([plate]);
         var exploded = CanonicalDocumentSnapshot.Capture(document);
         Assert.Equal(styles + 3, document.Styles.Count);
         Assert.Equal(patterns + 1, document.HatchPatterns.Count);
+        Assert.Equal(lineTypes + 1, document.LineTypes.Count);
 
         editor.Undo();
         var tombstones = document.Entities.Values.Where(entity => entity.IsErased).Select(entity => entity.Id).ToHashSet();

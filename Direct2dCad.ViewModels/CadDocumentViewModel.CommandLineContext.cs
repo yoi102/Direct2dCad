@@ -46,7 +46,7 @@ public partial class CadDocumentViewModel
         }
         if (mode == CadCommandLineDrawingMode.LayoutViewport && ActiveLayoutId is null)
         {
-            StepInputError = "MVIEW requires an active paper layout.";
+            StepInputError = CadUiText.Get(LangKeys.MviewNeedsPaperLayout);
             return false;
         }
         ((ICadCommandLineContext)this).SetToolMode(mode);

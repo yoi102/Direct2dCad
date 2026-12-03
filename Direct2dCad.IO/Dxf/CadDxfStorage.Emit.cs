@@ -10,7 +10,7 @@ namespace Direct2dCad.IO.Dxf;
 public sealed partial class CadDxfStorage
 {
     /// <summary>
-    /// Writes a minimal R2004 file: handles with $HANDSEED, the nine symbol tables, ByBlock/ByLayer line types, and an
+    /// Writes a minimal R2004 file: handles with $HANDSEED, the nine symbol tables with the document's line types, and an
     /// OBJECTS section with the root dictionary, ACAD_GROUP, the Normal plot style and one LAYOUT per space. Without a writer it only counts and validates.
     /// </summary>
     /// <returns>The next free handle.</returns>
@@ -34,6 +34,7 @@ public sealed partial class CadDxfStorage
         private readonly CadBlockDefinition[] _blocks;
         private readonly Dictionary<BlockId, string> _blockNames;
         private readonly Dictionary<LayerId, string> _layerNames;
+        private readonly DxfLineTypeNames _lineTypeNames;
         private readonly CadBlockDefinition[] _spaces;
         private readonly Dictionary<BlockId, string> _blockHandles;
         private readonly Dictionary<BlockId, string> _layoutHandles;
@@ -61,6 +62,7 @@ public sealed partial class CadDxfStorage
             _blocks = _doc.Blocks.Values.ToArray();
             _blockNames = BlockNames(_doc);
             _layerNames = LayerNames(_doc);
+            _lineTypeNames = LineTypeNames(_doc);
             _spaces = _blocks.Where(b => b.Kind == CadBlockKind.SystemSpace)
                 .OrderBy(b => b.Id == BlockId.ModelSpace ? 0 : b.Id == BlockId.PaperSpace ? 1 : 2)
                 .ToArray();
@@ -146,6 +148,11 @@ public sealed partial class CadDxfStorage
             Pair(5, handleSeed.ToString("X", Culture));
             Pair(9, "$INSUNITS");
             Pair(70, UnitCode(_unit));
+            // Patterns are written at their drawn length; without these a reader keeps its template's scales.
+            Pair(9, "$LTSCALE");
+            Pair(40, 1d);
+            Pair(9, "$CELTSCALE");
+            Pair(40, 1d);
             Pair(0, "ENDSEC");
         }
 
@@ -280,33 +287,67 @@ public sealed partial class CadDxfStorage
             Pair(0, "ENDTAB");
         }
 
+        // Every document line type with a pattern is written, used or not, as AutoCAD writes its loaded ones.
         private void WriteLineTypeTable()
         {
-            var ltypeTable = Table("LTYPE", 6);
-            foreach (var (name, description, pattern) in new[]
+            var lineTypes = _doc.LineTypes.Values.Where(l => _lineTypeNames.Document.ContainsKey(l.Id)).OrderBy(l => l.Id.Value).ToArray();
+            var ltypeTable = Table("LTYPE", 3 + StrokeDashLineTypes.Length + lineTypes.Length);
+            LineTypeRecord(ltypeTable, "ByBlock", "", []);
+            LineTypeRecord(ltypeTable, "ByLayer", "", []);
+            LineTypeRecord(ltypeTable, "Continuous", "Solid line", []);
+            for (var i = 0; i < StrokeDashLineTypes.Length; i++)
+                LineTypeRecord(ltypeTable, _lineTypeNames.StrokeDash[i], StrokeDashLineTypes[i].Description, StrokeDashLineTypes[i].Elements);
+            foreach (var lineType in lineTypes)
             {
-                ("ByBlock", "", Array.Empty<double>()),
-                ("ByLayer", "", Array.Empty<double>()),
-                ("Continuous", "Solid line", Array.Empty<double>()),
-                ("DASHED", "Dashed", new[] { 4d, -2 }),
-                ("DOTTED", "Dotted", new[] { 0d, -2 }),
-                ("DASHDOT", "Dash dot", new[] { 4d, -2, 0, -2 })
-            })
-            {
-                TableRecord("LTYPE", "AcDbLinetypeTableRecord", ltypeTable);
-                Pair(2, name);
-                Pair(70, 0);
-                Pair(3, description);
-                Pair(72, 65);
-                Pair(73, pattern.Length);
-                Pair(40, pattern.Sum(Math.Abs));
-                foreach (var dash in pattern)
-                {
-                    Pair(49, dash);
-                    Pair(74, 0);
-                }
+                _subject = "line type " + lineType.Name;
+                LineTypeRecord(ltypeTable, _lineTypeNames.Document[lineType.Id], lineType.Description, LineTypeElements(lineType.DashPattern, _factor));
             }
+            _subject = null;
             Pair(0, "ENDTAB");
+        }
+
+        private void LineTypeRecord(string table, string name, string description, double[] elements)
+        {
+            TableRecord("LTYPE", "AcDbLinetypeTableRecord", table);
+            Pair(2, Encode(name));
+            Pair(70, 0);
+            Pair(3, Encode(description));
+            Pair(72, 65);
+            Pair(73, elements.Length);
+            Pair(40, elements.Sum(Math.Abs));
+            foreach (var element in elements)
+            {
+                Pair(49, element);
+                Pair(74, 0);
+            }
+        }
+
+        private CadGraphicStyle? GraphicStyle(StyleId? id) => id is { } styleId && _doc.TryGetStyle(styleId, out var style) ? style as CadGraphicStyle : null;
+
+        private string? DocumentLineTypeName(LineTypeId? id) => id is { } lineType && _lineTypeNames.Document.TryGetValue(lineType, out var name) ? name : null;
+
+        private string LayerLineTypeName(CadLayer layer) => DocumentLineTypeName(GraphicStyle(layer.DefaultGraphicStyleId)?.LineTypeId) ?? "Continuous";
+
+        /// <summary>
+        /// The line type the entity is drawn with (CadExportGeometryHelper.TryResolveAppearance): its own graphic style's,
+        /// else its layer's, and a continuous one leaves its stroke dash style. Without a style of its own it follows its
+        /// layer as ByLayer, which on layer 0 in a block is the reference's layer for AutoCAD and the renderer alike.
+        /// </summary>
+        private string EntityLineTypeName(CadEntity e)
+        {
+            var own = e.GetGraphicStyleId();
+            if (own is null && _doc.TryGetLayer(e.LayerId, out var layer) && layer is not null &&
+                DocumentLineTypeName(GraphicStyle(layer.DefaultGraphicStyleId)?.LineTypeId) is not null)
+                return "ByLayer";
+            if (own is not null && DocumentLineTypeName(GraphicStyle(own)?.LineTypeId) is { } name)
+                return name;
+            return e.StrokeStyle.DashStyle switch
+            {
+                CadStrokeDashStyle.Dash => _lineTypeNames.StrokeDash[0],
+                CadStrokeDashStyle.Dot => _lineTypeNames.StrokeDash[1],
+                CadStrokeDashStyle.DashDot => _lineTypeNames.StrokeDash[2],
+                _ => own is null ? "ByLayer" : "Continuous"
+            };
         }
 
         private void WriteLayerTable()
@@ -319,7 +360,7 @@ public sealed partial class CadDxfStorage
                 Pair(70, (layer.IsFrozen ? 1 : 0) | (layer.IsLocked ? 4 : 0));
                 Pair(62, layer.IsVisible ? 7 : -7);
                 Pair(420, (layer.Color.R << 16) | (layer.Color.G << 8) | layer.Color.B);
-                Pair(6, "Continuous");
+                Pair(6, Encode(LayerLineTypeName(layer)));
                 Pair(370, layer.LineWeight.IsByLayer ? -3 : LineWeightCode(layer.LineWeight.Value));
                 Pair(390, _normalPlotStyle);
             }
@@ -350,15 +391,7 @@ public sealed partial class CadDxfStorage
             else
                 Pair(62, e.ColorSource == CadColorSource.ByBlock ? 0 : 256);
             Pair(370, e.UseLayerLineWeight || e.LineWeight is { IsByLayer: true } ? -1 : LineWeightCode(e.LineWeight?.Value ?? .18));
-            Pair(
-                6,
-                e.StrokeStyle.DashStyle switch
-                {
-                    CadStrokeDashStyle.Dash => "DASHED",
-                    CadStrokeDashStyle.Dot => "DOTTED",
-                    CadStrokeDashStyle.DashDot => "DASHDOT",
-                    _ => "Continuous"
-                });
+            Pair(6, Encode(EntityLineTypeName(e)));
             Pair(
                 100,
                 type switch

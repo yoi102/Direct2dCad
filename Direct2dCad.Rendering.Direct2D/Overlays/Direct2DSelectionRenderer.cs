@@ -139,7 +139,8 @@ internal sealed class Direct2DSelectionRenderer(
         HashSet<BlockId> visitedBlocks,
         Direct2DBlockRenderStyle? containingBlockStyle,
         float? modelStrokeWidthOverride,
-        Direct2DBlockStrokeTransform blockStroke)
+        Direct2DBlockStrokeTransform blockStroke,
+        Direct2DLineTypeOverride? lineTypeOverride = null)
     {
         resourceCache.TryGetEntityResources(entity.Id, out var resources);
         float? entityModelStrokeWidth = UsesStrokeWidth(entity) && resources is not null
@@ -216,7 +217,7 @@ internal sealed class Direct2DSelectionRenderer(
         if (!Direct2DEntityRenderer.TryGetGeometryRotation(entity, offset, out var rotation))
         {
             DrawSelectionGeometry(context, document, viewport, entity, resources, offset,
-                selectionStyle, selectionStrokeWidth, options);
+                selectionStyle, selectionStrokeWidth, options, lineTypeOverride);
             return;
         }
 
@@ -225,7 +226,7 @@ internal sealed class Direct2DSelectionRenderer(
         try
         {
             DrawSelectionGeometry(context, document, viewport, entity, resources, offset,
-                selectionStyle, selectionStrokeWidth, options);
+                selectionStyle, selectionStrokeWidth, options, lineTypeOverride);
         }
         finally
         {
@@ -242,10 +243,11 @@ internal sealed class Direct2DSelectionRenderer(
         CadVectorD offset,
         CadHandleStyle selectionStyle,
         float selectionStrokeWidth,
-        CadRenderOptions options)
+        CadRenderOptions options,
+        Direct2DLineTypeOverride? lineTypeOverride)
     {
         var style = WithResolvedStrokeWidth(
-            ToTransientStyle(document, selectionStyle, resources),
+            ToTransientStyle(selectionStyle, resources, lineTypeOverride),
             selectionStrokeWidth,
             viewport);
         if (TryDrawCachedGeometry(
@@ -255,7 +257,8 @@ internal sealed class Direct2DSelectionRenderer(
                 viewport,
                 offset,
                 style,
-                options))
+                options,
+                lineTypeOverride))
             return;
 
         switch (entity)
@@ -512,11 +515,10 @@ internal sealed class Direct2DSelectionRenderer(
                     continue;
                 }
 
-                float? childStrokeWidthOverride =
-                    child.UseLayerLineWeight && child.LayerId.Equals(LayerId.Default)
-                        ? Direct2DBlockReferenceStyleResolver.ResolveLayerStrokeWidth(
-                            referenceStyle.EffectiveLayer)
-                        : null;
+                var childStroke = Direct2DBlockReferenceStyleResolver.ResolveChildStroke(
+                    document,
+                    child,
+                    referenceStyle);
 
                 DrawSelectionEntity(
                     context,
@@ -529,8 +531,9 @@ internal sealed class Direct2DSelectionRenderer(
                     options,
                     visitedBlocks,
                     containingBlockStyle: referenceStyle,
-                    modelStrokeWidthOverride: childStrokeWidthOverride,
-                    blockStroke);
+                    modelStrokeWidthOverride: childStroke.StrokeWidth,
+                    blockStroke,
+                    childStroke.LineType);
             }
         }
         finally
@@ -546,7 +549,8 @@ internal sealed class Direct2DSelectionRenderer(
         CadViewport viewport,
         CadVectorD offset,
         CadTransientStyle style,
-        CadRenderOptions options)
+        CadRenderOptions options,
+        Direct2DLineTypeOverride? lineTypeOverride)
     {
         // CadText is rendered through DirectWrite, not through the optional entity geometry.
         // Keep it on the text path even if a resource bucket happens to contain geometry.
@@ -572,19 +576,20 @@ internal sealed class Direct2DSelectionRenderer(
                                               context.Transform,
                                               options);
         // LOD may simplify explicit cap/join details, but it must not turn a
-        // layer-defined/custom dash pattern into a solid line. The normal entity
-        // renderer follows the same rule.
+        // layer-defined/custom dash pattern into a solid line. A line type comes
+        // before the entity's own dash style and keeps its caps and join. The
+        // normal entity renderer follows the same rules.
         var strokeWidth = styleResources.ResolveStrokeWidth(style, viewport);
-        var strokeStyle = useLevelOfDetailStrokeStyle &&
-                          resources.GraphicLineTypeStrokeStyle is null
-            ? styleResources.GetLevelOfDetailStrokeStyle(
-                resourceCache.Factory,
-                entity.StrokeStyle)
-            : resources.StrokeStyle ??
-              (resources.GraphicLineType is { } lineType
-                  ? styleResources.GetLineTypeStrokeStyle(resourceCache.Factory, lineType, strokeWidth)
-                  : null) ??
-              styleResources.GetStrokeStyle(resourceCache.Factory, style, viewport);
+        var hasGraphicLineType = Direct2DLineTypeOverride.HasLineType(lineTypeOverride, resources);
+        var strokeStyle = hasGraphicLineType &&
+                          Direct2DLineTypeOverride.Resolve(lineTypeOverride, resources) is { } lineType
+            ? styleResources.GetLineTypeStrokeStyle(resourceCache.Factory, lineType, strokeWidth, entity.StrokeStyle)
+            : useLevelOfDetailStrokeStyle
+                ? styleResources.GetLevelOfDetailStrokeStyle(
+                    resourceCache.Factory,
+                    entity.StrokeStyle)
+                : resources.StrokeStyle ??
+                  styleResources.GetStrokeStyle(resourceCache.Factory, style, viewport);
         var strokeStyleKey = useLevelOfDetailStrokeStyle
             ? Direct2DStrokeRealizationStyleKey.ForLevelOfDetail(entity.StrokeStyle)
             : Direct2DStrokeRealizationStyleKey.ForEntity(entity.StrokeStyle);
@@ -592,7 +597,7 @@ internal sealed class Direct2DSelectionRenderer(
                                           Math.Abs(strokeWidth - style.StrokeWidth) >
                                           Math.Max(1e-6, Math.Abs(style.StrokeWidth) * 1e-5);
         var canUseStrokeRealization = options.EnableGeometryRealizations &&
-            resources.GraphicLineTypeStrokeStyle is null &&
+            !hasGraphicLineType &&
             !(entity is CadPolyline { Points.Count: >= Direct2DVisiblePolylineStroke.MinimumPointCount } && strokeWidthChangesWithScale);
         var fillBounds = entity switch
         {
@@ -603,8 +608,9 @@ internal sealed class Direct2DSelectionRenderer(
         if (offset == CadVectorD.Zero)
         {
             DrawCachedFill(context, entity, resources, geometry, fillBounds, style, viewport, options);
-            if (Direct2DVisiblePolylineStroke.TryDraw(context, resourceCache.Factory, entity,
-                    geometry, resources, viewport, brush, strokeWidth, strokeStyle))
+            if (!hasGraphicLineType &&
+                Direct2DVisiblePolylineStroke.TryDraw(context, resourceCache.Factory, entity,
+                    geometry, resources, viewport, brush, strokeWidth, strokeStyle, lineTypeOverride))
                 return true;
             if (!canUseStrokeRealization ||
                 !resourceCache.TryDrawStrokedGeometry(
@@ -873,9 +879,9 @@ internal sealed class Direct2DSelectionRenderer(
     }
 
     private static CadTransientStyle ToTransientStyle(
-        CadDocument document,
         CadHandleStyle style,
-        Direct2DResourceCache.EntityResourceBucket? resources = null)
+        Direct2DResourceCache.EntityResourceBucket? resources,
+        Direct2DLineTypeOverride? lineTypeOverride)
     {
         CadColor? fillColor = resources?.FillBrush is not null
             ? WithMaximumAlpha(style.StrokeColor, SelectedSolidFillMaximumAlpha)
@@ -892,14 +898,11 @@ internal sealed class Direct2DSelectionRenderer(
                                        definition != CadStrokeStyle.Default
             ? definition
             : null;
-        CadLineTypeDefinition? lineType = null;
-        if (strokeStyle is null &&
-            resources is { GraphicLineTypeId: var lineTypeId } &&
-            lineTypeId != LineTypeId.Continuous &&
-            document.LineTypes.TryGetValue(lineTypeId, out var resolvedLineType))
-        {
-            lineType = resolvedLineType;
-        }
+        // Both, as the entity is drawn: the line type gives the dashes, the stroke style its caps and join
+        // (Direct2DStyleResourceCache.GetStrokeStyle).
+        var lineType = resources is not null
+            ? Direct2DLineTypeOverride.Resolve(lineTypeOverride, resources)
+            : lineTypeOverride?.LineType;
 
         return new CadTransientStyle(
             style.StrokeColor,

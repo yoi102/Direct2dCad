@@ -9,9 +9,10 @@ using Direct2dCad.ViewModels.Services.Platform.Printing;
 namespace Direct2dCad.Windows.IntegrationTests;
 
 /// <summary>
-/// The drawings the print convergence tests print, on an 800 x 600 DIP page with a 12 DIP unprintable margin.
+/// The drawings the shared print page tests print, on an 800 x 600 DIP page with a 12 DIP unprintable margin.
 /// <see cref="Create"/> holds lines, arcs, a hatch, text, a block, an image and an OLE object, in a layout
-/// viewport and on paper; the others each hold one kind of content the two print paths must agree on.
+/// viewport and on paper; the others each hold one kind of content the printed page must keep (they were the
+/// drawings WPF's own print renderer and the shared page were compared on before WPF moved onto that page).
 /// </summary>
 internal static class PrintConvergenceDrawing
 {

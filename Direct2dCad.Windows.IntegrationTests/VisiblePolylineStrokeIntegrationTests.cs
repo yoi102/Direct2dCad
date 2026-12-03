@@ -1,4 +1,5 @@
 using System.Numerics;
+using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Cad.Settings;
 using Direct2dCad.Db.Data.Entities;
@@ -194,6 +195,47 @@ public sealed class VisiblePolylineStrokeIntegrationTests
         path.SetStrokeStyle(CadStrokeStyle.Default);
         target.Context.Transform = Matrix3x2.Identity; // Reusable command-list recording / block-local coordinates.
         Assert.False(Direct2DVisiblePolylineStroke.TryDraw(target.Context, target.Factory, path, bucket.Geometry!, bucket, viewport, brush, 1, null));
+    }
+
+    [Theory, Trait("Category", "WindowsIntegration")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LayerZeroChildrenTakeTheVisiblePartStrokeByTheLineTypeTheirBlockHandsThem(bool layerZeroDashed)
+    {
+        // A layer-0 child's resources hold layer 0's line type; a block reference hands it its own layer's instead
+        // (Direct2DBlockReferenceStyleResolver.ResolveChildStroke). A long polyline whose layer-0 default is dashed,
+        // drawn continuous through a reference on a continuous layer, lost the visible-part stroke.
+        const int width = 200, height = 150;
+        using var target = new ImageSourceDirect2DResource();
+        target.SetTarget(new ImageSource(width, height));
+        using var styles = new Direct2DStyleResourceCache(); styles.Reset(target.Factory, target.Context);
+        using var text = new Direct2DTextFormatResourceCache(); text.Reset(target.DwriteFactory);
+        var stats = new Direct2DRenderStatisticsCollector();
+        using var resources = new Direct2DResourceCache(styles, text, stats, target.Factory, target.DwriteFactory, target.Context);
+        var document = CadDocument.Create("Layer-0 line type");
+        var dash = document.CreateLineType("Dash", [4, -2]);
+        document.SetLayerDefaultGraphicStyle(LayerId.Default, document.CreateGraphicStyle(
+            "0 pen", CadColor.White, CadLineWeight.ByLayer, layerZeroDashed ? dash : LineTypeId.Continuous));
+        var path = document.AddPolyline(Enumerable.Range(0, 600).Select(i => new CadPointD(i * 4 - 1200, i % 2 * 10)));
+        resources.RebuildAll(document);
+        var bucket = resources.EntityResources[path.Id];
+        Assert.Equal(layerZeroDashed, bucket.GraphicLineTypeStrokeStyle is not null);
+        var viewport = new CadViewport(); viewport.SetSize(width, height); viewport.SetView(1, new(width / 2d, height / 2d));
+        // What a reference on a layer of the other line type hands the child.
+        var handed = new Direct2DLineTypeOverride(layerZeroDashed ? null : document.LineTypes[dash]);
+        using var brush = target.Context!.CreateSolidColorBrush(new Color4(1, 1, 1, 1));
+        bool own = false, throughBlock = false;
+        target.DrawFrame(context =>
+        {
+            context.Transform = Matrix3x2.CreateScale((float)viewport.Zoom, (float)-viewport.Zoom) *
+                Matrix3x2.CreateTranslation((float)viewport.Offset.X, (float)viewport.Offset.Y);
+            own = Direct2DVisiblePolylineStroke.TryDraw(context, target.Factory, path, bucket.Geometry!, bucket, viewport, brush, 1, null);
+            throughBlock = Direct2DVisiblePolylineStroke.TryDraw(
+                context, target.Factory, path, bucket.Geometry!, bucket, viewport, brush, 1, null, handed);
+        });
+
+        Assert.Equal(!layerZeroDashed, own);
+        Assert.Equal(layerZeroDashed, throughBlock);
     }
 
     [Fact, Trait("Category", "WindowsIntegration")]
