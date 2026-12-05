@@ -49,7 +49,9 @@ internal static class CadTextStyleTools
                 text_style = style.Name,
                 changed = false,
                 changed_fields = changed,
-                affected_entity_ids = Array.Empty<long>()
+                affected_entity_count = 0,
+                affected_entity_ids = Array.Empty<long>(),
+                affected_entity_ids_truncated = false
             };
 
         var command = new SetTextStylePropertiesCommand(
@@ -70,13 +72,16 @@ internal static class CadTextStyleTools
             .ToArray();
 
         executor.Session.SelectEntities(affectedEntityIds.Select(id => new EntityId(id)));
+        var affected = CadToolResultIds.Limit(affectedEntityIds);
         return new
         {
             text_style_id = style.Id.Value,
             text_style = style.Name,
             changed = true,
             changed_fields = changed,
-            affected_entity_ids = affectedEntityIds
+            affected_entity_count = affected.Count,
+            affected_entity_ids = affected.Ids,
+            affected_entity_ids_truncated = affected.Truncated
         };
     }
 

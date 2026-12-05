@@ -129,7 +129,7 @@ public sealed class CadRecoveryStore : IDisposable
             _sessionLease = new FileStream(Resolve(_sessionId + ".session"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
         var version = editor.DocumentChangeVersion;
         var id = editor.Document.Id.ToString();
-        var entry = new CadRecoveryEntry(id, editor.Document.Name, sourcePath, DateTimeOffset.UtcNow,
+        var entry = new CadRecoveryEntry(id, editor.Document.Name, sourcePath, NextSavedAt(id, sourcePath),
             $"{id}-{Guid.NewGuid():N}.d2cad", version)
         { SessionId = _sessionId };
         var target = Resolve(entry.SnapshotName);
@@ -161,6 +161,32 @@ public sealed class CadRecoveryStore : IDisposable
         finally { TryDeleteFile(temporaryMetadata); }
         Prune(id, entry.SnapshotName);
         return entry;
+    }
+
+    /// <summary>
+    /// The time a copy written now is filed under. Copies are listed, offered and compared with their source file by
+    /// this time: taken from the clock alone, a copy written after the clock was set back was listed below older
+    /// ones (which were then offered instead of it) and could count as older than the source it was made after.
+    /// It is later than every copy of the document on record and than the last write of the source.
+    /// </summary>
+    private DateTimeOffset NextSavedAt(string documentId, string sourcePath)
+    {
+        var savedAt = DateTimeOffset.UtcNow;
+        foreach (var earlier in List())
+        {
+            if (earlier.DocumentId == documentId && earlier.SavedAt >= savedAt)
+                savedAt = earlier.SavedAt.AddTicks(1);
+        }
+        if (string.IsNullOrWhiteSpace(sourcePath))
+            return savedAt;
+        try
+        {
+            var source = new FileInfo(sourcePath);
+            if (source.Exists && source.LastWriteTimeUtc >= savedAt.UtcDateTime)
+                savedAt = new DateTimeOffset(source.LastWriteTimeUtc.AddTicks(1), TimeSpan.Zero);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+        return savedAt;
     }
 
     public Task<Direct2dCad.Db.Cad.CadDocument> LoadAsync(CadRecoveryEntry entry, CancellationToken token = default) =>
@@ -307,11 +333,11 @@ public sealed class CadRecoveryStore : IDisposable
             try { return new FileInfo(p).Length; }
             catch (Exception ex) when (ex is FileNotFoundException or IOException or UnauthorizedAccessException) { return 0L; }
         });
-        // Always retain `newest` even if the wall clock stepped backward relative to earlier snapshots.
+        // By the time they were saved, which NextSavedAt keeps in the order they were written. The change version
+        // is no order: it counts from zero in every editor, and two tabs can hold one document.
         foreach (var entry in entries
             .Where(e => e.DocumentId == documentId && e.SessionId == _sessionId && e.SnapshotName != newest)
-            .OrderByDescending(e => e.DocumentVersion)
-            .ThenByDescending(e => e.SavedAt)
+            .OrderByDescending(e => e.SavedAt)
             .Skip(Math.Max(0, RetainedVersions - 1)))
         {
             TryRemove(entry);

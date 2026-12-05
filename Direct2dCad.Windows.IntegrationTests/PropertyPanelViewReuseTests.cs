@@ -302,7 +302,7 @@ public sealed class PropertyPanelViewReuseTests
 
             using var context = new Context();
             context.Properties.Attach(context.Document);
-            var view = new EntityPropertiesToolboxView { DataContext = context.Properties };
+            var view = new EntityPropertiesToolboxView { PropertyViewCreated = UseOwnRecentColors, DataContext = context.Properties };
             var window = new Window
             {
                 Content = view, Width = 420, Height = 900, ShowActivated = false, ShowInTaskbar = false,
@@ -322,6 +322,26 @@ public sealed class PropertyPanelViewReuseTests
             }
         }
     });
+
+    // MahApps colour pickers add every colour they are given to one static "recent colours" list, and a templated
+    // picker views that list on its own thread. Other tests of this assembly change the list from their threads, and
+    // either side then fails with "CollectionView does not support changes from another thread". The pickers of
+    // these tests keep a list of their own.
+    private static void UseOwnRecentColors(FrameworkElement view)
+    {
+        foreach (var picker in LogicalDescendants(view).OfType<ColorPicker>())
+            picker.RecentColorPaletteItemsSource = new System.Collections.ObjectModel.ObservableCollection<Color?>();
+    }
+
+    private static IEnumerable<DependencyObject> LogicalDescendants(DependencyObject parent)
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
+        {
+            yield return child;
+            foreach (var descendant in LogicalDescendants(child))
+                yield return descendant;
+        }
+    }
 
     private sealed class Context : IDisposable
     {

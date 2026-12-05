@@ -215,17 +215,23 @@ public sealed class Phase4ReviewFixesTests
     }
 
     [Fact]
-    public void AgentConversationRemoveTrailingUserMessageRollsBackOrphanedTurnOnly()
+    public void AnUnansweredUserTurnIsJoinedByTheNextOneWithItsTextStatedOnce()
     {
         var conversation = new AgentConversation();
-        conversation.AddUser("First failed prompt");
-        conversation.RemoveTrailingUserMessage(expectedCount: 1);
-        Assert.Empty(conversation.Messages);
+        conversation.AddUser("First", [AiChatContentPart.TextPart("First"), AiChatContentPart.Image("data:image/png;base64,AAAA")]);
+        conversation.AddUser("Second");
 
-        // Does not remove when count differs (e.g., if a reply was already added or history cleared).
-        conversation.AddUser("Prompt 1");
-        conversation.RemoveTrailingUserMessage(expectedCount: 99);
-        Assert.Single(conversation.Messages);
+        var turn = Assert.Single(conversation.Messages);
+        Assert.Equal("First\n\nSecond", turn.Content);
+        Assert.Equal(
+            [(AiChatContentPartType.Text, "First\n\nSecond"), (AiChatContentPartType.Image, null)],
+            turn.ContentParts!.Select(part => (part.Type, part.Type == AiChatContentPartType.Text ? part.Text : null)));
+
+        // Text only stays text only.
+        var plain = new AgentConversation();
+        plain.AddUser("One");
+        plain.AddUser("Two");
+        Assert.Null(Assert.Single(plain.Messages).ContentParts);
     }
 
     [Fact]
@@ -263,7 +269,12 @@ public sealed class Phase4ReviewFixesTests
 
         terminal.CommandText = @"SCRIPT ""\\server\share\evil.scr""";
         await terminal.ExecuteCommandCommand.ExecuteAsync(null);
-        Assert.Contains("local path", terminal.LatestOutputText, StringComparison.OrdinalIgnoreCase);
+        // In the UI language, not the path policy's English text for tools.
+        Assert.Contains(CadUiText.Get(LangKeys.L10nTerminalScriptLocalPathOnly), terminal.LatestOutputText, StringComparison.Ordinal);
+
+        terminal.CommandText = @"SCRIPT ""relativeun.scr""";
+        await terminal.ExecuteCommandCommand.ExecuteAsync(null);
+        Assert.Contains(CadUiText.Get(LangKeys.L10nTerminalScriptUsage), terminal.LatestOutputText, StringComparison.Ordinal);
 
         terminal.CommandText = "_HELP";
         await terminal.ExecuteCommandCommand.ExecuteAsync(null);

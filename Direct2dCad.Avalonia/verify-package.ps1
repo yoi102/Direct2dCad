@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$PackageDirectory,
-    [switch]$HeadlessValidation)
+    # The caller says so, not the package: evidence that excused itself from the GPU check verified nothing.
+    [switch]$SkipGpuValidation)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $portable = (Resolve-Path -LiteralPath $PackageDirectory).Path
@@ -23,11 +24,10 @@ $hashes['manifest.json'] = (Get-FileHash -LiteralPath $manifestPath -Algorithm S
 if ((Get-ChildItem -LiteralPath $portable -File).Count -ne $hashes.Count) { throw 'Portable contains files outside its manifest.' }
 $evidence = Get-Content -LiteralPath (Join-Path $portable 'validation.json') -Raw | ConvertFrom-Json
 # ExecutableSha256 is the smoke build that ran the checks; ProductExecutableSha256 is the packaged executable.
-$isHeadless = $HeadlessValidation -or ($evidence.PSObject.Properties['HeadlessValidation'] -and [bool]$evidence.HeadlessValidation)
 if (!$evidence.NativeAot -or $evidence.Failure -or $evidence.ProductExecutableSha256 -ne $hashes['Direct2dCad.Avalonia.exe']) {
     throw 'Validation does not certify this module set.'
 }
-if (!$isHeadless -and (!$evidence.Gpu -or $evidence.Gpu.ExecutableSha256 -ne $evidence.ExecutableSha256 -or $evidence.Gpu.Failure -or $evidence.Gpu.SharedFrames -lt 12 -or $evidence.Gpu.CpuReadbacks -ne 0)) {
+if (!$SkipGpuValidation -and (!$evidence.Gpu -or $evidence.Gpu.ExecutableSha256 -ne $evidence.ExecutableSha256 -or $evidence.Gpu.Failure -or $evidence.Gpu.SharedFrames -lt 12 -or $evidence.Gpu.CpuReadbacks -ne 0)) {
     throw 'Validation does not certify this module set.'
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem

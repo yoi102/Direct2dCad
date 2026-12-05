@@ -45,7 +45,7 @@ PowerShell 从干净仓库根目录运行。每次使用新的输出目录，发
 `.github/workflows/release.yml` 在推送版本标签时运行（与现有标签一致的 `0.3.0` 形式，`v0.3.0` 也可），也可手动运行。标签版本必须等于 `Direct2dCadVersion`，否则先失败，需先更新版本号。工作流：
 
 1. 运行发布脚本自检（`Test-ReleaseVersion.ps1`、`Test-ReleaseAssets.ps1`）。
-2. 用 `Build-GitHubRelease.ps1` 构建 WPF 版，用 `publish-windows.ps1 -HeadlessValidation` 构建 Avalonia 版（手动运行时可取消勾选 Avalonia）。
+2. 用 `Build-GitHubRelease.ps1` 构建 WPF 版，用 `publish-windows.ps1 -HeadlessValidation -SkipGpuValidation` 构建 Avalonia 版（手动运行时可取消勾选 Avalonia）。托管 Runner 没有物理显卡，所以只在这里加 `-SkipGpuValidation`；本机重建不要加，离屏 GPU 校验照常进行。
 3. 按已发布版本的命名整理附件：`Direct2dCad-Wpf-<版本>-win-x64.msi/.zip`、`Direct2dCad-Avalonia-<版本>-win-x64.msi/.zip` 和一个合并的 `SHA256SUMS.txt`。
 4. 可选签名（见下节）。
 5. 用固定版本的 Microsoft SBOM 工具（NuGet 包 `Microsoft.Sbom.DotNetTool` 4.1.5）生成 SPDX 2.2 清单 `Direct2dCad-<版本>.spdx.json`；组件来自两个版本发布时还原的依赖（`project.assets.json`）。

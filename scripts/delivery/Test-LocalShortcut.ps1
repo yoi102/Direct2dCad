@@ -1,7 +1,7 @@
 # Uninstall-Local.ps1 removes the desktop shortcut that Install-Local.ps1 -CreateShortcut created, and keeps a
 # shortcut of the same name that launches something else. Runs in isolated temporary folders, never the desktop.
-# With PowerShell 7 available, the real Install-Local.ps1 installs a generated package; otherwise (Install-Local
-# needs PowerShell 7) the installation it would create is written directly.
+# The real Install-Local.ps1 installs a generated package, under PowerShell 7 when it is found and under Windows
+# PowerShell otherwise; installing again and rolling back replace the installed version pointer on that shell.
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('d2cad-shortcut-' + [Guid]::NewGuid().ToString('N'))
 $pwsh = Get-Command pwsh -ErrorAction SilentlyContinue
@@ -14,31 +14,25 @@ function Invoke-Lifecycle([string]$Script, [string[]]$Arguments) {
 }
 
 function New-Installation([string]$InstallRoot, [string]$ShortcutDirectory) {
-    if ($pwsh) {
-        $package = Join-Path $root ('package-' + [Guid]::NewGuid().ToString('N'))
-        $app = Join-Path $package 'app'
-        New-Item -ItemType Directory -Path $app | Out-Null
-        $exe = Join-Path $app 'Direct2dCad.exe'
-        [IO.File]::WriteAllBytes($exe, [byte[]](1, 2, 3, 4))
-        $file = Get-Item -LiteralPath $exe
-        @{ appId = 'Direct2dCad'; version = '0.0.1'; files = @(@{ path = 'Direct2dCad.exe'; bytes = $file.Length
-            sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash }) } |
-            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $package 'manifest.json') -Encoding utf8
-        Invoke-Lifecycle 'Install-Local.ps1' @('-PackageDirectory', $package, '-InstallRoot', $InstallRoot,
-            '-CreateShortcut', '-ShortcutDirectory', $ShortcutDirectory) | Out-Null
-        return
-    }
-    $app = Join-Path $InstallRoot 'versions/0.0.1-test/app'
+    $package = Join-Path $root ('package-' + [Guid]::NewGuid().ToString('N'))
+    $app = Join-Path $package 'app'
     New-Item -ItemType Directory -Path $app | Out-Null
-    [IO.File]::WriteAllBytes((Join-Path $app 'Direct2dCad.exe'), [byte[]](1, 2, 3, 4))
-    [IO.File]::WriteAllText((Join-Path $InstallRoot 'installation.json'), '{"appId":"Direct2dCad","schema":1}')
-    @{ appId = 'Direct2dCad'; version = '0.0.1'; appDirectory = $app } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $InstallRoot 'current.json')
-    [IO.File]::WriteAllText((Join-Path $InstallRoot 'Launch.ps1'), '# launcher')
-    # The shortcut exactly as Install-Local.ps1 -CreateShortcut writes it.
-    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $ShortcutDirectory 'Direct2dCad.lnk'))
-    $shortcut.TargetPath = $shellPath
-    $shortcut.Arguments = '-NoProfile -WindowStyle Hidden -File "' + (Join-Path ([IO.Path]::GetFullPath($InstallRoot)) 'Launch.ps1') + '"'
-    $shortcut.Save()
+    $exe = Join-Path $app 'Direct2dCad.exe'
+    [IO.File]::WriteAllBytes($exe, [byte[]](1, 2, 3, 4))
+    $file = Get-Item -LiteralPath $exe
+    @{ appId = 'Direct2dCad'; version = '0.0.1'; files = @(@{ path = 'Direct2dCad.exe'; bytes = $file.Length
+        sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash }) } |
+        ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $package 'manifest.json') -Encoding utf8
+    $arguments = @('-PackageDirectory', $package, '-InstallRoot', $InstallRoot,
+        '-CreateShortcut', '-ShortcutDirectory', $ShortcutDirectory)
+    Invoke-Lifecycle 'Install-Local.ps1' $arguments | Out-Null
+    # Again over itself, then back: both replace current.json, which only the first installation creates.
+    Invoke-Lifecycle 'Install-Local.ps1' $arguments | Out-Null
+    Invoke-Lifecycle 'Install-Local.ps1' @('-InstallRoot', $InstallRoot, '-Rollback') | Out-Null
+    $current = Get-Content -LiteralPath (Join-Path $InstallRoot 'current.json') -Raw | ConvertFrom-Json
+    if (!(Test-Path -LiteralPath (Join-Path $current.appDirectory 'Direct2dCad.exe'))) { throw 'The rolled-back version is missing.' }
+    $target = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $ShortcutDirectory 'Direct2dCad.lnk')).TargetPath
+    if ($target -ne $shellPath) { throw "The shortcut starts $target, not the shell that installed it ($shellPath)." }
 }
 
 try {
@@ -63,8 +57,7 @@ try {
     Invoke-Lifecycle 'Uninstall-Local.ps1' @('-InstallRoot', $other, '-ShortcutDirectory', $desktop) | Out-Null
     if (Test-Path -LiteralPath $other) { throw 'Uninstall left the application files.' }
     if (!(Test-Path -LiteralPath $link)) { throw 'Uninstall removed a shortcut that does not launch the installation.' }
-    $mode = if ($pwsh) { 'Install-Local.ps1' } else { 'a written installation (PowerShell 7 not found)' }
-    Write-Output "Local shortcut regression passed with $mode."
+    Write-Output "Local shortcut regression passed with Install-Local.ps1 under $([IO.Path]::GetFileName($shellPath))."
 }
 finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }

@@ -342,30 +342,22 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
         CadAgentToolset toolset,
         CancellationToken cancellationToken)
     {
-        var expectedCount = _conversation.Messages.Count + 1;
+        // A question the run fails or is stopped on before any answer stays in the conversation, as it stays in the
+        // chat: the next one is sent together with it (AgentConversation.AddUser).
         _conversation.AddUser(prompt, contentParts);
-        AgentRunResult result;
-        try
-        {
-            result = await _agentRunner.RunAsync(
-                new AgentRunRequest(
-                    Endpoint,
-                    SelectedModel!,
-                    toolset.CreateSystemPrompt(),
-                    prompt,
-                    _conversation,
-                    ContextWindowTokens,
-                    Temperature,
-                    EnableCadTools ? toolset : null,
-                    ApproveToolCall: ApproveToolCallAsync),
-                ReportAgentEventAsync,
-                cancellationToken);
-        }
-        catch
-        {
-            _conversation.RemoveTrailingUserMessage(expectedCount);
-            throw;
-        }
+        var result = await _agentRunner.RunAsync(
+            new AgentRunRequest(
+                Endpoint,
+                SelectedModel!,
+                toolset.CreateSystemPrompt(),
+                prompt,
+                _conversation,
+                ContextWindowTokens,
+                Temperature,
+                EnableCadTools ? toolset : null,
+                ApproveToolCall: ApproveToolCallAsync),
+            ReportAgentEventAsync,
+            cancellationToken);
 
         ContextWindowTokens = result.ContextWindowTokens;
         SaveSettings();

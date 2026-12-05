@@ -45,5 +45,36 @@ public sealed partial class HeadlessToolExecutionTests
         Assert.NotNull(c1.FillStyleId);
         Assert.NotNull(c2.FillStyleId);
         Assert.NotEqual(c1.FillStyleId, c2.FillStyleId);
+        // Two styles were made before as well, both called "Solid Fill": the names are what tell them apart.
+        Assert.NotEqual(document.Styles[c1.FillStyleId.Value].Name, document.Styles[c2.FillStyleId.Value].Name);
+    }
+
+    [Fact]
+    public async Task WorkspaceFillStyles_NameAGradientTheSameInEveryCulture()
+    {
+        var previous = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            // A decimal comma would give the same gradient another name on a German machine.
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+            using var workspace = new HeadlessWorkspace();
+            var document = workspace.CreateDocument("Gradient").Session.CadEditor.Document;
+            var circle = document.AddCircle(new CadPointD(0, 0), 5);
+
+            await Execute(new CadWorkspaceToolExecutor(workspace), "set_entity_fill", new
+            {
+                entity_ids = new[] { circle.Id.Value },
+                mode = "gradient",
+                gradient_kind = "Linear",
+                gradient_scale = 0.5,
+                stops = new object[] { new { offset = 0, color = "red" }, new { offset = 1, color = "blue" } }
+            });
+
+            Assert.Contains("scale 0.5 ", document.Styles[circle.FillStyleId!.Value].Name);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = previous;
+        }
     }
 }

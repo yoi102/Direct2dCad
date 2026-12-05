@@ -126,6 +126,61 @@ public sealed class ReviewFollowUpCommandsTests
         Assert.True(document.Styles.Values.OfType<CadHatchFillStyle>().Count() > 30_000);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"Rotating 40,000 hatched frames took {watch.Elapsed.TotalSeconds:F1} s.");
     }
+    [Fact]
+    public void UndoingAPolarArrayOfAHatchedFrameTakesBackEveryStyleItMade()
+    {
+        var document = CadDocument.Create("Polar hatch");
+        var pattern = document.CreateHatchPattern("Lines", [new CadHatchLineDefinition(0, CadPointD.Origin, new CadVectorD(0, 1))]);
+        var hatch = document.CreateHatchFillStyle("Fill", pattern, CadColor.Black);
+        var frame = document.AddPolyline([new(20, 0), new(30, 0), new(30, 6), new(20, 6)], true, fillStyleId: hatch);
+        var stylesBefore = document.Styles.Keys.Order().ToArray();
+        var command = new ArrayEntitiesCommand([frame.Id], new(0, 0), 24, Math.PI * 2);
+
+        command.Execute(document);
+        // Each turned copy draws its hatch turned with it, through a style of its own.
+        Assert.Equal(23, document.Styles.Count - stylesBefore.Length);
+        command.Undo(document);
+        Assert.Equal(stylesBefore, document.Styles.Keys.Order());
+        Assert.Equal(hatch, frame.FillStyleId);
+
+        command.Execute(document);
+        Assert.Equal(23, document.Styles.Count - stylesBefore.Length);
+        Assert.All(command.CreatedEntityIds, id => Assert.True(document.Styles.ContainsKey(document.GetEntity(id).GetFillStyleId()!.Value)));
+        command.Undo(document);
+        Assert.Equal(stylesBefore, document.Styles.Keys.Order());
+    }
+
+    [Fact]
+    [Trait("Category", "Perf")]
+    public void UndoingAPolarArrayLooksForUnusedStylesOnceNotOncePerCopy()
+    {
+        // Each of the 999 turned copies made a fill style and, undone, read every entity of the drawing to see
+        // whether the style was still used: 999 passes over 300,000 entities.
+        var document = CadDocument.Create("Polar hatch in a large drawing");
+        for (var i = 0; i < 300_000; i++)
+            document.AddLine(new(i % 1000, i / 1000), new(i % 1000 + 0.5, i / 1000 + 0.5));
+        var pattern = document.CreateHatchPattern("Lines", [new CadHatchLineDefinition(0, CadPointD.Origin, new CadVectorD(0, 1))]);
+        var hatch = document.CreateHatchFillStyle("Fill", pattern, CadColor.Black);
+        var frame = document.AddPolyline([new(2000, 0), new(2010, 0), new(2010, 6), new(2000, 6)], true, fillStyleId: hatch);
+        var command = new ArrayEntitiesCommand([frame.Id], new(1500, 0), 1000, Math.PI * 2);
+        command.Execute(document);
+
+        // Measured against one such pass on this machine, so the bound holds on a slow one and still fails on 999.
+        var onePass = Enumerable.Range(0, 5).Min(_ =>
+        {
+            var pass = Stopwatch.StartNew();
+            document.GetLiveStyleIdsInUse();
+            return pass.Elapsed;
+        });
+
+        var watch = Stopwatch.StartNew();
+        command.Undo(document);
+        watch.Stop();
+
+        Assert.True(watch.Elapsed < onePass * 150 + TimeSpan.FromMilliseconds(100),
+            $"Undoing the array took {watch.Elapsed.TotalMilliseconds:F0} ms; one pass over the drawing takes {onePass.TotalMilliseconds:F1} ms.");
+    }
+
 
     [Fact]
     public void EditingAnEntityOfAReadOnlyDrawingSaysTheDrawingIsReadOnly()

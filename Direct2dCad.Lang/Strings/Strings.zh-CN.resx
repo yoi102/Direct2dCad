@@ -3027,6 +3027,9 @@
   <data name="L10nTerminalScriptUsage" xml:space="preserve">
     <value>用法: SCRIPT "绝对路径.scr"</value>
   </data>
+  <data name="L10nTerminalScriptLocalPathOnly" xml:space="preserve">
+    <value>SCRIPT 只能运行本地磁盘上的文件，不支持网络路径或设备路径。</value>
+  </data>
   <data name="L10nTerminalScriptTooLarge" xml:space="preserve">
     <value>脚本文件大小不能超过 1 MiB。</value>
   </data>

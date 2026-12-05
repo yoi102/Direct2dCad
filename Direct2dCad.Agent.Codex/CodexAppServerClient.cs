@@ -604,15 +604,21 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
         try
         {
             // Shown even when the turn was cancelled meanwhile: a committed edit must stay visible.
-            // Bound the UI dispatch so a shut-down dispatcher never stalls DrainToolsAsync forever.
-            using var reportTimeout = new CancellationTokenSource(ReplyTimeout);
-            try
+            // The wait for the UI is bounded, so a dispatcher that has shut down never stalls DrainToolsAsync. The
+            // report itself is not cancelled: cancelling it dropped the result of a tool whenever the UI thread was
+            // busy for longer than the wait (the next tool call running there), and a busy thread shows it when free.
+            var report = ReportAsync(
+                active, new AgentRunEvent(AgentRunEventKind.ToolResult, content.Text, toolName), afterCancellation: true);
+            using var waitLimit = new CancellationTokenSource();
+            if (await Task.WhenAny(report, Task.Delay(ReplyTimeout, waitLimit.Token)).ConfigureAwait(false) == report)
             {
-                await ReportAsync(active, new AgentRunEvent(AgentRunEventKind.ToolResult, content.Text, toolName),
-                    afterCancellation: true, dispatchCancellation: reportTimeout.Token).ConfigureAwait(false);
+                waitLimit.Cancel();
+                await report.ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (reportTimeout.IsCancellationRequested)
+            else
             {
+                _ = report.ContinueWith(static late => _ = late.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
         }
         finally

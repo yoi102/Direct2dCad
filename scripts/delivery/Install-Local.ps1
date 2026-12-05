@@ -9,6 +9,12 @@ if(Test-Path -LiteralPath $installPath){
     if(!(Test-Path -LiteralPath $markerPath) -or (Get-Content -LiteralPath $markerPath -Raw | ConvertFrom-Json).appId -ne 'Direct2dCad'){throw 'Choose an empty new directory or a managed installation.'}
     if((Get-Item -LiteralPath $installPath).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Linked installation roots are unsupported.'}
 }
+# Replaces the destination in one step. File.Move with an overwrite flag needs .NET Core, and Windows PowerShell 5.1
+# (the only shell on a machine without PowerShell 7) runs on .NET Framework. $null would reach Replace as an empty
+# backup path, which it refuses; NullString passes a real null.
+function Move-Replacing([string]$Source,[string]$Destination){
+    if(Test-Path -LiteralPath $Destination){[IO.File]::Replace($Source,$Destination,[NullString]::Value)}else{[IO.File]::Move($Source,$Destination)}
+}
 function Assert-InstalledPointer($pointer){
     $versions=[IO.Path]::GetFullPath((Join-Path $installPath 'versions'))
     $app=[IO.Path]::GetFullPath($pointer.appDirectory)
@@ -27,7 +33,7 @@ if($Rollback){
     $current=Get-Content -LiteralPath $pointerPath -Raw
     $previousContent=Get-Content -LiteralPath $previous -Raw
     [IO.File]::WriteAllText($pointerPath+'.tmp',$previousContent)
-    [IO.File]::Move($pointerPath+'.tmp',$pointerPath,$true)
+    Move-Replacing ($pointerPath+'.tmp') $pointerPath
     [IO.File]::WriteAllText($previous,$current)
     Write-Output 'Rolled back. Settings and recovery files were preserved.'
     exit
@@ -55,7 +61,7 @@ if(!(Test-Path -LiteralPath (Join-Path $versionPath 'app/Direct2dCad.exe'))){thr
 if(Test-Path -LiteralPath $pointerPath){Assert-InstalledPointer (Get-Content -LiteralPath $pointerPath -Raw | ConvertFrom-Json);Copy-Item -LiteralPath $pointerPath -Destination (Join-Path $installPath 'previous.json') -Force}
 $pointer=[ordered]@{appId='Direct2dCad';version=$manifest.version;appDirectory=(Join-Path $versionPath 'app')}
 $pointer | ConvertTo-Json | Set-Content -LiteralPath ($pointerPath+'.tmp') -Encoding utf8
-[IO.File]::Move($pointerPath+'.tmp',$pointerPath,$true)
+Move-Replacing ($pointerPath+'.tmp') $pointerPath
 $launcher=@'
 $app=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'current.json') -Raw | ConvertFrom-Json
 Start-Process -FilePath (Join-Path $app.appDirectory 'Direct2dCad.exe')
@@ -64,9 +70,9 @@ Start-Process -FilePath (Join-Path $app.appDirectory 'Direct2dCad.exe')
 if($CreateShortcut){
     $shell=New-Object -ComObject WScript.Shell
     $shortcut=$shell.CreateShortcut((Join-Path $ShortcutDirectory 'Direct2dCad.lnk'))
-    $psCmd=Get-Command pwsh -ErrorAction SilentlyContinue
-    if($null -eq $psCmd){$psCmd=Get-Command powershell.exe -ErrorAction Stop}
-    $shortcut.TargetPath=$psCmd.Source
+    # The shell running this script: it exists (pwsh need not be on PATH) and reads current.json in the encoding
+    # it was just written in.
+    $shortcut.TargetPath=(Get-Process -Id $PID).Path
     $shortcut.Arguments='-NoProfile -WindowStyle Hidden -File "'+(Join-Path $installPath 'Launch.ps1')+'"'
     $shortcut.Save()
 }

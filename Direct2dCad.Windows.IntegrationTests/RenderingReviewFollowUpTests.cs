@@ -68,6 +68,34 @@ public sealed class RenderingReviewFollowUpTests
     }
 
     [Fact]
+    public void AnItalicLettersBoundsReachPastItsAdvanceToWhereItsInkEnds()
+    {
+        // The top of an italic "f" leans over the letter after it: its ink ends well past the point the next
+        // letter starts at. The measured bounds ended at that point, and text is clipped to its bounds, so the
+        // overhang of the last letter was cut off. "ff" is one advance wider than "f" either way, which gives the
+        // advance to compare with.
+        var document = CadDocument.Create("Italic overhang");
+        var italic = document.CreateTextStyle("Italic", "Times New Roman", 28, isBold: false, isItalic: true);
+        var one = document.AddText("f", new CadPointD(30, 20), 28, textStyleId: italic);
+        var two = document.AddText("ff", new CadPointD(30, 80), 28, textStyleId: italic);
+        var viewport = new CadViewport();
+        viewport.SetSize(240, 160);
+        viewport.SetView(1, new CadPointD(0, 160));
+        using var host = new Direct2DImageRenderHost();
+        host.AttachImageSource(new ImageSource());
+        host.SetSize(240, 160);
+        host.SetScene(document, viewport, prepareResourcesInBackground: false);
+
+        new Direct2dCad.Editor.CadEditor(document).ApplyDerivedTextBounds(host.MeasurePendingTextBounds(document));
+
+        var advance = two.Bounds.MaxX - one.Bounds.MaxX;
+        var reach = one.Bounds.MaxX - 30;
+        Assert.True(advance > 28 * 0.2, $"The advance of an italic f came out as {advance}.");
+        Assert.True(reach - advance > 28 * 0.05,
+            $"The bounds of an italic f end {reach} from its origin; its advance is {advance}.");
+    }
+
+    [Fact]
     public void SnapGridAndOriginSettingsLeaveTilesChunksAndBlockRecordingsInPlace()
     {
         // These settings raise the same change as the background colour does, and every cache was thrown away

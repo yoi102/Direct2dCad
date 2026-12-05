@@ -32,6 +32,37 @@ public sealed class Pass2RecoveryAndSaveTests
             var remaining = store.List();
             var kept = Assert.Single(remaining);
             Assert.Equal(newest.SnapshotName, kept.SnapshotName);
+            // Filed after the copy it replaces, so the panel lists and offers it first and it never counts as
+            // older than a source written in between.
+            Assert.True(newest.SavedAt > skewed.SavedAt, $"{newest.SavedAt:O} is not after {skewed.SavedAt:O}.");
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ACopyWrittenAfterTheClockWentBackIsStillNewerThanItsSource()
+    {
+        // The source was saved, the clock was set back, and the drawing was edited further: the recovery copy holds
+        // work the file does not. Stamped with the clock alone it counted as older than the file and was not offered.
+        var dir = Path.Combine(Path.GetTempPath(), $"d2cad-follow-up-rec-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var source = Path.Combine(dir, "plan.d2cad");
+            await File.WriteAllTextAsync(source, "saved");
+            File.SetLastWriteTimeUtc(source, DateTime.UtcNow.AddHours(1));
+            using var store = new CadRecoveryStore(Path.Combine(dir, "recovery"));
+            var document = CadDocument.Create("Plan");
+            document.AddLine(CadPointD.Origin, new CadPointD(10, 0));
+
+            var copy = await store.SaveAsync(new CadEditor(document), source);
+
+            Assert.True(copy.SavedAt.UtcDateTime > File.GetLastWriteTimeUtc(source));
+            Assert.Equal(copy.SnapshotName, Assert.Single(store.ListRecoverable()).SnapshotName);
         }
         finally
         {

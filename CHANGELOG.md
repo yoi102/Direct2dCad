@@ -221,25 +221,27 @@ Hardening after 0.2.1: a review of rendering, files, editing, the AI assistant, 
     under `ROTATE`, `SCALE` and `MIRROR` (including 90-degree quarter-turns); `CreateBlockCommand` and `EXPLODE`
     preserve associative dimensions across block creation and non-zero base points; changing a block base point or
     pasting into a referenced block updates `CadSpatialIndex` immediately; locked/frozen layer checks, collinear
-    `Offset`, exact `Trim`, major-arc `Fillet`, fill clearing when opening closed curves, layer-0 block snapping/hit
-    padding, `MatchProperties`, `SetEntityColorSource`, `Purge`, `SetDimension` and region/spline tolerances hardened.
+    `Offset`, exact `Trim`, major-arc `Fillet`, fill clearing when `Trim`/`Break` cut a closed curve open, layer-0
+    block snapping/hit padding, `MatchProperties`, `SetEntityColorSource`, `Purge`, `SetDimension` and region/spline
+    tolerances hardened.
   - Rendering, SVG/PDF & DXF fidelity: `CadText` geometry cache updates reliably on style/height/text edits; transient
     text preview avoids premature clipping; paper-space overlays use paper-space options; dense dashed hatch tiles
     collapse analytically; vector export expands custom line-type dots, guards elongated gradient matrices, `NaN`
     margins, font backslashes, colliding PDF `/Bounds` and all-zero dash arrays; DXF emits a synthetic Layer `0` when
     deleted, forces continuous dimension strokes, writes multi-line `MTEXT` and styled `TEXT` (41/51), preserves
     `370 = 0` line weight, unsigned 32-bit `420` colors, `MTEXT` trailing spaces/Unicode escapes, `ByBlock` on Layer 0,
-    coincident-vertex bulges and `452 = 1` single-color gradients; `.d2cad` handles renamed default Layer `0`.
+    coincident-vertex bulges and gradient colours that follow group `470`; `.d2cad` handles renamed default Layer `0`.
   - UI parity, ViewModels, AI/MCP & CI: property panel shows and preserves gradient fills (`FillStyleOptionKind.Gradient`)
     in single and multi-selection; Avalonia preserves multi-line `TextBox` (`AcceptsReturn`/`MinHeight`) and Tunnel
     terminal history navigation with safe clipboard error handling; two-state checkboxes across WPF/Avalonia filters
     and multi-entity properties; direct layout switch from block editing preserves model-space viewport; toggling
     `MirrorKeepSource` prunes locked targets; headless `CadToolDocumentSession` parity; `SessionMcpUserSettingsStore`
-    keeps launch-only tokens off disk when changing port/enabled; LM Studio rolls back orphaned user messages on
-    pre-reply failure; `SCRIPT` enforces `CadToolPathPolicy`, localizes errors and tracks `OPEN_RECOVERY_COPY`;
+    keeps launch-only tokens off disk when changing port/enabled; LM Studio no longer sends two user turns in a row
+    after a failed request; `SCRIPT` enforces `CadToolPathPolicy`, localizes errors and tracks `OPEN_RECOVERY_COPY`;
     `DUP`/`_HELP`/relative `DIST`/accurate `ERASE` count; `export to/as png` tool selection; `set_graphic_style_properties`
     reports affected entities and layers; MCP stdio reports `401`/`403` cleanly and skips option values in CLI parsing;
-    `publish-windows.ps1 -HeadlessValidation` skips physical-GPU offscreen check and keeps smoke PNGs out of user ZIPs;
+    `publish-windows.ps1 -SkipGpuValidation` skips the physical-GPU offscreen check on hosted runners and smoke PNGs
+    stay out of user ZIPs;
     PR CI runs `Test-GeneratedViews.ps1`.
 - Code review remediation (Pass 2, Batches A-D):
   - GPU, Direct2D rendering & printing: tracked device generation so `Direct2DImageRenderHost.SetSize` rebinds renderer
@@ -255,8 +257,8 @@ Hardening after 0.2.1: a review of rendering, files, editing, the AI assistant, 
     fixed full-circle `CadArc` closed-curve handling, normalized closed `Trim`, rejected inverted arc `Offset` sweeps and
     selected `Fillet`/`Chamfer` kept sides relative to corner intersections; preserved custom/`ByLayer` `CadDimension`
     line weights and eliminated per-frame preview document allocations; guarded `DeleteLayerCommand` against read-only
-    documents, locked layers and locked live entities via indexed lookup; prevented lingering `FillStyleId` on open curves
-    in `MatchProperties` and curve-opening commands; fixed closed-spline coincidence, trailing zero-length NURBS spans,
+    documents, locked layers and locked live entities via indexed lookup; prevented `MatchProperties` from giving
+    open curves a `FillStyleId`; fixed closed-spline coincidence, trailing zero-length NURBS spans,
     rotated `CadText`/`CadShapeText` grip editing, `CadDimension` stroke hit-testing, layout paper-space block cleanup,
     block finite/rollback/reference validation and single-pass `Undo` / `ARRAY` scaling.
   - IO, DXF, SVG/PDF export, recovery & EXIF: fixed double-premultiplied semi-transparent `CadImage` pixels in SVG/PDF,
@@ -270,7 +272,37 @@ Hardening after 0.2.1: a review of rendering, files, editing, the AI assistant, 
     and avoided fabricating `{}` tool arguments on truncated streams; cleared Avalonia `_retainedDocumentTab` references;
     blocked read-only block edits across UI and headless tools; dispatched WPF dialogs safely and scoped progress-dialog
     closing; qualified AI fill style names with invariant formatting; normalized Codex tool arguments and guarded dispatcher
-    shutdown; aligned Avalonia `OpenContainingFolder` with WPF and added `powershell.exe` fallback in `Install-Local.ps1`.
+    shutdown; aligned Avalonia `OpenContainingFolder` with WPF and made `Install-Local.ps1` usable without PowerShell 7.
+- Follow-up to the review remediation above, from an independent check of its fixes:
+  - Saving: a drawing in which a block insertion had been undone and the opposite one made (B into A undone, then A
+    into B) could not be saved, its recovery copies failed, and files in that state no longer opened: erased
+    references were counted as a circular reference, by a check a long chain of nested blocks could overflow.
+  - Hatches and gradients: a staggered dashed pattern drew about a quarter of its lines solid on screen; SVG and PDF
+    leave a hatch out and report it when the export budget runs out, instead of drawing it with fewer lines; DXF hatch
+    line angles survive any hatch angle (a 45 degree line of a hatch at 330 came back as -315, and as a second
+    pattern); a one-colour DXF gradient keeps the second colour the file stores.
+  - Editing: an untrimmed fillet between a full circle and a line is the short arc again, and a fillet longer than
+    half a turn is used only where both curves run on smoothly; unticking Closed keeps the fill, which shows again
+    when the curve is closed (`Trim` and `Break` still drop it); rotating or mirroring many hatched or gradient-filled
+    shapes no longer slows down with their number (40,000 hatched frames: 13 s to 0.14 s), and undoing a polar array
+    of a filled shape looks for unused styles once instead of once per copy.
+  - Selecting: the properties panel keeps one view per kind of panel and hands it the selected entity instead of
+    building a view on every click (WPF and Avalonia), and builds nothing while it is closed; a selected border frame
+    cuts only the strips along its edges out of the canvas tiles; changing snap, grid or origin settings no longer
+    throws away the canvas tiles, chunks and block recordings.
+  - AI and terminal: a question the assistant failed or was stopped on is sent again with the next one, instead of
+    being dropped from the conversation while still shown; a reply cut off before a tool's arguments no longer runs
+    the tool without them when LM Studio answers in one piece, and cut-off arguments in the history no longer make
+    later requests fail; a Codex tool result is shown late rather than not at all when the window is busy;
+    `SAVE <path of the open drawing>` saves it again; `SCRIPT` explains a refused path in the UI language; the style
+    tools list at most 1,000 affected entity ids, with the count.
+  - Recovery copies are filed in the order they were written even after the system clock was set back, so the newest
+    is the one offered and it never counts as older than its source.
+  - Packaging: `publish-windows.ps1 -HeadlessValidation` checks the GPU path again and `-SkipGpuValidation` (hosted CI
+    only) skips it; `verify-package.ps1` no longer accepts a package's own word that it may skip that check;
+    `Install-Local.ps1` runs under Windows PowerShell 5.1 and its shortcut starts the shell that installed it.
+  - Avalonia print preview shows no paper as selected while a driver's own paper size is in effect, instead of the
+    first one in the list.
 
 ## [0.2.1] - 2026-11-17
 

@@ -82,7 +82,7 @@ jobs:
         if: github.event_name == 'push' || inputs.include_avalonia
         shell: pwsh
         run: >-
-          ./Direct2dCad.Avalonia/publish-windows.ps1 -HeadlessValidation
+          ./Direct2dCad.Avalonia/publish-windows.ps1 -HeadlessValidation -SkipGpuValidation
           -ReleaseVersion '${{ steps.version.outputs.version }}' -InstallerVersion '${{ steps.version.outputs.installer }}'
           -OutputDirectory TestResults/release/avalonia
       - name: Collect release assets and symbols

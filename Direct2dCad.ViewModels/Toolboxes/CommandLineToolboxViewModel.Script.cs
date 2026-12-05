@@ -62,7 +62,13 @@ public partial class CommandLineToolboxViewModel
         const int maximumBytes = 1024 * 1024;
         string path;
         try { path = CadToolPathPolicy.RequireLocalAbsolutePath(arguments[1], "script path"); }
-        catch (ArgumentException exception) { return new(false, exception.Message); }
+        catch (ArgumentException)
+        {
+            // The policy words its refusals for tools: in English, with a drawing path as the example.
+            return new(false, CadUiText.Get(Path.IsPathFullyQualified(arguments[1])
+                ? LangKeys.L10nTerminalScriptLocalPathOnly
+                : LangKeys.L10nTerminalScriptUsage));
+        }
         var expectedDocument = _documentViewModel;
         if (new FileInfo(path).Length > maximumBytes) return new(false, CadUiText.Get(LangKeys.L10nTerminalScriptTooLarge));
         var lines = await File.ReadAllLinesAsync(path, token);

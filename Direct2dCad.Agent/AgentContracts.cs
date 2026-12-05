@@ -28,26 +28,46 @@ public sealed class AgentConversation
         IReadOnlyList<AiChatContentPart>? contentParts = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(content);
-        _messages.Add(AiChatMessage.User(content, contentParts));
+        // A request that failed or was stopped before the assistant answered leaves its question last. The next
+        // one joins it in one user turn: chat APIs with strict role alternation refuse two user turns in a row,
+        // and dropping the earlier one left "continue" or "no, in blue" with nothing to refer to.
+        if (_messages.Count > 0 && _messages[^1] is { Role: AiChatRole.User, IsToolResultAttachment: false } unanswered)
+        {
+            var merged = string.IsNullOrEmpty(unanswered.Content) ? content : unanswered.Content + "\n\n" + content;
+            IReadOnlyList<AiChatContentPart>? parts = unanswered.ContentParts is null && contentParts is null
+                ? null
+                : [
+                    AiChatContentPart.TextPart(merged),
+                    .. WithoutOwnText(unanswered.Content, unanswered.ContentParts),
+                    .. WithoutOwnText(content, contentParts)
+                ];
+            _messages[^1] = AiChatMessage.User(merged, parts);
+        }
+        else
+        {
+            _messages.Add(AiChatMessage.User(content, contentParts));
+        }
         RemoveImagesBeforeRecentTurns();
     }
 
-    public void Clear() => _messages.Clear();
-
-    /// <summary>
-    /// Rolls back a just-added user turn if the request failed or was cancelled before any assistant or tool
-    /// message was recorded, preventing consecutive user turns from violating strict role-alternating chat APIs.
-    /// </summary>
-    public void RemoveTrailingUserMessage(int expectedCount)
+    // The parts of a user message repeat its text as their first text part; the merged turn states it once.
+    private static IEnumerable<AiChatContentPart> WithoutOwnText(string? content, IReadOnlyList<AiChatContentPart>? parts)
     {
-        if (_messages.Count == expectedCount &&
-            expectedCount > 0 &&
-            _messages[^1].Role == AiChatRole.User &&
-            !_messages[^1].IsToolResultAttachment)
+        if (parts is null)
+            yield break;
+        var skipped = false;
+        foreach (var part in parts)
         {
-            _messages.RemoveAt(_messages.Count - 1);
+            if (!skipped && part.Type == AiChatContentPartType.Text && part.Text == content)
+            {
+                skipped = true;
+                continue;
+            }
+            yield return part;
         }
     }
+
+    public void Clear() => _messages.Clear();
 
     // A plain reply keeps no tool-call list at all, so it is never sent as "tool_calls": [].
     internal void AddAssistant(AiChatCompletion completion) =>

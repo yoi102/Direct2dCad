@@ -16,6 +16,9 @@ public partial class EntityPropertiesToolboxView : UserControl
     private EntityPropertiesToolboxViewModel? _viewModel;
     private FrameworkElement? _activeView;
 
+    /// <summary>Called with each property view as it is built, before it is mounted and bound.</summary>
+    internal Action<FrameworkElement>? PropertyViewCreated { get; set; }
+
     public EntityPropertiesToolboxView()
     {
         InitializeComponent();
@@ -78,6 +81,7 @@ public partial class EntityPropertiesToolboxView : UserControl
         if (!_pooledViews.TryGetValue(type, out var view))
         {
             view = CreateViewFor(entity, type);
+            PropertyViewCreated?.Invoke(view);
             view.Visibility = Visibility.Collapsed;
             EntityPropertyHost.Children.Add(view);
             _pooledViews[type] = view;

@@ -95,13 +95,13 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
                       contentElement.ValueKind == JsonValueKind.String
             ? contentElement.GetString()
             : null;
-        var toolCalls = ParseToolCalls(message);
+        // A server that ignores "stream" answers with one JSON document; its output can be cut off just the same.
+        var truncated = ReadString(choices[0], "finish_reason") == "length";
+        var toolCalls = ParseToolCalls(message, truncated);
         var model = ReadString(root, "model");
         return new AiChatCompletion(content, toolCalls, model)
         {
-            IncompleteReason = ReadString(choices[0], "finish_reason") == "length"
-                ? AiChatIncompleteReason.OutputTokenLimit
-                : null
+            IncompleteReason = truncated ? AiChatIncompleteReason.OutputTokenLimit : null
         };
     }
 
@@ -303,7 +303,7 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
                 ? toolCalls.Select(call => new ToolCallPayload(
                     call.Id,
                     "function",
-                    new ToolCallFunctionPayload(call.Name, call.ArgumentsJson))).ToArray()
+                    new ToolCallFunctionPayload(call.Name, ReplayableArguments(call.ArgumentsJson)))).ToArray()
                 : null,
             ToolCallId: message.ToolCallId);
     }
@@ -328,7 +328,7 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
             definition.Description,
             definition.Parameters));
 
-    private static IReadOnlyList<AiToolCall> ParseToolCalls(JsonElement message)
+    private static IReadOnlyList<AiToolCall> ParseToolCalls(JsonElement message, bool truncated)
     {
         if (!message.TryGetProperty("tool_calls", out var calls) || calls.ValueKind != JsonValueKind.Array)
             return [];
@@ -356,10 +356,29 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
             var id = ReadString(call, "id");
             if (string.IsNullOrWhiteSpace(id))
                 id = $"call_{result.Count}_{Guid.NewGuid():N}";
-            result.Add(new AiToolCall(id, name, string.IsNullOrWhiteSpace(arguments) ? "{}" : arguments));
+            // No arguments means none were needed, unless the output was cut off before they arrived: "{}" would then
+            // run the tool with defaults nobody asked for.
+            result.Add(new AiToolCall(id, name, string.IsNullOrWhiteSpace(arguments) ? (truncated ? string.Empty : "{}") : arguments));
         }
 
         return result;
+    }
+
+    // A call whose arguments were cut off stays in the history (it was answered with an error, not run). Sent back
+    // as they are, arguments that are not a JSON object make servers that validate them refuse every later request.
+    private static string ReplayableArguments(string? arguments)
+    {
+        if (string.IsNullOrWhiteSpace(arguments))
+            return "{}";
+        try
+        {
+            using var document = JsonDocument.Parse(arguments);
+            return document.RootElement.ValueKind == JsonValueKind.Object ? arguments : "{}";
+        }
+        catch (JsonException)
+        {
+            return "{}";
+        }
     }
 
     private static string? ReadString(JsonElement element, string propertyName) =>

@@ -304,6 +304,37 @@ public sealed class AiAssistantToolboxViewModelTests
     }
 
     [Fact]
+    public async Task AQuestionTheRunFailedOnIsSentAgainWithTheNextOne()
+    {
+        // The question of a run that failed or was stopped before any answer was taken out of the conversation
+        // (two user turns in a row are refused by strict chat templates), while the chat still showed it: the
+        // next message, "no, blue", then reached the model alone. Both are sent as one user turn.
+        var runner = new FakeAgentRunner
+        {
+            Exception = new InvalidOperationException("model failed")
+        };
+        using var viewModel = CreateViewModel(
+            new FakeFileDialogService(),
+            new FakeImageImportService(),
+            new FakeCodexAgentClient(),
+            agentRunner: runner);
+        viewModel.Provider = AiAssistantProvider.LmStudio;
+        viewModel.SelectedModel = "local-model";
+        viewModel.UserInput = "make every circle red";
+        await viewModel.SendCommand.ExecuteAsync(null);
+
+        runner.Exception = null;
+        viewModel.UserInput = "no, blue";
+        await viewModel.SendCommand.ExecuteAsync(null);
+
+        var turn = Assert.Single(runner.LastRequest!.Conversation.Messages);
+        Assert.Equal(AiChatRole.User, turn.Role);
+        Assert.Equal("make every circle red\n\nno, blue", turn.Content);
+        Assert.Equal(["make every circle red\n\nno, blue"], turn.ContentParts!.Select(part => part.Text));
+        Assert.Equal(2, viewModel.Messages.Count(message => message.Kind == AiChatItemKind.User));
+    }
+
+    [Fact]
     public async Task StopCommand_CancelsActiveLmStudioRequest()
     {
         var runner = new FakeAgentRunner

@@ -213,23 +213,65 @@ internal sealed class CadGradientFillTransform
         for (var i = _changes.Length - 1; i >= 0; i--)
             document.GetEntity(_changes[i].EntityId).SetFillStyleId(_changes[i].Before);
 
-        // One pass over the document however many styles were made: asking per style scans every entity each time.
-        if (_createdStyles.Length > 0)
+        if (_deferred is { } deferred && ReferenceEquals(deferred.Document, document))
+        {
+            deferred.Styles.AddRange(_createdStyles);
+            deferred.Patterns.AddRange(_createdHatchPatterns);
+            return;
+        }
+        RemoveUnused(document, _createdStyles, _createdHatchPatterns);
+    }
+
+    [ThreadStatic]
+    private static DeferredCleanup? _deferred;
+
+    /// <summary>
+    /// Until the returned scope is disposed, undone transforms of <paramref name="document"/> on this thread leave the
+    /// styles and patterns they made in place; the scope then removes those nothing uses, with one look at what is
+    /// in use. A polar array undoes one transform per copy: each looking for itself read every entity of the drawing
+    /// once per copy.
+    /// </summary>
+    internal static IDisposable DeferCleanup(CadDocument document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        return _deferred = new DeferredCleanup(document, _deferred);
+    }
+
+    private sealed class DeferredCleanup(CadDocument document, DeferredCleanup? outer) : IDisposable
+    {
+        public CadDocument Document => document;
+        public List<CadStyle> Styles { get; } = [];
+        public List<CadHatchPatternDefinition> Patterns { get; } = [];
+
+        public void Dispose()
+        {
+            if (!ReferenceEquals(_deferred, this))
+                return;
+            _deferred = outer;
+            RemoveUnused(document, Styles, Patterns);
+        }
+    }
+
+    // One pass over the document however many styles were made: asking per style scans every entity each time.
+    private static void RemoveUnused(
+        CadDocument document, IReadOnlyList<CadStyle> styles, IReadOnlyList<CadHatchPatternDefinition> patterns)
+    {
+        if (styles.Count > 0)
         {
             var used = document.GetLiveStyleIdsInUse();
-            for (var i = _createdStyles.Length - 1; i >= 0; i--)
+            for (var i = styles.Count - 1; i >= 0; i--)
             {
-                var styleId = _createdStyles[i].Id;
+                var styleId = styles[i].Id;
                 if (!used.Contains(styleId) && document.Styles.ContainsKey(styleId))
                     document.RemoveStyleCore(styleId);
             }
         }
-        if (_createdHatchPatterns.Length > 0)
+        if (patterns.Count > 0)
         {
             var patternsInUse = document.GetHatchPatternIdsInUse();
-            for (var i = _createdHatchPatterns.Length - 1; i >= 0; i--)
+            for (var i = patterns.Count - 1; i >= 0; i--)
             {
-                var patternId = _createdHatchPatterns[i].Id;
+                var patternId = patterns[i].Id;
                 if (!patternsInUse.Contains(patternId) && document.HatchPatterns.ContainsKey(patternId))
                     document.RemoveHatchPatternCore(patternId);
             }

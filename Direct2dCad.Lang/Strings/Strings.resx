@@ -3256,6 +3256,9 @@
   <data name="L10nTerminalScriptUsage" xml:space="preserve">
     <value>Usage: SCRIPT "absolute-path.scr"</value>
   </data>
+  <data name="L10nTerminalScriptLocalPathOnly" xml:space="preserve">
+    <value>SCRIPT runs files from a local drive only, not from a network or device path.</value>
+  </data>
   <data name="L10nTerminalScriptTooLarge" xml:space="preserve">
     <value>Scripts must be at most 1 MiB.</value>
   </data>

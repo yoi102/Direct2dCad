@@ -172,8 +172,13 @@ public sealed class ArrayEntitiesCommand : ICadCommand
     public CadDocumentChangeSet Undo(CadDocument document)
     {
         var changeSets = new List<CadDocumentChangeSet>(_executed.Count);
-        for (var i = _executed.Count - 1; i >= 0; i--)
-            changeSets.Add(_executed[i].Undo(document));
+        // Each turned copy of a hatched or gradient-filled entity has a fill style of its own. The styles nothing
+        // uses any more are found once for all copies, not once per copy.
+        using (CadGradientFillTransform.DeferCleanup(document))
+        {
+            for (var i = _executed.Count - 1; i >= 0; i--)
+                changeSets.Add(_executed[i].Undo(document));
+        }
         return CadDocumentChangeSet.Combine(changeSets);
     }
 }

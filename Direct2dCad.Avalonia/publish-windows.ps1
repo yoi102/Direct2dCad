@@ -3,6 +3,9 @@ param(
     [string]$InstallerVersion = '1.1.1',
     [switch]$SkipValidation,
     [switch]$HeadlessValidation,
+    # Only for hosts without a physical GPU (hosted CI runners): -HeadlessValidation alone still checks the GPU path,
+    # as a developer machine rebuilding the package must.
+    [switch]$SkipGpuValidation,
     [int]$SmokeTimeoutSeconds = 600,
     [int]$GpuTimeoutSeconds = 180,
     [string]$OutputDirectory = '.artifacts')
@@ -71,8 +74,8 @@ try {
             $result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
             if (!$result.NativeAot -or $result.Failure -or $result.ExecutableSha256 -ne $smokeHash) { throw 'Native smoke evidence does not match the smoke executable.' }
             $gpuResult = $null
-            if ($HeadlessValidation) {
-                Write-Host 'Offscreen GPU: skipped under -HeadlessValidation (hosted runner without physical GPU Keyed-Mutex).'
+            if ($SkipGpuValidation) {
+                Write-Host 'Offscreen GPU: skipped by -SkipGpuValidation (a host without a physical GPU cannot share frames).'
             } else {
                 $gpuReport = Join-Path $run 'gpu-report.json'
                 $gpuProcess = Start-Process -FilePath $smokeExe -ArgumentList @('--gpu-test-offscreen', ('"' + $gpuReport + '"')) -WindowStyle Hidden -PassThru
@@ -134,6 +137,7 @@ try {
             }
         } else {
             $result | Add-Member -NotePropertyName HeadlessValidation -NotePropertyValue ([bool]$HeadlessValidation) -Force
+            $result | Add-Member -NotePropertyName GpuValidationSkipped -NotePropertyValue ([bool]$SkipGpuValidation) -Force
             $result | Add-Member -NotePropertyName Gpu -NotePropertyValue $gpuResult -Force
             # ExecutableSha256 names the smoke executable that ran the checks; this names the shipped one they certify.
             $result | Add-Member -NotePropertyName ProductExecutableSha256 -NotePropertyValue $hash -Force
@@ -142,7 +146,7 @@ try {
     }
     Get-ChildItem -LiteralPath $portable -File | Where-Object { $_.Name -ne 'manifest.json' } | ForEach-Object { [PSCustomObject]@{ File = $_.Name; Sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $portable 'manifest.json') -Encoding utf8
     Compress-Archive -LiteralPath $portable -DestinationPath $archive -Force
-    if (!$SkipValidation) { & (Join-Path $PSScriptRoot 'verify-package.ps1') -PackageDirectory $portable -HeadlessValidation:$HeadlessValidation }
+    if (!$SkipValidation) { & (Join-Path $PSScriptRoot 'verify-package.ps1') -PackageDirectory $portable -SkipGpuValidation:$SkipGpuValidation }
     if (!$SkipValidation) {
         $releaseZip = Join-Path $artifactRoot "Direct2dCad-Avalonia-$ReleaseVersion-win-x64.zip"
         Copy-Item -LiteralPath $archive -Destination $releaseZip -Force

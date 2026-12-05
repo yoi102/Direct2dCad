@@ -3027,6 +3027,9 @@
   <data name="L10nTerminalScriptUsage" xml:space="preserve">
     <value>使用法: SCRIPT "絶対パス.scr"</value>
   </data>
+  <data name="L10nTerminalScriptLocalPathOnly" xml:space="preserve">
+    <value>SCRIPT はローカル ドライブ上のファイルのみ実行できます。ネットワーク パスやデバイス パスは使用できません。</value>
+  </data>
   <data name="L10nTerminalScriptTooLarge" xml:space="preserve">
     <value>スクリプトのサイズは 1 MiB 以下である必要があります。</value>
   </data>

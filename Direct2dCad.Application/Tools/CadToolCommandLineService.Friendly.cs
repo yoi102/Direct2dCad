@@ -9,6 +9,20 @@ namespace Direct2dCad.Application.Tools;
 
 public sealed partial class CadToolCommandLineService
 {
+    private static bool IsPathOf(CadToolWorkspaceDocument document, string path)
+    {
+        if (string.IsNullOrWhiteSpace(document.FilePath))
+            return false;
+        try
+        {
+            return string.Equals(Path.GetFullPath(document.FilePath), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
     private async Task<CadToolCommandLineExecution?> TryFriendlyShortcutAsync(
         string name, string[] arguments, string help, CancellationToken token)
     {
@@ -30,7 +44,10 @@ public sealed partial class CadToolCommandLineService
         if (name == "SAVE")
         {
             if (arguments.Length > 1 || arguments.Length == 1 && !Path.IsPathFullyQualified(arguments[0])) return Failure(help);
-            if (arguments.Length == 1) payload["file_path"] = arguments[0];
+            // SAVE with the path of the drawing itself is a plain save. A path given to save_document must not
+            // overwrite an existing file unasked, the open one included: that guards against a model, and this
+            // shortcut is typed by a person.
+            if (arguments.Length == 1 && !IsPathOf(document, arguments[0])) payload["file_path"] = arguments[0];
             return await ExecuteShortcutToolAsync("save_document", payload, token);
         }
         if (name == "LAYER")
