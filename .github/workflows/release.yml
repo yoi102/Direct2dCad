@@ -156,6 +156,8 @@ jobs:
           dotnet tool install Microsoft.Sbom.DotNetTool --version 4.1.5 --tool-path $tools
           if ($LASTEXITCODE -ne 0) { throw 'Installing the SBOM tool failed.' }
           $manifest = 'TestResults/release/sbom'
+          # The tool refuses a manifest directory that does not exist yet.
+          $null = New-Item -ItemType Directory -Force -Path $manifest
           & (Join-Path $tools 'sbom-tool') generate -b TestResults/release/assets -bc TestResults/release -m $manifest `
             -pn Direct2dCad -pv $env:VERSION -ps Direct2dCad -nsb "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
           if ($LASTEXITCODE -ne 0) { throw 'SBOM generation failed.' }
