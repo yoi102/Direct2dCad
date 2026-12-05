@@ -985,6 +985,8 @@ public sealed partial class CodexAppServerClientTests
 
         public IReadOnlyList<JsonElement> Messages => _transport.Messages;
 
+        public FakeTransport Transport => _transport;
+
         public CodexAppServerClient CreateClient() =>
             new(new FakeTransportFactory(_transport));
 
@@ -1007,6 +1009,10 @@ public sealed partial class CodexAppServerClientTests
         public Func<string, long, JsonElement, FakeTransport, Task>? RequestHandler { get; set; }
         public Func<long, JsonElement, FakeTransport, Task>? ResponseHandler { get; set; }
         public IReadOnlyList<JsonElement> Messages => _messages.ToArray();
+        // Lets a test fail the write of a chosen message, as a broken pipe would.
+        public Func<JsonElement, Exception?>? WriteFailure { get; set; }
+        public bool ThrowOnDispose { get; set; }
+        public bool IsDisposed => Volatile.Read(ref _disposed);
 
         public async Task<string?> ReadLineAsync(CancellationToken cancellationToken)
         {
@@ -1025,6 +1031,8 @@ public sealed partial class CodexAppServerClientTests
             using var document = JsonDocument.Parse(line);
             var message = document.RootElement.Clone();
             _messages.Enqueue(message);
+            if (WriteFailure?.Invoke(message) is { } failure)
+                throw failure;
 
             if (message.TryGetProperty("method", out var methodElement))
             {
@@ -1085,8 +1093,10 @@ public sealed partial class CodexAppServerClientTests
         {
             if (_disposed)
                 return;
-            _disposed = true;
+            Volatile.Write(ref _disposed, true);
             _incoming.Writer.TryComplete();
+            if (ThrowOnDispose)
+                throw new IOException("The fake transport failed to close.");
         }
     }
 }
