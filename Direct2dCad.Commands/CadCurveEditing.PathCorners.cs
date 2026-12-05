@@ -160,14 +160,17 @@ public static partial class CadCurveEditing
         CadPointD? cornerHint = null)
     {
         CadPointD pa, pb, center = default;
+        bool keepStartA, keepStartB;
         if (a.IsLine && b.IsLine)
         {
             var intersections = CadPlanarGeometry.Intersections(a, b, true, true);
             if (intersections.Count == 0)
                 throw new InvalidOperationException("Parallel segments cannot form a corner.");
             var intersection = intersections[0];
-            var endA = a.Start.DistanceTo(pickA) < a.End.DistanceTo(pickA) ? a.Start : a.End;
-            var endB = b.Start.DistanceTo(pickB) < b.End.DistanceTo(pickB) ? b.Start : b.End;
+            keepStartA = ShouldKeepStart(a, intersection, pickA);
+            keepStartB = ShouldKeepStart(b, intersection, pickB);
+            var endA = keepStartA ? a.Start : a.End;
+            var endB = keepStartB ? b.Start : b.End;
             var u = (endA - intersection).Normalize();
             var v = (endB - intersection).Normalize();
             var angle = Math.Acos(Math.Clamp(u.Dot(v), -1, 1));
@@ -205,6 +208,9 @@ public static partial class CadCurveEditing
                 ? c.A.DistanceTo(hint) + c.B.DistanceTo(hint)
                 : c.A.DistanceTo(pickA) + c.B.DistanceTo(pickB)).ThenBy(c => c.Center.X).ThenBy(c => c.Center.Y).First();
             (center, pa, pb) = best;
+            var cornerRef = cornerHint ?? TryFindCornerReference(a, b, pickA, pickB);
+            keepStartA = ShouldKeepStart(a, cornerRef ?? pa, pickA);
+            keepStartB = ShouldKeepStart(b, cornerRef ?? pb, pickB);
         }
         else
         {
@@ -214,23 +220,21 @@ public static partial class CadCurveEditing
             var corner = intersections.OrderBy(p => cornerHint is { } hint
                 ? p.DistanceTo(hint)
                 : p.DistanceTo(pickA) + p.DistanceTo(pickB)).First();
-            pa = ChamferPoint(a, corner, pickA, size);
-            pb = ChamferPoint(b, corner, pickB, secondDistance);
+            keepStartA = ShouldKeepStart(a, corner, pickA);
+            keepStartB = ShouldKeepStart(b, corner, pickB);
+            pa = ChamferPoint(a, corner, keepStartA, size);
+            pb = ChamferPoint(b, corner, keepStartB, secondDistance);
         }
         CadPlanarPrimitive connector;
         if (fillet)
         {
-            var angle = Math.Atan2(pa.Y - center.Y, pa.X - center.X);
-            var sweep = CadPlanarPrimitive.PositiveAngle(Math.Atan2(pb.Y - center.Y, pb.X - center.X) - angle);
-            if (sweep > Math.PI)
-                sweep -= Math.PI * 2;
-            connector = CadPlanarPrimitive.Arc(center, size, angle, sweep);
+            connector = CreateFilletArc(a, keepStartA, b, keepStartB, center, size, pa, pb);
         }
         else
             connector = CadPlanarPrimitive.Line(pa, pb);
-        CadPlanarPrimitive Retain(CadPlanarPrimitive p, CadPointD tangent, CadPointD pick) => p.IsLine
-            ? pick.DistanceTo(p.Start) < pick.DistanceTo(p.End) ? CadPlanarPrimitive.Line(p.Start, tangent) : CadPlanarPrimitive.Line(tangent, p.End)
-            : KeepPickedEnd(p, tangent, pick).Segments[0];
-        return (Retain(a, pa, pickA), connector, Retain(b, pb, pickB));
+        CadPlanarPrimitive Retain(CadPlanarPrimitive p, CadPointD tangent, bool keepStart) => p.IsLine
+            ? keepStart ? CadPlanarPrimitive.Line(p.Start, tangent) : CadPlanarPrimitive.Line(tangent, p.End)
+            : KeepEnd(p, tangent, keepStart).Segments[0];
+        return (Retain(a, pa, keepStartA), connector, Retain(b, pb, keepStartB));
     }
 }

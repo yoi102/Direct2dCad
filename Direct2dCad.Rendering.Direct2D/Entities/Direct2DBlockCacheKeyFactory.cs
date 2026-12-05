@@ -1,5 +1,6 @@
 using System.Numerics;
 using Direct2dCad.Db;
+using Direct2dCad.Db.Cad;
 using Direct2dCad.Rendering.Direct2D.Scene;
 
 namespace Direct2dCad.Rendering.Direct2D.Entities;
@@ -9,6 +10,7 @@ internal static class Direct2DBlockCacheKeyFactory
     public static Direct2DBlockDefinitionCacheKey Create(
         BlockId blockId,
         Direct2DBlockRenderStyle style,
+        CadDocument document,
         CadViewport viewport,
         CadRenderOptions options,
         Matrix3x2 localToTarget)
@@ -20,12 +22,13 @@ internal static class Direct2DBlockCacheKeyFactory
         var scaleY = Math.Sqrt(
             localToTarget.M21 * localToTarget.M21 +
             localToTarget.M22 * localToTarget.M22) * multiplier;
-        return Create(blockId, style, viewport, options, scaleX, scaleY);
+        return Create(blockId, style, document, viewport, options, scaleX, scaleY);
     }
 
     public static Direct2DBlockDefinitionCacheKey Create(
         BlockId blockId,
         Direct2DBlockRenderStyle style,
+        CadDocument document,
         CadViewport viewport,
         CadRenderOptions options,
         double screenScaleX,
@@ -53,7 +56,7 @@ internal static class Direct2DBlockCacheKeyFactory
             options.KeepStrokeWidthScreenConstant,
             BitConverter.DoubleToInt64Bits(options.MinimumScreenStrokeWidth),
             BitConverter.DoubleToInt64Bits(options.EntityLineWeightWorldScale),
-            options.BackgroundColorOverride,
+            options.BackgroundColorOverride ?? document.ViewSettings.BackgroundColor,
             style.EffectiveLayerColor,
             style.EffectiveLayerLineType?.Id ?? LineTypeId.Continuous,
             style.EffectiveLayerStyle?.LineWeight);
@@ -82,6 +85,7 @@ internal readonly record struct Direct2DBlockCacheRequestProfileKey(
     Direct2dCad.Db.Cad.CadColor? BackgroundColorOverride)
 {
     public static Direct2DBlockCacheRequestProfileKey Create(
+        CadDocument document,
         CadRenderOptions options,
         double viewportZoom) => new(
         options.ActiveOwnerBlockId,
@@ -96,5 +100,5 @@ internal readonly record struct Direct2DBlockCacheRequestProfileKey(
         options.KeepStrokeWidthScreenConstant,
         BitConverter.DoubleToInt64Bits(options.MinimumScreenStrokeWidth),
         BitConverter.DoubleToInt64Bits(options.EntityLineWeightWorldScale),
-        options.BackgroundColorOverride);
+        options.BackgroundColorOverride ?? document.ViewSettings.BackgroundColor);
 }

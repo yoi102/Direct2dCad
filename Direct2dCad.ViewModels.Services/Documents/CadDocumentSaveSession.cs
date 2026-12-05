@@ -8,6 +8,7 @@ public sealed class CadDocumentSaveSession : IDisposable
 {
     private readonly ICadDocumentWriter _writer;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly object _lifetimeLock = new();
     private CancellationTokenSource _lifetime = new();
     private CadEditor _editor;
     private object? _savedHistory;
@@ -37,12 +38,17 @@ public sealed class CadDocumentSaveSession : IDisposable
 
     public void Reset(CadEditor editor, string filePath)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(editor);
         ArgumentNullException.ThrowIfNull(filePath);
-        _lifetime.Cancel();
-        _lifetime.Dispose();
-        _lifetime = new();
+        CancellationTokenSource oldLifetime;
+        lock (_lifetimeLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            oldLifetime = _lifetime;
+            _lifetime = new();
+        }
+        oldLifetime.Cancel();
+        oldLifetime.Dispose();
         _editor = editor;
         FilePath = filePath;
         _savedHistory = editor.CreateDocumentHistorySnapshot();
@@ -52,10 +58,12 @@ public sealed class CadDocumentSaveSession : IDisposable
     }
 
     public Task<bool> SaveAsync(string filePath, Action? committed = null, Func<IDisposable>? beginSave = null,
-        CancellationToken cancellationToken = default, CadFileRevision? overwriteAuthorization = null)
+        CancellationToken cancellationToken = default, CadFileRevision? overwriteAuthorization = null,
+        bool allowImplicitSamePathOverwrite = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
-        return SaveCoreAsync(filePath, committed, beginSave, cancellationToken, overwriteAuthorization);
+        return SaveCoreAsync(filePath, committed, beginSave, cancellationToken, overwriteAuthorization,
+            allowImplicitSamePathOverwrite: allowImplicitSamePathOverwrite);
     }
 
     public Task<bool> SaveCurrentAsync(Action? committed = null, Func<IDisposable>? beginSave = null,
@@ -72,12 +80,13 @@ public sealed class CadDocumentSaveSession : IDisposable
     }
 
     private async Task<bool> SaveCoreAsync(string? filePath, Action? committed, Func<IDisposable>? beginSave,
-        CancellationToken cancellationToken = default, CadFileRevision? overwriteAuthorization = null, bool isCompatibilityCopy = false)
+        CancellationToken cancellationToken = default, CadFileRevision? overwriteAuthorization = null, bool isCompatibilityCopy = false,
+        bool allowImplicitSamePathOverwrite = true)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_editor.Document.IsReadOnly && !isCompatibilityCopy)
             throw new InvalidOperationException(_editor.Document.CompatibilityNotice);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+        using var linked = CreateLinkedLifetimeTokenSource(cancellationToken);
         var token = linked.Token;
         await _gate.WaitAsync(token);
         try
@@ -91,7 +100,7 @@ public sealed class CadDocumentSaveSession : IDisposable
                 : CadFileRevision.Capture(filePath);
             var samePath = !string.IsNullOrWhiteSpace(FilePath) &&
                 string.Equals(Path.GetFullPath(FilePath), current.FullPath, StringComparison.OrdinalIgnoreCase);
-            var expected = overwriteAuthorization ?? (samePath ? _fileRevision : null);
+            var expected = overwriteAuthorization ?? (samePath && allowImplicitSamePathOverwrite ? _fileRevision : null);
             if (expected is null ? current.Exists : !expected.Matches(current))
                 throw new CadFileConflictException(current);
             expected ??= current;
@@ -132,9 +141,23 @@ public sealed class CadDocumentSaveSession : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        _lifetime.Cancel();
-        _lifetime.Dispose();
+        CancellationTokenSource? oldLifetime = null;
+        lock (_lifetimeLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            oldLifetime = _lifetime;
+        }
+        oldLifetime.Cancel();
+        oldLifetime.Dispose();
+    }
+
+    private CancellationTokenSource CreateLinkedLifetimeTokenSource(CancellationToken external)
+    {
+        lock (_lifetimeLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return CancellationTokenSource.CreateLinkedTokenSource(external, _lifetime.Token);
+        }
     }
 }

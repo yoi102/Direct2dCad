@@ -152,18 +152,19 @@ public sealed class PropertyAndLayoutCommandTests
             CadColor.Red,
             new CadLineWeight(0.2),
             LineTypeId.Continuous);
+        var lineTypeId = document.CreateLineType("TestDashed", [5, -2]);
         var line = document.AddLine(CadPointD.Origin, new CadPointD(10, 0), graphicStyleId: styleId);
         var command = new SetGraphicStylePropertiesCommand(
             styleId,
             CadColor.Blue,
             new CadLineWeight(0.6),
-            new LineTypeId(7));
+            lineTypeId);
 
         command.Execute(document);
         var style = Assert.IsType<CadGraphicStyle>(document.Styles[styleId]);
         Assert.Equal(CadColor.Blue, style.StrokeColor);
         Assert.Equal(new CadLineWeight(0.6), style.LineWeight);
-        Assert.Equal(new LineTypeId(7), style.LineTypeId);
+        Assert.Equal(lineTypeId, style.LineTypeId);
         Assert.Contains(line.Id, document.Entities.Keys);
 
         command.Undo(document);

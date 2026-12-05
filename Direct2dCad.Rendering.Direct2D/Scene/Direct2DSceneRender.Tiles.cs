@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Direct2dCad.Db.Cad;
+using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Rendering.Handles;
 using Direct2dCad.Rendering.Transient;
@@ -149,12 +150,11 @@ public sealed partial class Direct2DSceneRender
 
         if (handleScene is not null)
         {
+            var allowEdgeDecomposition = selectionCount <= 4;
             foreach (var reference in handleScene.SelectionReferences)
             {
                 _tileExclusionStrokeWidth = Math.Max(_tileExclusionStrokeWidth, reference.Style.StrokeWidth);
-                _tileExclusions.Add(reference.EntityBounds);
-                if (reference.Offset != CadVectorD.Zero)
-                    _tileExclusions.Add(reference.EntityBounds.Translate(reference.Offset));
+                AddSelectionTileExclusions(document, reference, allowEdgeDecomposition);
             }
         }
 
@@ -184,6 +184,73 @@ public sealed partial class Direct2DSceneRender
 
         exclusions = _tileExclusions;
         return true;
+    }
+
+    // Hollow frames (unfilled rectangles / short border polylines) can span the whole view with an
+    // empty interior; excluding only their perimeter strips keeps the screen tiles inside intact.
+    private void AddSelectionTileExclusions(
+        CadDocument document,
+        CadSelectionEntityReference reference,
+        bool allowEdgeDecomposition)
+    {
+        if (allowEdgeDecomposition &&
+            document.TryGetEntity(reference.EntityId, out var entity) &&
+            entity is not null &&
+            TryAddHollowPerimeterExclusions(entity, reference.Offset))
+        {
+            return;
+        }
+
+        _tileExclusions.Add(reference.EntityBounds);
+        if (reference.Offset != CadVectorD.Zero)
+            _tileExclusions.Add(reference.EntityBounds.Translate(reference.Offset));
+    }
+
+    private bool TryAddHollowPerimeterExclusions(CadEntity entity, CadVectorD offset)
+    {
+        if (entity is CadRectangle { FillStyleId: null } rect &&
+            Math.Abs(rect.RotationRadians) <= 1e-12)
+        {
+            var b = rect.FrameBounds;
+            if (b.IsEmpty || !(b.Width > 0) || !(b.Height > 0))
+                return false;
+
+            var rx = Math.Max(0, Math.Min(rect.CornerRadiusX, b.Width * 0.5));
+            var ry = Math.Max(0, Math.Min(rect.CornerRadiusY, b.Height * 0.5));
+            AddEdgeExclusion(new CadRectD(b.MinX, b.MinY, b.MaxX, b.MinY + ry), offset);
+            AddEdgeExclusion(new CadRectD(b.MinX, b.MaxY - ry, b.MaxX, b.MaxY), offset);
+            AddEdgeExclusion(new CadRectD(b.MinX, b.MinY, b.MinX + rx, b.MaxY), offset);
+            AddEdgeExclusion(new CadRectD(b.MaxX - rx, b.MinY, b.MaxX, b.MaxY), offset);
+            return true;
+        }
+
+        if (entity is CadPolyline { FillStyleId: null } polyline &&
+            polyline.Points.Count is >= 2 and <= 8)
+        {
+            var pts = polyline.Points;
+            var segmentCount = polyline.Closed ? pts.Count : pts.Count - 1;
+            for (var i = 0; i < segmentCount; i++)
+            {
+                var p0 = pts[i];
+                var p1 = pts[(i + 1) % pts.Count];
+                var seg = new CadRectD(
+                    Math.Min(p0.X, p1.X),
+                    Math.Min(p0.Y, p1.Y),
+                    Math.Max(p0.X, p1.X),
+                    Math.Max(p0.Y, p1.Y));
+                AddEdgeExclusion(seg, offset);
+            }
+            return true;
+        }
+
+        return false;
+    }
+
+    private void AddEdgeExclusion(CadRectD edge, CadVectorD offset)
+    {
+        _tileExclusions.Add(edge);
+        if (offset != CadVectorD.Zero)
+            _tileExclusions.Add(edge.Translate(offset));
     }
 
     private static CadRectD TransformBounds(CadRectD bounds, CadMatrixD transform)

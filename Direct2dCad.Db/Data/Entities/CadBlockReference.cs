@@ -30,8 +30,8 @@ public sealed class CadBlockReference : CadEntity, ICadGraphicStyledEntity
         : base(id, layerId, ownerBlockId, name)
     {
         DefinitionBlockId = definitionBlockId;
-        Position = position;
-        RotationRadians = rotationRadians;
+        Position = GuardFinite(position, nameof(position));
+        RotationRadians = GuardFinite(rotationRadians, nameof(rotationRadians));
         ScaleX = GuardNonZero(scaleX, nameof(scaleX));
         ScaleY = GuardNonZero(scaleY, nameof(scaleY));
         _resolvedBounds = CadRectD.Empty;
@@ -39,9 +39,9 @@ public sealed class CadBlockReference : CadEntity, ICadGraphicStyledEntity
 
     internal void SetDefinitionBlockInternal(BlockId definitionBlockId) => DefinitionBlockId = definitionBlockId;
 
-    internal void SetPosition(CadPointD position) => Position = position;
+    internal void SetPosition(CadPointD position) => Position = GuardFinite(position, nameof(position));
 
-    internal void SetRotation(double rotationRadians) => RotationRadians = rotationRadians;
+    internal void SetRotation(double rotationRadians) => RotationRadians = GuardFinite(rotationRadians, nameof(rotationRadians));
 
     internal void SetScale(double scaleX, double scaleY)
     {
@@ -64,6 +64,14 @@ public sealed class CadBlockReference : CadEntity, ICadGraphicStyledEntity
             ? throw new ArgumentOutOfRangeException(paramName)
             : value;
     }
+
+    private static double GuardFinite(double value, string paramName) =>
+        double.IsFinite(value) ? value : throw new ArgumentOutOfRangeException(paramName);
+
+    private static CadPointD GuardFinite(CadPointD point, string paramName) =>
+        double.IsFinite(point.X) && double.IsFinite(point.Y)
+            ? point
+            : throw new ArgumentOutOfRangeException(paramName);
 
     internal void SetGraphicStyleInternal(StyleId? styleId) => GraphicStyleId = styleId;
     void ICadGraphicStyledEntity.SetGraphicStyleInternal(StyleId? styleId) => SetGraphicStyleInternal(styleId);

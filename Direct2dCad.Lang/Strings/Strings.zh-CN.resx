@@ -3015,4 +3015,49 @@
   <data name="L10nErrorExportImageUnavailable" xml:space="preserve">
     <value>当前宿主不支持离屏 PNG 导出。</value>
   </data>
+  <data name="L10nExportBlockLimit" xml:space="preserve">
+    <value>已达到块展开上限</value>
+  </data>
+  <data name="FillGradient" xml:space="preserve">
+    <value>渐变</value>
+  </data>
+  <data name="L10nTerminalSelectionLocked" xml:space="preserve">
+    <value>所选实体已锁定，无法删除。</value>
+  </data>
+  <data name="L10nTerminalScriptUsage" xml:space="preserve">
+    <value>用法: SCRIPT "绝对路径.scr"</value>
+  </data>
+  <data name="L10nTerminalScriptTooLarge" xml:space="preserve">
+    <value>脚本文件大小不能超过 1 MiB。</value>
+  </data>
+  <data name="L10nTerminalScriptTooManyLines" xml:space="preserve">
+    <value>脚本行数不能超过 10,000 行。</value>
+  </data>
+  <data name="L10nTerminalScriptActiveDocumentChanged" xml:space="preserve">
+    <value>当前图纸在脚本外部被更改。</value>
+  </data>
+  <data name="L10nTerminalScriptNestedUnsupported" xml:space="preserve">
+    <value>不支持嵌套 SCRIPT 命令。</value>
+  </data>
+  <data name="L10nTerminalScriptCompletedFormat" xml:space="preserve">
+    <value>脚本已完成：共执行 {0} 条命令。每条命令保留正常的撤销行为。</value>
+  </data>
+  <data name="L10nTerminalScriptStoppedFormat" xml:space="preserve">
+    <value>脚本在第 {0} 行停止（已完成 {1} 条命令）：{2}{3}之前已完成的命令仍然有效；可在支持之处使用 UNDO 撤销。</value>
+  </data>
+  <data name="L10nTerminalPointRelativeRequiresBase" xml:space="preserve">
+    <value>相对坐标需要先有一个前序绘图点。</value>
+  </data>
+  <data name="L10nTerminalPointFormatInvalid" xml:space="preserve">
+    <value>点格式必须为 X,Y、@dX,dY 或 @距离&lt;角度。</value>
+  </data>
+  <data name="L10nTerminalPointPolarRelativeInvalid" xml:space="preserve">
+    <value>相对极坐标格式必须为 @距离&lt;角度。</value>
+  </data>
+  <data name="L10nTerminalPointPolarAbsoluteInvalid" xml:space="preserve">
+    <value>极坐标格式必须为 距离&lt;角度。</value>
+  </data>
+  <data name="L10nTerminalPointOutOfRange" xml:space="preserve">
+    <value>点超出支持的坐标范围。</value>
+  </data>
 </root>

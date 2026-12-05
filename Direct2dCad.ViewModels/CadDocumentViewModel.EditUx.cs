@@ -68,22 +68,24 @@ public partial class CadDocumentViewModel
         NotifyEditUx();
         RequestOverlayRender();
     }
+    private static readonly string[] EditUxPropertyNames =
+    [
+        nameof(CanUseEditHud),
+        nameof(EditInstruction),
+        nameof(EditDistanceLabel),
+        nameof(EditSelectionDisplay),
+        nameof(EditReselectText),
+        nameof(EditKeyboardHint),
+        nameof(EditActionLabel),
+        nameof(EditActionText),
+        nameof(CanAdvanceEdit),
+        nameof(CanFinishCurrentStep),
+        nameof(EditFeedback)
+    ];
+
     private void NotifyEditUx()
     {
-        foreach (var name in new[]
-        {
-            nameof(CanUseEditHud),
-            nameof(EditInstruction),
-            nameof(EditDistanceLabel),
-            nameof(EditSelectionDisplay),
-            nameof(EditReselectText),
-            nameof(EditKeyboardHint),
-            nameof(EditActionLabel),
-            nameof(EditActionText),
-            nameof(CanAdvanceEdit),
-            nameof(CanFinishCurrentStep),
-            nameof(EditFeedback)
-        })
+        foreach (var name in EditUxPropertyNames)
             OnPropertyChanged(name);
         AdvanceEditCommand.NotifyCanExecuteChanged();
     }

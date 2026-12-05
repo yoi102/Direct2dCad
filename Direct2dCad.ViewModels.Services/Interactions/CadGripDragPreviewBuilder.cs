@@ -36,13 +36,12 @@ internal readonly struct CadGripDragPreviewBuilder(
         switch (entity)
         {
             case CadDimension dimension:
-                var previewDocument = Direct2dCad.Db.Cad.CadDocument.Create("preview");
-                var previewDimension = previewDocument.AddDimension(dimension.Definition with
+                var previewStrokes = CadDimension.CreatePreviewStrokes(dimension.Definition with
                 {
                     Placement = drag.DraggedGripPosition,
                     Anchors = dimension.Definition.Anchors.Select(a => a with { Reference = null }).ToArray()
                 });
-                foreach (var stroke in previewDimension.Strokes) items.Add(new CadTransientLine(stroke.Start, stroke.End, style));
+                foreach (var stroke in previewStrokes) items.Add(new CadTransientLine(stroke.Start, stroke.End, style));
                 break;
             case CadLine line:
                 AddLineGripPreview(items, line, drag, style);
@@ -314,9 +313,17 @@ internal readonly struct CadGripDragPreviewBuilder(
             text.InvertedMarginFactor,
             text.TextStyleId,
             text.RotationRadians));
-        items.Add(new CadTransientRectangle(
-            text.IsInverted ? bounds.Inflate(height * text.InvertedMarginFactor) : bounds,
-            auxiliaryStyle));
+        var outerBounds = text.IsInverted ? bounds.Inflate(height * text.InvertedMarginFactor) : bounds;
+        if (Math.Abs(text.RotationRadians) > 1e-12)
+        {
+            items.Add(new CadTransientGroup(
+                [new CadTransientRectangle(outerBounds, auxiliaryStyle)],
+                CadMatrixD.CreateRotation(text.RotationRadians, position)));
+        }
+        else
+        {
+            items.Add(new CadTransientRectangle(outerBounds, auxiliaryStyle));
+        }
     }
 
     private static void AddShapeTextGripPreview(

@@ -1,5 +1,6 @@
 using Direct2dCad.CommandLine;
 using Direct2dCad.Commands.Clipboard;
+using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Cad.Settings;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor;
@@ -102,8 +103,13 @@ public partial class CadDocumentViewModel
 
     int ICadCommandLineContext.DeleteSelection()
     {
-        var count = CadEditor.Selection.EntityIds.Count;
-        return DeleteSelection().Handled ? count : 0;
+        var deletableCount = CadEditor.Selection.EntityIds.Count(entityId =>
+            CadEditor.Document.TryGetEntity(entityId, out var entity) &&
+            entity is not null &&
+            CadEntityAccessPolicy.IsEditable(CadEditor.Document, entity));
+        if (deletableCount == 0)
+            return 0;
+        return DeleteSelection().Handled ? deletableCount : 0;
     }
 
     CadCommandLineClipboardSummary? ICadCommandLineContext.CopySelection()

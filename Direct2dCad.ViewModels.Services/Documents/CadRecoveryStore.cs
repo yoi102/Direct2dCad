@@ -44,7 +44,10 @@ public sealed class CadRecoveryStore : IDisposable
         if (string.IsNullOrWhiteSpace(name)) throw new InvalidDataException("Invalid recovery file name.");
         if (Path.GetFileName(name) != name) throw new InvalidDataException("Invalid recovery file name.");
         var path = Path.GetFullPath(Path.Combine(DirectoryPath, name));
-        if (!path.StartsWith(DirectoryPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        var prefix = Path.EndsInDirectorySeparator(DirectoryPath)
+            ? DirectoryPath
+            : DirectoryPath + Path.DirectorySeparatorChar;
+        if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Recovery path is outside its storage directory.");
         return path;
     }
@@ -142,7 +145,12 @@ public sealed class CadRecoveryStore : IDisposable
                     ExpectedDestination = CadFileRevision.Capture(target)
                 }, token);
             token.ThrowIfCancellationRequested();
-            await File.WriteAllTextAsync(temporaryMetadata, JsonSerializer.Serialize(entry, RecoveryJsonContext.Default.CadRecoveryEntry), token);
+            var metadataBytes = JsonSerializer.SerializeToUtf8Bytes(entry, RecoveryJsonContext.Default.CadRecoveryEntry);
+            await using (var metadataStream = new FileStream(temporaryMetadata, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                await metadataStream.WriteAsync(metadataBytes, token);
+                metadataStream.Flush(flushToDisk: true);
+            }
             File.Move(temporaryMetadata, metadata);
         }
         catch
@@ -204,9 +212,16 @@ public sealed class CadRecoveryStore : IDisposable
         {
             _sessionCompleted = true;
             if (_sessionId is null) return;
-            foreach (var entry in List().Where(e => e.SessionId == _sessionId)) Remove(entry);
-            Dispose();
-            File.Delete(Resolve(_sessionId + ".session"));
+            try
+            {
+                foreach (var entry in List().Where(e => e.SessionId == _sessionId))
+                    TryRemove(entry);
+            }
+            finally
+            {
+                Dispose();
+                TryDeleteFile(Resolve(_sessionId + ".session"));
+            }
         }
         finally { _writes.Release(); }
     }
@@ -218,6 +233,14 @@ public sealed class CadRecoveryStore : IDisposable
         _sessionLease?.Dispose();
         _sessionLease = null;
     }
+    private void TryRemove(CadRecoveryEntry entry) => TryRemoveSnapshot(entry.SnapshotName);
+
+    private void TryRemoveSnapshot(string snapshotName)
+    {
+        TryDeleteFile(Resolve(snapshotName + ".recovery.json"));
+        TryDeleteFile(Resolve(snapshotName));
+    }
+
     private static void TryDeleteFile(string path)
     {
         try { File.Delete(path); }
@@ -241,8 +264,12 @@ public sealed class CadRecoveryStore : IDisposable
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
             {
-                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(metadata) >= TimeSpan.FromHours(1))
-                    TryDeleteFile(metadata);
+                try
+                {
+                    if (DateTime.UtcNow - File.GetLastWriteTimeUtc(metadata) >= TimeSpan.FromHours(1))
+                        TryDeleteFile(metadata);
+                }
+                catch (Exception inner) when (inner is IOException or UnauthorizedAccessException) { }
             }
         }
         foreach (var file in Directory.EnumerateFiles(DirectoryPath))
@@ -258,7 +285,11 @@ public sealed class CadRecoveryStore : IDisposable
             }
             if (!(name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
                 || name.EndsWith(".d2cad", StringComparison.OrdinalIgnoreCase) && !referenced.Contains(name))) continue;
-            if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromHours(1)) continue;
+            try
+            {
+                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromHours(1)) continue;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
             try { File.Delete(Resolve(name)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
@@ -267,25 +298,34 @@ public sealed class CadRecoveryStore : IDisposable
     {
         if (new FileInfo(Resolve(newest)).Length > MaximumBytes)
         {
-            Remove(List().Single(e => e.SnapshotName == newest));
+            TryRemoveSnapshot(newest);
             throw new IOException("The recovery snapshot exceeds its storage budget.");
         }
         var entries = List();
-        long Size() => Directory.EnumerateFiles(DirectoryPath).Sum(p => new FileInfo(p).Length);
-        foreach (var entry in entries.Where(e => e.DocumentId == documentId && e.SessionId == _sessionId).Skip(RetainedVersions))
+        long Size() => Directory.EnumerateFiles(DirectoryPath).Sum(static p =>
         {
-            Remove(entry);
+            try { return new FileInfo(p).Length; }
+            catch (Exception ex) when (ex is FileNotFoundException or IOException or UnauthorizedAccessException) { return 0L; }
+        });
+        // Always retain `newest` even if the wall clock stepped backward relative to earlier snapshots.
+        foreach (var entry in entries
+            .Where(e => e.DocumentId == documentId && e.SessionId == _sessionId && e.SnapshotName != newest)
+            .OrderByDescending(e => e.DocumentVersion)
+            .ThenByDescending(e => e.SavedAt)
+            .Skip(Math.Max(0, RetainedVersions - 1)))
+        {
+            TryRemove(entry);
         }
         foreach (var entry in List().Reverse())
         {
             if (Size() <= MaximumBytes) break;
             if (entry.SnapshotName == newest) continue;
             if (entry.SessionId is not null && entry.SessionId != _sessionId && IsSessionActive(entry.SessionId)) continue;
-            Remove(entry);
+            TryRemove(entry);
         }
         if (Size() > MaximumBytes)
         {
-            Remove(List().Single(e => e.SnapshotName == newest));
+            TryRemoveSnapshot(newest);
             throw new IOException("Recovery storage exceeds its budget, including unfinished files; retry after cleanup.");
         }
     }

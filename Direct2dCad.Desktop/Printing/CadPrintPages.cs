@@ -53,7 +53,7 @@ public static class CadPrintPages
         ArgumentNullException.ThrowIfNull(placement);
         // Only the range is printed, as WPF print clipped it before it moved onto this page: content beside the range
         // would otherwise print wherever the printable area reaches past it.
-        var clip = Intersect(Outward(RangeClip(request, bounds, placement), 0, 0), Inward(placement.Printable));
+        var clip = Intersect(Outward(RangeClip(request, bounds, placement), 0, 0, width, height), Inward(placement.Printable));
         return Create(request, bounds, placement, CadRectD.FromXYWH(0, 0, width, height), clip, dpi);
     }
 
@@ -76,7 +76,7 @@ public static class CadPrintPages
         if (area.IsEmpty || !(area.Width > 0) || !(area.Height > 0) || !double.IsFinite(area.Width) || !double.IsFinite(area.Height))
             throw new ArgumentOutOfRangeException(nameof(area));
         pixelScale = ResolvePreviewPixelScale(area);
-        using var page = Create(request, bounds, placement, area, Outward(RangeClip(request, bounds, placement), area.MinX, area.MinY), pixelScale * 96);
+        using var page = Create(request, bounds, placement, area, Outward(RangeClip(request, bounds, placement), area.MinX, area.MinY, area.Width, area.Height), pixelScale * 96);
         // Direct2D devices of feature level 9.x rasterize at most 2048 pixels a side (Direct2DVectorPage.Rasterize
         // refuses a larger preview); later ones 16384.
         pixelScale = Math.Min(pixelScale, ResolvePreviewPixelScale(area, page.MaximumBitmapSize));
@@ -135,21 +135,29 @@ public static class CadPrintPages
         return new(request.Document, viewport, options, request.OleDrawCallback, clip, outputDpi: dpi);
     }
 
-    // Whole DIPs covering a rectangle (the range keeps strokes on its edge), relative to an origin.
-    private static CadScreenRect Outward(CadRectD bounds, double originX, double originY)
+    // Whole DIPs covering a rectangle (the range keeps strokes on its edge), relative to an origin and clamped to
+    // the target area so huge scaled coordinates cannot overflow 32-bit integers into a blank clip.
+    private static CadScreenRect Outward(CadRectD bounds, double originX, double originY, double maxWidth, double maxHeight)
     {
-        var left = (int)Math.Floor(bounds.MinX - originX);
-        var top = (int)Math.Floor(bounds.MinY - originY);
-        return new(left, top, (int)Math.Ceiling(bounds.MaxX - originX) - left, (int)Math.Ceiling(bounds.MaxY - originY) - top);
+        var limitX = Math.Clamp(Math.Ceiling(maxWidth), 0, int.MaxValue / 2);
+        var limitY = Math.Clamp(Math.Ceiling(maxHeight), 0, int.MaxValue / 2);
+        var left = (int)Math.Clamp(Math.Floor(bounds.MinX - originX), 0, limitX);
+        var top = (int)Math.Clamp(Math.Floor(bounds.MinY - originY), 0, limitY);
+        var right = (int)Math.Clamp(Math.Ceiling(bounds.MaxX - originX), left, limitX);
+        var bottom = (int)Math.Clamp(Math.Ceiling(bounds.MaxY - originY), top, limitY);
+        return new(left, top, right - left, bottom - top);
     }
 
     // Whole DIPs inside the printable area: nothing reaches where the printer cannot print. The far edges are rounded
     // down themselves (a rounded-up start plus a rounded-down width can still end past them).
     private static CadScreenRect Inward(CadRectD bounds)
     {
-        var left = (int)Math.Ceiling(bounds.MinX);
-        var top = (int)Math.Ceiling(bounds.MinY);
-        return new(left, top, Math.Max(0, (int)Math.Floor(bounds.MaxX) - left), Math.Max(0, (int)Math.Floor(bounds.MaxY) - top));
+        const double max = int.MaxValue / 2;
+        var left = (int)Math.Clamp(Math.Ceiling(bounds.MinX), 0, max);
+        var top = (int)Math.Clamp(Math.Ceiling(bounds.MinY), 0, max);
+        var right = (int)Math.Clamp(Math.Floor(bounds.MaxX), left, max);
+        var bottom = (int)Math.Clamp(Math.Floor(bounds.MaxY), top, max);
+        return new(left, top, right - left, bottom - top);
     }
 
     private static CadScreenRect Intersect(CadScreenRect first, CadScreenRect second)

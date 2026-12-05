@@ -32,7 +32,11 @@ public sealed class CadSplineGeometry
                 throw new ArgumentException("Fit points do not describe the supplied NURBS. Clear fit metadata before editing controls, weights or knots.");
         }
         if (curve.IsPeriodic && !closed) throw new ArgumentException("A periodic spline must be closed.");
-        if (closed && curve.Evaluate(curve.ParameterStart).DistanceTo(curve.Evaluate(curve.ParameterEnd)) > 1e-7)
+        var reach = Math.Max(
+            Math.Max(Math.Abs(curve.Bounds.MinX), Math.Abs(curve.Bounds.MaxX)),
+            Math.Max(Math.Abs(curve.Bounds.MinY), Math.Abs(curve.Bounds.MaxY)));
+        var closureTolerance = Math.Max(1e-7, (curve.Bounds.Width + curve.Bounds.Height) * 1e-10 + reach * 1e-12);
+        if (closed && curve.Evaluate(curve.ParameterStart).DistanceTo(curve.Evaluate(curve.ParameterEnd)) > closureTolerance)
             throw new ArgumentException("A closed NURBS must have coincident endpoints.");
     }
     // Fit construction commutes with affine transforms. Reconstructing its controls avoids
@@ -50,7 +54,7 @@ public sealed class CadSplineGeometry
         var array = points.ToArray();
         if (IsFitDefined) return FromFitPoints(array, Closed);
         if (array.Length != Curve.EditablePointCount) throw new ArgumentException("Control count must be preserved when moving spline grips.");
-        if (Closed && !Curve.IsPeriodic && Curve.ControlPoints[0] == Curve.ControlPoints[^1])
+        if (Closed && !Curve.IsPeriodic && CadGeometryTolerance.Coincident(Curve.ControlPoints[0], Curve.ControlPoints[^1]))
         {
             if (array[0] != EditPoints[0]) array[^1] = array[0];
             else if (array[^1] != EditPoints[^1]) array[0] = array[^1];
@@ -61,7 +65,7 @@ public sealed class CadSplineGeometry
     public CadSplineGeometry WithControlPoint(int index, CadPointD point, double weight)
     {
         var curve = Curve.WithControlPoint(index, point, weight);
-        if (Closed && !Curve.IsPeriodic && Curve.ControlPoints[0] == Curve.ControlPoints[^1])
+        if (Closed && !Curve.IsPeriodic && CadGeometryTolerance.Coincident(Curve.ControlPoints[0], Curve.ControlPoints[^1]))
         {
             if (index == 0) curve = curve.WithControlPoint(Curve.EditablePointCount - 1, point, weight);
             else if (index == Curve.EditablePointCount - 1) curve = curve.WithControlPoint(0, point, weight);

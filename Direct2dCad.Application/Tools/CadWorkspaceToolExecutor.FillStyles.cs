@@ -50,8 +50,9 @@ public sealed partial class CadWorkspaceToolExecutor
             if (solidStyle is not null)
                 return solidStyle.Id;
 
+            var baseName = option.StyleName.Length == 0 ? option.Name : option.StyleName;
             var command = CreateFillStyleCommand.Solid(
-                option.StyleName.Length == 0 ? option.Name : option.StyleName,
+                CreateUniqueFillStyleName(document, $"{baseName} {ColorText(color)}"),
                 color);
             executor.ExecuteCommand(command);
             return command.CreatedStyleId;
@@ -77,7 +78,9 @@ public sealed partial class CadWorkspaceToolExecutor
                 return existingGradient.Id;
 
             var command = CreateFillStyleCommand.Gradient(
-                $"{kind} gradient scale {gradientScale:0.###} angle {gradientAngle:0.###}",
+                CreateUniqueFillStyleName(
+                    document,
+                    FormattableString.Invariant($"{kind} gradient scale {gradientScale:0.###} angle {gradientAngle:0.###}")),
                 kind,
                 stops,
                 gradientAngle,
@@ -123,7 +126,9 @@ public sealed partial class CadWorkspaceToolExecutor
             return hatchStyle.Id;
 
         var hatchCommand = CreateFillStyleCommand.Hatch(
-            $"{pattern.Name} {ColorText(color)} scale {scale:0.###} angle {angle:0.###}{(annotative ? " annotative" : "")}",
+            CreateUniqueFillStyleName(
+                document,
+                FormattableString.Invariant($"{pattern.Name} {ColorText(color)} scale {scale:0.###} angle {angle:0.###}{(annotative ? " annotative" : "")}")),
             pattern.Id,
             color,
             scale,
@@ -132,6 +137,19 @@ public sealed partial class CadWorkspaceToolExecutor
             annotative);
         executor.ExecuteCommand(hatchCommand);
         return hatchCommand.CreatedStyleId;
+    }
+
+    private static string CreateUniqueFillStyleName(CadDocument document, string baseName)
+    {
+        if (!document.Styles.Values.Any(style => string.Equals(style.Name, baseName, StringComparison.OrdinalIgnoreCase)))
+            return baseName;
+
+        for (var index = 2; ; index++)
+        {
+            var candidate = FormattableString.Invariant($"{baseName} ({index})");
+            if (!document.Styles.Values.Any(style => string.Equals(style.Name, candidate, StringComparison.OrdinalIgnoreCase)))
+                return candidate;
+        }
     }
 
     private static StyleId ResolveExistingFillStyle(CadDocument document, string value)

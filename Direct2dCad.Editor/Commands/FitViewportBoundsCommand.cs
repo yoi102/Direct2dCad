@@ -33,13 +33,26 @@ public sealed class FitViewportBoundsCommand : ICadEditorCommand
         {
             var width = Math.Max(1.0, context.Viewport.ViewWidth - _padding * 2.0);
             var height = Math.Max(1.0, context.Viewport.ViewHeight - _padding * 2.0);
-            var zoom = Math.Min(
-                width / Math.Max(_bounds.Width, 1.0),
-                height / Math.Max(_bounds.Height, 1.0));
+            var spanX = _bounds.Width;
+            var spanY = _bounds.Height;
+            var rawZoom = Math.Min(
+                width / Math.Max(double.IsFinite(spanX) ? spanX : double.MaxValue, 1.0),
+                height / Math.Max(double.IsFinite(spanY) ? spanY : double.MaxValue, 1.0));
+            var zoom = Math.Clamp(rawZoom, 1e-6, 1e6);
+            var centerX = _bounds.MinX + (_bounds.MaxX - _bounds.MinX) * 0.5;
+            var centerY = _bounds.MinY + (_bounds.MaxY - _bounds.MinY) * 0.5;
+            if (!double.IsFinite(centerX) || !double.IsFinite(centerY))
+            {
+                centerX = _bounds.MinX * 0.5 + _bounds.MaxX * 0.5;
+                centerY = _bounds.MinY * 0.5 + _bounds.MaxY * 0.5;
+            }
+            var offset = new CadPointD(
+                context.Viewport.ViewWidth * 0.5 - centerX * zoom,
+                context.Viewport.ViewHeight * 0.5 + centerY * zoom);
+            if (!double.IsFinite(offset.X) || !double.IsFinite(offset.Y))
+                throw new ArgumentOutOfRangeException(nameof(context), "Target bounds exceed finite viewport coordinates.");
             _targetZoom = zoom;
-            _targetOffset = new CadPointD(
-                context.Viewport.ViewWidth * 0.5 - _bounds.Center.X * zoom,
-                context.Viewport.ViewHeight * 0.5 + _bounds.Center.Y * zoom);
+            _targetOffset = offset;
         }
 
         context.Viewport.SetView(_targetZoom.Value, _targetOffset);

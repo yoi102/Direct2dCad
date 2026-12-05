@@ -10,9 +10,10 @@ public sealed class SetEntityColorSourceCommand : ICadCommand
     private readonly EntityId[] _entityIds;
     private readonly CadColorSource _colorSource;
     private readonly Dictionary<EntityId, EntityColorLayerState> _previousStates = [];
-    // Styles made for entities that had none, by entity. Redo puts back the same
-    // instances, so their ids stay valid for commands recorded after this one.
-    private readonly Dictionary<EntityId, CadGraphicStyle> _createdGraphicStyles = [];
+    // Styles made for entities that had none, deduplicated per (color, lineWeight, lineTypeId) within this command.
+    // Redo puts back the same instances, so their ids stay valid for commands recorded after this one.
+    private readonly Dictionary<EntityId, CadGraphicStyle> _assignedCreatedStyles = [];
+    private readonly List<CadGraphicStyle> _createdGraphicStyles = [];
 
     public string Name => "Set Entity Color Source";
 
@@ -39,6 +40,7 @@ public sealed class SetEntityColorSourceCommand : ICadCommand
         foreach (var entity in entities)
             EnsureSupportsGraphicStyle(entity);
 
+        Dictionary<(CadColor Color, CadLineWeight LineWeight, LineTypeId LineTypeId), CadGraphicStyle>? createdBySpec = null;
         foreach (var entity in entities)
         {
             _previousStates[entity.Id] = new EntityColorLayerState(
@@ -47,10 +49,22 @@ public sealed class SetEntityColorSourceCommand : ICadCommand
 
             if (_colorSource == CadColorSource.Explicit && entity.GetGraphicStyleId() is null)
             {
-                if (!_createdGraphicStyles.TryGetValue(entity.Id, out var style))
+                if (!_assignedCreatedStyles.TryGetValue(entity.Id, out var style))
                 {
-                    style = (CadGraphicStyle)document.Styles[CreateEntityGraphicStyleFromLayer(document, entity)];
-                    _createdGraphicStyles[entity.Id] = style;
+                    var spec = ResolveLayerStrokeSpec(document, entity);
+                    createdBySpec ??= [];
+                    if (!createdBySpec.TryGetValue(spec, out style))
+                    {
+                        var styleId = document.CreateGraphicStyle(
+                            $"Entity stroke {spec.Color.A:X2}{spec.Color.R:X2}{spec.Color.G:X2}{spec.Color.B:X2}",
+                            spec.Color,
+                            spec.LineWeight,
+                            spec.LineTypeId);
+                        style = (CadGraphicStyle)document.Styles[styleId];
+                        createdBySpec[spec] = style;
+                        _createdGraphicStyles.Add(style);
+                    }
+                    _assignedCreatedStyles[entity.Id] = style;
                 }
                 else if (!document.Styles.ContainsKey(style.Id))
                 {
@@ -77,13 +91,15 @@ public sealed class SetEntityColorSourceCommand : ICadCommand
         }
 
         // Erased entities that still use a style only wait for a redo, which adds the style
-        // back first, so only live uses keep it.
-        foreach (var style in _createdGraphicStyles.Values)
+        // back first, so only live uses keep it. Single pass over the document.
+        if (_createdGraphicStyles.Count > 0)
         {
-            if (document.Styles.ContainsKey(style.Id) &&
-                document.GetLiveStyleReferenceCount(style.Id) == 0)
+            var used = document.GetLiveStyleIdsInUse();
+            for (var i = _createdGraphicStyles.Count - 1; i >= 0; i--)
             {
-                document.RemoveStyleCore(style.Id);
+                var styleId = _createdGraphicStyles[i].Id;
+                if (document.Styles.ContainsKey(styleId) && !used.Contains(styleId))
+                    document.RemoveStyleCore(styleId);
             }
         }
 
@@ -98,28 +114,19 @@ public sealed class SetEntityColorSourceCommand : ICadCommand
             : result.WithTableChanges(CadDocumentTableChangeKind.Styles);
     }
 
-    private static StyleId CreateEntityGraphicStyleFromLayer(CadDocument document, CadEntity entity)
+    private static (CadColor Color, CadLineWeight LineWeight, LineTypeId LineTypeId) ResolveLayerStrokeSpec(
+        CadDocument document,
+        CadEntity entity)
     {
         var layer = document.GetLayer(entity.LayerId);
-        var color = ResolveLayerStrokeColor(document, layer);
-
-        return document.CreateGraphicStyle(
-            $"Entity stroke {color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}",
-            color,
-            CadLineWeight.ByLayer,
-            LineTypeId.Continuous);
-    }
-
-    private static CadColor ResolveLayerStrokeColor(CadDocument document, CadLayer layer)
-    {
         if (layer.DefaultGraphicStyleId is { } styleId &&
             document.TryGetStyle(styleId, out var style) &&
             style is CadGraphicStyle graphic)
         {
-            return graphic.StrokeColor;
+            return (graphic.StrokeColor, graphic.LineWeight, graphic.LineTypeId);
         }
 
-        return layer.Color;
+        return (layer.Color, CadLineWeight.ByLayer, LineTypeId.Continuous);
     }
 
     private static void EnsureSupportsGraphicStyle(CadEntity entity)

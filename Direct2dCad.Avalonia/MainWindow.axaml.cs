@@ -108,6 +108,7 @@ public partial class MainWindow : Window
                     : _retainedDocumentTab;
                 if (selected is not null && Documents.Items.Contains(selected))
                     Documents.SelectedItem = selected;
+                _retainedDocumentTab = null;
                 _documentHostReattaching = false;
                 ApplyDocumentSelection();
             }, DispatcherPriority.Loaded);
@@ -221,8 +222,11 @@ public partial class MainWindow : Window
     {
         foreach (var removed in _tabs.Keys.Except(_model.LayoutService.Documents.OfType<EditorTabViewModel>()).ToArray())
         {
-            Documents.Items.Remove(_tabs[removed]);
-            if (_tabs[removed].Content is IDisposable disposable)
+            var tab = _tabs[removed];
+            if (ReferenceEquals(_retainedDocumentTab, tab))
+                _retainedDocumentTab = null;
+            Documents.Items.Remove(tab);
+            if (tab.Content is IDisposable disposable)
                 disposable.Dispose();
             _tabs.Remove(removed);
         }

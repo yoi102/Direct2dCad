@@ -40,6 +40,8 @@ public sealed class SetGraphicStylePropertiesCommand : ICadCommand
     {
         ArgumentNullException.ThrowIfNull(document);
         var style = GetStyle(document);
+        if (_lineTypeId is { } lineTypeId && !document.LineTypes.ContainsKey(lineTypeId))
+            throw new KeyNotFoundException($"Line type does not exist: {lineTypeId}");
         _previousState ??= GraphicStyleState.From(style);
         Apply(style);
         return CreateChangeSet(document);

@@ -36,11 +36,12 @@ public partial class CadDocumentViewModel
 
     public void ActivateLayout(LayoutId layoutId)
     {
+        var wasEditingBlock = IsEditingBlock;
         SetEditingBlock(null);
         _fitToWindowPending = false;
         if (ActiveLayoutId is { } previousLayoutId)
             _spaceViewportState.Capture(CadEditor.Viewport, previousLayoutId);
-        else
+        else if (!wasEditingBlock)
             _spaceViewportState.Capture(CadEditor.Viewport, layoutId: null);
 
         _layoutViewportCreation.Clear();

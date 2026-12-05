@@ -10,7 +10,7 @@ public sealed record CadCurveShape(IReadOnlyList<CadPlanarPrimitive> Segments, b
         ? throw new NotSupportedException("Region boundary editing is not supported by this curve tool. Use Boolean operations or whole-entity transforms.")
         : entity is CadEllipse or CadEllipseArc
         ? throw new NotSupportedException("Elliptical curve editing is not supported by this curve tool. Use Boolean operations or whole-entity transforms.")
-        : new(CadPlanarCurves.Get(entity), entity is Curve { IsClosed: true });
+        : new(CadPlanarCurves.Get(entity), entity is Curve { IsClosed: true } or CadArc { IsFullCircle: true });
     public CadCurveShape Validate()
     {
         if (Segments.Count == 0)
@@ -57,13 +57,16 @@ public static partial class CadCurveEditing
         if (signed == 0)
             throw new InvalidOperationException("Choose a side away from the source curve.");
         var amount = distance * signed;
-        var shifted = source.Select(p => OffsetPrimitive(p, amount)).ToArray();
+        var originalShifted = source.Select(p => OffsetPrimitive(p, amount)).ToArray();
+        var shifted = originalShifted.ToArray();
         var corners = shape.Closed ? shifted.Length : shifted.Length - 1;
         for (var i = 0; i < corners; i++)
         {
             var next = (i + 1) % shifted.Length;
             if (shifted.Length == 1)
                 break;
+            if (CadGeometryTolerance.Coincident(shifted[i].End, shifted[next].Start))
+                continue;
             var joins = CadPlanarGeometry.Intersections(shifted[i], shifted[next], true, true);
             if (joins.Count == 0)
                 throw new InvalidOperationException("This offset has no valid corner connection; reduce the distance.");
@@ -73,6 +76,7 @@ public static partial class CadCurveEditing
             shifted[i] = EndAt(shifted[i], point);
             shifted[next] = StartAt(shifted[next], point);
         }
+        ValidateOffsetSegments(source, originalShifted, shifted, shape.Closed);
         var result = new CadCurveShape(shifted, shape.Closed).Validate();
         // Reject self-intersections rather than silently keep an ambiguous side.
         for (var i = 0; i < shifted.Length; i++)
@@ -83,10 +87,45 @@ public static partial class CadCurveEditing
                     throw new InvalidOperationException("The offset would self-intersect; reduce the distance.");
             }
         }
-        if (shape.Closed && (Math.Sign(SignedArea(source)) != Math.Sign(SignedArea(shifted)) ||
-            source.Where((p, i) => p.IsLine && (p.End - p.Start).Dot(shifted[i].End - shifted[i].Start) <= 0).Any()))
+        if (shape.Closed && Math.Sign(SignedArea(source)) != Math.Sign(SignedArea(shifted)))
             throw new InvalidOperationException("The offset distance collapses this closed path.");
         return new([], [new(entity.Id, result)]);
+    }
+    private static void ValidateOffsetSegments(
+        IReadOnlyList<CadPlanarPrimitive> source,
+        IReadOnlyList<CadPlanarPrimitive> originalShifted,
+        IReadOnlyList<CadPlanarPrimitive> shifted,
+        bool closed)
+    {
+        for (var i = 0; i < source.Count; i++)
+        {
+            if (source[i].IsLine)
+            {
+                if (closed && (source[i].End - source[i].Start).Dot(shifted[i].End - shifted[i].Start) <= 0)
+                    throw new InvalidOperationException("The offset distance collapses this closed path.");
+                continue;
+            }
+
+            if (source.Count == 1 || Math.Abs(originalShifted[i].Sweep) >= Math.PI * 2 - 1e-6)
+                continue;
+
+            var sign = Math.Sign(originalShifted[i].Sweep);
+            if (Math.Sign(shifted[i].Sweep) != sign)
+                throw new InvalidOperationException("The offset distance collapses an arc segment.");
+
+            var deltaStart = ShortestSignedAngle(originalShifted[i].StartAngle, shifted[i].StartAngle) * sign;
+            var deltaEnd = ShortestSignedAngle(
+                originalShifted[i].StartAngle + originalShifted[i].Sweep,
+                shifted[i].StartAngle + shifted[i].Sweep) * sign;
+            var expectedSweep = Math.Abs(originalShifted[i].Sweep) + deltaEnd - deltaStart;
+            if (expectedSweep <= 1e-9 || Math.Abs(Math.Abs(shifted[i].Sweep) - expectedSweep) > 1e-3)
+                throw new InvalidOperationException("The offset distance collapses an arc segment.");
+        }
+    }
+    private static double ShortestSignedAngle(double fromRadians, double toRadians)
+    {
+        var delta = CadPlanarPrimitive.PositiveAngle(toRadians - fromRadians);
+        return delta > Math.PI ? delta - Math.PI * 2 : delta;
     }
     private static double SignedArea(IReadOnlyList<CadPlanarPrimitive> segments) => segments.Sum(p => p.IsLine ?
         p.Start.X * p.End.Y - p.End.X * p.Start.Y : p.Center.X * (p.End.Y - p.Start.Y) - p.Center.Y * (p.End.X - p.Start.X) + p.Radius * p.Radius * p.Sweep)
@@ -117,19 +156,26 @@ public static partial class CadCurveEditing
             }
         }
         var n = shape.Segments.Count;
-        var position = NearestParameter(shape, pick);
-        cuts = cuts.Select(t => shape.Closed && t >= n - 1e-9 ? 0 : t)
+        var position = NormalizeClosedParameter(NearestParameter(shape, pick), shape.Closed, n);
+        var orderedCuts = cuts.Select(t => NormalizeClosedParameter(t, shape.Closed, n))
             .Where(t => shape.Closed ? t >= 0 && t < n : t > 1e-9 && t < n - 1e-9)
-            .OrderBy(t => t).DistinctBy(t => Math.Round(t, 9)).ToList();
+            .OrderBy(t => t);
+        var uniqueCuts = new List<double>();
+        foreach (var t in orderedCuts)
+        {
+            if (uniqueCuts.Count == 0 || t - uniqueCuts[^1] > 1e-9)
+                uniqueCuts.Add(t);
+        }
+        cuts = uniqueCuts;
         if (cuts.Count == 0)
             throw new InvalidOperationException("No cutting boundary intersects this curve.");
-        var lower = cuts.LastOrDefault(t => t < position, 0);
+        var lower = cuts.LastOrDefault(t => t <= position, 0);
         var upper = cuts.FirstOrDefault(t => t > position, n);
         if (shape.Closed)
         {
             if (cuts.Count < 2)
                 throw new InvalidOperationException("A closed curve requires two distinct cutting intersections.");
-            lower = cuts.Where(t => t < position).DefaultIfEmpty(cuts[^1] - n).Max();
+            lower = cuts.Where(t => t <= position).DefaultIfEmpty(cuts[^1] - n).Max();
             upper = cuts.Where(t => t > position).DefaultIfEmpty(cuts[0] + n).Min();
             var remaining = SliceWrapped(shape, upper, lower + n);
             var removed = SliceWrapped(shape, lower < 0 ? lower + n : lower, lower < 0 ? upper + n : upper);
@@ -292,12 +338,14 @@ public static partial class CadCurveEditing
             || !double.IsFinite(secondDistance)
             || secondDistance <= CadGeometryTolerance.Absolute)
             throw new ArgumentOutOfRangeException(nameof(size));
-        var intersections = CadPlanarGeometry.Intersections(CadPlanarPrimitive.Line(a.Start, a.End), CadPlanarPrimitive.Line(b.Start, b.End), true, true);
+        var segA = CadPlanarPrimitive.Line(a.Start, a.End);
+        var segB = CadPlanarPrimitive.Line(b.Start, b.End);
+        var intersections = CadPlanarGeometry.Intersections(segA, segB, true, true);
         if (intersections.Count == 0)
             throw new InvalidOperationException("Parallel lines cannot form this corner.");
         var intersection = intersections[0];
-        var endA = a.Start.DistanceTo(firstPick) < a.End.DistanceTo(firstPick) ? a.Start : a.End;
-        var endB = b.Start.DistanceTo(secondPick) < b.End.DistanceTo(secondPick) ? b.Start : b.End;
+        var endA = ShouldKeepStart(segA, intersection, firstPick) ? a.Start : a.End;
+        var endB = ShouldKeepStart(segB, intersection, secondPick) ? b.Start : b.End;
         var u = (endA - intersection).Normalize();
         var v = (endB - intersection).Normalize();
         var angle = Math.Acos(Math.Clamp(u.Dot(v), -1, 1));
@@ -350,6 +398,7 @@ public static partial class CadCurveEditing
         var a = shapeA.Segments[0];
         var b = shapeB.Segments[0];
         CadPointD pa, pb, center = default;
+        bool keepStartA, keepStartB;
         if (fillet)
         {
             // Fillet centres lie on exact parallel lines or concentric circles.
@@ -372,6 +421,9 @@ public static partial class CadCurveEditing
                 throw new InvalidOperationException("No tangent fillet fits these curves; reduce the radius or change the picked sides.");
             var best = candidates.OrderBy(c => c.A.DistanceTo(pickA) + c.B.DistanceTo(pickB)).ThenBy(c => c.Center.X).ThenBy(c => c.Center.Y).First();
             (center, pa, pb) = best;
+            var cornerRef = TryFindCornerReference(a, b, pickA, pickB);
+            keepStartA = ShouldKeepStart(a, cornerRef ?? pa, pickA);
+            keepStartB = ShouldKeepStart(b, cornerRef ?? pb, pickB);
         }
         else
         {
@@ -379,24 +431,118 @@ public static partial class CadCurveEditing
             if (intersections.Count == 0)
                 throw new InvalidOperationException("These curves have no corner intersection.");
             var corner = intersections.OrderBy(p => p.DistanceTo(pickA) + p.DistanceTo(pickB)).First();
-            pa = ChamferPoint(a, corner, pickA, size);
-            pb = ChamferPoint(b, corner, pickB, secondDistance);
+            keepStartA = ShouldKeepStart(a, corner, pickA);
+            keepStartB = ShouldKeepStart(b, corner, pickB);
+            pa = ChamferPoint(a, corner, keepStartA, size);
+            pb = ChamferPoint(b, corner, keepStartB, secondDistance);
         }
         CadPlanarPrimitive connector;
         if (fillet)
         {
-            var angle = Math.Atan2(pa.Y - center.Y, pa.X - center.X);
-            var sweep = CadPlanarPrimitive.PositiveAngle(Math.Atan2(pb.Y - center.Y, pb.X - center.X) - angle);
-            if (sweep > Math.PI)
-                sweep -= Math.PI * 2;
-            connector = CadPlanarPrimitive.Arc(center, size, angle, sweep);
+            connector = CreateFilletArc(a, keepStartA, b, keepStartB, center, size, pa, pb);
         }
         else
             connector = CadPlanarPrimitive.Line(pa, pb);
         var replacements = trim
-            ? new[] { new CadCurveReplacement(first.Id, [KeepPickedEnd(a, pa, pickA)]), new CadCurveReplacement(second.Id, [KeepPickedEnd(b, pb, pickB)]) }
+            ? new[] { new CadCurveReplacement(first.Id, [KeepEnd(a, pa, keepStartA)]), new CadCurveReplacement(second.Id, [KeepEnd(b, pb, keepStartB)]) }
             : [];
         return new(replacements, [new(first.Id, new CadCurveShape([connector]).Validate())]);
+    }
+    private static CadPlanarPrimitive CreateFilletArc(
+        CadPlanarPrimitive first,
+        bool keepStartFirst,
+        CadPlanarPrimitive second,
+        bool keepStartSecond,
+        CadPointD center,
+        double radius,
+        CadPointD pa,
+        CadPointD pb)
+    {
+        var angleA = Math.Atan2(pa.Y - center.Y, pa.X - center.X);
+        var angleB = Math.Atan2(pb.Y - center.Y, pb.X - center.X);
+        var ccwSweep = CadPlanarPrimitive.PositiveAngle(angleB - angleA);
+        // The fillet leaves the first curve the way its kept part arrives, and meets the second the way its kept
+        // part goes on. Where both say which way round, they must agree; a full circle has no kept part and says
+        // nothing. Without one clear answer the fillet is the shorter arc.
+        var leaving = FilletTurn(first, keepStartFirst, center, radius, pa, arriving: true);
+        var meeting = FilletTurn(second, keepStartSecond, center, radius, pb, arriving: false);
+        var turn = leaving != 0 && meeting != 0 ? (leaving == meeting ? leaving : 0) : leaving + meeting;
+        var sweep = turn > 0 ? ccwSweep
+            : turn < 0 ? ccwSweep - Math.PI * 2
+            : ccwSweep > Math.PI ? ccwSweep - Math.PI * 2 : ccwSweep;
+        return CadPlanarPrimitive.Arc(center, radius, angleA, sweep);
+    }
+    /// <summary>
+    /// The way round the fillet centre (1 counter-clockwise, -1 clockwise) that runs on from the kept part of
+    /// <paramref name="primitive"/> through <paramref name="tangentPoint"/>, or 0 when it has no say.
+    /// </summary>
+    private static int FilletTurn(
+        CadPlanarPrimitive primitive, bool keepStart, CadPointD center, double radius, CadPointD tangentPoint, bool arriving)
+    {
+        if (IsFullCircle(primitive))
+            return 0;
+        var towards = TangentTowards(primitive, keepStart, tangentPoint);
+        var travel = arriving ? towards : towards * -1;
+        var dot = travel.Dot(new CadVectorD(-(tangentPoint.Y - center.Y), tangentPoint.X - center.X));
+        return Math.Abs(dot) > 1e-9 * radius ? Math.Sign(dot) : 0;
+    }
+    private static bool IsFullCircle(CadPlanarPrimitive primitive) =>
+        !primitive.IsLine && Math.Abs(primitive.Sweep) >= Math.PI * 2 - 1e-10;
+    /// <summary>The direction of travel along the kept part of <paramref name="primitive"/> as it reaches <paramref name="tangentPoint"/>.</summary>
+    private static CadVectorD TangentTowards(CadPlanarPrimitive primitive, bool keepStart, CadPointD tangentPoint)
+    {
+        if (primitive.IsLine)
+        {
+            var dir = (primitive.End - primitive.Start).Normalize();
+            return keepStart ? dir : dir * -1;
+        }
+        var theta = Math.Atan2(tangentPoint.Y - primitive.Center.Y, tangentPoint.X - primitive.Center.X);
+        var sign = Math.Sign(primitive.Sweep);
+        var forward = new CadVectorD(-Math.Sin(theta) * sign, Math.Cos(theta) * sign);
+        return keepStart ? forward : forward * -1;
+    }
+    private static CadPointD? TryFindCornerReference(CadPlanarPrimitive a, CadPlanarPrimitive b, CadPointD pickA, CadPointD pickB)
+    {
+        var intersections = CadPlanarGeometry.Intersections(a, b, a.IsLine, b.IsLine);
+        if (intersections.Count == 0)
+            return null;
+        return intersections.OrderBy(p => p.DistanceTo(pickA) + p.DistanceTo(pickB)).First();
+    }
+    private static bool ShouldKeepStart(CadPlanarPrimitive primitive, CadPointD corner, CadPointD pick)
+    {
+        if (IsFullCircle(primitive))
+        {
+            // A full circle has no ends, and its parameter starts wherever its seam happens to be: the kept side is
+            // the one the pick lies on, the shorter way round from the corner.
+            var cornerAngle = Math.Atan2(corner.Y - primitive.Center.Y, corner.X - primitive.Center.X);
+            var pickAngle = Math.Atan2(pick.Y - primitive.Center.Y, pick.X - primitive.Center.X);
+            return ShortestSignedAngle(cornerAngle, pickAngle) * Math.Sign(primitive.Sweep) < 0;
+        }
+        var tCorner = primitive.Parameter(corner);
+        if (tCorner > 1e-9 && tCorner < 1 - 1e-9)
+        {
+            var tPick = Math.Clamp(primitive.Parameter(pick), 0, 1);
+            if (!primitive.IsLine && !primitive.Contains(pick))
+                tPick = pick.DistanceTo(primitive.Start) < pick.DistanceTo(primitive.End) ? 0 : 1;
+            if (Math.Abs(tPick - tCorner) > 1e-9)
+                return tPick < tCorner;
+        }
+        else if (tCorner <= 1e-9)
+            return false;
+        else if (tCorner >= 1 - 1e-9)
+            return true;
+
+        return pick.DistanceTo(primitive.Start) < pick.DistanceTo(primitive.End);
+    }
+    private static double NormalizeClosedParameter(double parameter, bool closed, int segmentCount)
+    {
+        if (!closed)
+            return parameter;
+        if (parameter >= segmentCount - 1e-9 && parameter <= segmentCount + 1e-9)
+            return 0;
+        if (parameter < 0 && parameter >= -1e-9)
+            return 0;
+        return parameter;
     }
     private static IEnumerable<CadPlanarPrimitive> Loci(CadPlanarPrimitive p, double radius)
     {
@@ -414,21 +560,21 @@ public static partial class CadCurveEditing
     }
     private static CadPointD TangentPoint(CadPlanarPrimitive p, CadPointD center) =>
         p.IsLine ? p.At(p.Parameter(center)) : p.Center + (center - p.Center).Normalize() * p.Radius;
-    private static CadPointD ChamferPoint(CadPlanarPrimitive p, CadPointD intersection, CadPointD pick, double distance)
+    private static CadPointD ChamferPoint(CadPlanarPrimitive p, CadPointD intersection, bool keepStart, double distance)
     {
         var t = p.Parameter(intersection);
-        var retained = pick.DistanceTo(p.Start) < pick.DistanceTo(p.End) ? 0.0 : 1.0;
+        var retained = keepStart ? 0.0 : 1.0;
         var length = p.IsLine ? p.Start.DistanceTo(p.End) : p.Radius * Math.Abs(p.Sweep);
         var cut = t + Math.Sign(retained - t) * distance / length;
         if (cut <= 1e-10 || cut >= 1 - 1e-10 || Math.Abs(retained - t) * length <= distance + CadGeometryTolerance.Absolute)
             throw new InvalidOperationException("The chamfer distance exceeds the selected curve length.");
         return p.At(cut);
     }
-    private static CadCurveShape KeepPickedEnd(CadPlanarPrimitive p, CadPointD tangent, CadPointD pick)
+    private static CadCurveShape KeepEnd(CadPlanarPrimitive p, CadPointD tangent, bool keepStart)
     {
         var t = p.Parameter(tangent);
         var shape = new CadCurveShape([p]);
-        return pick.DistanceTo(p.Start) < pick.DistanceTo(p.End) ? Slice(shape, 0, t) : Slice(shape, t, 1);
+        return keepStart ? Slice(shape, 0, t) : Slice(shape, t, 1);
     }
     public static StyleId? GraphicStyle(CadEntity entity) => entity.GetGraphicStyleId();
     private static double NearestParameter(CadCurveShape shape, CadPointD pick)

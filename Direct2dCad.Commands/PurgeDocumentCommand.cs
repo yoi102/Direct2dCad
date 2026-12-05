@@ -29,6 +29,11 @@ public sealed class PurgeDocumentCommand : ICadCommand
     private readonly List<CadStyle> _removedStyles = [];
     private readonly List<CadHatchPatternDefinition> _removedHatchPatterns = [];
     private readonly List<CadLineTypeDefinition> _removedLineTypes = [];
+    private readonly List<CadDetachedBlockDefinition> _activeBlocks = [];
+    private readonly List<RemovedLayer> _activeLayers = [];
+    private readonly List<CadStyle> _activeStyles = [];
+    private readonly List<CadHatchPatternDefinition> _activeHatchPatterns = [];
+    private readonly List<CadLineTypeDefinition> _activeLineTypes = [];
     private bool _executed;
 
     /// <param name="protectedStyleIds">
@@ -55,11 +60,11 @@ public sealed class PurgeDocumentCommand : ICadCommand
 
     public string Name => "Purge Unused";
 
-    public int PurgedBlockCount => _removedBlocks.Count;
-    public int PurgedLayerCount => _removedLayers.Count;
-    public int PurgedStyleCount => _removedStyles.Count;
-    public int PurgedHatchPatternCount => _removedHatchPatterns.Count;
-    public int PurgedLineTypeCount => _removedLineTypes.Count;
+    public int PurgedBlockCount => _activeBlocks.Count;
+    public int PurgedLayerCount => _activeLayers.Count;
+    public int PurgedStyleCount => _activeStyles.Count;
+    public int PurgedHatchPatternCount => _activeHatchPatterns.Count;
+    public int PurgedLineTypeCount => _activeLineTypes.Count;
     public int TotalPurgedCount =>
         PurgedBlockCount + PurgedLayerCount + PurgedStyleCount + PurgedHatchPatternCount + PurgedLineTypeCount;
 
@@ -129,6 +134,11 @@ public sealed class PurgeDocumentCommand : ICadCommand
             throw;
         }
 
+        _activeBlocks.AddRange(_removedBlocks);
+        _activeLayers.AddRange(_removedLayers);
+        _activeStyles.AddRange(_removedStyles);
+        _activeHatchPatterns.AddRange(_removedHatchPatterns);
+        _activeLineTypes.AddRange(_removedLineTypes);
         _executed = true;
         return BuildChangeSet(undo: false);
     }
@@ -245,8 +255,17 @@ public sealed class PurgeDocumentCommand : ICadCommand
 
     private CadDocumentChangeSet Redo(CadDocument document, Keep keep)
     {
-        if (TotalPurgedCount == 0)
+        if (_removedBlocks.Count == 0 && _removedLayers.Count == 0 && _removedStyles.Count == 0 &&
+            _removedHatchPatterns.Count == 0 && _removedLineTypes.Count == 0)
+        {
             return CadDocumentChangeSet.Empty;
+        }
+
+        var redoneBlocks = new List<CadDetachedBlockDefinition>();
+        var redoneLayers = new List<RemovedLayer>();
+        var redoneStyles = new List<CadStyle>();
+        var redoneHatchPatterns = new List<CadHatchPatternDefinition>();
+        var redoneLineTypes = new List<CadLineTypeDefinition>();
 
         // What must stay is asked again: an item protected or used since the undo stays, and so does whatever it
         // needs (a kept block's nested blocks, a kept layer's default style, a kept style's pattern and line type).
@@ -256,34 +275,49 @@ public sealed class PurgeDocumentCommand : ICadCommand
             {
                 var blockId = _removedBlocks[i].Definition.Id;
                 if (document.Blocks.ContainsKey(blockId) && keep.BlockId != blockId && !document.IsBlockReferenced(blockId))
-                    _removedBlocks[i] = document.DetachBlockDefinition(blockId);
+                {
+                    var detached = document.DetachBlockDefinition(blockId);
+                    _removedBlocks[i] = detached;
+                    redoneBlocks.Add(detached);
+                }
             }
-            foreach (var (layer, _) in _removedLayers)
+            foreach (var removedLayer in _removedLayers)
             {
+                var (layer, _) = removedLayer;
                 if (document.Layers.ContainsKey(layer.Id) && keep.LayerId != layer.Id &&
                     !document.HasEntitiesOnLayer(layer.Id) && document.Layers.Count > 1)
                 {
                     document.RemoveLayer(layer.Id);
                     document.DocumentSettings.LayerDrawingPriority.RemovePriority(layer.Id);
+                    redoneLayers.Add(removedLayer);
                 }
             }
             var stylesInUse = document.GetLiveStyleIdsInUse();
             foreach (var style in _removedStyles)
             {
                 if (document.Styles.ContainsKey(style.Id) && !keep.StyleIds.Contains(style.Id) && !stylesInUse.Contains(style.Id))
-                    document.RemoveStyleCore(style.Id);
+                {
+                    if (document.RemoveStyleCore(style.Id))
+                        redoneStyles.Add(style);
+                }
             }
             var patternsInUse = document.GetHatchPatternIdsInUse();
             foreach (var pattern in _removedHatchPatterns)
             {
                 if (document.HatchPatterns.ContainsKey(pattern.Id) && !patternsInUse.Contains(pattern.Id))
-                    document.RemoveHatchPatternCore(pattern.Id);
+                {
+                    if (document.RemoveHatchPatternCore(pattern.Id))
+                        redoneHatchPatterns.Add(pattern);
+                }
             }
             var lineTypesInUse = document.GetLineTypeIdsInUse();
             foreach (var lineType in _removedLineTypes)
             {
                 if (document.LineTypes.ContainsKey(lineType.Id) && !lineTypesInUse.Contains(lineType.Id))
-                    document.RemoveLineTypeCore(lineType.Id);
+                {
+                    if (document.RemoveLineTypeCore(lineType.Id))
+                        redoneLineTypes.Add(lineType);
+                }
             }
         }
         catch
@@ -291,6 +325,17 @@ public sealed class PurgeDocumentCommand : ICadCommand
             Restore(document);
             throw;
         }
+
+        _activeBlocks.Clear();
+        _activeBlocks.AddRange(redoneBlocks);
+        _activeLayers.Clear();
+        _activeLayers.AddRange(redoneLayers);
+        _activeStyles.Clear();
+        _activeStyles.AddRange(redoneStyles);
+        _activeHatchPatterns.Clear();
+        _activeHatchPatterns.AddRange(redoneHatchPatterns);
+        _activeLineTypes.Clear();
+        _activeLineTypes.AddRange(redoneLineTypes);
 
         return BuildChangeSet(undo: false);
     }
@@ -311,16 +356,16 @@ public sealed class PurgeDocumentCommand : ICadCommand
         if (TotalPurgedCount == 0)
             return CadDocumentChangeSet.Empty;
 
-        var blockEntityIds = _removedBlocks.SelectMany(b => b.Entities.Select(e => e.Id)).ToArray();
+        var blockEntityIds = _activeBlocks.SelectMany(b => b.Entities.Select(e => e.Id)).ToArray();
         var changes = blockEntityIds.Length > 0
             ? CadDocumentChangeSet.ForEntities(blockEntityIds, undo ? CadEntityChangeKind.Created : CadEntityChangeKind.Deleted)
             : CadDocumentChangeSet.Empty;
 
-        if (_removedBlocks.Count > 0)
+        if (_activeBlocks.Count > 0)
             changes = changes.WithDocumentStructureChanged();
-        if (_removedLayers.Count > 0)
+        if (_activeLayers.Count > 0)
             changes = changes.WithTableChanges(CadDocumentTableChangeKind.LayerMetadata);
-        if (_removedStyles.Count > 0 || _removedHatchPatterns.Count > 0 || _removedLineTypes.Count > 0)
+        if (_activeStyles.Count > 0 || _activeHatchPatterns.Count > 0 || _activeLineTypes.Count > 0)
             changes = changes.WithTableChanges(CadDocumentTableChangeKind.Styles);
         return changes;
     }

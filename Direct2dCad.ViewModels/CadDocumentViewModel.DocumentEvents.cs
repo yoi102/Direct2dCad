@@ -94,7 +94,7 @@ public partial class CadDocumentViewModel
         if (e.SelectionChanged)
         {
             PruneSelectionToFilter();
-            RaiseInteractionStateChanged();
+            RaiseInteractionStateChanged(includeSnapSettings: false);
         }
     }
 
@@ -114,9 +114,11 @@ public partial class CadDocumentViewModel
             name));
     }
 
-    private void RaiseInteractionStateChanged(bool clearBlockDefinitionSelection = false)
+    private void RaiseInteractionStateChanged(
+        bool clearBlockDefinitionSelection = false,
+        bool includeSnapSettings = true)
     {
-        NotifyDrawingUx();
+        NotifyDrawingUx(includeSnapSettings);
         OnPropertyChanged(nameof(SelectionCountDisplay));
         _interactionStateChangedPublisher.Publish(
             new CadDocumentInteractionStateChangedMessage(

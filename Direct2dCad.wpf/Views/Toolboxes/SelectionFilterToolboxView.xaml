@@ -38,7 +38,7 @@
                         <DataTemplate>
                             <CheckBox HorizontalAlignment="Center"
                                       VerticalAlignment="Center"
-                                      IsThreeState="True"
+                                      IsThreeState="False"
                                       IsChecked="{Binding DataContext.AreAllTypesEnabled,
                                                           RelativeSource={RelativeSource AncestorType=DataGrid},
                                                           Mode=TwoWay,

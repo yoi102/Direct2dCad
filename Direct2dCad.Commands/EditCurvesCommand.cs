@@ -12,8 +12,10 @@ namespace Direct2dCad.Commands;
 public sealed class EditCurvesCommand(string name, CadCurveEditPlan plan) : ICadCommand
 {
     private readonly Dictionary<EntityId, CadCurveShape> _originals = [];
+    private readonly Dictionary<EntityId, StyleId?> _originalFills = [];
     private readonly List<EntityId> _created = [];
     private readonly HashSet<EntityId> _modified = [];
+    private readonly HashSet<EntityId> _fillCleared = [];
     public string Name => name;
     public IReadOnlyList<EntityId> ResultEntityIds { get; private set; } = [];
     public CadDocumentChangeSet Execute(CadDocument document)
@@ -25,7 +27,10 @@ public sealed class EditCurvesCommand(string name, CadCurveEditPlan plan) : ICad
             CadEntityAccessPolicy.EnsureEditable(document, entity);
             CadEntityAccessPolicy.EnsureCanAddToLayer(document, entity.LayerId);
             if (!_originals.ContainsKey(id))
+            {
                 _originals[id] = CadCurveShape.From(entity);
+                _originalFills[id] = entity.GetFillStyleId();
+            }
         }
         foreach (var shape in plan.Replacements.SelectMany(r => r.Shapes).Concat(plan.Creations.Select(c => c.Shape)))
             shape.Validate();
@@ -37,7 +42,11 @@ public sealed class EditCurvesCommand(string name, CadCurveEditPlan plan) : ICad
             {
                 var entity = document.GetEntity(replacement.SourceId);
                 if (_modified.Contains(entity.Id))
+                {
+                    if (_originalFills[entity.Id] is not null && !replacement.Shapes[0].Closed)
+                        _fillCleared.Add(entity.Id);
                     Apply(entity, replacement.Shapes[0]);
+                }
                 else
                     entity.Erase();
             }
@@ -66,7 +75,11 @@ public sealed class EditCurvesCommand(string name, CadCurveEditPlan plan) : ICad
             {
                 var entity = document.GetEntity(replacement.SourceId);
                 if (_modified.Contains(entity.Id))
+                {
+                    if (_originalFills[entity.Id] is not null && !replacement.Shapes[0].Closed)
+                        _fillCleared.Add(entity.Id);
                     Apply(entity, replacement.Shapes[0]);
+                }
                 else
                     entity.Erase();
             }
@@ -78,11 +91,17 @@ public sealed class EditCurvesCommand(string name, CadCurveEditPlan plan) : ICad
             foreach (var id in _created)
                 document.RemoveEntity(id);
             foreach (var id in _modified)
-                Apply(document.GetEntity(id), _originals[id]);
+            {
+                var entity = document.GetEntity(id);
+                Apply(entity, _originals[id]);
+                if (entity is ICadFillStyledEntity)
+                    entity.SetFillStyleId(_originalFills[id]);
+            }
             foreach (var replacement in plan.Replacements)
                 document.GetEntity(replacement.SourceId).Restore();
             _created.Clear();
             _modified.Clear();
+            _fillCleared.Clear();
             throw;
         }
     }
@@ -93,7 +112,11 @@ public sealed class EditCurvesCommand(string name, CadCurveEditPlan plan) : ICad
             var entity = document.GetEntity(replacement.SourceId);
             entity.Restore();
             if (_modified.Contains(entity.Id))
+            {
                 Apply(entity, _originals[entity.Id]);
+                if (entity is ICadFillStyledEntity)
+                    entity.SetFillStyleId(_originalFills[entity.Id]);
+            }
         }
         foreach (var id in _created)
             document.GetEntity(id).Erase();
@@ -103,7 +126,9 @@ public sealed class EditCurvesCommand(string name, CadCurveEditPlan plan) : ICad
     {
         var changes = plan.Replacements.Select(replacement => new CadEntityChange(replacement.SourceId,
             _modified.Contains(replacement.SourceId)
-                ? CadEntityChangeKind.Geometry | CadEntityChangeKind.Appearance
+                ? (_fillCleared.Contains(replacement.SourceId)
+                    ? CadEntityChangeKind.Geometry | CadEntityChangeKind.Appearance | CadEntityChangeKind.Fill
+                    : CadEntityChangeKind.Geometry | CadEntityChangeKind.Appearance)
                 : undo ? CadEntityChangeKind.Created : CadEntityChangeKind.Deleted));
         var results = _created.Select(id => new CadEntityChange(id,
             undo ? CadEntityChangeKind.Deleted : CadEntityChangeKind.Created));
@@ -170,6 +195,8 @@ public sealed class EditCurvesCommand(string name, CadCurveEditPlan plan) : ICad
             case CadPolyline e:
                 e.ReplacePoints(Points(shape));
                 e.SetClosed(shape.Closed);
+                if (!shape.Closed)
+                    e.SetFillStyleId(null);
                 break;
             case CadCompositePath e:
                 e.ReplaceGeometry(
@@ -177,6 +204,8 @@ public sealed class EditCurvesCommand(string name, CadCurveEditPlan plan) : ICad
                     shape.Segments.Select<CadPlanarPrimitive, CadCompositePathSegment>(
                         s => s.IsLine ? new CadCompositeLineSegment(s.End) : new CadCompositeArcSegment(s.Center, s.Sweep)),
                     shape.Closed);
+                if (!shape.Closed)
+                    e.SetFillStyleId(null);
                 break;
         }
     }

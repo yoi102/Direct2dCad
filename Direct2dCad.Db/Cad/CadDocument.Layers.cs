@@ -146,6 +146,11 @@ public sealed partial class CadDocument
         return result;
     }
 
+    internal IReadOnlyList<EntityId> GetAllEntityIdsOnLayer(LayerId layerId) =>
+        _entityIdsByLayer.TryGetValue(layerId, out var entityIds)
+            ? entityIds.ToArray()
+            : [];
+
     public int GetEntityCountOnLayer(LayerId layerId) =>
         _liveEntityCountByLayer.GetValueOrDefault(layerId);
 

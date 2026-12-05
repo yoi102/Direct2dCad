@@ -60,9 +60,15 @@ public sealed partial class CadToolCommandLineService
         if (name == "DIST")
         {
             if (arguments.Length != 2) return Failure(help);
-            var points = arguments.Select(argument => CadCommandLinePointParser.TryParse(argument, null, unit, out var point, out var error)
-                ? new { x = point.X, y = point.Y } : throw new ArgumentException(error)).ToArray();
-            payload["points"] = points;
+            if (!CadCommandLinePointParser.TryParse(arguments[0], null, unit, out var firstPoint, out var firstError))
+                throw new ArgumentException(firstError);
+            if (!CadCommandLinePointParser.TryParse(arguments[1], firstPoint, unit, out var secondPoint, out var secondError))
+                throw new ArgumentException(secondError);
+            payload["points"] = new[]
+            {
+                new { x = firstPoint.X, y = firstPoint.Y },
+                new { x = secondPoint.X, y = secondPoint.Y }
+            };
         }
         else
         {

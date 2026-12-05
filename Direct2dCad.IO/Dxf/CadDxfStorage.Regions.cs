@@ -52,15 +52,23 @@ public sealed partial class CadDxfStorage
         var scale = hatch.HatchScale * factor;
         CadVectorD Place(CadVectorD v) => new((v.X * cos - v.Y * sin) * scale, (v.X * sin + v.Y * cos) * scale);
         // Degrees from radians carry noise (30 becomes 29.999999999999996) that would otherwise be written as is.
-        static double Degrees(double value) => Math.Round(value, 9);
-        var angle = hatch.HatchAngle * 180 / Math.PI;
+        static double Degrees(double value)
+        {
+            var normalized = Math.Round(value % 360.0, 9);
+            if (normalized < 0)
+                normalized += 360.0;
+            return normalized >= 360.0 || normalized == 0 ? 0.0 : normalized;
+        }
+        var angle = Degrees(hatch.HatchAngle * 180 / Math.PI);
         fill = new(
             hatch.ForegroundColor,
             PatternName(pattern.Name),
             hatch.HatchScale,
-            Degrees(angle),
+            angle,
             pattern.Lines.Select(line => new DxfHatchLine(
-                Degrees(line.Angle + angle),
+                // From the hatch angle as written, so that a reader taking 53 - 52 gets the pattern's own angle
+                // back (wrapping each on its own turned 45 into -315 for a hatch at 330).
+                Math.Round(angle + line.Angle, 9),
                 new CadPointD(origin.X * factor, origin.Y * factor) + Place(line.Origin - CadPointD.Origin),
                 Place(line.Offset),
                 line.DashPattern.Select(dash => dash * scale).ToArray())).ToArray());
@@ -184,16 +192,23 @@ public sealed partial class CadDxfStorage
     /// </summary>
     private static (double Scale, CadPointD Origin) SphereLayout(double angle, CadVectorD center, double radius, CadRectD frame)
     {
-        if (!HasArea(frame))
+        if (!HasArea(frame) || !double.IsFinite(angle) || !double.IsFinite(radius))
             return (2 * radius, CadPointD.Origin);
         var side = AutoCadSquareSide(angle, frame);
         var larger = Math.Max(frame.Width, frame.Height);
+        if (!double.IsFinite(side) || !(side > 0) || !double.IsFinite(larger) || !(larger > 0))
+            return (2 * radius, CadPointD.Origin);
         var cos = Math.Cos(angle);
         var sin = Math.Sin(angle);
         var x = (center.X * cos - center.Y * sin) * side;
         var y = (center.X * sin + center.Y * cos) * side;
         // Our last stop lies half the frame times the scale from the centre.
-        return (2 * radius * side / larger, new CadPointD(x * frame.Width / larger, y * frame.Height / larger));
+        var scale = 2 * radius * side / larger;
+        var originX = x * frame.Width / larger;
+        var originY = y * frame.Height / larger;
+        if (!double.IsFinite(scale) || !double.IsFinite(originX) || !double.IsFinite(originY))
+            return (2 * radius, CadPointD.Origin);
+        return (scale, new CadPointD(originX, originY));
     }
 
     /// <summary>Whether <paramref name="gradient"/> is laid out as <see cref="SphereLayout"/> lays out that sphere.</summary>

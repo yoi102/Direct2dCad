@@ -220,7 +220,8 @@ internal sealed class Direct2DEntityRenderer(
                 useLevelOfDetailStrokeStyle);
             if (!hasGraphicLineType &&
                 Direct2DVisiblePolylineStroke.TryDraw(context, resourceCache.Factory, entity,
-                    geometry, resources, viewport, strokeBrush, resolvedStrokeWidth, strokeStyle, lineTypeOverride))
+                    geometry, resources, viewport, strokeBrush, resolvedStrokeWidth, strokeStyle, lineTypeOverride,
+                    styleResources.IsRecordingCommandList))
                 return;
             // A custom graphic line type is not part of the realization key. Do
             // not reuse a realization built for another dash pattern; draw it
@@ -723,9 +724,10 @@ internal sealed class Direct2DEntityRenderer(
         context.Transform = CreateWorldRotationTransform(text.RotationRadians, text.Position, previousTransform);
         // The style's width factor and oblique angle, which the measured bounds include.
         var widthAndShear = Direct2DTextServices.ResolveWidthAndShear(document, text.TextStyleId);
-        // The print control rasterizes a layout clip under a rotated or slanted transform (rotated text, oblique
-        // styles, rotated layout viewports); vector output relies on the axis-aligned clip to the bounds alone.
-        var textOptions = styleResources.IsVectorOutput ? DrawTextOptions.None : DrawTextOptions.Clip;
+        // DrawTextClipped already pushes an axis-aligned clip to text.TextBounds (which includes glyph overhangs).
+        // DrawTextOptions.Clip clips to the layout origin box (0..maxWidth) and would slice off left/top italic overhangs
+        // and force print-control rasterization under rotated or slanted transforms.
+        const DrawTextOptions textOptions = DrawTextOptions.None;
         try
         {
             if (text.IsInverted)

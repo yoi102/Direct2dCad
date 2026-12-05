@@ -207,6 +207,70 @@ Hardening after 0.2.1: a review of rendering, files, editing, the AI assistant, 
   later changes to that layer and its default style.
 - A dashed line type no longer disappears on screen, on paper and in move/copy/paste previews when the entity has its
   own caps, join or dash style: the line type gives the dashes and the entity's caps and join still apply.
+- Code review remediation (Phases 1-5):
+  - Security & storage: `save_document` with an explicit `file_path` no longer overwrites the open file without
+    `overwrite=true`; layouts with paper dimensions <= 20 mm round-trip cleanly; `.d2cad` validates non-entity finite
+    values, enforces dimension JSON size bounds and skips newer unknown sections before decode; `ARRAY` runs in O(N);
+    DXF skips group `999` comments while counting them toward the group budget; SVG/PDF enforce document-wide hatch
+    line and block-instance budgets.
+  - GPU & print reliability: D3D9 device-loss classification, render-target resize/recreation recovery and disposed
+    worker target guards; Avalonia print preview recovers when the default printer fails or switching printers throws;
+    `PrintJobStatusSink` uses an atomic `TaskCompletionSource` to eliminate COM callback disposal races; custom driver
+    paper/DPI settings survive preview validation in both hosts; `CadPrintPages.Outward` clamps against 32-bit overflow.
+  - CAD core & transforms: centered linear gradients on asymmetric shapes and hatch fills now transform consistently
+    under `ROTATE`, `SCALE` and `MIRROR` (including 90-degree quarter-turns); `CreateBlockCommand` and `EXPLODE`
+    preserve associative dimensions across block creation and non-zero base points; changing a block base point or
+    pasting into a referenced block updates `CadSpatialIndex` immediately; locked/frozen layer checks, collinear
+    `Offset`, exact `Trim`, major-arc `Fillet`, fill clearing when opening closed curves, layer-0 block snapping/hit
+    padding, `MatchProperties`, `SetEntityColorSource`, `Purge`, `SetDimension` and region/spline tolerances hardened.
+  - Rendering, SVG/PDF & DXF fidelity: `CadText` geometry cache updates reliably on style/height/text edits; transient
+    text preview avoids premature clipping; paper-space overlays use paper-space options; dense dashed hatch tiles
+    collapse analytically; vector export expands custom line-type dots, guards elongated gradient matrices, `NaN`
+    margins, font backslashes, colliding PDF `/Bounds` and all-zero dash arrays; DXF emits a synthetic Layer `0` when
+    deleted, forces continuous dimension strokes, writes multi-line `MTEXT` and styled `TEXT` (41/51), preserves
+    `370 = 0` line weight, unsigned 32-bit `420` colors, `MTEXT` trailing spaces/Unicode escapes, `ByBlock` on Layer 0,
+    coincident-vertex bulges and `452 = 1` single-color gradients; `.d2cad` handles renamed default Layer `0`.
+  - UI parity, ViewModels, AI/MCP & CI: property panel shows and preserves gradient fills (`FillStyleOptionKind.Gradient`)
+    in single and multi-selection; Avalonia preserves multi-line `TextBox` (`AcceptsReturn`/`MinHeight`) and Tunnel
+    terminal history navigation with safe clipboard error handling; two-state checkboxes across WPF/Avalonia filters
+    and multi-entity properties; direct layout switch from block editing preserves model-space viewport; toggling
+    `MirrorKeepSource` prunes locked targets; headless `CadToolDocumentSession` parity; `SessionMcpUserSettingsStore`
+    keeps launch-only tokens off disk when changing port/enabled; LM Studio rolls back orphaned user messages on
+    pre-reply failure; `SCRIPT` enforces `CadToolPathPolicy`, localizes errors and tracks `OPEN_RECOVERY_COPY`;
+    `DUP`/`_HELP`/relative `DIST`/accurate `ERASE` count; `export to/as png` tool selection; `set_graphic_style_properties`
+    reports affected entities and layers; MCP stdio reports `401`/`403` cleanly and skips option values in CLI parsing;
+    `publish-windows.ps1 -HeadlessValidation` skips physical-GPU offscreen check and keeps smoke PNGs out of user ZIPs;
+    PR CI runs `Test-GeneratedViews.ps1`.
+- Code review remediation (Pass 2, Batches A-D):
+  - GPU, Direct2D rendering & printing: tracked device generation so `Direct2DImageRenderHost.SetSize` rebinds renderer
+    resources and resumes background/visible cache preparation after recoverable device loss; added device-loss recovery
+    across cache prep, interaction preview and `RenderCore`; guarded `Direct2DHatchRenderer.DrawDashedLine` against
+    sub-threshold/non-advancing dash loops; serialized DXGI keyed-mutex acquisition and deferred cleanup past `EndDraw()`
+    in multi-device rendering; fixed squared zoom (`zoom²`) realization scale in parallel batches; keyed block command-list
+    cache by effective background color, cleared dependency maps, invalidated negative cacheability on `Fill`/`Visibility`
+    edits and skipped replay under shear transforms; preserved rotation/mirroring in `Direct2DOleRenderer`, exact right/bottom
+    overhangs in `Direct2DTextServices.TryMeasureTextBounds`, `DrawGripHandles` in layout rendering, safe `Direct2DVectorPage`
+    teardown and driver-resolved DPI with bounded `DEVMODE` copies in Avalonia printing.
+  - CAD core, geometry, editing & performance: hardened `CadRegionBoolean` pinch-cycle tracing and scale-aware tolerances;
+    fixed full-circle `CadArc` closed-curve handling, normalized closed `Trim`, rejected inverted arc `Offset` sweeps and
+    selected `Fillet`/`Chamfer` kept sides relative to corner intersections; preserved custom/`ByLayer` `CadDimension`
+    line weights and eliminated per-frame preview document allocations; guarded `DeleteLayerCommand` against read-only
+    documents, locked layers and locked live entities via indexed lookup; prevented lingering `FillStyleId` on open curves
+    in `MatchProperties` and curve-opening commands; fixed closed-spline coincidence, trailing zero-length NURBS spans,
+    rotated `CadText`/`CadShapeText` grip editing, `CadDimension` stroke hit-testing, layout paper-space block cleanup,
+    block finite/rollback/reference validation and single-pass `Undo` / `ARRAY` scaling.
+  - IO, DXF, SVG/PDF export, recovery & EXIF: fixed double-premultiplied semi-transparent `CadImage` pixels in SVG/PDF,
+    multi-stop PDF gradient `/Bounds` filtering, sub-precision dash guards and shared `CadImage` XObject deduplication;
+    fixed DXF 4-byte UTF-8 boundary sizing, `MTEXT` backslash escaping and single-pass case-insensitive Unicode decoding,
+    `$ACADVER` trimming, `TEXT` oblique clamping / long-text `MTEXT` fallback and `ReadHatch` error cleanup; hardened
+    `.d2cad` validation and error translation, `CadRecoveryStore` path/flush/lease/retention handling, `CadDocumentSaveSession`
+    lifetime synchronization and 8-orientation EXIF import in both WPF and Avalonia.
+  - ViewModels, AI/Codex, dual-host UI & scripts: preserved `Snap` and `Grid.SnapSpacingX/Y` in document settings; guarded
+    `CadViewport` and `FitViewportBoundsCommand` against `Infinity`/`NaN` overflow; fixed LM Studio per-read idle timeouts
+    and avoided fabricating `{}` tool arguments on truncated streams; cleared Avalonia `_retainedDocumentTab` references;
+    blocked read-only block edits across UI and headless tools; dispatched WPF dialogs safely and scoped progress-dialog
+    closing; qualified AI fill style names with invariant formatting; normalized Codex tool arguments and guarded dispatcher
+    shutdown; aligned Avalonia `OpenContainingFolder` with WPF and added `powershell.exe` fallback in `Install-Local.ps1`.
 
 ## [0.2.1] - 2026-11-17
 

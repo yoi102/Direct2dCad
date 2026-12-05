@@ -123,12 +123,16 @@ internal sealed class Direct2DBlockDefinitionCommandListCache(
         return true;
     }
 
-    public void ApplyChanges(CadDocumentChangeSet changes)
+    /// <param name="contentSettingsChanged">
+    /// Whether a view settings change touched what recordings depend on (see Direct2DContentSettings). Snap, grid and
+    /// origin settings raise the same change and leave every recording valid.
+    /// </param>
+    public void ApplyChanges(CadDocumentChangeSet changes, bool contentSettingsChanged)
     {
         ThrowIfDisposed();
         if (!changes.DocumentChanged)
             return;
-        if (changes.AffectsDocumentStructure || changes.AffectsLayerOrder)
+        if (changes.AffectsDocumentStructure || changes.AffectsLayerOrder || contentSettingsChanged)
         {
             Clear();
             return;

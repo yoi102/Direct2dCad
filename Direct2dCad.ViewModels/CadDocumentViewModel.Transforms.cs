@@ -65,6 +65,8 @@ public partial class CadDocumentViewModel
 
     partial void OnMirrorKeepSourceChanged(bool value)
     {
+        if (CadCanvasToolMode == CadCanvasToolMode.Mirror)
+            PruneTransformTargets();
         NotifyEditUx();
         RequestOverlayRender();
     }

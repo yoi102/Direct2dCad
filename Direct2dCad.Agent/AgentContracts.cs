@@ -34,6 +34,21 @@ public sealed class AgentConversation
 
     public void Clear() => _messages.Clear();
 
+    /// <summary>
+    /// Rolls back a just-added user turn if the request failed or was cancelled before any assistant or tool
+    /// message was recorded, preventing consecutive user turns from violating strict role-alternating chat APIs.
+    /// </summary>
+    public void RemoveTrailingUserMessage(int expectedCount)
+    {
+        if (_messages.Count == expectedCount &&
+            expectedCount > 0 &&
+            _messages[^1].Role == AiChatRole.User &&
+            !_messages[^1].IsToolResultAttachment)
+        {
+            _messages.RemoveAt(_messages.Count - 1);
+        }
+    }
+
     // A plain reply keeps no tool-call list at all, so it is never sent as "tool_calls": [].
     internal void AddAssistant(AiChatCompletion completion) =>
         _messages.Add(AiChatMessage.Assistant(

@@ -1,6 +1,7 @@
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
+using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 
@@ -35,11 +36,17 @@ internal sealed class CadGradientFillTransform
 
     // Read before the geometry changed; dropped once the first run has used it.
     private List<Captured>? _captured;
+    private List<CapturedHatch>? _capturedHatches;
     private Retarget[] _changes = [];
-    private CadGradientFillStyle[] _createdStyles = [];
+    private CadStyle[] _createdStyles = [];
+    private CadHatchPatternDefinition[] _createdHatchPatterns = [];
     private bool _applied;
 
-    private CadGradientFillTransform(List<Captured>? captured) => _captured = captured;
+    private CadGradientFillTransform(List<Captured>? captured, List<CapturedHatch>? capturedHatches)
+    {
+        _captured = captured;
+        _capturedHatches = capturedHatches;
+    }
 
     /// <summary>
     /// A transform command's changes to <paramref name="entityIds"/>, <paramref name="kind"/> for each, with their fill
@@ -59,24 +66,35 @@ internal sealed class CadGradientFillTransform
         return fills.CreatedStyles ? changes.WithTableChanges(CadDocumentTableChangeKind.Styles) : changes;
     }
 
-    /// <summary>True when the transform made styles, which its undo removes and its redo adds back.</summary>
-    public bool CreatedStyles => _createdStyles.Length > 0;
+    /// <summary>True when the transform made styles or hatch patterns, which its undo removes and its redo adds back.</summary>
+    public bool CreatedStyles => _createdStyles.Length > 0 || _createdHatchPatterns.Length > 0;
 
     /// <summary>
-    /// Reads, before their geometry changes, the frames of the entities whose gradient a transform can move: every
-    /// linear gradient and every off-centre one. A centred radial gradient stays centred on its frame and the same
-    /// share of it under any transform, so it is left as it is.
+    /// Reads, before their geometry changes, the frames of the entities whose gradient or hatch fill a transform can
+    /// move: every linear gradient, every off-centre gradient, and every hatch fill. A centred radial gradient stays
+    /// centred on its frame and the same share of it under any transform, so it is left as it is.
     /// </summary>
     public static CadGradientFillTransform Capture(CadDocument document, IEnumerable<EntityId> entityIds)
     {
         ArgumentNullException.ThrowIfNull(document);
         List<Captured>? captured = null;
+        List<CapturedHatch>? capturedHatches = null;
         foreach (var id in entityIds)
         {
             var entity = document.GetEntity(id);
             if (entity.GetFillStyleId() is not { } styleId ||
-                !document.TryGetStyle(styleId, out var style) ||
-                style is not CadGradientFillStyle gradient ||
+                !document.TryGetStyle(styleId, out var style))
+            {
+                continue;
+            }
+
+            if (style is CadHatchFillStyle hatch)
+            {
+                (capturedHatches ??= []).Add(new CapturedHatch(id, hatch, CadFillFrame.Of(entity, hatch.Id)));
+                continue;
+            }
+
+            if (style is not CadGradientFillStyle gradient ||
                 gradient is { GradientKind: CadGradientKind.Radial, IsCentered: true } ||
                 gradient.IsSolid)
             {
@@ -86,20 +104,25 @@ internal sealed class CadGradientFillTransform
             (captured ??= []).Add(new Captured(
                 id, gradient, CadGradientFillLayout.GetFrameBounds(entity), CadGradientFillLayout.GetFrameToOwner(entity)));
         }
-        return new CadGradientFillTransform(captured);
+        return new CadGradientFillTransform(captured, capturedHatches);
     }
 
     /// <summary>
     /// Once the captured entities' geometry has moved by <paramref name="transform"/> (a turn, uniform scale or
     /// mirror, as a point maps through <see cref="CadMatrixD.TransformPoint"/>), points each at the style that draws its
-    /// gradient moved the same way. A redo points them at the same styles again, adding back those it made. A failure
-    /// leaves every fill as it was.
+    /// gradient or hatch moved the same way. A redo points them at the same styles again, adding back those it made. A
+    /// failure leaves every fill as it was.
     /// </summary>
     public void Apply(CadDocument document, CadMatrixD transform)
     {
         ArgumentNullException.ThrowIfNull(document);
         if (_applied)
         {
+            foreach (var pattern in _createdHatchPatterns)
+            {
+                if (!document.HatchPatterns.ContainsKey(pattern.Id))
+                    document.AddHatchPatternCore(pattern);
+            }
             foreach (var style in _createdStyles)
             {
                 if (!document.Styles.ContainsKey(style.Id))
@@ -110,60 +133,106 @@ internal sealed class CadGradientFillTransform
             return;
         }
 
-        if (_captured is not { } captured)
+        if (_captured is null && _capturedHatches is null)
         {
             _applied = true;
             return;
         }
 
         var styles = new StyleFinder(document);
+        var hatches = _capturedHatches is null ? null : new HatchStyleFinder(document);
         var changes = new List<Retarget>();
         try
         {
-            foreach (var item in captured)
+            if (_captured is { } captured)
             {
-                var entity = document.GetEntity(item.EntityId);
-                var styleId = styles.FindOrCreate(item.Gradient, Solve(item, entity, transform));
-                if (styleId == item.Gradient.Id)
-                    continue;
-                entity.SetFillStyleId(styleId);
-                changes.Add(new Retarget(item.EntityId, item.Gradient.Id, styleId));
+                foreach (var item in captured)
+                {
+                    var entity = document.GetEntity(item.EntityId);
+                    var styleId = styles.FindOrCreate(item.Gradient, Solve(item, entity, transform));
+                    if (styleId == item.Gradient.Id)
+                        continue;
+                    entity.SetFillStyleId(styleId);
+                    changes.Add(new Retarget(item.EntityId, item.Gradient.Id, styleId));
+                }
+            }
+
+            if (_capturedHatches is { } capturedHatches && hatches is not null)
+            {
+                var linear = Linear(transform);
+                var det = linear.M11 * linear.M22 - linear.M12 * linear.M21;
+                var isMirrored = det < 0;
+                var uniformScale = Math.Sqrt(Math.Abs(det));
+                if (Math.Abs(uniformScale - 1.0) <= 1e-12)
+                    uniformScale = 1.0;
+
+                foreach (var item in capturedHatches)
+                {
+                    var entity = document.GetEntity(item.EntityId);
+                    var styleId = SolveHatch(document, hatches, item, entity, transform, linear, isMirrored, uniformScale);
+                    if (styleId is null || styleId.Value == item.Hatch.Id)
+                        continue;
+                    entity.SetFillStyleId(styleId.Value);
+                    changes.Add(new Retarget(item.EntityId, item.Hatch.Id, styleId.Value));
+                }
             }
         }
         catch
         {
             for (var i = changes.Count - 1; i >= 0; i--)
                 document.GetEntity(changes[i].EntityId).SetFillStyleId(changes[i].Before);
+            if (hatches is not null)
+            {
+                for (var i = hatches.CreatedStyles.Count - 1; i >= 0; i--)
+                    document.RemoveStyleCore(hatches.CreatedStyles[i].Id);
+                for (var i = hatches.CreatedPatterns.Count - 1; i >= 0; i--)
+                    document.RemoveHatchPatternCore(hatches.CreatedPatterns[i].Id);
+            }
             for (var i = styles.Created.Count - 1; i >= 0; i--)
                 document.RemoveStyleCore(styles.Created[i].Id);
             throw;
         }
 
         _changes = changes.ToArray();
-        _createdStyles = styles.Created.ToArray();
+        _createdStyles = hatches is null
+            ? styles.Created.Cast<CadStyle>().ToArray()
+            : styles.Created.Cast<CadStyle>().Concat(hatches.CreatedStyles).ToArray();
+        _createdHatchPatterns = hatches?.CreatedPatterns.ToArray() ?? [];
         _captured = null;
+        _capturedHatches = null;
         _applied = true;
     }
 
     /// <summary>
-    /// Points the entities back at their old styles and removes the styles the transform made, unless something live
-    /// uses them. Erased entities only wait for a redo, which adds the styles back first.
+    /// Points the entities back at their old styles and removes the styles and hatch patterns the transform made,
+    /// unless something live uses them. Erased entities only wait for a redo, which adds them back first.
     /// </summary>
     public void Undo(CadDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
         for (var i = _changes.Length - 1; i >= 0; i--)
             document.GetEntity(_changes[i].EntityId).SetFillStyleId(_changes[i].Before);
-        if (_createdStyles.Length == 0)
-            return;
 
         // One pass over the document however many styles were made: asking per style scans every entity each time.
-        var used = document.GetLiveStyleIdsInUse();
-        for (var i = _createdStyles.Length - 1; i >= 0; i--)
+        if (_createdStyles.Length > 0)
         {
-            var styleId = _createdStyles[i].Id;
-            if (!used.Contains(styleId) && document.Styles.ContainsKey(styleId))
-                document.RemoveStyleCore(styleId);
+            var used = document.GetLiveStyleIdsInUse();
+            for (var i = _createdStyles.Length - 1; i >= 0; i--)
+            {
+                var styleId = _createdStyles[i].Id;
+                if (!used.Contains(styleId) && document.Styles.ContainsKey(styleId))
+                    document.RemoveStyleCore(styleId);
+            }
+        }
+        if (_createdHatchPatterns.Length > 0)
+        {
+            var patternsInUse = document.GetHatchPatternIdsInUse();
+            for (var i = _createdHatchPatterns.Length - 1; i >= 0; i--)
+            {
+                var patternId = _createdHatchPatterns[i].Id;
+                if (!patternsInUse.Contains(patternId) && document.HatchPatterns.ContainsKey(patternId))
+                    document.RemoveHatchPatternCore(patternId);
+            }
         }
     }
 
@@ -221,7 +290,68 @@ internal sealed class CadGradientFillTransform
         if (!(length > 0) || !double.IsFinite(length))
             return new Placement(gradient.GradientAngle, scale, origin, gradient.IsCentered);
         var newScale = Math.Abs(scale * length - 1.0) <= Tolerance ? scale : CadGradientFillLayout.ClampScale(1.0 / length);
-        return new Placement(NormalizeRadians(Math.Atan2(normalY, normalX)), newScale, origin, gradient.IsCentered);
+        var isCentered = gradient.IsCentered;
+        if (isCentered)
+        {
+            var oldCenter = CadGradientFillLayout.GetCenter(item.Frame, true, default);
+            var newCenter = CadGradientFillLayout.GetCenter(frame, true, default);
+            var shift = transform.TransformPoint(item.FrameToOwner.TransformPoint(oldCenter)) -
+                        frameToOwner.TransformPoint(newCenter);
+            var shiftFrame = ownerToFrame.TransformVector(shift);
+            var bandShift = (shiftFrame.X / newSquare.M11) * normalX + (shiftFrame.Y / newSquare.M22) * normalY;
+            if (Math.Abs(bandShift) > Tolerance)
+            {
+                isCentered = false;
+                origin = CadGradientFillLayout.ClampOrigin(CleanOffset(shiftFrame));
+            }
+        }
+        return new Placement(NormalizeRadians(Math.Atan2(normalY, normalX)), newScale, origin, isCentered);
+    }
+
+    private static StyleId? SolveHatch(
+        CadDocument document,
+        HatchStyleFinder hatches,
+        CapturedHatch item,
+        CadEntity entity,
+        CadMatrixD transform,
+        CadMatrixD linear,
+        bool isMirrored,
+        double uniformScale)
+    {
+        var hatch = item.Hatch;
+        var after = CadFillFrame.Of(entity, hatch.Id);
+        var dirBefore = CadFillFrame.Rotate(
+            new CadVectorD(Math.Cos(hatch.HatchAngle), Math.Sin(hatch.HatchAngle)),
+            item.Before.RotationRadians);
+        var dirAfter = CadFillFrame.Rotate(linear.TransformVector(dirBefore), -after.RotationRadians);
+        var angle = Math.Atan2(dirAfter.Y, dirAfter.X);
+        var patternId = hatch.PatternId;
+        if (isMirrored)
+        {
+            if (!document.TryGetHatchPattern(patternId, out var pattern) || pattern is null)
+                return null;
+            if (ExplodeBlockAppearance.TryGetMirrorTurn(pattern.Lines, out var turn))
+                angle += turn;
+            else
+                patternId = hatches.FindOrCreateMirroredPattern(pattern);
+        }
+
+        var anchor = transform.TransformPoint(item.Before.ToWorld(new CadPointD(
+            item.Before.Bounds.MinX + hatch.HatchOrigin.X,
+            item.Before.Bounds.MaxY + hatch.HatchOrigin.Y)));
+        var anchorInFrame = after.ToFrame(anchor);
+        var rawOrigin = new CadVectorD(anchorInFrame.X - after.Bounds.MinX, anchorInFrame.Y - after.Bounds.MaxY);
+        var reach = Math.Max(1.0, Math.Max(
+            Math.Max(Math.Abs(anchorInFrame.X), Math.Abs(anchorInFrame.Y)),
+            Math.Max(Math.Abs(after.Bounds.MinX), Math.Abs(after.Bounds.MaxY))));
+        var origin = new CadPointD(
+            Math.Abs(rawOrigin.X) <= 1e-12 * reach ? 0.0 : rawOrigin.X,
+            Math.Abs(rawOrigin.Y) <= 1e-12 * reach ? 0.0 : rawOrigin.Y);
+        var scale = hatch.HatchScale * uniformScale;
+        if (!double.IsFinite(scale) || scale <= 0 || !double.IsFinite(origin.X) || !double.IsFinite(origin.Y))
+            return null;
+        angle = NormalizeRadians(angle);
+        return hatches.FindOrCreate(hatch, patternId, scale, angle, origin);
     }
 
     private static CadMatrixD Linear(CadMatrixD matrix) => new(matrix.M11, matrix.M12, matrix.M21, matrix.M22, 0, 0);
@@ -251,6 +381,8 @@ internal sealed class CadGradientFillTransform
 
     internal readonly record struct Captured(EntityId EntityId, CadGradientFillStyle Gradient, CadRectD Frame, CadMatrixD FrameToOwner);
 
+    private readonly record struct CapturedHatch(EntityId EntityId, CadHatchFillStyle Hatch, CadFillFrame Before);
+
     /// <summary>Where a gradient lies on its frame; the angle only matters to a linear gradient, the origin only off centre.</summary>
     internal readonly record struct Placement(double Angle, double Scale, CadPointD Origin, bool IsCentered);
 
@@ -264,7 +396,8 @@ internal sealed class CadGradientFillTransform
     /// </summary>
     private sealed class StyleFinder(CadDocument document)
     {
-        private Dictionary<(CadGradientKind Kind, bool IsCentered, long Cell), List<CadGradientFillStyle>>? _cells;
+        // Keyed by both coordinates of an off-centre origin: shapes turned together often differ in one of them only.
+        private Dictionary<(CadGradientKind Kind, bool IsCentered, long Cell, long Second), List<CadGradientFillStyle>>? _cells;
         private HashSet<string>? _names;
         private readonly Dictionary<string, int> _nextSuffix = new(StringComparer.OrdinalIgnoreCase);
 
@@ -279,12 +412,15 @@ internal sealed class CadGradientFillTransform
             }
 
             _cells ??= IndexStyles();
-            var value = KeyValue(placement.IsCentered, placement.Angle, placement.Origin);
-            var reach = 2 * Tolerance * Math.Max(1, Math.Abs(value));
+            var (value, second) = KeyValues(placement.IsCentered, placement.Angle, placement.Origin);
             CadGradientFillStyle? found = null;
-            foreach (var cell in new[] { Cell(value - reach), Cell(value + reach) }.Distinct())
+            var keys =
+                from cell in Cells(value)
+                from secondCell in Cells(second)
+                select (source.GradientKind, placement.IsCentered, cell, secondCell);
+            foreach (var key in keys)
             {
-                if (!_cells.TryGetValue((source.GradientKind, placement.IsCentered, cell), out var candidates))
+                if (!_cells.TryGetValue(key, out var candidates))
                     continue;
                 foreach (var candidate in candidates)
                 {
@@ -321,7 +457,7 @@ internal sealed class CadGradientFillTransform
             NearAngle(candidate.GradientAngle, placement.Angle) &&
             (placement.IsCentered || Near(origin.X, placement.Origin.X) && Near(origin.Y, placement.Origin.Y));
 
-        private Dictionary<(CadGradientKind, bool, long), List<CadGradientFillStyle>> IndexStyles()
+        private Dictionary<(CadGradientKind, bool, long, long), List<CadGradientFillStyle>> IndexStyles()
         {
             _cells = [];
             foreach (var style in document.Styles.Values)
@@ -334,14 +470,29 @@ internal sealed class CadGradientFillTransform
 
         private void Add(CadGradientFillStyle style)
         {
-            var key = (style.GradientKind, style.IsCentered, Cell(KeyValue(style.IsCentered, style.GradientAngle, style.GradientOrigin)));
+            var (value, second) = KeyValues(style.IsCentered, style.GradientAngle, style.GradientOrigin);
+            var key = (style.GradientKind, style.IsCentered, Cell(value), Cell(second));
             if (!_cells!.TryGetValue(key, out var list))
                 _cells[key] = list = [];
             list.Add(style);
         }
 
-        private static double KeyValue(bool isCentered, double angle, CadPointD origin) =>
-            isCentered ? NormalizeRadians(double.IsFinite(angle) ? angle : 0.0) : CadGradientFillLayout.ClampOrigin(origin).X;
+        private static (double Value, double Second) KeyValues(bool isCentered, double angle, CadPointD origin)
+        {
+            if (isCentered)
+                return (NormalizeRadians(double.IsFinite(angle) ? angle : 0.0), 0.0);
+            var clamped = CadGradientFillLayout.ClampOrigin(origin);
+            return (clamped.X, clamped.Y);
+        }
+
+        // The cells a value within the tolerance of this one can be filed under.
+        private static long[] Cells(double value)
+        {
+            var reach = 2 * Tolerance * Math.Max(1, Math.Abs(value));
+            var low = Cell(value - reach);
+            var high = Cell(value + reach);
+            return low == high ? [low] : [low, high];
+        }
 
         private static long Cell(double value) => (long)Math.Floor(value / CellSize);
 
@@ -358,6 +509,162 @@ internal sealed class CadGradientFillTransform
                 _nextSuffix[baseName] = suffix + 1;
             }
             _names.Add(name);
+            return name;
+        }
+    }
+
+    private sealed class HatchStyleFinder(CadDocument document)
+    {
+        // The origin is part of the key: frames rotated or mirrored together share their angle and differ in their origin
+        // (often in one coordinate only), and with the angle alone each new style was compared with every one made
+        // before it.
+        private Dictionary<(HatchPatternId Pattern, CadColor Color, bool IsAnnotative, long AngleCell, long OriginX, long OriginY), List<CadHatchFillStyle>>? _cells;
+        private readonly Dictionary<HatchPatternId, HatchPatternId> _mirroredPatterns = [];
+        private HashSet<string>? _styleNames;
+        private HashSet<string>? _patternNames;
+        private readonly Dictionary<string, int> _nextStyleSuffix = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, int> _nextPatternSuffix = new(StringComparer.OrdinalIgnoreCase);
+
+        public List<CadHatchFillStyle> CreatedStyles { get; } = [];
+        public List<CadHatchPatternDefinition> CreatedPatterns { get; } = [];
+
+        public HatchPatternId FindOrCreateMirroredPattern(CadHatchPatternDefinition pattern)
+        {
+            if (_mirroredPatterns.TryGetValue(pattern.Id, out var cached) && document.HatchPatterns.ContainsKey(cached))
+                return cached;
+
+            var lines = ExplodeBlockAppearance.ReflectPatternLines(pattern);
+            var existing = document.HatchPatterns.Values
+                .Where(candidate => candidate.Lines.SequenceEqual(lines))
+                .MinBy(candidate => candidate.Id.Value);
+            if (existing is not null)
+                return _mirroredPatterns[pattern.Id] = existing.Id;
+
+            var name = UniqueName($"{pattern.Name} mirrored", ref _patternNames, _nextPatternSuffix,
+                () => document.HatchPatterns.Values.Select(p => p.Name));
+            var patternId = document.CreateHatchPattern(name, lines, pattern.Description);
+            CreatedPatterns.Add(document.GetHatchPattern(patternId));
+            return _mirroredPatterns[pattern.Id] = patternId;
+        }
+
+        public StyleId FindOrCreate(CadHatchFillStyle source, HatchPatternId patternId, double scale, double angle, CadPointD origin)
+        {
+            if (Matches(source, patternId, source.ForegroundColor, source.IsAnnotative, scale, angle, origin))
+                return source.Id;
+
+            _cells ??= IndexStyles();
+            var reach = 2 * Tolerance;
+            CadHatchFillStyle? found = null;
+            var angleCells = new[]
+            {
+                Cell(NormalizeRadians(angle - reach)),
+                Cell(angle),
+                Cell(NormalizeRadians(angle + reach))
+            }.Distinct().ToArray();
+            var keys =
+                from angleCell in angleCells
+                from xCell in OriginCells(origin.X)
+                from yCell in OriginCells(origin.Y)
+                select (patternId, source.ForegroundColor, source.IsAnnotative, angleCell, xCell, yCell);
+            foreach (var key in keys)
+            {
+                if (!_cells.TryGetValue(key, out var candidates))
+                    continue;
+                foreach (var candidate in candidates)
+                {
+                    if ((found is null || candidate.Id.Value < found.Id.Value) &&
+                        document.Styles.ContainsKey(candidate.Id) &&
+                        Matches(candidate, patternId, source.ForegroundColor, source.IsAnnotative, scale, angle, origin))
+                    {
+                        found = candidate;
+                    }
+                }
+            }
+            if (found is not null)
+                return found.Id;
+
+            var styleId = document.CreateHatchFillStyle(
+                UniqueName(string.IsNullOrWhiteSpace(source.Name) ? "Hatch" : source.Name.Trim(),
+                    ref _styleNames, _nextStyleSuffix, () => document.Styles.Values.Select(s => s.Name)),
+                patternId,
+                source.ForegroundColor,
+                scale,
+                angle,
+                origin,
+                source.IsAnnotative);
+            var created = (CadHatchFillStyle)document.Styles[styleId];
+            CreatedStyles.Add(created);
+            Add(created);
+            return styleId;
+        }
+
+        private static bool Matches(
+            CadHatchFillStyle candidate,
+            HatchPatternId patternId,
+            CadColor color,
+            bool isAnnotative,
+            double scale,
+            double angle,
+            CadPointD origin) =>
+            candidate.PatternId == patternId &&
+            candidate.ForegroundColor == color &&
+            candidate.IsAnnotative == isAnnotative &&
+            Near(candidate.HatchScale, scale) &&
+            NearAngle(candidate.HatchAngle, angle) &&
+            Near(candidate.HatchOrigin.X, origin.X) &&
+            Near(candidate.HatchOrigin.Y, origin.Y);
+
+        private Dictionary<(HatchPatternId, CadColor, bool, long, long, long), List<CadHatchFillStyle>> IndexStyles()
+        {
+            _cells = [];
+            foreach (var style in document.Styles.Values)
+            {
+                if (style is CadHatchFillStyle hatch)
+                    Add(hatch);
+            }
+            return _cells;
+        }
+
+        private void Add(CadHatchFillStyle style)
+        {
+            var angle = NormalizeRadians(double.IsFinite(style.HatchAngle) ? style.HatchAngle : 0.0);
+            var key = (style.PatternId, style.ForegroundColor, style.IsAnnotative, Cell(angle),
+                Cell(OriginKey(style.HatchOrigin.X)), Cell(OriginKey(style.HatchOrigin.Y)));
+            if (!_cells!.TryGetValue(key, out var list))
+                _cells[key] = list = [];
+            list.Add(style);
+        }
+
+        private static double OriginKey(double coordinate) => double.IsFinite(coordinate) ? coordinate : 0.0;
+
+        // The cells a coordinate within the tolerance of this one can be filed under.
+        private static long[] OriginCells(double coordinate)
+        {
+            var key = OriginKey(coordinate);
+            var reach = 2 * Tolerance * Math.Max(1, Math.Abs(key));
+            var low = Cell(key - reach);
+            var high = Cell(key + reach);
+            return low == high ? [low] : [low, high];
+        }
+
+        private static long Cell(double value) => (long)Math.Floor(value / CellSize);
+
+        private static string UniqueName(
+            string baseName,
+            ref HashSet<string>? names,
+            Dictionary<string, int> nextSuffix,
+            Func<IEnumerable<string>> existingNames)
+        {
+            names ??= new HashSet<string>(existingNames(), StringComparer.OrdinalIgnoreCase);
+            var name = baseName;
+            if (names.Contains(name))
+            {
+                var suffix = nextSuffix.GetValueOrDefault(baseName, 2);
+                while (names.Contains(name = $"{baseName} {suffix}"))
+                    suffix++;
+                nextSuffix[baseName] = suffix + 1;
+            }
+            names.Add(name);
             return name;
         }
     }

@@ -400,10 +400,15 @@ internal static class CadGripDragGeometryFactory
         if (drag.Handle.Type != CadHandleType.BoundsCorner || text.Bounds.IsEmpty)
             return false;
 
-        var bounds = text.Bounds;
-        var target = drag.DraggedGripPosition;
-        var dragLeft = Math.Abs(drag.Handle.Position.X - bounds.MinX) <= Math.Abs(drag.Handle.Position.X - bounds.MaxX);
-        var dragBottom = Math.Abs(drag.Handle.Position.Y - bounds.MinY) <= Math.Abs(drag.Handle.Position.Y - bounds.MaxY);
+        var rotation = text.RotationRadians;
+        var hasRotation = Math.Abs(rotation) > 1e-12;
+        var bounds = text.IsInverted ? text.InvertedBackgroundBounds : text.TextBounds;
+        if (bounds.IsEmpty)
+            bounds = text.Bounds;
+        var handlePosition = hasRotation ? RotateAround(drag.Handle.Position, text.Position, -rotation) : drag.Handle.Position;
+        var target = hasRotation ? RotateAround(drag.DraggedGripPosition, text.Position, -rotation) : drag.DraggedGripPosition;
+        var dragLeft = Math.Abs(handlePosition.X - bounds.MinX) <= Math.Abs(handlePosition.X - bounds.MaxX);
+        var dragBottom = Math.Abs(handlePosition.Y - bounds.MinY) <= Math.Abs(handlePosition.Y - bounds.MaxY);
         var oppositeX = dragLeft ? bounds.MaxX : bounds.MinX;
         var oppositeY = dragBottom ? bounds.MaxY : bounds.MinY;
         var widthFactor = CadTextMeasurementService.GetCachedTextWidthFactor(text);
@@ -423,9 +428,10 @@ internal static class CadGripDragGeometryFactory
         var margin = height * marginFactor;
         var outerWidth = width + margin * 2.0;
         var outerHeight = height + margin * 2.0;
-        position = new CadPointD(
+        var localPosition = new CadPointD(
             (dragLeft ? oppositeX - outerWidth : oppositeX) + margin,
             (dragBottom ? oppositeY - outerHeight : oppositeY) + margin);
+        position = hasRotation ? RotateAround(localPosition, text.Position, rotation) : localPosition;
         return true;
     }
 
@@ -441,13 +447,19 @@ internal static class CadGripDragGeometryFactory
         if (drag.Handle.Type != CadHandleType.BoundsCorner || text.Bounds.IsEmpty)
             return false;
 
-        var bounds = text.Bounds;
-        var target = drag.DraggedGripPosition;
-        var dragLeft = Math.Abs(drag.Handle.Position.X - bounds.MinX) <= Math.Abs(drag.Handle.Position.X - bounds.MaxX);
-        var dragBottom = Math.Abs(drag.Handle.Position.Y - bounds.MinY) <= Math.Abs(drag.Handle.Position.Y - bounds.MaxY);
+        var rotation = text.RotationRadians;
+        var hasRotation = Math.Abs(rotation) > 1e-12;
+        var localTextBounds = GetLocalShapeTextBounds(text);
+        var bounds = text.IsInverted ? localTextBounds.Inflate(text.GetInvertedMargin()) : localTextBounds;
+        var handlePosition = hasRotation ? RotateAround(drag.Handle.Position, text.Position, -rotation) : drag.Handle.Position;
+        var target = hasRotation ? RotateAround(drag.DraggedGripPosition, text.Position, -rotation) : drag.DraggedGripPosition;
+        var dragLeft = Math.Abs(handlePosition.X - bounds.MinX) <= Math.Abs(handlePosition.X - bounds.MaxX);
+        var dragBottom = Math.Abs(handlePosition.Y - bounds.MinY) <= Math.Abs(handlePosition.Y - bounds.MaxY);
         var oppositeX = dragLeft ? bounds.MaxX : bounds.MinX;
         var oppositeY = dragBottom ? bounds.MaxY : bounds.MinY;
-        var widthFactor = CadTextMeasurementService.GetCachedShapeTextWidthFactor(text);
+        var widthFactor = localTextBounds.Width / Math.Max(text.Height, double.Epsilon);
+        if (!double.IsFinite(widthFactor) || widthFactor <= double.Epsilon)
+            widthFactor = CadTextMeasurementService.GetCachedShapeTextWidthFactor(text);
         var marginFactor = text.IsInverted ? text.InvertedMarginFactor : 0;
         var heightScale = 1.0 + marginFactor * 2.0;
         var widthScale = widthFactor + marginFactor * 2.0;
@@ -458,14 +470,47 @@ internal static class CadGripDragGeometryFactory
         if (!IsFinitePositive(height))
             return false;
 
-        var width = Math.Max(text.TextBounds.Width / Math.Max(text.Height, double.Epsilon) * height, height * text.WidthFactor);
+        var width = Math.Max(localTextBounds.Width / Math.Max(text.Height, double.Epsilon) * height, height * text.WidthFactor);
         var margin = height * marginFactor;
         var outerWidth = width + margin * 2.0;
         var outerHeight = height + margin * 2.0;
-        position = new CadPointD(
+        var localPosition = new CadPointD(
             (dragLeft ? oppositeX - outerWidth : oppositeX) + margin,
             (dragBottom ? oppositeY - outerHeight : oppositeY) + margin);
+        position = hasRotation ? RotateAround(localPosition, text.Position, rotation) : localPosition;
         return true;
+    }
+
+    private static CadRectD GetLocalShapeTextBounds(CadShapeText text)
+    {
+        if (Math.Abs(text.RotationRadians) <= 1e-12)
+            return text.TextBounds;
+
+        var localBounds = CadRectD.Empty;
+        foreach (var segment in text.CreateStrokeSegments())
+        {
+            localBounds = localBounds
+                .ExpandToInclude(RotateAround(segment.Start, text.Position, -text.RotationRadians))
+                .ExpandToInclude(RotateAround(segment.End, text.Position, -text.RotationRadians));
+        }
+
+        return localBounds.IsEmpty
+            ? CadRectD.FromCenter(text.Position, text.Height, text.Height)
+            : localBounds;
+    }
+
+    private static CadPointD RotateAround(CadPointD point, CadPointD pivot, double angleRadians)
+    {
+        if (Math.Abs(angleRadians) <= 1e-12)
+            return point;
+
+        var cos = Math.Cos(angleRadians);
+        var sin = Math.Sin(angleRadians);
+        var dx = point.X - pivot.X;
+        var dy = point.Y - pivot.Y;
+        return new CadPointD(
+            pivot.X + dx * cos - dy * sin,
+            pivot.Y + dx * sin + dy * cos);
     }
 
     private static bool IsArcStartGrip(CadArc arc, CadPointD gripPosition)

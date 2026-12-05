@@ -113,7 +113,7 @@ public partial class CirclePropertyViewModel : EntityPropertyViewModel,
     {
         OnPropertyChanged(nameof(FillColorControlsEnabled));
 
-        if (_isRefreshing || !TryGetCircle(out var circle))
+        if (_isRefreshing || value is null || !TryGetCircle(out var circle))
             return;
 
         CirclePropertyViewModel.ApplyFillStyle(_documentViewModel, EntityId, value, FillColor);
@@ -370,7 +370,7 @@ public partial class TransientCirclePropertyViewModel : EntityPropertyViewModel,
     {
         OnPropertyChanged(nameof(FillColorControlsEnabled));
 
-        if (_isRefreshing)
+        if (_isRefreshing || value is null)
             return;
 
         _documentViewModel.DrawingDefaults.CircleFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(

@@ -3,6 +3,7 @@ using Direct2dCad.AI.Contracts;
 using Direct2dCad.Commands;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
+using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles;
 
 namespace Direct2dCad.Application.Tools;
@@ -39,12 +40,28 @@ internal static class CadGraphicStyleTools
         if (lineTypeId is { } newLineType && newLineType != style.LineTypeId) changed.Add("line_type_id");
         if (changed.Count > 0)
             executor.ExecuteCommand(new SetGraphicStylePropertiesCommand(style.Id, color, lineWeight, lineTypeId));
+        var affectedEntityIds = changed.Count > 0
+            ? document.Entities.Values
+                .Where(entity => !entity.IsErased && entity.GetGraphicStyleId() == style.Id)
+                .Select(entity => entity.Id.Value)
+                .Order()
+                .ToArray()
+            : [];
+        var affectedLayerIds = changed.Count > 0
+            ? document.Layers.Values
+                .Where(layer => layer.DefaultGraphicStyleId == style.Id)
+                .Select(layer => layer.Id.Value)
+                .Order()
+                .ToArray()
+            : [];
         return new
         {
             graphic_style_id = style.Id.Value,
             graphic_style = style.Name,
             changed = changed.Count > 0,
             changed_fields = changed,
+            affected_entity_ids = affectedEntityIds,
+            affected_layer_ids = affectedLayerIds,
             color = color is { } parsedColor ? ColorText(parsedColor) : null,
             line_weight = (object?)(lineWeight is { } parsedWeight
                 ? parsedWeight.IsByLayer ? "by_layer" : parsedWeight.Value

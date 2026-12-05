@@ -33,6 +33,12 @@ public sealed class CadExportReport
     /// <summary>OLE objects drawn as their frame because their content could not be drawn.</summary>
     public const string OleObjectKey = "OLE object";
 
+    /// <summary>Hatches omitted because the document or page hatch-line budget was reached.</summary>
+    public const string FillOmittedKey = "Fill omitted";
+
+    /// <summary>Block references skipped because the expanded block-instance budget was reached.</summary>
+    public const string BlockExpansionLimitKey = "Block expansion limit reached";
+
     private readonly Dictionary<string, int> _losses = new(StringComparer.Ordinal);
 
     public IReadOnlyDictionary<string, int> Losses => _losses;

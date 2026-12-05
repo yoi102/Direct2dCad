@@ -26,6 +26,7 @@ public sealed class PasteEntitiesCommand : ICadCommand
     private readonly CadVectorD _delta;
     private readonly LayerId? _targetLayerId;
     private readonly BlockId _ownerBlockId;
+    private readonly bool _validateResolvedLayers;
     private readonly List<EntityId> _createdEntityIds = [];
     private readonly List<BlockId> _createdBlockIds = [];
     private readonly Dictionary<BlockId, CadDetachedBlockDefinition> _detachedBlockDefinitions = [];
@@ -45,11 +46,22 @@ public sealed class PasteEntitiesCommand : ICadCommand
         CadVectorD delta,
         LayerId? targetLayerId = null,
         BlockId? ownerBlockId = null)
+        : this(snapshot, delta, targetLayerId, ownerBlockId, validateResolvedLayers: true)
+    {
+    }
+
+    internal PasteEntitiesCommand(
+        CadClipboardSnapshot snapshot,
+        CadVectorD delta,
+        LayerId? targetLayerId,
+        BlockId? ownerBlockId,
+        bool validateResolvedLayers)
     {
         _snapshot = snapshot ?? throw new ArgumentNullException(nameof(snapshot));
         _delta = delta;
         _targetLayerId = targetLayerId;
         _ownerBlockId = ownerBlockId ?? BlockId.ModelSpace;
+        _validateResolvedLayers = validateResolvedLayers;
 
         if (_snapshot.IsEmpty)
             throw new ArgumentException("Clipboard snapshot must contain at least one entity.", nameof(snapshot));
@@ -69,6 +81,7 @@ public sealed class PasteEntitiesCommand : ICadCommand
             document,
             _snapshot.BlockDefinitions,
             _snapshot.SourceDocumentToken);
+        IReadOnlyList<EntityId> refreshedReferences = [];
         try
         {
             foreach (var item in _snapshot.Items)
@@ -79,6 +92,7 @@ public sealed class PasteEntitiesCommand : ICadCommand
                         _delta,
                         _ownerBlockId,
                         _targetLayerId,
+                        enforceExistingLayerAccess: _validateResolvedLayers,
                         out var created) &&
                     created is not null)
                 {
@@ -86,7 +100,7 @@ public sealed class PasteEntitiesCommand : ICadCommand
                 }
             }
             if (context.HasDeferredBlockReferences)
-                document.RefreshAffectedBlockReferenceBounds(context.DeferredBlockReferenceIds);
+                refreshedReferences = document.RefreshAffectedBlockReferenceBounds(context.DeferredBlockReferenceIds);
             context.RebindDimensions();
         }
         catch
@@ -107,7 +121,8 @@ public sealed class PasteEntitiesCommand : ICadCommand
 
         return CreateChangeSet(
             _createdEntityIds.Concat(GetCreatedBlockEntityIds(document)),
-            CreatedEntityChangeKinds);
+            CreatedEntityChangeKinds,
+            refreshedReferences);
     }
 
     public CadDocumentChangeSet Undo(CadDocument document)
@@ -142,23 +157,35 @@ public sealed class PasteEntitiesCommand : ICadCommand
             if (document.Layers.ContainsKey(layerId) && !document.HasEntitiesOnLayer(layerId))
                 document.RemoveLayer(layerId);
         }
-        for (var index = _createdStyles.Count - 1; index >= 0; index--)
+        if (_createdStyles.Count > 0)
         {
-            var styleId = _createdStyles[index].Id;
-            if (document.Styles.ContainsKey(styleId) && document.GetLiveStyleReferenceCount(styleId) == 0)
-                document.RemoveStyleCore(styleId);
+            var usedStyles = document.GetLiveStyleIdsInUse();
+            for (var index = _createdStyles.Count - 1; index >= 0; index--)
+            {
+                var styleId = _createdStyles[index].Id;
+                if (document.Styles.ContainsKey(styleId) && !usedStyles.Contains(styleId))
+                    document.RemoveStyleCore(styleId);
+            }
         }
-        for (var index = _createdHatchPatterns.Count - 1; index >= 0; index--)
+        if (_createdHatchPatterns.Count > 0)
         {
-            var patternId = _createdHatchPatterns[index].Id;
-            if (document.HatchPatterns.ContainsKey(patternId) && document.GetHatchPatternReferenceCount(patternId) == 0)
-                document.RemoveHatchPatternCore(patternId);
+            var usedPatterns = document.GetHatchPatternIdsInUse();
+            for (var index = _createdHatchPatterns.Count - 1; index >= 0; index--)
+            {
+                var patternId = _createdHatchPatterns[index].Id;
+                if (document.HatchPatterns.ContainsKey(patternId) && !usedPatterns.Contains(patternId))
+                    document.RemoveHatchPatternCore(patternId);
+            }
         }
-        for (var index = _createdLineTypes.Count - 1; index >= 0; index--)
+        if (_createdLineTypes.Count > 0)
         {
-            var lineTypeId = _createdLineTypes[index].Id;
-            if (document.LineTypes.ContainsKey(lineTypeId) && document.GetLineTypeReferenceCount(lineTypeId) == 0)
-                document.RemoveLineType(lineTypeId);
+            var usedLineTypes = document.GetLineTypeIdsInUse();
+            for (var index = _createdLineTypes.Count - 1; index >= 0; index--)
+            {
+                var lineTypeId = _createdLineTypes[index].Id;
+                if (document.LineTypes.ContainsKey(lineTypeId) && !usedLineTypes.Contains(lineTypeId))
+                    document.RemoveLineTypeCore(lineTypeId);
+            }
         }
 
         return CreateChangeSet(
@@ -200,16 +227,21 @@ public sealed class PasteEntitiesCommand : ICadCommand
         foreach (var blockId in _createdBlockIds)
         {
             if (_detachedBlockDefinitions.TryGetValue(blockId, out var definition))
-                document.RestoreBlockDefinition(definition);
+                document.RestoreBlockDefinition(definition, refreshBounds: false);
         }
         _detachedBlockDefinitions.Clear();
 
         foreach (var entityId in _createdEntityIds)
             document.GetEntity(entityId).Restore();
 
+        var refreshedReferences = _createdBlockIds.Count > 0
+            ? document.RefreshBlockReferenceBounds()
+            : document.RefreshAffectedBlockReferenceBounds(_createdEntityIds);
+
         return CreateChangeSet(
             _createdEntityIds.Concat(GetCreatedBlockEntityIds(document)),
-            CreatedEntityChangeKinds);
+            CreatedEntityChangeKinds,
+            refreshedReferences);
     }
 
     private static bool TryCreateEntity(
@@ -218,10 +250,11 @@ public sealed class PasteEntitiesCommand : ICadCommand
         CadVectorD delta,
         BlockId ownerBlockId,
         LayerId? targetLayerId,
+        bool enforceExistingLayerAccess,
         out CadEntity? created)
     {
         var document = context.Document;
-        var layerId = context.ResolveLayer(item.Layer, targetLayerId);
+        var layerId = context.ResolveLayer(item.Layer, targetLayerId, enforceExistingLayerAccess);
         var graphicStyleId = context.ResolveStyle(item.GraphicStyle);
         var fillStyleId = context.ResolveStyle(item.FillStyle);
         var textStyleId = context.ResolveStyle(item.TextStyle);
@@ -377,12 +410,22 @@ public sealed class PasteEntitiesCommand : ICadCommand
             .ToArray();
     }
 
-    private CadDocumentChangeSet CreateChangeSet(IEnumerable<EntityId> entityIds, CadEntityChangeKind kind)
+    private CadDocumentChangeSet CreateChangeSet(
+        IEnumerable<EntityId> entityIds,
+        CadEntityChangeKind kind,
+        IReadOnlyList<EntityId>? refreshedReferences = null)
     {
-        var ids = entityIds.Distinct().ToArray();
-        var changes = ids.Length == 0
+        var map = new Dictionary<EntityId, CadEntityChangeKind>();
+        foreach (var id in entityIds)
+            map[id] = map.GetValueOrDefault(id) | kind;
+        if (refreshedReferences is not null)
+        {
+            foreach (var id in refreshedReferences)
+                map[id] = map.GetValueOrDefault(id) | CadEntityChangeKind.Geometry;
+        }
+        var changes = map.Count == 0
             ? CadDocumentChangeSet.Empty
-            : CadDocumentChangeSet.ForEntities(ids, kind);
+            : new CadDocumentChangeSet(map.Select(pair => new CadEntityChange(pair.Key, pair.Value)));
         if (_createdBlockIds.Count > 0)
             changes = changes.WithDocumentStructureChanged();
         if (_createdLayers.Count > 0)
@@ -450,6 +493,8 @@ public sealed class PasteEntitiesCommand : ICadCommand
             sourceDocumentToken == CadClipboardSnapshotFactory.GetDocumentToken(Document);
         public List<BlockId> CreatedBlockIds { get; } = [];
         public List<CadLayer> CreatedLayers { get; } = [];
+        // Asked once per pasted entity; the list above keeps the order the layers are removed in on failure.
+        private readonly HashSet<LayerId> _createdLayerIds = [];
         public List<CadStyle> CreatedStyles { get; } = [];
         public List<CadHatchPatternDefinition> CreatedHatchPatterns { get; } = [];
         public List<CadLineTypeDefinition> CreatedLineTypes { get; } = [];
@@ -520,12 +565,22 @@ public sealed class PasteEntitiesCommand : ICadCommand
         {
             foreach (var (dimension, source) in _dimensions)
             {
+                var rebound = false;
                 var anchors = dimension.Definition.Anchors.Select((anchor, index) =>
-                    source.Anchors[index].Reference is { } reference &&
-                    _copies.TryGetValue(new EntityId(reference.EntityId), out var copy) && copy.OwnerBlockId == dimension.OwnerBlockId
-                        ? anchor with { Reference = reference with { EntityId = copy.Id.Value, OwnerBlockId = copy.OwnerBlockId.Value } }
-                        : anchor).ToArray();
-                dimension.SetDefinition(dimension.Definition with { Anchors = anchors });
+                {
+                    if (source.Anchors[index].Reference is { } reference &&
+                        _copies.TryGetValue(new EntityId(reference.EntityId), out var copy) &&
+                        copy.OwnerBlockId == dimension.OwnerBlockId)
+                    {
+                        var updated = anchor with { Reference = reference with { EntityId = copy.Id.Value, OwnerBlockId = copy.OwnerBlockId.Value } };
+                        if (!Equals(updated, anchor))
+                            rebound = true;
+                        return updated;
+                    }
+                    return anchor;
+                }).ToArray();
+                if (rebound)
+                    dimension.SetDefinition(dimension.Definition with { Anchors = anchors });
                 dimension.RefreshAssociation(Document);
             }
         }
@@ -581,6 +636,7 @@ public sealed class PasteEntitiesCommand : ICadCommand
                             CadVectorD.Zero,
                             blockId,
                             targetLayerId: null,
+                            enforceExistingLayerAccess: false,
                             out _))
                     {
                         throw new InvalidOperationException(
@@ -602,7 +658,10 @@ public sealed class PasteEntitiesCommand : ICadCommand
             }
         }
 
-        public LayerId ResolveLayer(CadLayerClipboardSnapshot snapshot, LayerId? targetLayerId)
+        public LayerId ResolveLayer(
+            CadLayerClipboardSnapshot snapshot,
+            LayerId? targetLayerId,
+            bool enforceExistingLayerAccess = false)
         {
             if (targetLayerId is { } overrideLayerId &&
                 Document.TryGetLayer(overrideLayerId, out var overrideLayer) &&
@@ -615,17 +674,25 @@ public sealed class PasteEntitiesCommand : ICadCommand
                 Document.TryGetLayer(LayerId.Default, out var defaultLayer) &&
                 defaultLayer is not null)
             {
+                if (enforceExistingLayerAccess)
+                    CadEntityAccessPolicy.EnsureCanAddToLayer(Document, LayerId.Default);
                 _layers[snapshot] = LayerId.Default;
                 return LayerId.Default;
             }
 
             if (_layers.TryGetValue(snapshot, out var cached))
+            {
+                if (enforceExistingLayerAccess && !_createdLayerIds.Contains(cached))
+                    CadEntityAccessPolicy.EnsureCanAddToLayer(Document, cached);
                 return cached;
+            }
 
             var existing = Document.Layers.Values.FirstOrDefault(x =>
                 string.Equals(x.Name, snapshot.Name, StringComparison.OrdinalIgnoreCase));
             if (existing is not null)
             {
+                if (enforceExistingLayerAccess)
+                    CadEntityAccessPolicy.EnsureCanAddToLayer(Document, existing.Id);
                 _layers[snapshot] = existing.Id;
                 return existing.Id;
             }
@@ -636,6 +703,7 @@ public sealed class PasteEntitiesCommand : ICadCommand
                 snapshot.LineWeight);
             var layer = Document.GetLayer(layerId);
             CreatedLayers.Add(layer);
+            _createdLayerIds.Add(layer.Id);
             if (ResolveStyle(snapshot.DefaultGraphicStyle) is { } defaultGraphicStyleId)
                 Document.SetLayerDefaultGraphicStyle(layerId, defaultGraphicStyleId);
             layer.SetVisible(snapshot.IsVisible);

@@ -51,6 +51,7 @@ public sealed class DeleteLayoutCommand(LayoutId layoutId) : ICadCommand
 {
     private CadLayout? _layout;
     private Dictionary<EntityId, bool>? _erasedStates;
+    private CadDetachedBlockDefinition? _detachedPaperSpace;
     public string Name => "Delete Layout";
 
     public CadDocumentChangeSet Execute(CadDocument document)
@@ -63,6 +64,8 @@ public sealed class DeleteLayoutCommand(LayoutId layoutId) : ICadCommand
         var entityIds = erasedStates.Where(p => !p.Value).Select(p => p.Key).ToArray();
         foreach (var entityId in entityIds)
             document.GetEntity(entityId).Erase();
+        if (!layout.PaperSpaceBlockId.Equals(BlockId.PaperSpace))
+            _detachedPaperSpace = document.DetachUnusedPaperSpaceBlock(layout.PaperSpaceBlockId);
         return CadDocumentChangeSet.ForEntities(
                 entityIds,
                 CadEntityChangeKind.Deleted | CadEntityChangeKind.Visibility)
@@ -73,6 +76,11 @@ public sealed class DeleteLayoutCommand(LayoutId layoutId) : ICadCommand
     {
         if (_layout is null || _erasedStates is null)
             return CadDocumentChangeSet.Empty;
+        if (_detachedPaperSpace is not null)
+        {
+            document.RestoreBlockDefinition(_detachedPaperSpace);
+            _detachedPaperSpace = null;
+        }
         document.RestoreLayout(_layout);
         var entityIds = _erasedStates.Where(p => !p.Value).Select(p => p.Key).ToArray();
         foreach (var (entityId, erased) in _erasedStates)

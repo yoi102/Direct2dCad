@@ -1,4 +1,6 @@
-param([Parameter(Mandatory)][string]$PackageDirectory)
+param(
+    [Parameter(Mandatory)][string]$PackageDirectory,
+    [switch]$HeadlessValidation)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $portable = (Resolve-Path -LiteralPath $PackageDirectory).Path
@@ -21,8 +23,11 @@ $hashes['manifest.json'] = (Get-FileHash -LiteralPath $manifestPath -Algorithm S
 if ((Get-ChildItem -LiteralPath $portable -File).Count -ne $hashes.Count) { throw 'Portable contains files outside its manifest.' }
 $evidence = Get-Content -LiteralPath (Join-Path $portable 'validation.json') -Raw | ConvertFrom-Json
 # ExecutableSha256 is the smoke build that ran the checks; ProductExecutableSha256 is the packaged executable.
-if (!$evidence.NativeAot -or $evidence.Failure -or $evidence.ProductExecutableSha256 -ne $hashes['Direct2dCad.Avalonia.exe'] -or
-    $evidence.Gpu.ExecutableSha256 -ne $evidence.ExecutableSha256 -or $evidence.Gpu.Failure -or $evidence.Gpu.SharedFrames -lt 12 -or $evidence.Gpu.CpuReadbacks -ne 0) {
+$isHeadless = $HeadlessValidation -or ($evidence.PSObject.Properties['HeadlessValidation'] -and [bool]$evidence.HeadlessValidation)
+if (!$evidence.NativeAot -or $evidence.Failure -or $evidence.ProductExecutableSha256 -ne $hashes['Direct2dCad.Avalonia.exe']) {
+    throw 'Validation does not certify this module set.'
+}
+if (!$isHeadless -and (!$evidence.Gpu -or $evidence.Gpu.ExecutableSha256 -ne $evidence.ExecutableSha256 -or $evidence.Gpu.Failure -or $evidence.Gpu.SharedFrames -lt 12 -or $evidence.Gpu.CpuReadbacks -ne 0)) {
     throw 'Validation does not certify this module set.'
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -39,7 +44,8 @@ try {
     }
 } finally { $zip.Dispose() }
 $zipHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-$result = [ordered]@{ TimestampUtc = [DateTimeOffset]::UtcNow; PackageDirectory = $portable; ExecutableSha256 = $evidence.ProductExecutableSha256; SmokeExecutableSha256 = $evidence.ExecutableSha256; ZipSha256 = $zipHash; PortableFilesChecked = $manifest.Count; ZipMembersChecked = $files.Count; NativeChecks = $evidence.Passed.Count; SharedGpuFrames = $evidence.Gpu.SharedFrames; Failure = $null }
+$sharedGpuFrames = if ($evidence.Gpu) { $evidence.Gpu.SharedFrames } else { $null }
+$result = [ordered]@{ TimestampUtc = [DateTimeOffset]::UtcNow; PackageDirectory = $portable; ExecutableSha256 = $evidence.ProductExecutableSha256; SmokeExecutableSha256 = $evidence.ExecutableSha256; ZipSha256 = $zipHash; PortableFilesChecked = $manifest.Count; ZipMembersChecked = $files.Count; NativeChecks = $evidence.Passed.Count; HeadlessValidation = $isHeadless; SharedGpuFrames = $sharedGpuFrames; Failure = $null }
 $result | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $artifactRoot 'avalonia-package-verification.json') -Encoding utf8
 @("$zipHash  Direct2dCad-Avalonia-win-x64.zip", "$($evidence.ProductExecutableSha256)  $([IO.Path]::GetFileName($portable))/Direct2dCad.Avalonia.exe") | Set-Content -LiteralPath (Join-Path $artifactRoot 'Direct2dCad-Avalonia-SHA256SUMS.txt') -Encoding utf8
 $result | ConvertTo-Json

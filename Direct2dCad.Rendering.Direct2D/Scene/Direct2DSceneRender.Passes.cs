@@ -191,8 +191,6 @@ public sealed partial class Direct2DSceneRender
             ? Vortice.Direct2D1.TextAntialiasMode.Default
             : Vortice.Direct2D1.TextAntialiasMode.Aliased;
         context.PrimitiveBlend = PrimitiveBlend.SourceOver;
-        using var realizationScaleScope =
-            _resourceCache.PushGeometryRealizationScale(viewport.Zoom);
         var started = Stopwatch.GetTimestamp();
         _statistics.RecordScenePass();
         try

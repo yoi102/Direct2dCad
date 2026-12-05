@@ -32,14 +32,19 @@ public sealed class CadBlockDefinition : IEquatable<CadBlockDefinition>
     {
         Id = id;
         Name = GuardName(name);
-        BasePoint = basePoint;
+        BasePoint = GuardFinite(basePoint, nameof(basePoint));
         Kind = kind;
         IsReadOnly = isReadOnly || kind == CadBlockKind.SystemSpace;
     }
 
     public void Rename(string name) => Name = GuardName(name);
-    public void SetBasePoint(CadPointD basePoint) => BasePoint = basePoint;
+    public void SetBasePoint(CadPointD basePoint) => BasePoint = GuardFinite(basePoint, nameof(basePoint));
     public void SetReadOnly(bool isReadOnly) => IsReadOnly = IsSystem || isReadOnly;
+
+    private static CadPointD GuardFinite(CadPointD point, string paramName) =>
+        double.IsFinite(point.X) && double.IsFinite(point.Y)
+            ? point
+            : throw new ArgumentOutOfRangeException(paramName);
 
     internal void AddEntity(EntityId entityId)
     {

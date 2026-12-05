@@ -8,6 +8,7 @@ namespace Direct2dCad.IO;
 
 internal static class CadDimensionStorage
 {
+    internal const int MaximumDefinitionJsonLength = 65536;
     private static readonly JsonSerializerOptions Options = CreateOptions();
     private static readonly DimensionJsonContext Context = new(Options);
     private static JsonSerializerOptions CreateOptions()
@@ -29,7 +30,7 @@ internal static class CadDimensionStorage
             token.ThrowIfCancellationRequested();
             if (item?.Entity is null || item.DefinitionJson is null)
                 throw new InvalidDataException("Dimension entry is incomplete.");
-            if (item.DefinitionJson.Length > 65536) throw new InvalidDataException("Dimension definition exceeds its budget.");
+            if (item.DefinitionJson.Length > MaximumDefinitionJsonLength) throw new InvalidDataException("Dimension definition exceeds its budget.");
             CadDimensionDefinition definition;
             try
             {

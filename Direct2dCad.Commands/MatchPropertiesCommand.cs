@@ -84,9 +84,9 @@ public sealed class MatchPropertiesCommand : ICadCommand
             }
             if (sourceHasStrokeStyle && CadEntityCapabilities.SupportsStrokeStyle(target))
                 target.SetStrokeStyle(source.StrokeStyle);
-            if (target is ICadFillStyledEntity && source is ICadFillStyledEntity)
+            if (CadEntityCapabilities.SupportsFill(target) && CadEntityCapabilities.SupportsFill(source))
                 target.SetFillStyleId(sourceFillStyleId);
-            if (target is CadText && sourceTextStyleId is not null)
+            if (target is CadText && source is CadText)
                 document.SetTextEntityStyle(target.Id, sourceTextStyleId);
             if (sourceOpacity is { } opacity)
             {
@@ -98,9 +98,7 @@ public sealed class MatchPropertiesCommand : ICadCommand
         }
 
         MatchedLayer = matchesLayer;
-        return CadDocumentChangeSet.ForEntities(
-            _targetEntityIds,
-            CadEntityChangeKind.Layer | CadEntityChangeKind.Appearance | CadEntityChangeKind.Fill | CadEntityChangeKind.Opacity);
+        return BuildChangeSet(document, _targetEntityIds, source is CadText);
     }
 
     public CadDocumentChangeSet Undo(CadDocument document)
@@ -109,6 +107,7 @@ public sealed class MatchPropertiesCommand : ICadCommand
         if (_previous.Count == 0)
             return CadDocumentChangeSet.Empty;
 
+        var restoredTextStyle = false;
         foreach (var (targetId, snap) in _previous)
         {
             var target = document.GetEntity(targetId);
@@ -121,8 +120,11 @@ public sealed class MatchPropertiesCommand : ICadCommand
             target.SetStrokeStyle(snap.StrokeStyle);
             if (target is ICadFillStyledEntity)
                 target.SetFillStyleId(snap.FillStyleId);
-            if (target is CadText)
+            if (target is CadText text && text.TextStyleId != snap.TextStyleId)
+            {
                 document.SetTextEntityStyle(target.Id, snap.TextStyleId);
+                restoredTextStyle = true;
+            }
             if (snap.Opacity is { } opacity)
             {
                 if (target is CadImage targetImage)
@@ -132,9 +134,26 @@ public sealed class MatchPropertiesCommand : ICadCommand
             }
         }
 
-        return CadDocumentChangeSet.ForEntities(
-            _previous.Keys,
-            CadEntityChangeKind.Layer | CadEntityChangeKind.Appearance | CadEntityChangeKind.Fill | CadEntityChangeKind.Opacity);
+        return BuildChangeSet(document, _previous.Keys, restoredTextStyle);
+    }
+
+    private static CadDocumentChangeSet BuildChangeSet(
+        CadDocument document,
+        IEnumerable<EntityId> targetIds,
+        bool includeTextGeometry)
+    {
+        const CadEntityChangeKind baseKind =
+            CadEntityChangeKind.Layer | CadEntityChangeKind.Appearance | CadEntityChangeKind.Fill | CadEntityChangeKind.Opacity;
+        if (!includeTextGeometry)
+            return CadDocumentChangeSet.ForEntities(targetIds, baseKind);
+        var changes = targetIds
+            .Select(id => new CadEntityChange(
+                id,
+                document.TryGetEntity(id, out var entity) && entity is CadText
+                    ? baseKind | CadEntityChangeKind.Geometry
+                    : baseKind))
+            .ToArray();
+        return new CadDocumentChangeSet(changes);
     }
 
     private readonly record struct TargetSnapshot(

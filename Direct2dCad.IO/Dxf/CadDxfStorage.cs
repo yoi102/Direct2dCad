@@ -5,6 +5,7 @@ using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Cad.Settings;
 using Direct2dCad.Db.Data.Entities;
+using Direct2dCad.Db.Data.Styles;
 using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 
@@ -87,19 +88,30 @@ public sealed partial class CadDxfStorage
         code switch { 1 => CadUnit.Inch, 2 => CadUnit.Foot, 4 => CadUnit.Millimeter, 5 => CadUnit.Centimeter, 6 => CadUnit.Meter, 9 => CadUnit.Mil, _ => null };
     private static int UnitCode(CadUnit unit) =>
         unit switch { CadUnit.Inch => 1, CadUnit.Foot => 2, CadUnit.Millimeter => 4, CadUnit.Centimeter => 5, CadUnit.Meter => 6, CadUnit.Mil => 9, _ => 0 };
-    private static CadColor ReadColor(Record r)
+    private static CadColor ReadColor(Record r, Dictionary<string, int>? report = null)
     {
         if (r.Get(420).Length > 0)
         {
-            var rgb = r.Integer(420);
-            return CadColor.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+            var rawRgb = Math.Truncate(r.Number(420));
+            if (rawRgb is >= int.MinValue and <= uint.MaxValue)
+            {
+                var rgb = (long)rawRgb;
+                return CadColor.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+            }
+            if (report is not null)
+                Count(report, "ACI color substituted");
         }
-        var aci = Math.Abs((long)r.Integer(62, 7));
+        var aciRaw = Math.Truncate(r.Number(62, 7));
+        var aci = Math.Abs(aciRaw);
         return aci is >= 1 and <= 255 ? CadDxfAciPalette.ToColor((int)aci) : CadColor.White;
     }
     private static void ReportColor(Record r, Dictionary<string, int> report)
     {
-        if (r.Get(420).Length == 0 && Math.Abs((long)r.Integer(62, 7)) > 256)
+        var has420 = r.Get(420).Length > 0;
+        var valid420 = has420 && Math.Truncate(r.Number(420)) is >= int.MinValue and <= uint.MaxValue;
+        if (has420 && !valid420)
+            Count(report, "ACI color substituted");
+        else if (!has420 && Math.Abs(Math.Truncate(r.Number(62, 7))) > 256)
             Count(report, "ACI color substituted");
     }
     static CadDxfStorage() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -121,7 +133,7 @@ public sealed partial class CadDxfStorage
         var utf8 = new UTF8Encoding(false, true);
         var decoder = utf8.GetDecoder();
         var buffer = new byte[1 << 16];
-        var chars = new char[1 << 16];
+        var chars = new char[utf8.GetMaxCharCount(buffer.Length)];
         var head = new byte[Math.Min(stream.Length, 1024 * 1024)];
         var headFilled = 0;
         var isFirstChunk = true;
@@ -204,14 +216,21 @@ public sealed partial class CadDxfStorage
     {
         if (m.Groups[1].Success)
             return ((char)int.Parse(m.Groups[1].Value, NumberStyles.HexNumber, Culture)).ToString();
-        var codePage = m.Groups[2].Value switch { "1" => 932, "2" => 950, "3" => 949, "4" => 1361, _ => 936 };
         var value = int.Parse(m.Groups[3].Value, NumberStyles.HexNumber, Culture);
+        return TryDecodeMbcs(m.Groups[2].Value[0], value) ?? m.Value;
+    }, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+
+    private static string? TryDecodeMbcs(char table, int value)
+    {
+        var codePage = table switch { '1' => 932, '2' => 950, '3' => 949, '4' => 1361, '5' => 936, _ => 0 };
+        if (codePage == 0)
+            return null;
         try
         {
-            return Encoding.GetEncoding(codePage).GetString(new byte[] { (byte)(value >> 8), (byte)value });
+            return Encoding.GetEncoding(codePage).GetString([(byte)(value >> 8), (byte)value]);
         }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { return m.Value; }
-    }, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { return null; }
+    }
 
     /// <summary>
     /// R12 and older writers store 2D polylines as POLYLINE, VERTEX..., SEQEND. They are folded into the
@@ -414,8 +433,19 @@ public sealed partial class CadDxfStorage
                 Count(report, "DashDotDot substituted");
             if (e is not CadRegion && e.GetFillStyleId() is not null)
                 Count(report, "Fill omitted");
-            if (!e.UseLayerLineWeight && e.LineWeight is { IsByLayer: false } weight && !IsStandardLineWeight(weight.Value))
-                Count(report, LineWeightRounded);
+            if (!e.UseLayerLineWeight)
+            {
+                var effectiveWeight = e.LineWeight is { IsByLayer: false } explicitWeight
+                    ? explicitWeight
+                    : e.LineWeight is null &&
+                      e.GetGraphicStyleId() is { } ownStyleId &&
+                      doc.TryGetStyle(ownStyleId, out var ownStyleObj) &&
+                      ownStyleObj is CadGraphicStyle { LineWeight.IsByLayer: false } ownGraphicStyle
+                        ? ownGraphicStyle.LineWeight
+                        : (CadLineWeight?)null;
+                if (effectiveWeight is { } weight && !IsStandardLineWeight(weight.Value))
+                    Count(report, LineWeightRounded);
+            }
         }
         foreach (var layer in doc.Layers.Values)
         {
@@ -463,6 +493,8 @@ public sealed partial class CadDxfStorage
         // $HANDSEED comes before every handle, so a dry run counts them. It also rejects budgets and bad numbers before a file exists.
         var extents = ModelExtents(doc, token);
         var handleSeed = Emit(doc, extents, null, null, 0, token);
+        if (Path.GetDirectoryName(path) is { Length: > 0 } directory)
+            Directory.CreateDirectory(directory);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {

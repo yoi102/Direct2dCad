@@ -56,6 +56,7 @@ public static class CadEntityHitTester
             tolerance,
             options,
             CadMatrixD.Identity,
+            inheritedLayerId: null,
             null,
             null,
             ref remainingBlockExpansions,
@@ -92,6 +93,7 @@ public static class CadEntityHitTester
         double tolerance,
         CadHitTestOptions options,
         CadMatrixD transform,
+        LayerId? inheritedLayerId,
         HashSet<BlockId>? visitedBlocks,
         List<CadEdgePrimitive>? primitives,
         ref int remainingBlockExpansions,
@@ -111,6 +113,7 @@ public static class CadEntityHitTester
                 tolerance,
                 options,
                 transform,
+                inheritedLayerId,
                 visitedBlocks ?? [],
                 primitives ?? [],
                 ref remainingBlockExpansions,
@@ -123,7 +126,8 @@ public static class CadEntityHitTester
         var edgeTolerance = tolerance + CadHitTestStyleResolver.ResolveStrokeHitPadding(
             document,
             entity,
-            options);
+            options,
+            inheritedLayerId);
         var bounds = entity.Bounds;
         if (!bounds.IsEmpty &&
             CadEdgeGeometry.DistanceToRect(point, transform.IsIdentity ? bounds : bounds.Transform(transform)) > edgeTolerance)
@@ -188,6 +192,9 @@ public static class CadEntityHitTester
 
             case CadText text:
                 return HitTextFill(text, point, out result);
+
+            case CadShapeText shapeText:
+                return HitShapeTextFill(shapeText, point, out result);
 
             case CadImage image:
                 return HitImageFill(image, point, out result);
@@ -298,6 +305,25 @@ public static class CadEntityHitTester
         return true;
     }
 
+    private static bool HitShapeTextFill(
+        CadShapeText shapeText,
+        CadPointD point,
+        out CadHitTestResult result)
+    {
+        if (!shapeText.IsInverted || !shapeText.InvertedBackgroundBounds.Contains(point))
+        {
+            result = default;
+            return false;
+        }
+
+        result = new CadHitTestResult(
+            CadHitTestKind.Fill,
+            [shapeText.Id],
+            point);
+
+        return true;
+    }
+
     private static bool HitImageFill(
         CadImage image,
         CadPointD point,
@@ -402,6 +428,7 @@ public static class CadEntityHitTester
         double worldTolerance,
         CadHitTestOptions options,
         CadMatrixD transform,
+        LayerId? inheritedLayerId,
         HashSet<BlockId> visitedBlocks,
         List<CadEdgePrimitive> primitives,
         ref int remainingBlockExpansions,
@@ -421,6 +448,9 @@ public static class CadEntityHitTester
         try
         {
             var childTransform = CadBlockTransform.Create(definition, blockReference) * transform;
+            var childInheritedLayerId = blockReference.LayerId.Equals(LayerId.Default) && inheritedLayerId is { } outer
+                ? outer
+                : blockReference.LayerId;
             foreach (var child in document.GetEntitiesInBlockDrawOrderReverse(blockReference.DefinitionBlockId))
             {
                 if (!CadEdgeGeometry.IsBlockChildVisible(document, child))
@@ -433,6 +463,7 @@ public static class CadEntityHitTester
                         worldTolerance,
                         options,
                         childTransform,
+                        childInheritedLayerId,
                         visitedBlocks,
                         primitives,
                         ref remainingBlockExpansions,

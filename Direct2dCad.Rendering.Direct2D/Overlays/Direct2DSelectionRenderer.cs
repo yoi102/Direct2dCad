@@ -610,7 +610,8 @@ internal sealed class Direct2DSelectionRenderer(
             DrawCachedFill(context, entity, resources, geometry, fillBounds, style, viewport, options);
             if (!hasGraphicLineType &&
                 Direct2DVisiblePolylineStroke.TryDraw(context, resourceCache.Factory, entity,
-                    geometry, resources, viewport, brush, strokeWidth, strokeStyle, lineTypeOverride))
+                    geometry, resources, viewport, brush, strokeWidth, strokeStyle, lineTypeOverride,
+                    styleResources.IsRecordingCommandList))
                 return true;
             if (!canUseStrokeRealization ||
                 !resourceCache.TryDrawStrokedGeometry(
@@ -661,7 +662,8 @@ internal sealed class Direct2DSelectionRenderer(
         if (style.FillColor is { IsTransparent: false } fillColor)
         {
             var fillBrush = styleResources.GetBrush(context, fillColor);
-            if (!resourceCache.TryDrawFilledGeometry(
+            if (!options.EnableGeometryRealizations ||
+                !resourceCache.TryDrawFilledGeometry(
                     context,
                     entity,
                     resources,
@@ -686,7 +688,9 @@ internal sealed class Direct2DSelectionRenderer(
             options.IsLevelOfDetailEnabled,
             options.TransformScaleMultiplier,
             resourceCache.HatchTiles,
-            statistics);
+            statistics,
+            allowDeviceSpaceLines: styleResources.CanStrokeInDeviceSpace,
+            viewMarginPixels: styleResources.ViewMarginPixels);
     }
 
     private void DrawImageFrame(

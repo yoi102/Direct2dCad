@@ -138,7 +138,8 @@ public sealed class EntityStyleCommandReviewTests
         Assert.Equal(CadColorSource.Explicit, entity.ColorSource);
         Assert.NotNull(line.GetGraphicStyleId());
         Assert.Equal(CadColorSource.Explicit, line.ColorSource);
-        Assert.Equal(1, document.GetLiveStyleReferenceCount(entity.GetGraphicStyleId()!.Value));
+        Assert.Equal(line.GetGraphicStyleId(), entity.GetGraphicStyleId());
+        Assert.Equal(2, document.GetLiveStyleReferenceCount(entity.GetGraphicStyleId()!.Value));
         command.Undo(document);
         Assert.Null(entity.GetGraphicStyleId());
         Assert.Null(line.GetGraphicStyleId());

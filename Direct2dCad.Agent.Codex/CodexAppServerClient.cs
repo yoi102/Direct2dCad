@@ -556,7 +556,14 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
         if (active.Toolset is not { } toolset) throw new InvalidOperationException("CAD tools are disabled.");
         var name = parameters.GetProperty("tool").GetString() ?? throw new InvalidOperationException("Missing CAD tool name.");
         var callId = parameters.GetProperty("callId").GetString() ?? throw new InvalidOperationException("Missing CAD tool call id.");
-        var arguments = parameters.TryGetProperty("arguments", out var args) ? args.GetRawText() : "{}";
+        var arguments = parameters.TryGetProperty("arguments", out var args)
+            ? args.ValueKind switch
+            {
+                JsonValueKind.Null or JsonValueKind.Undefined => "{}",
+                JsonValueKind.String => string.IsNullOrWhiteSpace(args.GetString()) ? "{}" : args.GetString()!,
+                _ => args.GetRawText()
+            }
+            : "{}";
         var call = new AiToolCall(callId, name, arguments);
         await active.ToolGate.WaitAsync(active.Token).ConfigureAwait(false);
         try
@@ -564,7 +571,7 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
             active.Token.ThrowIfCancellationRequested();
             // The approval prompt is UI, so it runs on the caller's context like the tool itself.
             if (await InvokeAsync(active.SynchronizationContext, () =>
-                    AgentToolApprovalPolicy.RequestApprovalAsync(call, active.ApproveToolCall, active.Token))
+                    AgentToolApprovalPolicy.RequestApprovalAsync(call, active.ApproveToolCall, active.Token), active.Token)
                     .ConfigureAwait(false) is { } declined)
                 return (name, declined);
 
@@ -576,7 +583,7 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
                     active.Token.ThrowIfCancellationRequested();
                     started = true;
                     return toolset.ExecuteAsync(call, active.Token);
-                }).ConfigureAwait(false);
+                }, active.Token).ConfigureAwait(false);
                 // Only an explicit receipt proves what happened once the turn was cancelled.
                 return (name, active.Token.IsCancellationRequested && !AgentToolReceipts.HasExecutionReceipt(result)
                     ? AgentToolReceipts.Interrupted(cancelled: true)
@@ -597,8 +604,16 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
         try
         {
             // Shown even when the turn was cancelled meanwhile: a committed edit must stay visible.
-            await ReportAsync(active, new AgentRunEvent(AgentRunEventKind.ToolResult, content.Text, toolName),
-                afterCancellation: true).ConfigureAwait(false);
+            // Bound the UI dispatch so a shut-down dispatcher never stalls DrainToolsAsync forever.
+            using var reportTimeout = new CancellationTokenSource(ReplyTimeout);
+            try
+            {
+                await ReportAsync(active, new AgentRunEvent(AgentRunEventKind.ToolResult, content.Text, toolName),
+                    afterCancellation: true, dispatchCancellation: reportTimeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (reportTimeout.IsCancellationRequested)
+            {
+            }
         }
         finally
         {
@@ -703,28 +718,55 @@ public sealed class CodexAppServerClient : ICodexAgentClient, IDisposable
         }
     }
 
-    private static async Task ReportAsync(ActiveTurn active, AgentRunEvent agentEvent, bool afterCancellation = false)
+    private static async Task ReportAsync(
+        ActiveTurn active,
+        AgentRunEvent agentEvent,
+        bool afterCancellation = false,
+        CancellationToken dispatchCancellation = default)
     {
         if (!afterCancellation) active.Token.ThrowIfCancellationRequested();
         if (active.ReportEvent is null) return;
+        var effectiveDispatchToken = afterCancellation ? dispatchCancellation : active.Token;
         await InvokeAsync(active.SynchronizationContext, async () =>
         {
             if (!afterCancellation) active.Token.ThrowIfCancellationRequested();
             await active.ReportEvent(agentEvent);
             return true;
-        }).ConfigureAwait(false);
+        }, effectiveDispatchToken).ConfigureAwait(false);
     }
 
-    private static Task<T> InvokeAsync<T>(SynchronizationContext? synchronizationContext, Func<Task<T>> action)
+    private static async Task<T> InvokeAsync<T>(
+        SynchronizationContext? synchronizationContext,
+        Func<Task<T>> action,
+        CancellationToken cancellationToken = default)
     {
-        if (synchronizationContext is null || ReferenceEquals(SynchronizationContext.Current, synchronizationContext)) return action();
+        if (synchronizationContext is null || ReferenceEquals(SynchronizationContext.Current, synchronizationContext))
+            return await action().ConfigureAwait(false);
         var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        synchronizationContext.Post(async _ =>
+        var invoked = 0;
+        using var registration = cancellationToken.Register(() =>
         {
-            try { completion.TrySetResult(await action()); }
-            catch (Exception exception) { completion.TrySetException(exception); }
-        }, null);
-        return completion.Task;
+            if (Volatile.Read(ref invoked) == 0)
+                completion.TrySetCanceled(cancellationToken);
+        });
+        try
+        {
+            synchronizationContext.Post(async _ =>
+            {
+                if (cancellationToken.IsCancellationRequested || Interlocked.Exchange(ref invoked, 1) != 0)
+                {
+                    completion.TrySetCanceled(cancellationToken);
+                    return;
+                }
+                try { completion.TrySetResult(await action()); }
+                catch (Exception exception) { completion.TrySetException(exception); }
+            }, null);
+        }
+        catch (Exception exception)
+        {
+            completion.TrySetException(exception);
+        }
+        return await completion.Task.ConfigureAwait(false);
     }
 
     private void FailConnection(Connection connection, Exception exception)

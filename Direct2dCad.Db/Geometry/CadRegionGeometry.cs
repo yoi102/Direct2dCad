@@ -11,13 +11,21 @@ public static class CadRegionGeometry
     public static bool Contains(IReadOnlyList<CadPlanarPrimitive> edges, CadPointD point)
     {
         var inside = false;
+        var maxY = Math.Abs(point.Y);
+        foreach (var edge in edges)
+        {
+            var absStart = Math.Abs(edge.Start.Y);
+            var absEnd = Math.Abs(edge.End.Y);
+            if (absStart > maxY) maxY = absStart;
+            if (absEnd > maxY) maxY = absEnd;
+        }
+        var rayY = point.Y + CadGeometryTolerance.For(maxY);
         foreach (var p in edges)
         {
-            var tolerance = CadGeometryTolerance.For(Math.Max(Math.Abs(point.Y), Math.Max(Math.Abs(p.Start.Y), Math.Abs(p.End.Y))));
             if (p.IsLine)
             {
-                if ((p.Start.Y > point.Y + tolerance) != (p.End.Y > point.Y + tolerance) &&
-                    p.Start.X + (point.Y - p.Start.Y) * (p.End.X - p.Start.X) / (p.End.Y - p.Start.Y) > point.X) inside = !inside;
+                if ((p.Start.Y > rayY) != (p.End.Y > rayY) &&
+                    p.Start.X + (rayY - p.Start.Y) * (p.End.X - p.Start.X) / (p.End.Y - p.Start.Y) > point.X) inside = !inside;
                 continue;
             }
             if (p.IsEllipse)
@@ -29,12 +37,12 @@ public static class CadRegionGeometry
                 {
                     var lo = parameters[i - 1]; var hi = parameters[i];
                     var a = p.At(lo); var b = p.At(hi);
-                    if ((a.Y > point.Y) == (b.Y > point.Y)) continue;
+                    if ((a.Y > rayY) == (b.Y > rayY)) continue;
                     var ascending = b.Y > a.Y;
                     for (var iteration = 0; iteration < 56; iteration++)
                     {
                         var mid = (lo + hi) / 2;
-                        if ((p.At(mid).Y < point.Y) == ascending) lo = mid; else hi = mid;
+                        if ((p.At(mid).Y < rayY) == ascending) lo = mid; else hi = mid;
                     }
                     if (p.At((lo + hi) / 2).X > point.X) inside = !inside;
                 }
@@ -50,8 +58,8 @@ public static class CadRegionGeometry
             for (var i = 1; i < cuts.Count; i++)
             {
                 var lo = cuts[i - 1]; var hi = cuts[i]; var a = p.At(lo); var b = p.At(hi);
-                if ((a.Y > point.Y + tolerance) == (b.Y > point.Y + tolerance)) continue;
-                var sine = Math.Clamp((point.Y - p.Center.Y) / p.Radius, -1, 1);
+                if ((a.Y > rayY) == (b.Y > rayY)) continue;
+                var sine = Math.Clamp((rayY - p.Center.Y) / p.Radius, -1, 1);
                 var cosineSign = Math.Sign(Math.Cos(p.StartAngle + p.Sweep * (lo + hi) / 2));
                 if (p.Center.X + cosineSign * p.Radius * Math.Sqrt(Math.Max(0, 1 - sine * sine)) > point.X) inside = !inside;
             }

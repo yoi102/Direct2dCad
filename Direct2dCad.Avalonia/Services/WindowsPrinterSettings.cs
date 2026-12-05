@@ -47,6 +47,16 @@ internal sealed partial class WindowsPrinterSettings : IDisposable
             return quality > 0 ? Math.Clamp(quality, 72, 1200) : null;
         }
     }
+    public byte[] CopyDevModeBytes()
+    {
+        ThrowIfDisposed();
+        var length = (ushort)Marshal.ReadInt16(Mode, 68) + (ushort)Marshal.ReadInt16(Mode, 70);
+        if (length < 220 || length > _size)
+            throw new IOException("The printer returned an invalid DEVMODE.");
+        var bytes = new byte[length];
+        Marshal.Copy(Mode, bytes, 0, length);
+        return bytes;
+    }
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(Mode == 0, this);
     public static IReadOnlyList<string> Printers()
     {
@@ -139,23 +149,50 @@ internal sealed partial class WindowsPrinterSettings : IDisposable
             if (sizes != 0) Marshal.FreeHGlobal(sizes);
         }
     }
-    public void Apply(short paper, bool landscape, int copies, int dpi)
+    public void Apply(short? paper, bool landscape, int copies, int? dpi)
     {
         ThrowIfDisposed();
-        if (!Papers.Any(p => p.Id == paper))
+        if (paper is { } paperId && !Papers.Any(p => p.Id == paperId))
             throw new ArgumentOutOfRangeException(nameof(paper));
-        var fields = (Marshal.ReadInt32(Mode, 72) & ~(0x4 | 0x8)) | 0x1 | 0x2 | 0x100 | 0x400 | 0x2000;
-        Marshal.WriteInt32(Mode, 72, fields);
-        Marshal.WriteInt16(Mode, 76, (short)(landscape ? 2 : 1));
-        Marshal.WriteInt16(Mode, 78, paper);
-        Marshal.WriteInt16(Mode, 86, (short)Math.Clamp(copies, 1, 999));
-        Marshal.WriteInt16(Mode, 90, (short)Math.Clamp(dpi, 72, 1200));
-        Marshal.WriteInt16(Mode, 96, (short)Math.Clamp(dpi, 72, 1200));
-        Validate(0, false);
+
+        nint candidate = 0;
+        try
+        {
+            candidate = Marshal.AllocHGlobal(_size);
+            unsafe
+            {
+                Buffer.MemoryCopy((void*)Mode, (void*)candidate, _size, _size);
+            }
+
+            var fields = Marshal.ReadInt32(candidate, 72) | 0x1 | 0x100;
+            if (paper is { } selectedPaper)
+            {
+                // Clear DM_PAPERLENGTH (0x4), DM_PAPERWIDTH (0x8) and DM_FORMNAME (0x10000) so the chosen dmPaperSize takes effect.
+                fields = (fields & ~(0x4 | 0x8 | 0x10000)) | 0x2;
+                Marshal.WriteInt16(candidate, 78, selectedPaper);
+            }
+            if (dpi is { } selectedDpi)
+            {
+                var clampedDpi = (short)Math.Clamp(selectedDpi, 72, 1200);
+                fields |= 0x400 | 0x2000;
+                Marshal.WriteInt16(candidate, 90, clampedDpi);
+                Marshal.WriteInt16(candidate, 96, clampedDpi);
+            }
+            Marshal.WriteInt32(candidate, 72, fields);
+            Marshal.WriteInt16(candidate, 76, (short)(landscape ? 2 : 1));
+            Marshal.WriteInt16(candidate, 86, (short)Math.Clamp(copies, 1, 999));
+
+            Validate(0, false, candidate);
+        }
+        finally
+        {
+            if (candidate != 0)
+                Marshal.FreeHGlobal(candidate);
+        }
     }
-    public bool ShowDriverSettings(nint owner) => Validate(owner, true);
+    public bool ShowDriverSettings(nint owner) => Validate(owner, true, Mode);
     // The driver's dialog and its check are the shared Interop helper the WPF preview opens too.
-    private bool Validate(nint owner, bool prompt)
+    private bool Validate(nint owner, bool prompt, nint source)
     {
         ThrowIfDisposed();
         nint next = 0;
@@ -164,11 +201,11 @@ internal sealed partial class WindowsPrinterSettings : IDisposable
             next = Marshal.AllocHGlobal(_size);
             if (prompt)
             {
-                if (!Direct2dCad.Windows.Interop.PrinterDriverSettings.Edit(owner, Name, Mode, next))
+                if (!Direct2dCad.Windows.Interop.PrinterDriverSettings.Edit(owner, Name, source, next))
                     return false;
             }
             else
-                Direct2dCad.Windows.Interop.PrinterDriverSettings.Validate(Name, Mode, next);
+                Direct2dCad.Windows.Interop.PrinterDriverSettings.Validate(Name, source, next);
             var old = Mode;
             Mode = next;
             next = old;

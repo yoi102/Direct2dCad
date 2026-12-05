@@ -45,7 +45,7 @@ public partial class CommonEntityPropertyViewModel : IFillPropertySectionViewMod
     }
     private void CommitRegionFill()
     {
-        if (_isRefreshing || !FillControlsEnabled || !TryGetEntity(out var entity) || entity is not CadRegion r) return;
+        if (_isRefreshing || SelectedFillStyleOption is null || !FillControlsEnabled || !TryGetEntity(out var entity) || entity is not CadRegion r) return;
         CirclePropertyViewModel.ApplyFillStyle(_documentViewModel, EntityId, SelectedFillStyleOption, FillColor);
     }
 }

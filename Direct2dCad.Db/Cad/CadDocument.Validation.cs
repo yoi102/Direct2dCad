@@ -24,6 +24,12 @@ public sealed partial class CadDocument
         ValidateLayer(entity.LayerId);
         ValidateBlock(entity.OwnerBlockId);
 
+        if (entity.GetGraphicStyleId() is { } graphicStyleId)
+            ValidateGraphicStyle(graphicStyleId, allowNull: false);
+
+        if (entity.GetFillStyleId() is { } fillStyleId)
+            ValidateFillStyle(fillStyleId, allowNull: false);
+
         if (entity is CadText text)
             ValidateTextStyle(text.TextStyleId, allowNull: true);
 
@@ -188,5 +194,21 @@ public sealed partial class CadDocument
 
         if (style is not CadTextStyle)
             throw new InvalidOperationException($"Style is not text style: {styleId}");
+    }
+
+    private void ValidateFillStyle(StyleId? styleId, bool allowNull)
+    {
+        if (styleId is null)
+        {
+            if (!allowNull)
+                throw new ArgumentNullException(nameof(styleId));
+            return;
+        }
+
+        if (!_styles.TryGetValue(styleId.Value, out var style))
+            throw new InvalidOperationException($"Style does not exist: {styleId}");
+
+        if (style is not CadFillStyle)
+            throw new InvalidOperationException($"Style is not fill style: {styleId}");
     }
 }

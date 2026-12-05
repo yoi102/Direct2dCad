@@ -1046,8 +1046,14 @@ internal sealed class Direct2DResourceCache : IDisposable
         if (bucket.LocalEntity is not null) _localGeometryCount++;
         if (entity is CadText text)
         {
-            if (text.RequiresBoundsMeasurement)
+            if (text.RequiresBoundsMeasurement ||
+                bucket.TextLayout is null ||
+                !string.Equals(bucket.CachedText, text.Text, StringComparison.Ordinal) ||
+                !bucket.CachedTextHeight.Equals(text.Height) ||
+                bucket.CachedTextStyleId != text.TextStyleId)
+            {
                 UpdateTextResources(document, text, bucket);
+            }
             return;
         }
 
@@ -1154,6 +1160,9 @@ internal sealed class Direct2DResourceCache : IDisposable
         bucket.TextFormatLease?.Dispose();
         bucket.TextFormatLease = textFormatLease;
         bucket.TextLayout = textLayout;
+        bucket.CachedText = text.Text;
+        bucket.CachedTextHeight = text.Height;
+        bucket.CachedTextStyleId = text.TextStyleId;
     }
 
     private (ID2D1Geometry? Geometry, int Complexity) CreateGeometry(
@@ -1468,6 +1477,9 @@ internal sealed class Direct2DResourceCache : IDisposable
         internal CadImage? ImageSource { get; set; }
         internal long ImageLastUsed { get; set; }
         public ID2D1Geometry? Geometry { get; set; }
+        public string? CachedText { get; set; }
+        public double CachedTextHeight { get; set; }
+        public StyleId? CachedTextStyleId { get; set; }
         public ID2D1Geometry? MediumDetailGeometry { get; set; }
         public ID2D1Geometry? LowDetailGeometry { get; set; }
         public bool AreLevelOfDetailGeometriesInitialized { get; set; }

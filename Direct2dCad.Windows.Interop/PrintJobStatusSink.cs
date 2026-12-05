@@ -16,9 +16,7 @@ namespace Direct2dCad.Windows.Interop;
 internal sealed unsafe class PrintJobStatusSink : IPrintDocumentPackageStatusEvent.Interface, IDisposable
 {
     private const int NotImplemented = unchecked((int)0x80004001);
-    private readonly ManualResetEvent _finished = new(false);
-    private PrintDocumentPackageCompletion _completion;
-    private HRESULT _status;
+    private readonly TaskCompletionSource<PrintJobResult> _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>The event's vtable: CsWin32 fills only PackageStatusUpdated, so the IDispatch slots are added here.</summary>
     internal static nint CreateVTable()
@@ -40,17 +38,13 @@ internal sealed unsafe class PrintJobStatusSink : IPrintDocumentPackageStatusEve
     {
         if (packageStatus is null)
             return (HRESULT)unchecked((int)0x80004003);
-        if (packageStatus->Completion != PrintDocumentPackageCompletion.PrintDocumentPackageCompletion_InProgress && !_finished.WaitOne(0))
-        {
-            _completion = packageStatus->Completion;
-            _status = packageStatus->PackageStatus;
-            _finished.Set();
-        }
+        if (packageStatus->Completion != PrintDocumentPackageCompletion.PrintDocumentPackageCompletion_InProgress)
+            _finished.TrySetResult(ToResult(packageStatus->Completion, packageStatus->PackageStatus));
         return (HRESULT)0;
     }
 
     /// <summary>Whether the job's final status has arrived.</summary>
-    internal bool IsFinished => _finished.WaitOne(0);
+    internal bool IsFinished => _finished.Task.IsCompleted;
 
     /// <summary>
     /// Waits for the job's final status, at most <paramref name="timeout"/> and only until
@@ -61,9 +55,20 @@ internal sealed unsafe class PrintJobStatusSink : IPrintDocumentPackageStatusEve
     public PrintJobResult WaitForCompletion(TimeSpan timeout, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(timeout, TimeSpan.Zero);
-        WaitHandle[] handles = cancellationToken.CanBeCanceled ? [_finished, cancellationToken.WaitHandle] : [_finished];
-        // WaitAny reports the lowest signalled index, so a status that has arrived wins over a cancellation.
-        return WaitHandle.WaitAny(handles, timeout) == 0 ? ToResult(_completion, _status) : new(PrintJobOutcome.Unknown);
+        var task = _finished.Task;
+        // A status that has already arrived wins over a timeout or cancellation.
+        if (task.IsCompleted)
+            return task.Result;
+        if (timeout == TimeSpan.Zero || cancellationToken.IsCancellationRequested)
+            return new(PrintJobOutcome.Unknown);
+        try
+        {
+            return task.Wait(timeout, cancellationToken) ? task.Result : new(PrintJobOutcome.Unknown);
+        }
+        catch (OperationCanceledException)
+        {
+            return task.IsCompleted ? task.Result : new(PrintJobOutcome.Unknown);
+        }
     }
 
     internal static PrintJobResult ToResult(PrintDocumentPackageCompletion completion, HRESULT status)
@@ -82,7 +87,10 @@ internal sealed unsafe class PrintJobStatusSink : IPrintDocumentPackageStatusEve
     internal static bool IsCancellation(int hresult) =>
         hresult is unchecked((int)0x800704C7) or unchecked((int)0x80004004);
 
-    public void Dispose() => _finished.Dispose();
+    public void Dispose()
+    {
+        // No unmanaged WaitHandle to dispose: late COM callbacks on background threads remain race-free.
+    }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static HRESULT GetTypeInfoCount(void* self, uint* count)

@@ -27,7 +27,11 @@ public partial class CommandLineToolboxViewModel
             return new(false, message);
         }
         var result = _commandLineService.Execute(commandLine, document);
-        if (commandLine.Equals("HELP", StringComparison.OrdinalIgnoreCase) || commandLine == "?")
+        var trimmedCommand = commandLine.Trim();
+        var normalizedHelp = CadCommandLineSyntax.TryTokenize(trimmedCommand, out var helpTokens, out _) && helpTokens.Length == 1
+            ? CadCommandLineSyntax.NormalizeCommandName(helpTokens[0])
+            : string.Empty;
+        if (normalizedHelp == "HELP" || trimmedCommand == "?")
         {
             var help = await _toolCommandLineService.TryExecuteAsync("CADHELP", token);
             token.ThrowIfCancellationRequested();
@@ -53,15 +57,16 @@ public partial class CommandLineToolboxViewModel
 
     private async Task<CadCommandLineResult> ExecuteScriptAsync(string commandLine, CancellationToken token)
     {
-        if (!CadCommandLineSyntax.TryTokenize(commandLine, out var arguments, out var error) ||
-            arguments.Length != 2 || !Path.IsPathFullyQualified(arguments[1]))
-            return new(false, error ?? "Usage: SCRIPT \"absolute-path.scr\"");
+        if (!CadCommandLineSyntax.TryTokenize(commandLine, out var arguments, out var error) || arguments.Length != 2)
+            return new(false, error ?? CadUiText.Get(LangKeys.L10nTerminalScriptUsage));
         const int maximumBytes = 1024 * 1024;
-        var path = arguments[1];
+        string path;
+        try { path = CadToolPathPolicy.RequireLocalAbsolutePath(arguments[1], "script path"); }
+        catch (ArgumentException exception) { return new(false, exception.Message); }
         var expectedDocument = _documentViewModel;
-        if (new FileInfo(path).Length > maximumBytes) return new(false, "Scripts must be at most 1 MiB.");
+        if (new FileInfo(path).Length > maximumBytes) return new(false, CadUiText.Get(LangKeys.L10nTerminalScriptTooLarge));
         var lines = await File.ReadAllLinesAsync(path, token);
-        if (lines.Length > 10000) return new(false, "Scripts must contain at most 10,000 lines.");
+        if (lines.Length > 10000) return new(false, CadUiText.Get(LangKeys.L10nTerminalScriptTooManyLines));
         var completed = 0;
         for (var index = 0; index < lines.Length; index++)
         {
@@ -69,8 +74,8 @@ public partial class CommandLineToolboxViewModel
             var line = lines[index].Trim();
             if (line.Length == 0 || line.StartsWith(';') || line.StartsWith('#')) continue;
             if (!ReferenceEquals(expectedDocument, _documentViewModel))
-                return Stopped(index, "The active document changed outside the script.");
-            if (CommandName(line) == "SCRIPT") return Stopped(index, "Nested SCRIPT commands are not supported.");
+                return Stopped(index, CadUiText.Get(LangKeys.L10nTerminalScriptActiveDocumentChanged));
+            if (CommandName(line) == "SCRIPT") return Stopped(index, CadUiText.Get(LangKeys.L10nTerminalScriptNestedUnsupported));
             AddEntry(CadCommandLineEntryKind.Input, $"[{Path.GetFileName(path)}:{index + 1}] > {line}");
             CadCommandLineResult result;
             try { result = await DispatchLineAsync(line, expectedDocument, expectedDocument?.CadEditor, token, emitUnavailableWarning: false); }
@@ -85,10 +90,10 @@ public partial class CommandLineToolboxViewModel
             // Keep rendering and Escape responsive for runs of synchronous drawing commands.
             await Task.Yield();
         }
-        return new(true, $"Script completed: {completed} commands. Each command retains its normal undo behavior.");
+        return new(true, CadUiText.Format(LangKeys.L10nTerminalScriptCompletedFormat, completed));
 
         CadCommandLineResult Stopped(int index, string message) => new(false,
-            $"Script stopped at line {index + 1} after {completed} commands: {message}{Environment.NewLine}Earlier completed commands remain applied; use UNDO where supported.");
+            CadUiText.Format(LangKeys.L10nTerminalScriptStoppedFormat, index + 1, completed, message, Environment.NewLine));
     }
 
     private static bool ChangesActiveDocument(string commandLine)
@@ -96,6 +101,6 @@ public partial class CommandLineToolboxViewModel
         var text = commandLine.TrimStart();
         var name = CommandName(text);
         if (name == "TOOL") name = CommandName(text[(text.IndexOfAny([' ', '\t']) + 1)..]);
-        return name is "NEW" or "OPEN" or "CREATE_DOCUMENT" or "OPEN_DOCUMENT" or "OPEN_DXF" or "ACTIVATE_DOCUMENT" or "CLOSE_DOCUMENT";
+        return name is "NEW" or "OPEN" or "CREATE_DOCUMENT" or "OPEN_DOCUMENT" or "OPEN_DXF" or "OPEN_RECOVERY_COPY" or "ACTIVATE_DOCUMENT" or "CLOSE_DOCUMENT";
     }
 }

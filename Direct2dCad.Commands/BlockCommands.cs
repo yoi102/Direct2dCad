@@ -21,6 +21,7 @@ public sealed class CreateBlockCommand : ICadCommand
     // Undo detaches the block instead of deleting it: entities that undone later commands
     // left in it (erased, waiting for redo) must keep their ids.
     private CadDetachedBlockDefinition? _detachedBlock;
+    private List<(EntityId DimensionId, CadDimensionDefinition OriginalDefinition, CadAssociationState OriginalState)>? _remappedDimensions;
     private BlockId? _createdBlockId;
     private EntityId? _createdReferenceId;
 
@@ -63,6 +64,13 @@ public sealed class CreateBlockCommand : ICadCommand
         _originalOrder ??= CaptureOriginalOrder(document);
 
         BlockId blockId;
+        var createdNewBlock = false;
+        var restoredDetachedBlock = false;
+        var restoredBareBlock = false;
+        var movedEntities = false;
+        var remappedDimensions = false;
+        var createdNewReference = false;
+        var restoredExistingReference = false;
         if (_createdBlockId is { } existingBlockId)
         {
             blockId = existingBlockId;
@@ -70,42 +78,97 @@ public sealed class CreateBlockCommand : ICadCommand
             {
                 document.RestoreBlockDefinition(_detachedBlock);
                 _detachedBlock = null;
+                restoredDetachedBlock = true;
             }
             else if (!document.Blocks.ContainsKey(blockId))
             {
                 document.RestoreBlockDefinition(blockId, _blockName, _basePoint);
+                restoredBareBlock = true;
             }
         }
         else
         {
             blockId = document.CreateBlockDefinition(_blockName, _basePoint);
             _createdBlockId = blockId;
+            createdNewBlock = true;
         }
 
-        // Keep the drawing's order inside the block, not the order the entities were selected in.
-        document.MoveEntitiesToBlock(_originalOrder.Select(item => item.Id).ToArray(), blockId, _blockIndices);
-
-        CadBlockReference reference;
-        if (_createdReferenceId is { } referenceId &&
-            document.TryGetEntity(referenceId, out var existingEntity) &&
-            existingEntity is CadBlockReference existingReference)
+        try
         {
-            existingReference.Restore();
-            reference = existingReference;
-        }
-        else
-        {
-            reference = document.AddBlockReference(
-                blockId,
-                _basePoint,
-                _referenceLayerId,
-                name: string.IsNullOrWhiteSpace(_referenceName) ? _blockName : _referenceName,
-                ownerBlockId: _ownerBlockId);
-            _createdReferenceId = reference.Id;
-        }
+            // Keep the drawing's order inside the block, not the order the entities were selected in.
+            document.MoveEntitiesToBlock(_originalOrder.Select(item => item.Id).ToArray(), blockId, _blockIndices);
+            movedEntities = true;
+            RemapDimensionsToBlock(document, blockId);
+            remappedDimensions = true;
 
-        document.RefreshBlockReferenceBounds();
-        return CreateChangeSet(reference.Id, CadEntityChangeKind.Created | CadEntityChangeKind.Geometry);
+            CadBlockReference reference;
+            if (_createdReferenceId is { } referenceId &&
+                document.TryGetEntity(referenceId, out var existingEntity) &&
+                existingEntity is CadBlockReference existingReference)
+            {
+                existingReference.Restore();
+                restoredExistingReference = true;
+                reference = existingReference;
+            }
+            else
+            {
+                reference = document.AddBlockReference(
+                    blockId,
+                    _basePoint,
+                    _referenceLayerId,
+                    name: string.IsNullOrWhiteSpace(_referenceName) ? _blockName : _referenceName,
+                    ownerBlockId: _ownerBlockId);
+                _createdReferenceId = reference.Id;
+                createdNewReference = true;
+            }
+
+            var refreshed = document.RefreshBlockReferenceBounds();
+            return CreateChangeSet(reference.Id, CadEntityChangeKind.Created | CadEntityChangeKind.Geometry, refreshed);
+        }
+        catch
+        {
+            if (createdNewReference && _createdReferenceId is { } newRefId && document.Entities.ContainsKey(newRefId))
+            {
+                document.RemoveEntity(newRefId);
+                _createdReferenceId = null;
+            }
+            else if (restoredExistingReference && _createdReferenceId is { } existingRefId &&
+                     document.TryGetEntity(existingRefId, out var existingRef) && existingRef is not null)
+            {
+                existingRef.Erase();
+            }
+
+            // Remapping can fail part way: what it had rewritten by then is put back as well.
+            if (remappedDimensions || movedEntities)
+                RestoreRemappedDimensions(document);
+            if (movedEntities)
+            {
+                document.MoveEntitiesToBlock(
+                    _originalOrder.Select(item => item.Id).ToArray(),
+                    _ownerBlockId,
+                    _originalOrder.Select(item => item.OwnerIndex).ToArray());
+            }
+
+            if (createdNewBlock)
+            {
+                if (document.Blocks.ContainsKey(blockId))
+                    document.RemoveBlockDefinition(blockId);
+                _createdBlockId = null;
+            }
+            else if (restoredDetachedBlock)
+            {
+                if (document.Blocks.ContainsKey(blockId))
+                    _detachedBlock = document.DetachBlockDefinition(blockId);
+            }
+            else if (restoredBareBlock)
+            {
+                if (document.Blocks.ContainsKey(blockId))
+                    document.RemoveBlockDefinition(blockId);
+            }
+
+            document.RefreshBlockReferenceBounds();
+            throw;
+        }
     }
 
     public CadDocumentChangeSet Undo(CadDocument document)
@@ -140,24 +203,84 @@ public sealed class CreateBlockCommand : ICadCommand
             _originalOrder.Select(item => item.Id).ToArray(),
             _ownerBlockId,
             _originalOrder.Select(item => item.OwnerIndex).ToArray());
+        RestoreRemappedDimensions(document);
         _detachedBlock = document.DetachBlockDefinition(blockId);
-        document.RefreshBlockReferenceBounds();
+        var refreshed = document.RefreshBlockReferenceBounds();
 
         return CreateChangeSet(
             _createdReferenceId,
-            CadEntityChangeKind.Deleted | CadEntityChangeKind.Visibility);
+            CadEntityChangeKind.Deleted | CadEntityChangeKind.Visibility,
+            refreshed);
     }
 
-    private CadDocumentChangeSet CreateChangeSet(EntityId? referenceId, CadEntityChangeKind referenceKind)
+    private void RemapDimensionsToBlock(CadDocument document, BlockId targetBlockId)
     {
-        var changes = _entityIds
-            .Select(id => new CadEntityChange(
-                id,
-                CadEntityChangeKind.Geometry | CadEntityChangeKind.Metadata | CadEntityChangeKind.DrawOrder))
-            .ToList();
-        if (referenceId is { } id)
-            changes.Add(new CadEntityChange(id, referenceKind));
-        return new CadDocumentChangeSet(changes) { AffectsDocumentStructure = true };
+        var movedSet = _originalOrder!.Select(item => item.Id).ToHashSet();
+        var capture = _remappedDimensions is null;
+        if (capture)
+            _remappedDimensions = [];
+
+        foreach (var item in _originalOrder!)
+        {
+            if (document.GetEntity(item.Id) is not CadDimension dimension)
+                continue;
+            var definition = dimension.Definition;
+            var changed = false;
+            var anchors = definition.Anchors.ToArray();
+            for (var i = 0; i < anchors.Length; i++)
+            {
+                if (anchors[i].Reference is { } reference &&
+                    reference.OwnerBlockId == _ownerBlockId.Value &&
+                    movedSet.Contains(new EntityId(reference.EntityId)))
+                {
+                    anchors[i] = anchors[i] with { Reference = reference with { OwnerBlockId = targetBlockId.Value } };
+                    changed = true;
+                }
+            }
+
+            if (!changed)
+                continue;
+            if (capture)
+                _remappedDimensions!.Add((dimension.Id, definition.Copy(), dimension.AssociationState));
+            dimension.SetDefinition(definition with { Anchors = anchors });
+            dimension.RefreshAssociation(document);
+        }
+    }
+
+    private void RestoreRemappedDimensions(CadDocument document)
+    {
+        if (_remappedDimensions is null)
+            return;
+        foreach (var (dimensionId, originalDefinition, originalState) in _remappedDimensions)
+        {
+            if (document.TryGetEntity(dimensionId, out var entity) && entity is CadDimension dimension)
+            {
+                dimension.SetDefinition(originalDefinition.Copy());
+                dimension.RestoreAssociationState(originalState);
+            }
+        }
+    }
+
+    private CadDocumentChangeSet CreateChangeSet(
+        EntityId? referenceId,
+        CadEntityChangeKind referenceKind,
+        IReadOnlyList<EntityId> refreshedReferences)
+    {
+        var changes = new Dictionary<EntityId, CadEntityChangeKind>(_entityIds.Length + refreshedReferences.Count + 1);
+        foreach (var id in _entityIds)
+        {
+            changes[id] = CadEntityChangeKind.Geometry | CadEntityChangeKind.Metadata | CadEntityChangeKind.DrawOrder;
+        }
+        foreach (var id in refreshedReferences)
+        {
+            changes[id] = changes.GetValueOrDefault(id) | CadEntityChangeKind.Geometry;
+        }
+        if (referenceId is { } refId)
+            changes[refId] = changes.GetValueOrDefault(refId) | referenceKind;
+        return new CadDocumentChangeSet(changes.Select(pair => new CadEntityChange(pair.Key, pair.Value)))
+        {
+            AffectsDocumentStructure = true
+        };
     }
 
     private (EntityId Id, int OwnerIndex)[] CaptureOriginalOrder(CadDocument document)
@@ -410,9 +533,12 @@ public sealed class SetBlockReferenceDefinitionCommand(EntityId entityId, BlockI
         return ChangeSet();
     }
 
-    private CadDocumentChangeSet ChangeSet() => CadDocumentChangeSet.ForEntity(
-        entityId,
-        CadEntityChangeKind.Geometry | CadEntityChangeKind.Metadata);
+    private CadDocumentChangeSet ChangeSet() => new([
+        new CadEntityChange(entityId, CadEntityChangeKind.Geometry | CadEntityChangeKind.Metadata)
+    ])
+    {
+        TableChanges = CadDocumentTableChangeKind.BlockMetadata
+    };
 }
 
 public sealed class SetBlockDefinitionBasePointCommand(BlockId blockId, CadPointD basePoint) : ICadCommand
@@ -428,13 +554,21 @@ public sealed class SetBlockDefinitionBasePointCommand(BlockId blockId, CadPoint
             _oldBasePoint = document.GetBlock(blockId).BasePoint;
             _captured = true;
         }
-        document.SetBlockDefinitionBasePoint(blockId, basePoint);
-        return CadDocumentChangeSet.Empty.WithDocumentStructureChanged();
+        var changedReferences = document.SetBlockDefinitionBasePointCore(blockId, basePoint);
+        return CreateChangeSet(changedReferences);
     }
 
     public CadDocumentChangeSet Undo(CadDocument document)
     {
-        document.SetBlockDefinitionBasePoint(blockId, _oldBasePoint);
-        return CadDocumentChangeSet.Empty.WithDocumentStructureChanged();
+        var changedReferences = document.SetBlockDefinitionBasePointCore(blockId, _oldBasePoint);
+        return CreateChangeSet(changedReferences);
+    }
+
+    private static CadDocumentChangeSet CreateChangeSet(IReadOnlyList<EntityId> changedReferences)
+    {
+        var changes = changedReferences.Count == 0
+            ? CadDocumentChangeSet.Empty
+            : CadDocumentChangeSet.ForEntities(changedReferences, CadEntityChangeKind.Geometry);
+        return changes.WithDocumentStructureChanged();
     }
 }

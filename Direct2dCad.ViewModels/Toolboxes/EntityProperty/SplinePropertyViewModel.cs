@@ -130,7 +130,7 @@ public partial class SplinePropertyViewModel : EntityPropertyViewModel,
     {
         OnPropertyChanged(nameof(FillColorControlsEnabled));
 
-        if (_isRefreshing || !IsClosed || !TryGetSpline(out var spline))
+        if (_isRefreshing || value is null || !IsClosed || !TryGetSpline(out var spline))
             return;
 
         CirclePropertyViewModel.ApplyFillStyle(_documentViewModel, EntityId, value, FillColor);
@@ -561,7 +561,7 @@ public partial class TransientSplinePropertyViewModel : EntityPropertyViewModel,
     {
         OnPropertyChanged(nameof(FillColorControlsEnabled));
 
-        if (_isRefreshing)
+        if (_isRefreshing || value is null)
             return;
 
         _documentViewModel.DrawingDefaults.SplineFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(

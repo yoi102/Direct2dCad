@@ -9,6 +9,9 @@ internal static class CadDocumentReferenceValidation
     internal static void ValidateExternalContent(
         CadBlockReferencesSection references, CadImagesSection images, CadDocumentLoadLimits limits, CancellationToken token)
     {
+        // Erased references are written to the file but are not part of the drawing: inserting B into A, undoing
+        // it and inserting A into B leaves an erased A-to-B beside a live B-to-A, which is a valid drawing. Only the
+        // live references are checked, as the document does when a reference is added.
         var activeReferences = (references.BlockReferences ?? throw new InvalidDataException("Missing block references list."))
             .Where(r =>
             {
@@ -81,15 +84,39 @@ internal static class CadDocumentReferenceValidation
     }
     internal static void ValidateKnownReferences(CadDocument document, CancellationToken token)
     {
-        void Require(Direct2dCad.Db.StyleId? id)
+        void RequireStyle<TStyle>(Direct2dCad.Db.StyleId? id) where TStyle : Direct2dCad.Db.Data.Styles.CadStyle
         {
-            if (id is { } value && !document.TryGetStyle(value, out _)) throw new InvalidDataException("The drawing contains an unresolved style reference.");
+            if (id is not { } value)
+                return;
+            if (!document.TryGetStyle(value, out var style) || style is not TStyle)
+                throw new InvalidDataException("The drawing contains an unresolved or mismatched style reference.");
         }
-        foreach (var layer in document.Layers.Values) { token.ThrowIfCancellationRequested(); Require(layer.DefaultGraphicStyleId); }
+        foreach (var style in document.Styles.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            if (style is Direct2dCad.Db.Data.Styles.CadGraphicStyle graphic &&
+                !document.LineTypes.ContainsKey(graphic.LineTypeId))
+            {
+                throw new InvalidDataException("The drawing contains an unresolved line type reference.");
+            }
+            if (style is Direct2dCad.Db.Data.Styles.FillStyles.CadHatchFillStyle hatch &&
+                !document.HatchPatterns.ContainsKey(hatch.PatternId))
+            {
+                throw new InvalidDataException("The drawing contains an unresolved hatch pattern reference.");
+            }
+        }
+        foreach (var layer in document.Layers.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            RequireStyle<Direct2dCad.Db.Data.Styles.CadGraphicStyle>(layer.DefaultGraphicStyleId);
+        }
         foreach (var entity in document.Entities.Values)
         {
             token.ThrowIfCancellationRequested();
-            foreach (var id in StyleIds(entity)) Require(id);
+            RequireStyle<Direct2dCad.Db.Data.Styles.CadGraphicStyle>(entity.GetGraphicStyleId());
+            RequireStyle<Direct2dCad.Db.Data.Styles.FillStyles.CadFillStyle>(entity.GetFillStyleId());
+            if (entity is CadText text)
+                RequireStyle<Direct2dCad.Db.Data.Styles.CadTextStyle>(text.TextStyleId);
         }
     }
 

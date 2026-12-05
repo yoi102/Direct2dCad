@@ -64,7 +64,9 @@ Start-Process -FilePath (Join-Path $app.appDirectory 'Direct2dCad.exe')
 if($CreateShortcut){
     $shell=New-Object -ComObject WScript.Shell
     $shortcut=$shell.CreateShortcut((Join-Path $ShortcutDirectory 'Direct2dCad.lnk'))
-    $shortcut.TargetPath=(Get-Command pwsh).Source
+    $psCmd=Get-Command pwsh -ErrorAction SilentlyContinue
+    if($null -eq $psCmd){$psCmd=Get-Command powershell.exe -ErrorAction Stop}
+    $shortcut.TargetPath=$psCmd.Source
     $shortcut.Arguments='-NoProfile -WindowStyle Hidden -File "'+(Join-Path $installPath 'Launch.ps1')+'"'
     $shortcut.Save()
 }

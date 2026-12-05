@@ -141,7 +141,7 @@ public partial class RectanglePropertyViewModel : EntityPropertyViewModel,
     {
         OnPropertyChanged(nameof(FillColorControlsEnabled));
 
-        if (_isRefreshing || !TryGetRectangle(out var rectangle))
+        if (_isRefreshing || value is null || !TryGetRectangle(out var rectangle))
             return;
 
         CirclePropertyViewModel.ApplyFillStyle(_documentViewModel, EntityId, value, FillColor);
@@ -489,7 +489,7 @@ public partial class TransientRectanglePropertyViewModel : EntityPropertyViewMod
     {
         OnPropertyChanged(nameof(FillColorControlsEnabled));
 
-        if (_isRefreshing)
+        if (_isRefreshing || value is null)
             return;
 
         _documentViewModel.DrawingDefaults.RectangleFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(

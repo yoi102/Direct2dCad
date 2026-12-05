@@ -37,15 +37,22 @@ public sealed class DeleteEntitiesCommand : ICadCommand
     {
         ArgumentNullException.ThrowIfNull(document);
 
+        var changes = new List<CadEntityChange>(_previousErasedStates.Count);
         foreach (var (entityId, wasErased) in _previousErasedStates)
         {
             var entity = document.GetEntity(entityId);
             if (wasErased)
+            {
                 entity.Erase();
+                changes.Add(new CadEntityChange(entityId, CadEntityChangeKind.Visibility));
+            }
             else
+            {
                 entity.Restore();
+                changes.Add(new CadEntityChange(entityId, CadEntityChangeKind.Created | CadEntityChangeKind.Visibility));
+            }
         }
 
-        return CadDocumentChangeSet.ForEntities(_previousErasedStates.Keys, CadEntityChangeKind.Visibility);
+        return new CadDocumentChangeSet(changes);
     }
 }

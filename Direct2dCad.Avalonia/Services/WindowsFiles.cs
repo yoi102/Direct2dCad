@@ -134,8 +134,13 @@ internal sealed class FileLocationService : IFileLocationService
     }
     public void OpenContainingFolder(string path)
     {
-        if (CanOpenContainingFolder(path))
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{Path.GetFullPath(path)}\"") { UseShellExecute = true });
+        if (!CanOpenContainingFolder(path))
+            return;
+        var fullPath = Path.GetFullPath(path);
+        var arguments = File.Exists(fullPath)
+            ? $"/select,\"{fullPath}\""
+            : $"\"{Path.GetDirectoryName(fullPath)}\"";
+        Process.Start(new ProcessStartInfo("explorer.exe", arguments) { UseShellExecute = true });
     }
 }
 

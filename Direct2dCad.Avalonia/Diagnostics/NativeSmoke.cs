@@ -87,6 +87,7 @@ internal static partial class NativeSmoke
             CheckPropertyInspector(run);
             await CheckEditPanelAndStatusIdsAsync(run);
             await CheckGroupedPropertyFormAsync(run);
+            await CheckPropertyFormReuseAsync(run);
             if (report.HeadlessWindowing)
             {
                 await CheckExplicitColorSourceAsync(window, run.Vm, run.CircleId, report, Assert, output);
@@ -1310,12 +1311,13 @@ internal static partial class NativeSmoke
         var oldZone = main.EntityProperties.Zone;
         var originalPropertyView = window.ToolView(main.EntityProperties) ?? throw new InvalidOperationException("The property view is missing.");
         window.FloatTool(main.EntityProperties);
-        for (var attempt = 0; attempt < 100
-            && !originalPropertyView!.GetVisualDescendants().OfType<Controls.CadPropertyNumberBox>().Any(box => box.IsEffectivelyVisible); attempt++)
+        // The inspector keeps its forms mounted while the dock moves it, so its editors alone do not say that it has
+        // arrived in the floating window.
+        bool FormFloats() => TopLevel.GetTopLevel(originalPropertyView) is global::Dock.Avalonia.Controls.HostWindow
+            && originalPropertyView!.GetVisualDescendants().OfType<Controls.CadPropertyNumberBox>().Any(box => box.IsEffectivelyVisible);
+        for (var attempt = 0; attempt < 100 && !FormFloats(); attempt++)
             await Task.Delay(20);
-        Assert(
-            originalPropertyView!.GetVisualDescendants().OfType<Controls.CadPropertyNumberBox>().Any(box => box.IsEffectivelyVisible),
-            "Floating lost the selected entity's property form.");
+        Assert(FormFloats(), "Floating lost the selected entity's property form.");
         await CheckBorderlessFloatingWindowAsync(
             (global::Dock.Avalonia.Controls.HostWindow)TopLevel.GetTopLevel(originalPropertyView)!, report, Assert, output);
         if (report.HeadlessWindowing)

@@ -275,6 +275,11 @@ public sealed class CadMcpServer : IAsyncDisposable
         int? port = null;
         for (var index = 0; index < arguments.Count; index++)
         {
+            if (arguments[index] == "--mcp-token")
+            {
+                index++;
+                continue;
+            }
             if (arguments[index] == "--mcp")
                 port ??= DefaultPort;
             if (arguments[index] != "--mcp-port")
@@ -299,6 +304,11 @@ public sealed class CadMcpServer : IAsyncDisposable
         string? token = null;
         for (var index = 0; index < arguments.Count; index++)
         {
+            if (arguments[index] == "--mcp-port")
+            {
+                index++;
+                continue;
+            }
             if (arguments[index] != "--mcp-token")
                 continue;
             if (++index >= arguments.Count ||

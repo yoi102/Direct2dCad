@@ -25,7 +25,7 @@ public partial class CadDocumentViewModel
 
         CadEditor.Selection.Replace(resolvedEntityIds);
         ClearInteractionState(clearClipboard: false, render: false);
-        RaiseInteractionStateChanged();
+        RaiseInteractionStateChanged(includeSnapSettings: false);
         RequestOverlayRender(updateHandleScene: true);
     }
 
@@ -81,7 +81,7 @@ public partial class CadDocumentViewModel
             CadEditor.Execute(new SetSelectionCommand(entityIds, "Select All"));
 
         ClearInteractionState(clearClipboard: false, render: false);
-        RaiseInteractionStateChanged();
+        RaiseInteractionStateChanged(includeSnapSettings: false);
         RequestOverlayRender(updateHandleScene: true);
         return CadCanvasInteractionResult.HandledOnly;
     }

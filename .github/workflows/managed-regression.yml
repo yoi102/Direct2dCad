@@ -31,6 +31,9 @@ jobs:
         run: >-
           ./scripts/testing/Run-Regression.ps1 -Configuration Release -CollectCoverage
           -ExcludeCategories Scale,Perf -BlameHangTimeout 5m -ResultsDirectory ./TestResults/ci
+      - name: Verify generated Avalonia views are up to date
+        shell: pwsh
+        run: ./scripts/testing/Test-GeneratedViews.ps1 -Configuration Release
       - name: Summarize results
         if: always()
         shell: pwsh

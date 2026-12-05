@@ -177,7 +177,7 @@ public partial class PolylinePropertyViewModel : EntityPropertyViewModel,
     {
         OnPropertyChanged(nameof(FillColorControlsEnabled));
 
-        if (_isRefreshing || !IsClosed || !TryGetPolyline(out var polyline))
+        if (_isRefreshing || value is null || !IsClosed || !TryGetPolyline(out var polyline))
             return;
 
         CirclePropertyViewModel.ApplyFillStyle(_documentViewModel, EntityId, value, FillColor);
@@ -593,7 +593,7 @@ public partial class TransientPolylinePropertyViewModel : EntityPropertyViewMode
     {
         OnPropertyChanged(nameof(FillColorControlsEnabled));
 
-        if (_isRefreshing || !IsClosed)
+        if (_isRefreshing || value is null || !IsClosed)
             return;
 
         _documentViewModel.DrawingDefaults.PolylineFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(

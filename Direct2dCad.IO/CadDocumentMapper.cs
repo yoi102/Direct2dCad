@@ -740,7 +740,8 @@ internal static class CadDocumentMapper
         if (section.Layers.Count > 0 && section.Layers.All(layer => layer.Id != LayerId.Default.Value))
             document.RemoveDefaultLayerForStorage();
 
-        foreach (var layerData in section.Layers)
+        // Process LayerId.Default first so renaming it frees name "0" before adding any other layer named "0".
+        foreach (var layerData in section.Layers.OrderByDescending(layer => layer.Id == LayerId.Default.Value))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var layerId = new LayerId(layerData.Id);
@@ -1126,9 +1127,6 @@ internal static class CadDocumentMapper
                 layoutId,
                 data.Name,
                 paperSpaceBlockId,
-                data.PaperWidth,
-                data.PaperHeight);
-            layout.SetPaper(
                 data.PaperWidth,
                 data.PaperHeight,
                 data.MarginLeft,

@@ -59,6 +59,8 @@ internal sealed class Direct2DSceneTileCache : IDisposable
     private readonly CacheEvictionQueue<(TileProfile Profile, TileCoordinate Coordinate)> _evictionCandidates = new();
     private readonly HashSet<TileCoordinate> _protectedTiles = [];
     private readonly List<CadRectD> _exclusionRegions = [];
+    // What the tiles of this document were drawn with; see Direct2DContentSettings.
+    private Direct2DContentSettings? _contentSettings;
     private readonly List<CadRectD> _redrawWorldBounds = [];
     private readonly List<CadRectD> _tileCuts = [];
     private readonly List<CadRectD> _tilePieces = [];
@@ -357,12 +359,16 @@ internal sealed class Direct2DSceneTileCache : IDisposable
         profile.LastUsed = ++_usageStamp;
         var previousTransform = context.Transform;
         context.Transform = Matrix3x2.Identity;
+        var coveredTileBounds = CadRectD.Empty;
+        var mergeRedrawRegions = _missingWorldBounds.Count == 0 && _exclusionRegions.Count > 0;
         try
         {
             foreach (var tileKey in availableTiles)
             {
                 var tile = profile.Tiles[tileKey];
                 tile.LastUsed = ++_usageStamp;
+                if (mergeRedrawRegions)
+                    coveredTileBounds = coveredTileBounds.IsEmpty ? tile.WorldBounds : coveredTileBounds.Union(tile.WorldBounds);
 
                 // Cut the exclusion regions out of this tile; they are redrawn by the caller.
                 _tileCuts.Clear();
@@ -372,7 +378,8 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                     if (cut.Width > 0 && cut.Height > 0)
                         _tileCuts.Add(cut);
                 }
-                _redrawWorldBounds.AddRange(_tileCuts);
+                if (!mergeRedrawRegions)
+                    _redrawWorldBounds.AddRange(_tileCuts);
                 SubtractRectangles(tile.WorldBounds, _tileCuts, _tilePieces, _subtractionScratch);
 
                 var topLeft = viewport.WorldToScreen(new CadPointD(tile.WorldBounds.MinX, tile.WorldBounds.MaxY));
@@ -419,6 +426,16 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                 }
                 _statistics.RecordTileReplay();
             }
+
+            if (mergeRedrawRegions && !coveredTileBounds.IsEmpty)
+            {
+                foreach (var region in _exclusionRegions)
+                {
+                    var cut = region.Intersection(coveredTileBounds);
+                    if (cut.Width > 0 && cut.Height > 0)
+                        _redrawWorldBounds.Add(cut);
+                }
+            }
         }
         finally
         {
@@ -440,7 +457,8 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             return;
         }
 
-        if (changes.AffectsDocumentStructure || changes.AffectsLayerOrder || changes.AffectsViewSettings)
+        if (changes.AffectsDocumentStructure || changes.AffectsLayerOrder ||
+            changes.AffectsViewSettings && Direct2DContentSettings.Changed(ref _contentSettings, document))
         {
             ClearProfiles();
             CaptureEntitySnapshots(document);
@@ -830,6 +848,7 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             return;
         ClearProfiles();
         _document = document;
+        _contentSettings = Direct2DContentSettings.From(document);
         CaptureEntitySnapshots(document);
     }
 
@@ -1150,6 +1169,21 @@ internal sealed class Direct2DSceneTileCache : IDisposable
             options.EntityLineWeightWorldScale) +
             Math.Max(HighlightExtentPixels, ResolveHighlightExtentPixels(highlightStrokeWidth));
         var padding = paddingPixels / Math.Max(viewport.Zoom, double.Epsilon);
+        // Thin regions that cross (the strips of a frame, a horizontal and a vertical line) are kept apart
+        // first, so the empty area between them stays on tiles. Crossing regions cut each other into pieces,
+        // though: a selected grid of lines makes hundreds. Merging every overlap into its bounding box then
+        // still gives a few regions where keeping them apart gave too many.
+        return TryCollectExclusionRegions(viewport, excludedWorldBounds, padding, mergeEveryOverlap: false) ||
+               TryCollectExclusionRegions(viewport, excludedWorldBounds, padding, mergeEveryOverlap: true);
+    }
+
+    private bool TryCollectExclusionRegions(
+        CadViewport viewport,
+        IReadOnlyList<CadRectD> excludedWorldBounds,
+        double padding,
+        bool mergeEveryOverlap)
+    {
+        _exclusionRegions.Clear();
         var visible = viewport.VisibleWorldBounds;
         foreach (var bounds in excludedWorldBounds)
         {
@@ -1165,22 +1199,58 @@ internal sealed class Direct2DSceneTileCache : IDisposable
                 merged = false;
                 for (var index = _exclusionRegions.Count - 1; index >= 0; index--)
                 {
-                    if (!_exclusionRegions[index].Intersects(region))
-                        continue;
-                    region = region.Union(_exclusionRegions[index]);
+                    var existing = _exclusionRegions[index];
+                    if (mergeEveryOverlap)
+                    {
+                        if (!existing.Intersects(region))
+                            continue;
+                    }
+                    else
+                    {
+                        var overlap = existing.Intersection(region);
+                        if (!(overlap.Width > 0) || !(overlap.Height > 0))
+                            continue;
+                        // Two regions whose bounding box is mostly neither of them stay apart.
+                        var union = region.Union(existing);
+                        var combinedArea = region.Width * region.Height + existing.Width * existing.Height;
+                        if (union.Width * union.Height > combinedArea * MaximumMergedRegionGrowth)
+                            continue;
+                    }
+
+                    region = region.Union(existing);
                     _exclusionRegions.RemoveAt(index);
                     merged = true;
                 }
             }
             while (merged);
-            _exclusionRegions.Add(region);
-            // Each region is merged against all others, cut from every tile it touches and redrawn with a
-            // query of its own: many scattered selections cost more than drawing the view without tiles.
-            if (_exclusionRegions.Count > MaximumExclusionRegions)
-                return false;
+
+            if (mergeEveryOverlap)
+            {
+                _exclusionRegions.Add(region);
+                // Each region is cut from every tile it touches and redrawn with a query of its own:
+                // many scattered selections cost more than drawing the view without tiles.
+                if (_exclusionRegions.Count > MaximumExclusionRegions)
+                    return false;
+                continue;
+            }
+
+            // What still overlaps (perpendicular frame strips meeting at a corner) is cut out of the new
+            // region, so every pixel is redrawn once and the regions stay disjoint.
+            SubtractRectangles(region, _exclusionRegions, _tilePieces, _subtractionScratch);
+            foreach (var piece in _tilePieces)
+            {
+                _exclusionRegions.Add(piece);
+                if (_exclusionRegions.Count > MaximumExclusionRegions)
+                    return false;
+            }
         }
         return true;
     }
+
+    /// <summary>
+    /// How much larger than the two regions together their bounding box may be for them to merge into it.
+    /// </summary>
+    private const double MaximumMergedRegionGrowth = 1.5;
 
     private const int MaximumExclusionRegions = 32;
 

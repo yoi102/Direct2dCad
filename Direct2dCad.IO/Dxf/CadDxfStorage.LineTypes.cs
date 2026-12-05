@@ -210,7 +210,7 @@ public sealed partial class CadDxfStorage
             // The description too, so that a drawing's own "Dashed" line type of 4 and -2 units stays a line type.
             foreach (var (strokeDash, description, strokeElements, style) in StrokeDashLineTypes)
             {
-                if (IsStrokeDashName(name, strokeDash) && elements.SequenceEqual(strokeElements) && record.Get(3) == description)
+                if (IsStrokeDashName(name, strokeDash) && elements.SequenceEqual(strokeElements) && record.Get(3).TrimEnd() == description)
                     return new(LineTypeId.Continuous, style);
             }
             if (!TryNormalizeLineType(elements, _factor * _lineTypeScale, out var pattern) ||
@@ -291,9 +291,11 @@ public sealed partial class CadDxfStorage
                     (lineType, followsLayer) = (ResolveLineType(name), false);
                 else if (owner == BlockId.ModelSpace)
                     (lineType, followsLayer) = (ContinuousLineType, false); // AutoCAD draws ByBlock outside a block continuous.
-                // In a block AutoCAD draws ByBlock with the reference's line type. The model has no such link: the child
-                // follows its layer, which on layer 0 is the reference's layer, so a ByLayer reference draws it the same.
-                else if (layer != LayerId.Default)
+                // In a block AutoCAD draws ByBlock with the reference's line type. On layer 0 the child inherits the
+                // reference's layer, so keep its stroke dash solid rather than contaminating it with layer 0's line type.
+                else if (layer == LayerId.Default)
+                    (lineType, followsLayer) = (ContinuousLineType, true);
+                else
                     Count(_report, ByBlockLineTypeApproximated);
             }
             var scale = r.Number(48, 1);
@@ -303,19 +305,41 @@ public sealed partial class CadDxfStorage
                 (lineType, followsLayer) = (lineType with { Id = scaled }, false);
             }
             // A reference's own line type only reaches its ByBlock children, which follow their layers instead.
-            if (r.Type == "INSERT" && !followsLayer && lineType.Id != layerLineType.Id && HasByBlockLineTypes(Decode(r.Get(2)).Trim()))
+            if (r.Type == "INSERT" && !followsLayer && lineType != layerLineType && HasByBlockLineTypes(Decode(r.Get(2)).Trim()))
                 Count(_report, ByBlockLineTypeApproximated);
             return (lineType, followsLayer);
         }
 
-        private bool HasByBlockLineTypes(string block)
+        private bool HasByBlockLineTypes(string block) => HasByBlockLineTypes(block, []);
+
+        private bool HasByBlockLineTypes(string block, HashSet<string> visiting)
         {
-            if (!_byBlockLineTypeBlocks.TryGetValue(block, out var has))
+            if (_byBlockLineTypeBlocks.TryGetValue(block, out var has))
+                return has;
+            if (!visiting.Add(block))
+                return false;
+            try
             {
-                _byBlockLineTypeBlocks[block] = has = _blockItems.TryGetValue(block, out var items) &&
-                    items.Exists(item => Decode(item.Get(6)).Trim().Equals("ByBlock", StringComparison.OrdinalIgnoreCase));
+                has = false;
+                if (_blockItems.TryGetValue(block, out var items))
+                {
+                    foreach (var item in items)
+                    {
+                        if (Decode(item.Get(6)).Trim().Equals("ByBlock", StringComparison.OrdinalIgnoreCase) ||
+                            item.Type == "INSERT" && HasByBlockLineTypes(Decode(item.Get(2)).Trim(), visiting))
+                        {
+                            has = true;
+                            break;
+                        }
+                    }
+                }
+                _byBlockLineTypeBlocks[block] = has;
+                return has;
             }
-            return has;
+            finally
+            {
+                visiting.Remove(block);
+            }
         }
 
         /// <summary>

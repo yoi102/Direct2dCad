@@ -20,41 +20,59 @@ public sealed class CadViewport
 
     public void SetSize(double width, double height)
     {
-        ViewWidth = GuardNonNegative(width, nameof(width));
-        ViewHeight = GuardNonNegative(height, nameof(height));
-        UpdateVisibleWorldBounds();
+        var checkedWidth = GuardNonNegative(width, nameof(width));
+        var checkedHeight = GuardNonNegative(height, nameof(height));
+        var bounds = ComputeVisibleWorldBounds(Zoom, Offset, checkedWidth, checkedHeight);
+        ViewWidth = checkedWidth;
+        ViewHeight = checkedHeight;
+        VisibleWorldBounds = bounds;
     }
 
     public void SetView(double zoom, CadPointD offset)
     {
-        Zoom = GuardZoom(zoom);
-        Offset = offset;
-        UpdateVisibleWorldBounds();
+        var checkedZoom = GuardZoom(zoom);
+        var checkedOffset = GuardFinitePoint(offset, nameof(offset));
+        var bounds = ComputeVisibleWorldBounds(checkedZoom, checkedOffset, ViewWidth, ViewHeight);
+        Zoom = checkedZoom;
+        Offset = checkedOffset;
+        VisibleWorldBounds = bounds;
     }
 
     public void PanScreen(CadVectorD screenDelta)
     {
-        Offset += screenDelta;
-        UpdateVisibleWorldBounds();
+        var nextOffset = GuardFinitePoint(Offset + screenDelta, nameof(screenDelta));
+        var bounds = ComputeVisibleWorldBounds(Zoom, nextOffset, ViewWidth, ViewHeight);
+        Offset = nextOffset;
+        VisibleWorldBounds = bounds;
     }
 
     public void PanWorld(CadVectorD worldDelta)
     {
-        Offset += new CadVectorD(worldDelta.X * Zoom, -worldDelta.Y * Zoom);
-        UpdateVisibleWorldBounds();
+        var nextOffset = GuardFinitePoint(
+            Offset + new CadVectorD(worldDelta.X * Zoom, -worldDelta.Y * Zoom),
+            nameof(worldDelta));
+        var bounds = ComputeVisibleWorldBounds(Zoom, nextOffset, ViewWidth, ViewHeight);
+        Offset = nextOffset;
+        VisibleWorldBounds = bounds;
     }
 
     public void ZoomAt(CadPointD screenAnchor, double factor)
     {
         if (factor <= 0 || double.IsNaN(factor) || double.IsInfinity(factor))
             throw new ArgumentOutOfRangeException(nameof(factor));
+        GuardFinitePoint(screenAnchor, nameof(screenAnchor));
 
         var worldAnchor = ScreenToWorld(screenAnchor);
-        Zoom = GuardZoom(Zoom * factor);
-        Offset = new CadPointD(
-            screenAnchor.X - worldAnchor.X * Zoom,
-            screenAnchor.Y + worldAnchor.Y * Zoom);
-        UpdateVisibleWorldBounds();
+        var nextZoom = GuardZoom(Zoom * factor);
+        var nextOffset = GuardFinitePoint(
+            new CadPointD(
+                screenAnchor.X - worldAnchor.X * nextZoom,
+                screenAnchor.Y + worldAnchor.Y * nextZoom),
+            nameof(factor));
+        var bounds = ComputeVisibleWorldBounds(nextZoom, nextOffset, ViewWidth, ViewHeight);
+        Zoom = nextZoom;
+        Offset = nextOffset;
+        VisibleWorldBounds = bounds;
     }
 
     public CadPointD ScreenToWorld(CadPointD screen)
@@ -71,11 +89,27 @@ public sealed class CadViewport
             Offset.Y - world.Y * Zoom);
     }
 
-    private void UpdateVisibleWorldBounds()
+    private static CadRectD ComputeVisibleWorldBounds(double zoom, CadPointD offset, double viewWidth, double viewHeight)
     {
-        VisibleWorldBounds = CadRectD.Empty
-            .ExpandToInclude(ScreenToWorld(CadPointD.Origin))
-            .ExpandToInclude(ScreenToWorld(new CadPointD(ViewWidth, ViewHeight)));
+        var topLeft = new CadPointD((0.0 - offset.X) / zoom, (offset.Y - 0.0) / zoom);
+        var bottomRight = new CadPointD((viewWidth - offset.X) / zoom, (offset.Y - viewHeight) / zoom);
+        if (!double.IsFinite(topLeft.X) || !double.IsFinite(topLeft.Y) ||
+            !double.IsFinite(bottomRight.X) || !double.IsFinite(bottomRight.Y))
+        {
+            throw new ArgumentOutOfRangeException(nameof(offset), "Viewport transform exceeds finite world coordinates.");
+        }
+
+        return CadRectD.Empty
+            .ExpandToInclude(topLeft)
+            .ExpandToInclude(bottomRight);
+    }
+
+    private static CadPointD GuardFinitePoint(CadPointD point, string paramName)
+    {
+        if (!double.IsFinite(point.X) || !double.IsFinite(point.Y))
+            throw new ArgumentOutOfRangeException(paramName);
+
+        return point;
     }
 
     private static double GuardZoom(double zoom)

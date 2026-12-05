@@ -115,22 +115,20 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
         using var reader = new StreamReader(stream, Encoding.UTF8);
         var accumulator = new StreamAccumulator();
         var data = new StringBuilder();
-        using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         while (true)
         {
             string? line;
-            idleCts.CancelAfter(idleTimeout);
-            try
+            using (var idleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
-                line = await reader.ReadLineAsync(idleCts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && idleCts.IsCancellationRequested)
-            {
-                throw new TimeoutException($"LM Studio stream became idle for more than {idleTimeout.TotalSeconds:0.#} seconds.");
-            }
-            finally
-            {
-                idleCts.CancelAfter(Timeout.InfiniteTimeSpan);
+                idleCts.CancelAfter(idleTimeout);
+                try
+                {
+                    line = await reader.ReadLineAsync(idleCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && idleCts.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"LM Studio stream became idle for more than {idleTimeout.TotalSeconds:0.#} seconds.");
+                }
             }
             if (line is null)
                 break;
@@ -255,6 +253,9 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
 
         public AiChatCompletion ToCompletion(bool streamCompleted)
         {
+            var incompleteReason = FinishReason == "length" ? AiChatIncompleteReason.OutputTokenLimit
+                : !streamCompleted && FinishReason is null ? AiChatIncompleteReason.StreamEnded
+                : (AiChatIncompleteReason?)null;
             var calls = new List<AiToolCall>();
             foreach (var call in _toolCalls.Values)
             {
@@ -262,13 +263,15 @@ public sealed class LmStudioChatClient(HttpClient httpClient) : IAiChatClient
                     continue;
                 var id = string.IsNullOrWhiteSpace(call.Id) ? $"call_{calls.Count}_{Guid.NewGuid():N}" : call.Id;
                 var arguments = call.Arguments.ToString();
-                calls.Add(new AiToolCall(id, call.Name, string.IsNullOrWhiteSpace(arguments) ? "{}" : arguments));
+                // Do not fabricate valid empty JSON arguments when the stream was truncated before arguments arrived.
+                var normalizedArguments = string.IsNullOrWhiteSpace(arguments) && incompleteReason is null
+                    ? "{}"
+                    : arguments;
+                calls.Add(new AiToolCall(id, call.Name, normalizedArguments));
             }
             return new AiChatCompletion(Content.Length == 0 ? null : Content.ToString(), calls, Model)
             {
-                IncompleteReason = FinishReason == "length" ? AiChatIncompleteReason.OutputTokenLimit
-                    : !streamCompleted && FinishReason is null ? AiChatIncompleteReason.StreamEnded
-                    : null
+                IncompleteReason = incompleteReason
             };
         }
     }

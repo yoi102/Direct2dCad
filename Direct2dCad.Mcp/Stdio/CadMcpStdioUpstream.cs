@@ -59,10 +59,16 @@ internal sealed class CadMcpStdioUpstream(
             catch (Exception exception)
             {
                 await DiscardAsync(lease).ConfigureAwait(false);
+                var status = FindStatus(exception);
+                if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                {
+                    log($"Direct2dCad at {Endpoint} rejected {request.Name} ({Describe(exception)}).");
+                    return Failure(Classify(exception).Message);
+                }
                 // Retry only failures that prove the call never ran: no connection could be opened (the
                 // app was closed), or the session was unknown (the app restarted; the SDK normally
                 // re-initializes by itself). Reconnecting may start the app again.
-                if (attempt == 0 && (IsConnectFailure(exception) || FindStatus(exception) == HttpStatusCode.NotFound))
+                if (attempt == 0 && (IsConnectFailure(exception) || status == HttpStatusCode.NotFound))
                 {
                     log($"The Direct2dCad session at {Endpoint} ended ({Describe(exception)}); reconnecting.");
                     continue;
@@ -202,6 +208,9 @@ internal sealed class CadMcpStdioUpstream(
                   "environment variable in the MCP client configuration to the token shown in Settings > MCP."
                 : $"Direct2dCad at {Endpoint} rejected the MCP access token. Copy the current token from Settings > MCP " +
                   $"into {CadMcpServer.AccessTokenEnvironmentVariable}.");
+        if (status == HttpStatusCode.Forbidden)
+            return Unavailable($"Direct2dCad at {Endpoint} refused the request (HTTP 403 Forbidden). " +
+                "Verify that the MCP client runs under the same Windows user account and complies with MCP access policy.");
         if (status is null && IsConnectFailure(exception))
             return new CadMcpUnavailableException(
                 $"Direct2dCad is not running, or its MCP server is off (nothing is listening at {Endpoint}). " +

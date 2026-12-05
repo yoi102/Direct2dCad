@@ -24,11 +24,76 @@ internal sealed class ImageImportService : IImageImportService
             ? decoder.Frames[0]
             : throw new InvalidDataException("Image file contains no frames.");
         CadImageImportLimits.EnsureWithinBudget(frame.PixelWidth, frame.PixelHeight);
+        var oriented = ApplyExifOrientation(frame);
 
         return CreateImportData(
-            frame,
+            oriented,
             ResolveRawImageContentType(filePath),
             Path.GetFileName(filePath));
+    }
+
+    private static BitmapSource ApplyExifOrientation(BitmapFrame frame)
+    {
+        var orientation = ReadExifOrientation(frame);
+        if (orientation is < 2 or > 8)
+            return frame;
+
+        if (orientation is 5 or 6 or 7 or 8)
+            CadImageImportLimits.EnsureWithinBudget(frame.PixelHeight, frame.PixelWidth);
+
+        var transform = orientation switch
+        {
+            2 => (Transform)new ScaleTransform(-1, 1),
+            3 => new RotateTransform(180),
+            4 => new ScaleTransform(1, -1),
+            5 => CreateGroup(new ScaleTransform(1, -1), new RotateTransform(90)),
+            6 => new RotateTransform(90),
+            7 => CreateGroup(new ScaleTransform(1, -1), new RotateTransform(270)),
+            8 => new RotateTransform(270),
+            _ => Transform.Identity
+        };
+        var transformed = new TransformedBitmap(frame, transform);
+        transformed.Freeze();
+        return transformed;
+    }
+
+    private static TransformGroup CreateGroup(Transform first, Transform second)
+    {
+        var group = new TransformGroup();
+        group.Children.Add(first);
+        group.Children.Add(second);
+        group.Freeze();
+        return group;
+    }
+
+    private static ushort ReadExifOrientation(BitmapFrame frame)
+    {
+        if (frame.Metadata is not BitmapMetadata metadata)
+            return 1;
+
+        foreach (var query in new[] { "/app1/ifd/{ushort=274}", "/ifd/{ushort=274}", "/xmp/tiff:Orientation" })
+        {
+            try
+            {
+                if (!metadata.ContainsQuery(query))
+                    continue;
+                var value = metadata.GetQuery(query);
+                if (value is ushort u)
+                    return u;
+                if (value is short s && s > 0)
+                    return (ushort)s;
+                if (value is int i && i is >= 1 and <= 8)
+                    return (ushort)i;
+                if (value is string text && ushort.TryParse(text, out var parsed))
+                    return parsed;
+            }
+            catch
+            {
+                // Some decoders advertise metadata objects that throw on unsupported query paths.
+            }
+        }
+
+        return 1;
     }
 
     public CadImageImportData? LoadFromClipboard()

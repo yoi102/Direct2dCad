@@ -229,7 +229,57 @@ public partial class CadDocumentViewModel
     }
     internal void RefreshLocalizedText() => NotifyDrawingUx();
 
-    private void NotifyDrawingUx()
+    private static readonly string[] DrawingUxEditPropertyNames =
+    [
+        nameof(IsCurveEditTool),
+        nameof(IsTransformTool),
+        nameof(IsMeasureTool),
+        nameof(IsMatchPropertiesTool),
+        nameof(CanExplodeSelection),
+        nameof(HasLockedSelectedEntities),
+        nameof(HasEditHudSurface),
+        nameof(HasEditSelection),
+        nameof(HasMirrorParameters),
+        nameof(MeasureSummaryText),
+        nameof(HasMeasureSummary),
+        nameof(HasDistanceParameter),
+        nameof(HasChamferParameter),
+        nameof(HasRectArrayParameters),
+        nameof(HasPolarArrayParameters),
+        nameof(HasCornerParameters)
+    ];
+
+    private static readonly string[] DrawingUxPromptPropertyNames =
+    [
+        nameof(CurrentStepPrompt),
+        nameof(CurrentToolNameDisplay),
+        nameof(HasActiveDrawingTool),
+        nameof(PropertyContext),
+        nameof(CanEditDocument),
+        nameof(SnapCandidateDisplay),
+        nameof(HasSnapCandidates),
+        nameof(SnapCandidateStatusText)
+    ];
+
+    private static readonly string[] DrawingUxSnapSettingPropertyNames =
+    [
+        nameof(IsGridSnapEnabled),
+        nameof(IsObjectSnapEnabled),
+        nameof(IsOrthoEnabled),
+        nameof(IsPolarEnabled),
+        nameof(PolarIncrementDegrees),
+        nameof(IsEndpointSnapEnabled),
+        nameof(IsMidpointSnapEnabled),
+        nameof(IsCenterSnapEnabled),
+        nameof(IsIntersectionSnapEnabled),
+        nameof(IsPerpendicularSnapEnabled),
+        nameof(IsTangentSnapEnabled),
+        nameof(IsQuadrantSnapEnabled),
+        nameof(IsNearestSnapEnabled),
+        nameof(ObjectSnapTolerance)
+    ];
+
+    private void NotifyDrawingUx(bool includeSnapSettings = true)
     {
         OnPropertyChanged(nameof(CanUndoCurrentDrawingStep));
         OnPropertyChanged(nameof(CanCompletePointSequence));
@@ -239,50 +289,15 @@ public partial class CadDocumentViewModel
         RefreshDimensionContext();
         NotifyEditUx();
         UnlockSelectedEntitiesCommand.NotifyCanExecuteChanged();
-        foreach (var name in new[]
+        foreach (var name in DrawingUxEditPropertyNames)
+            OnPropertyChanged(name);
+        foreach (var name in DrawingUxPromptPropertyNames)
+            OnPropertyChanged(name);
+        if (includeSnapSettings)
         {
-            nameof(IsCurveEditTool),
-            nameof(IsTransformTool),
-            nameof(IsMeasureTool),
-            nameof(IsMatchPropertiesTool),
-            nameof(CanExplodeSelection),
-            nameof(HasLockedSelectedEntities),
-            nameof(HasEditHudSurface),
-            nameof(HasEditSelection),
-            nameof(HasMirrorParameters),
-            nameof(MeasureSummaryText),
-            nameof(HasMeasureSummary),
-            nameof(HasDistanceParameter),
-            nameof(HasChamferParameter),
-            nameof(HasRectArrayParameters),
-            nameof(HasPolarArrayParameters),
-            nameof(HasCornerParameters)
-        }) OnPropertyChanged(name);
-        foreach (var name in new[]
-        {
-            nameof(CurrentStepPrompt),
-            nameof(CurrentToolNameDisplay),
-            nameof(HasActiveDrawingTool),
-            nameof(PropertyContext),
-            nameof(CanEditDocument),
-            nameof(IsGridSnapEnabled),
-            nameof(IsObjectSnapEnabled),
-            nameof(IsOrthoEnabled),
-            nameof(IsPolarEnabled),
-            nameof(PolarIncrementDegrees),
-            nameof(IsEndpointSnapEnabled),
-            nameof(IsMidpointSnapEnabled),
-            nameof(IsCenterSnapEnabled),
-            nameof(IsIntersectionSnapEnabled),
-            nameof(IsPerpendicularSnapEnabled),
-            nameof(IsTangentSnapEnabled),
-            nameof(IsQuadrantSnapEnabled),
-            nameof(IsNearestSnapEnabled),
-            nameof(ObjectSnapTolerance),
-            nameof(SnapCandidateDisplay),
-            nameof(HasSnapCandidates),
-            nameof(SnapCandidateStatusText)
-        }) OnPropertyChanged(name);
+            foreach (var name in DrawingUxSnapSettingPropertyNames)
+                OnPropertyChanged(name);
+        }
         PublishCurrentStepPrompt();
     }
 }

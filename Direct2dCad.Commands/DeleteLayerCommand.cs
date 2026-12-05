@@ -23,10 +23,18 @@ public sealed class DeleteLayerCommand : ICadCommand
         if (!document.TryGetLayer(_layerId, out var layer) || layer is null)
             return CadDocumentChangeSet.Empty;
 
-        var entityIdsOnLayer = document.Entities.Values
-            .Where(x => x.LayerId.Equals(_layerId))
-            .Select(x => x.Id)
-            .ToArray();
+        if (document.IsReadOnly)
+            throw new InvalidOperationException(document.CompatibilityNotice ?? "The document is read-only.");
+        if (layer.IsLocked)
+            throw new InvalidOperationException($"Layer is locked: {layer.Name}");
+
+        var entityIdsOnLayer = document.GetAllEntityIdsOnLayer(_layerId);
+        foreach (var entityId in entityIdsOnLayer)
+        {
+            var entity = document.GetEntity(entityId);
+            if (!entity.IsErased && entity.IsLocked)
+                throw new InvalidOperationException($"Entity is locked: {entity.Id}");
+        }
 
         _previousEntityErasedStates.Clear();
         foreach (var entityId in entityIdsOnLayer)

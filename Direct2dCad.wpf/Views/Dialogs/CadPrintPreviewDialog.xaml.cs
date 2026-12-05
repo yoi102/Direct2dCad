@@ -19,6 +19,9 @@ public partial class CadPrintPreviewDialog
     private readonly SemaphoreSlim _previewGate = new(1, 1);
     // The printer driver's settings the user confirmed for the selected printer, and the last validated preview.
     private byte[]? _driverTicket;
+    private PageMediaSize? _customDriverMediaSize;
+    private bool _preserveDriverResolution;
+    private bool _syncingDriver;
     private CadValidatedPrintPreview? _preview;
 
     internal CadPrintPreviewDialog(
@@ -58,6 +61,8 @@ public partial class CadPrintPreviewDialog
 
         // Driver settings belong to the printer they were made for.
         _driverTicket = null;
+        _customDriverMediaSize = null;
+        _preserveDriverResolution = false;
         DriverSettingsButton.IsEnabled = true;
         PaperSizeCombo.ItemsSource = printer.PaperSizes;
         PaperSizeCombo.SelectedItem = printer.PaperSizes.FirstOrDefault(paper => paper.IsDefault) ??
@@ -65,8 +70,12 @@ public partial class CadPrintPreviewDialog
         UpdatePreviewPageSize();
     }
 
-    private void PaperSizeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+    private void PaperSizeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_syncingDriver)
+            _customDriverMediaSize = null;
         UpdatePreviewPageSize();
+    }
 
     private void OrientationCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
         UpdatePreviewPageSize();
@@ -107,13 +116,15 @@ public partial class CadPrintPreviewDialog
     }
 
     private CadPrintPreviewSelection CreateCandidate(CadPrinterChoice printer, CadPaperSizeChoice paper, PageOrientation orientation) =>
-        new(printer.QueueName, paper.MediaSize, orientation,
+        new(printer.QueueName, _customDriverMediaSize ?? paper.MediaSize, orientation,
             Math.Clamp((int)Math.Round(CopiesInput.Value ?? 1), 1, 999), Math.Clamp((int)Math.Round(DpiInput.Value ?? 300), 72, 1200))
         {
             Scaling = (CadPaperScaling)Math.Max(0, ScalingCombo.SelectedIndex),
             Percent = PercentInput.Value ?? 100,
             UseCurrentView = RangeCombo.SelectedIndex == 1,
-            DriverTicket = _driverTicket
+            DriverTicket = _driverTicket,
+            PreserveDriverMediaSize = _customDriverMediaSize is not null,
+            PreserveDriverResolution = _preserveDriverResolution
         };
 
     // The driver's own printing preferences (tray, duplex, colour, quality...), as the Avalonia preview offers them.
@@ -134,12 +145,29 @@ public partial class CadPrintPreviewDialog
                 return;
             var chosen = CadPrintService.ApplyDriverChoice(current, choice);
             _driverTicket = chosen.DriverTicket;
-            // Show what the driver chose; the next validation starts from its ticket.
-            OrientationCombo.SelectedValue = chosen.Orientation;
-            if (printer.PaperSizes.FirstOrDefault(size => CadPrintService.IsSamePaperSize(size.MediaSize, chosen.MediaSize)) is { } chosenPaper)
-                PaperSizeCombo.SelectedItem = chosenPaper;
-            CopiesInput.Value = chosen.Copies;
-            DpiInput.Value = chosen.RenderDpi;
+            // Show what the driver chose; preserve custom driver paper sizes and non-numeric quality presets.
+            _syncingDriver = true;
+            try
+            {
+                OrientationCombo.SelectedValue = chosen.Orientation;
+                if (printer.PaperSizes.FirstOrDefault(size => CadPrintService.IsSamePaperSize(size.MediaSize, chosen.MediaSize)) is { } chosenPaper)
+                {
+                    _customDriverMediaSize = null;
+                    PaperSizeCombo.SelectedItem = chosenPaper;
+                }
+                else
+                {
+                    _customDriverMediaSize = choice.MediaSize;
+                }
+                CopiesInput.Value = chosen.Copies;
+                _preserveDriverResolution = choice.Dpi is null;
+                if (choice.Dpi is not null)
+                    DpiInput.Value = chosen.RenderDpi;
+            }
+            finally
+            {
+                _syncingDriver = false;
+            }
             UpdatePreviewPageSize();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -148,7 +176,12 @@ public partial class CadPrintPreviewDialog
         }
     }
 
-    private void OptionsChanged(object sender, RoutedEventArgs e) => UpdatePreviewPageSize();
+    private void OptionsChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_syncingDriver && ReferenceEquals(sender, DpiInput))
+            _preserveDriverResolution = false;
+        UpdatePreviewPageSize();
+    }
     private void SetPageAspect(double width, double height)
     {
 
@@ -213,6 +246,8 @@ internal sealed record CadPrintPreviewSelection(
     public bool UseCurrentView { get; init; }
     /// <summary>The settings confirmed in the printer driver's own dialog (PrintTicket XML): the ticket's baseline.</summary>
     public byte[]? DriverTicket { get; init; }
+    public bool PreserveDriverMediaSize { get; init; }
+    public bool PreserveDriverResolution { get; init; }
     public byte[]? ValidatedTicket { get; init; }
     public CadPrintPlacement? Placement { get; init; }
     public double PageWidth { get; init; }

@@ -26,12 +26,16 @@ public sealed class SetDimensionCommand(EntityId id, CadDimensionDefinition defi
 {
     private readonly CadDimensionDefinition _capturedDefinition = definition.Copy();
     private CadDimensionDefinition? _previous;
+    private CadLineWeight? _previousLineWeight;
+    private bool _previousUseLayerLineWeight;
     public string Name => "Set Dimension";
     public CadDocumentChangeSet Execute(CadDocument document)
     {
         CadCommandEntityAccess.EnsureEditable(document, id);
         var entity = (CadDimension)document.GetEntity(id);
         _previous = entity.Definition.Copy();
+        _previousLineWeight = entity.LineWeight;
+        _previousUseLayerLineWeight = entity.UseLayerLineWeight;
         entity.SetDefinition(_capturedDefinition);
         entity.RefreshAssociation(document);
         return CadDocumentChangeSet.ForEntity(id, CadEntityChangeKind.Geometry | CadEntityChangeKind.Appearance);
@@ -39,7 +43,10 @@ public sealed class SetDimensionCommand(EntityId id, CadDimensionDefinition defi
     public CadDocumentChangeSet Undo(CadDocument document)
     {
         if (_previous is null) return CadDocumentChangeSet.Empty;
-        var entity = (CadDimension)document.GetEntity(id); entity.SetDefinition(_previous); entity.RefreshAssociation(document);
+        var entity = (CadDimension)document.GetEntity(id);
+        entity.SetDefinition(_previous);
+        entity.SetLineWeightState(_previousLineWeight, _previousUseLayerLineWeight);
+        entity.RefreshAssociation(document);
         return CadDocumentChangeSet.ForEntity(id, CadEntityChangeKind.Geometry | CadEntityChangeKind.Appearance);
     }
 }

@@ -16,14 +16,62 @@ internal sealed class ImageImportService(IMainWindowAccessor windows) : IImageIm
     {
         // The codec reads only the header, so the declared size is checked before any pixels are decoded.
         using var codec = SKCodec.Create(path) ?? throw new InvalidDataException("Unsupported or damaged image.");
-        var (stride, byteCount) = CadImageImportLimits.EnsureWithinBudget(codec.Info.Width, codec.Info.Height);
+        var origin = codec.EncodedOrigin;
+        var swapsAxes = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or
+            SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+        CadImageImportLimits.EnsureWithinBudget(codec.Info.Width, codec.Info.Height);
+        var orientedWidth = swapsAxes ? codec.Info.Height : codec.Info.Width;
+        var orientedHeight = swapsAxes ? codec.Info.Width : codec.Info.Height;
+        var (stride, byteCount) = CadImageImportLimits.EnsureWithinBudget(orientedWidth, orientedHeight);
         using var decoded = SKBitmap.Decode(codec) ?? throw new InvalidDataException("Unsupported or damaged image.");
-        using var bitmap = new SKBitmap(new SKImageInfo(decoded.Width, decoded.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
-        using (var canvas = new SKCanvas(bitmap)) canvas.DrawBitmap(decoded, 0, 0);
-        if (bitmap.Width != codec.Info.Width || bitmap.Height != codec.Info.Height || bitmap.RowBytes != stride)
+        using var bitmap = new SKBitmap(new SKImageInfo(orientedWidth, orientedHeight, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            ApplyExifOrientation(canvas, origin, decoded.Width, decoded.Height);
+            canvas.DrawBitmap(decoded, 0, 0);
+        }
+        if (bitmap.Width != orientedWidth || bitmap.Height != orientedHeight || bitmap.RowBytes != stride)
             throw new InvalidDataException("Unsupported or damaged image.");
         var pixels = new byte[byteCount]; Marshal.Copy(bitmap.GetPixels(), pixels, 0, pixels.Length);
         return new(bitmap.Width, bitmap.Height, stride, Flip(pixels, stride, bitmap.Height), "image/bgra32", Path.GetFileName(path));
+    }
+    private static void ApplyExifOrientation(SKCanvas canvas, SKEncodedOrigin origin, int sourceWidth, int sourceHeight)
+    {
+        switch (origin)
+        {
+            case SKEncodedOrigin.TopRight:
+                canvas.Translate(sourceWidth, 0);
+                canvas.Scale(-1, 1);
+                break;
+            case SKEncodedOrigin.BottomRight:
+                canvas.Translate(sourceWidth, sourceHeight);
+                canvas.RotateDegrees(180);
+                break;
+            case SKEncodedOrigin.BottomLeft:
+                canvas.Translate(0, sourceHeight);
+                canvas.Scale(1, -1);
+                break;
+            case SKEncodedOrigin.LeftTop:
+                canvas.Translate(sourceHeight, 0);
+                canvas.RotateDegrees(90);
+                canvas.Scale(1, -1);
+                canvas.Translate(0, -sourceHeight);
+                break;
+            case SKEncodedOrigin.RightTop:
+                canvas.Translate(sourceHeight, 0);
+                canvas.RotateDegrees(90);
+                break;
+            case SKEncodedOrigin.RightBottom:
+                canvas.Translate(0, sourceWidth);
+                canvas.RotateDegrees(270);
+                canvas.Scale(1, -1);
+                canvas.Translate(0, -sourceHeight);
+                break;
+            case SKEncodedOrigin.LeftBottom:
+                canvas.Translate(0, sourceWidth);
+                canvas.RotateDegrees(270);
+                break;
+        }
     }
     public CadImageImportData? LoadFromClipboard()
     {

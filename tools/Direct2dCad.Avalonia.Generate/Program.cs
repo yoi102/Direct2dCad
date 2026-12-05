@@ -707,8 +707,10 @@ string Controls(
             field = type == typeof(double) || type == typeof(float) || type == typeof(decimal) || type == typeof(int)
                 ? $"<controls:CadPropertyNumberBox Value=\"{{Binding {path}, Mode={mode}}}\"{numberAttrs}{integerAttr} ShowStepper=\"{(tag == "NumericUpDown" ? "True" : "False")}\" IsReadOnly=\"{(mode == "OneWay" ? "True" : "False")}\"{id} />"
                 : $"<TextBox Text=\"{{Binding {path}, Mode={mode}{updateTrigger}}}\" IsReadOnly=\"{(mode == "OneWay" ? "True" : "False")}\""
+                    + (node.Attribute("AcceptsReturn")?.Value == "True" ? " AcceptsReturn=\"True\"" : "")
                     + (node.Attribute("TextWrapping")?.Value == "Wrap" ? " TextWrapping=\"Wrap\"" : "")
-                    + (double.TryParse(node.Attribute("MaxHeight")?.Value, out _) ? $" MaxHeight=\"{node.Attribute("MaxHeight")!.Value}\"" : "")
+                    + (double.TryParse(node.Attribute("MinHeight")?.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _) ? $" MinHeight=\"{node.Attribute("MinHeight")!.Value}\"" : "")
+                    + (double.TryParse(node.Attribute("MaxHeight")?.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _) ? $" MaxHeight=\"{node.Attribute("MaxHeight")!.Value}\"" : "")
                     + $"{id} />";
         }
         else

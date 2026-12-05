@@ -70,8 +70,6 @@ public partial class DocumentGridSettingsViewModel : DocumentSettingsSectionView
         grid.MinorSpacingX = SelectedMinorGridPreset.SpacingX;
         grid.MinorSpacingY = SelectedMinorGridPreset.SpacingY;
         grid.Subdivision = Math.Max(subdivisionX, subdivisionY);
-        grid.SnapSpacingX = 0;
-        grid.SnapSpacingY = 0;
         grid.MinimumScreenSpacing = GridMinimumScreenSpacing;
         grid.MinimumWorldSpacing = Math.Min(grid.MinorSpacingX, grid.MinorSpacingY);
         grid.MinorLineColor = GridMinorLineColor;

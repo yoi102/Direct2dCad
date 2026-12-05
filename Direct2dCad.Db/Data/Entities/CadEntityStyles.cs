@@ -33,7 +33,10 @@ public static class CadEntityStyles
     public static StyleId? GetFillStyleId(this CadEntity entity) =>
         entity is ICadFillStyledEntity styled ? styled.FillStyleId : null;
 
-    /// <summary>The fill style that applies now: an open curve keeps its fill style but shows no fill.</summary>
+    /// <summary>
+    /// The fill style that applies now: an open curve keeps its fill style but shows no fill, so closing it again
+    /// brings the fill back. Only an edit that cuts a closed curve open for good (trim, break) drops the style.
+    /// </summary>
     public static StyleId? GetEffectiveFillStyleId(this CadEntity entity) =>
         entity is Curve { IsClosed: true } and ICadFillStyledEntity styled ? styled.FillStyleId : null;
 

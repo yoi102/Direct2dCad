@@ -273,6 +273,12 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
         IReadOnlyDictionary<CadSectionKind, SerializedSectionPayload> payloads,
         CadDocumentLoadLimits limits, CancellationToken cancellationToken = default, bool trustedPayloads = false)
     {
+        var notices = new List<string>();
+        if (payloads.Keys.Any(kind => !Enum.IsDefined(kind)))
+            notices.Add("This drawing contains sections not supported by this version.");
+        // Skip newer optional sections before decoding them, so a future compression or encoding on a skippable
+        // section opens read-only instead of aborting the load.
+        payloads = SkipNewerSections(payloads, notices);
         var budget = new CadDocumentLoadLimits.DecodeBudget(limits, cancellationToken);
         var decodedPayloads = new Dictionary<CadSectionKind, SerializedSectionPayload>(payloads.Count);
         foreach (var (kind, payload) in payloads)
@@ -294,10 +300,7 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
                     payload.Entry with { Compression = CadCompressionKind.None },
                     uncompressed);
         }
-        var notices = new List<string>();
-        if (decodedPayloads.Keys.Any(kind => !Enum.IsDefined(kind)))
-            notices.Add("This drawing contains sections not supported by this version.");
-        payloads = SkipNewerSections(decodedPayloads, notices);
+        payloads = decodedPayloads;
         var documentInfo = ReadRequiredSection<CadDocumentSection>(payloads, limits, CadSectionKind.Document);
         var settings = ReadRequiredSection<CadSettingsSection>(payloads, limits, CadSectionKind.Settings);
         var layers = ReadRequiredSection<CadLayerSection>(payloads, limits, CadSectionKind.Layers);
@@ -323,34 +326,44 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
         object[] entitySections = [regions, dimensions, lines, circles, ellipses, arcs, rectangles, polylines, splines,
             compositePaths, texts, shapeTexts, images, oleObjects, blockReferences];
         limits.CheckEntities(CountEntities(entitySections));
+        object[] modelSections = [documentInfo, settings, layers, styles, layouts, blocks];
+        foreach (var section in modelSections) CadDocumentFiniteValidation.Validate(section, cancellationToken);
         foreach (var section in entitySections) CadDocumentFiniteValidation.Validate(section, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         CadDocumentReferenceValidation.ValidateExternalContent(blockReferences, images, limits, cancellationToken);
-        var document = CadDocumentMapper.FromSections(
-            documentInfo,
-            settings,
-            layers,
-            styles,
-            layouts,
-            blocks,
-            lines,
-            circles,
-            ellipses,
-            arcs,
-            rectangles,
-            polylines,
-            splines,
-            compositePaths,
-            texts,
-            shapeTexts,
-            images,
-            oleObjects,
-            blockReferences, cancellationToken, validateAndRefresh: false);
-        CadRegionStorage.Restore(document, regions, cancellationToken);
-        CadDimensionStorage.Restore(document, dimensions, cancellationToken);
-        CadDocumentReferenceValidation.ValidateKnownReferences(document, cancellationToken);
-        document.RefreshBlockReferenceBounds(cancellationToken);
-        CadDocumentMapper.ApplyBlockEntityOrders(document, blocks);
+        CadDocument document;
+        try
+        {
+            document = CadDocumentMapper.FromSections(
+                documentInfo,
+                settings,
+                layers,
+                styles,
+                layouts,
+                blocks,
+                lines,
+                circles,
+                ellipses,
+                arcs,
+                rectangles,
+                polylines,
+                splines,
+                compositePaths,
+                texts,
+                shapeTexts,
+                images,
+                oleObjects,
+                blockReferences, cancellationToken, validateAndRefresh: false);
+            CadRegionStorage.Restore(document, regions, cancellationToken);
+            CadDimensionStorage.Restore(document, dimensions, cancellationToken);
+            CadDocumentReferenceValidation.ValidateKnownReferences(document, cancellationToken);
+            document.RefreshBlockReferenceBounds(cancellationToken);
+            CadDocumentMapper.ApplyBlockEntityOrders(document, blocks);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new InvalidDataException("The drawing contains invalid references or structure.", ex);
+        }
         if (notices.Count > 0)
             document.SetCompatibilityReadOnly(string.Join(" ", notices) + " Open read-only or save a compatible copy.");
         return document;
@@ -582,13 +595,15 @@ public sealed partial class CadDocumentStorage : ICadDocumentWriter
     private static string PrepareDestinationPath(string filePath)
     {
         var destinationPath = Path.GetFullPath(filePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+        if (Path.GetDirectoryName(destinationPath) is { Length: > 0 } directory)
+            Directory.CreateDirectory(directory);
         return destinationPath;
     }
 
     private static string CreateTemporaryPath(string destinationPath)
     {
-        var directory = Path.GetDirectoryName(destinationPath)!;
+        var directory = Path.GetDirectoryName(destinationPath)
+            ?? throw new InvalidDataException("Destination path has no parent directory.");
         var fileName = Path.GetFileName(destinationPath);
         return Path.Combine(directory, $".{fileName}.{Guid.NewGuid():N}.tmp");
     }

@@ -164,7 +164,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
 
     internal async Task<bool> SaveForToolAsync(string? filePath, CadToolSaveOptions options, CancellationToken cancellationToken)
     {
-        var target = string.IsNullOrWhiteSpace(filePath) ? CurrentFilePath : Path.GetFullPath(filePath);
+        var explicitPath = !string.IsNullOrWhiteSpace(filePath);
+        var target = explicitPath ? Path.GetFullPath(filePath!) : CurrentFilePath;
         if (string.IsNullOrWhiteSpace(target))
         {
             if (options.Overwrite || options.ExpectedSha256 is not null)
@@ -173,7 +174,10 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
             return await SaveForWorkspaceToolAsync(cancellationToken);
         }
         var authorization = await GetToolOverwriteAuthorizationAsync(target, options, cancellationToken);
-        return await SaveToAsync(target, cancellationToken, interactiveConflict: false, overwriteAuthorization: authorization);
+        // An explicit file_path without overwrite=true must only create a new file, never silently overwrite the open
+        // drawing (otherwise save_document({file_path: currentPath}) would bypass OverwriteFile approval).
+        return await SaveToAsync(target, cancellationToken, interactiveConflict: false, overwriteAuthorization: authorization,
+            allowImplicitSamePathOverwrite: !explicitPath);
     }
 
     private static async Task<CadFileRevision?> GetToolOverwriteAuthorizationAsync(
@@ -760,7 +764,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
     /// failure, including one in the retry after Overwrite, is shown and returns false. Tool callers pass false and
     /// get the exception.</param>
     private async Task<bool> SaveToAsync(string? filePath = null, CancellationToken cancellationToken = default,
-        bool interactiveConflict = true, CadFileRevision? overwriteAuthorization = null)
+        bool interactiveConflict = true, CadFileRevision? overwriteAuthorization = null,
+        bool allowImplicitSamePathOverwrite = true)
     {
         while (true)
         {
@@ -776,7 +781,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
                 var authorization = overwriteAuthorization;
                 var saved = await Operation.RunAsync(Direct2dCad.Lang.CadUiText.Get(Direct2dCad.Lang.LangKeys.SavingDrawing), token => filePath is null
                     ? _saveSession.SaveCurrentAsync(OnCommitted, cancellationToken: token, overwriteAuthorization: authorization)
-                    : _saveSession.SaveAsync(filePath, OnCommitted, cancellationToken: token, overwriteAuthorization: authorization), cancellationToken);
+                    : _saveSession.SaveAsync(filePath, OnCommitted, cancellationToken: token, overwriteAuthorization: authorization,
+                        allowImplicitSamePathOverwrite: allowImplicitSamePathOverwrite), cancellationToken);
                 if (saved && !IsModified) await RemoveRecoveryCopiesAsync(saved: true);
                 return saved;
             }

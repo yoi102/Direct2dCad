@@ -87,6 +87,10 @@ public sealed class CadDocumentChangeDispatcher
                 TrackDimension(dimension);
                 affected.Add(dimension.Id);
             }
+            else if (change.Kind.HasFlag(CadEntityChangeKind.Deleted))
+            {
+                UntrackDimension(change.EntityId);
+            }
             if (_dimensionDependents.TryGetValue(change.EntityId, out var dependents)) affected.UnionWith(dependents);
         }
         var annotationChanges = affected.Select(id => _document.TryGetEntity(id, out var e) ? e as CadDimension : null)
@@ -113,15 +117,20 @@ public sealed class CadDocumentChangeDispatcher
         return new UpdateScope(this);
     }
 
-    private void TrackDimension(CadDimension dimension)
+    private void UntrackDimension(EntityId dimensionId)
     {
-        if (_dimensionSources.Remove(dimension.Id, out var old))
+        if (_dimensionSources.Remove(dimensionId, out var old))
             foreach (var id in old)
                 if (_dimensionDependents.TryGetValue(id, out var set))
                 {
-                    set.Remove(dimension.Id);
+                    set.Remove(dimensionId);
                     if (set.Count == 0) _dimensionDependents.Remove(id);
                 }
+    }
+
+    private void TrackDimension(CadDimension dimension)
+    {
+        UntrackDimension(dimension.Id);
         if (dimension.IsErased) return;
         var sources = dimension.Definition.Anchors.Where(a => a.Reference is not null)
             .Select(a => new EntityId(a.Reference!.EntityId)).Distinct().ToArray();

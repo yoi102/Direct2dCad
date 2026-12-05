@@ -274,6 +274,22 @@ internal sealed class Direct2DHatchTileCache : IDisposable
             var phase = PositiveModulo(fromLine.Dot(_direction), _patternLength);
             var half = 0.5 / pixelScale;
             var dotLength = lineWidthPixels / pixelScale;
+            // When the one-pixel window spans many pattern cycles (e.g., LOD disabled at extreme zoom-out),
+            // collapse analytically to the cycle's ink duty cycle instead of looping millions of times or overflowing int.
+            if (half >= _patternLength * 4)
+            {
+                var totalInk = 0.0;
+                foreach (var dash in _dashes)
+                {
+                    var segmentLength = Math.Abs(dash);
+                    if (dash > 0)
+                        totalInk += segmentLength;
+                    else if (segmentLength <= 1e-9 && dash >= 0)
+                        totalInk += dotLength;
+                }
+                return coverage * Math.Clamp(totalInk / _patternLength, 0.0, 1.0);
+            }
+
             var covered = 0.0;
             var consumed = 0.0;
             foreach (var dash in _dashes)

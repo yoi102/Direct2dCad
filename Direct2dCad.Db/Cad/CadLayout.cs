@@ -24,11 +24,25 @@ public sealed class CadLayout
         BlockId paperSpaceBlockId,
         double paperWidth,
         double paperHeight)
+        : this(id, name, paperSpaceBlockId, paperWidth, paperHeight, 10, 10, 10, 10)
+    {
+    }
+
+    internal CadLayout(
+        LayoutId id,
+        string name,
+        BlockId paperSpaceBlockId,
+        double paperWidth,
+        double paperHeight,
+        double marginLeft,
+        double marginTop,
+        double marginRight,
+        double marginBottom)
     {
         Id = id;
         Name = GuardName(name);
         PaperSpaceBlockId = paperSpaceBlockId;
-        SetPaper(paperWidth, paperHeight, 10, 10, 10, 10);
+        SetPaper(paperWidth, paperHeight, marginLeft, marginTop, marginRight, marginBottom);
     }
 
     public void Rename(string name) => Name = GuardName(name);

@@ -106,7 +106,12 @@ public sealed partial class CadNurbsCurve
     private int FindSpan(double u)
     {
         if (u == ParameterEnd)
-            return _points.Length - 1;
+        {
+            var span = _points.Length - 1;
+            while (span > Degree && _knots[span] == ParameterEnd)
+                span--;
+            return span;
+        }
         var low = Degree;
         var high = _points.Length;
         while (high - low > 1)

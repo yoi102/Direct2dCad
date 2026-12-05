@@ -17,6 +17,7 @@ public sealed partial class CadHandleScene
     public int SelectionReferenceCount => _selectionReferences.Count;
     public long SelectionVersion { get; private set; }
     public bool HasTranslatedSelectionReferences { get; private set; }
+    public bool HasEmptyBoundsSelectionReferences { get; private set; }
     public CadRectD SelectionWorldBounds { get; private set; } = CadRectD.Empty;
     public double MaximumScreenConstantSelectionStrokeWidth { get; private set; }
     public double MaximumWorldSelectionStrokeWidth { get; private set; }
@@ -42,6 +43,7 @@ public sealed partial class CadHandleScene
         _selectionReferences.Clear();
         _selectionReferenceItems.Clear();
         HasTranslatedSelectionReferences = false;
+        HasEmptyBoundsSelectionReferences = false;
         SelectionWorldBounds = CadRectD.Empty;
         MaximumScreenConstantSelectionStrokeWidth = 0;
         MaximumWorldSelectionStrokeWidth = 0;
@@ -62,6 +64,7 @@ public sealed partial class CadHandleScene
                     _previousSelectionReferenceItems[selectionIndex] != reference;
                 selectionIndex++;
                 HasTranslatedSelectionReferences |= reference.Offset != CadVectorD.Zero;
+                HasEmptyBoundsSelectionReferences |= reference.EntityBounds.IsEmpty;
                 SelectionWorldBounds = SelectionWorldBounds.Union(
                     reference.EntityBounds.Translate(reference.Offset));
                 if (reference.Style.KeepSizeScreenConstant)
@@ -116,6 +119,7 @@ public sealed partial class CadHandleScene
         _selectionReferenceItems.Clear();
         _previousSelectionReferenceItems.Clear();
         HasTranslatedSelectionReferences = false;
+        HasEmptyBoundsSelectionReferences = false;
         SelectionWorldBounds = CadRectD.Empty;
         MaximumScreenConstantSelectionStrokeWidth = 0;
         MaximumWorldSelectionStrokeWidth = 0;

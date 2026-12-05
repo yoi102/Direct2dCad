@@ -84,7 +84,7 @@ public partial class TransientPolygonPropertyViewModel : EntityPropertyViewModel
     {
         OnPropertyChanged(nameof(FillColorControlsEnabled));
 
-        if (_isRefreshing)
+        if (_isRefreshing || value is null)
             return;
 
         _documentViewModel.DrawingDefaults.PolygonFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(

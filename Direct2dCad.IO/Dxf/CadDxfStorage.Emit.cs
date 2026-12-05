@@ -1,3 +1,4 @@
+using System.Text;
 using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Cad.Settings;
@@ -335,6 +336,8 @@ public sealed partial class CadDxfStorage
         /// </summary>
         private string EntityLineTypeName(CadEntity e)
         {
+            if (e is CadDimension)
+                return "Continuous";
             var own = e.GetGraphicStyleId();
             if (own is null && _doc.TryGetLayer(e.LayerId, out var layer) && layer is not null &&
                 DocumentLineTypeName(GraphicStyle(layer.DefaultGraphicStyleId)?.LineTypeId) is not null)
@@ -352,14 +355,28 @@ public sealed partial class CadDxfStorage
 
         private void WriteLayerTable()
         {
-            var layerTable = Table("LAYER", _doc.Layers.Count);
+            var needsLayerZero = !_doc.Layers.ContainsKey(LayerId.Default) &&
+                                 !_doc.Layers.Keys.Any(id => string.Equals(LayerName(id), "0", StringComparison.OrdinalIgnoreCase));
+            var layerTable = Table("LAYER", _doc.Layers.Count + (needsLayerZero ? 1 : 0));
+            if (needsLayerZero)
+            {
+                TableRecord("LAYER", "AcDbLayerTableRecord", layerTable);
+                Pair(2, "0");
+                Pair(70, 0);
+                Pair(62, 7);
+                Pair(420, (CadColor.White.R << 16) | (CadColor.White.G << 8) | CadColor.White.B);
+                Pair(6, "Continuous");
+                Pair(370, -3);
+                Pair(390, _normalPlotStyle);
+            }
             foreach (var layer in _doc.Layers.Values)
             {
+                var layerColor = GraphicStyle(layer.DefaultGraphicStyleId)?.StrokeColor ?? layer.Color;
                 TableRecord("LAYER", "AcDbLayerTableRecord", layerTable);
                 Pair(2, LayerName(layer.Id));
                 Pair(70, (layer.IsFrozen ? 1 : 0) | (layer.IsLocked ? 4 : 0));
                 Pair(62, layer.IsVisible ? 7 : -7);
-                Pair(420, (layer.Color.R << 16) | (layer.Color.G << 8) | layer.Color.B);
+                Pair(420, (layerColor.R << 16) | (layerColor.G << 8) | layerColor.B);
                 Pair(6, Encode(LayerLineTypeName(layer)));
                 Pair(370, layer.LineWeight.IsByLayer ? -3 : LineWeightCode(layer.LineWeight.Value));
                 Pair(390, _normalPlotStyle);
@@ -385,12 +402,24 @@ public sealed partial class CadDxfStorage
             else if (e.ColorSource == CadColorSource.Explicit)
             {
                 var style = e.GetGraphicStyleId();
-                var color = style is { } id && _doc.TryGetStyle(id, out var s) && s is CadGraphicStyle g ? g.StrokeColor : _doc.GetLayer(e.LayerId).Color;
+                var layer = _doc.GetLayer(e.LayerId);
+                var color = GraphicStyle(style)?.StrokeColor
+                            ?? GraphicStyle(layer.DefaultGraphicStyleId)?.StrokeColor
+                            ?? layer.Color;
                 Pair(420, (color.R << 16) | (color.G << 8) | color.B);
             }
             else
                 Pair(62, e.ColorSource == CadColorSource.ByBlock ? 0 : 256);
-            Pair(370, e.UseLayerLineWeight || e.LineWeight is { IsByLayer: true } ? -1 : LineWeightCode(e.LineWeight?.Value ?? .18));
+            int lineWeightCode;
+            if (e.UseLayerLineWeight || e.LineWeight is { IsByLayer: true })
+                lineWeightCode = -1;
+            else if (e.LineWeight is { IsByLayer: false } explicitWeight)
+                lineWeightCode = LineWeightCode(explicitWeight.Value);
+            else if (GraphicStyle(e.GetGraphicStyleId()) is { LineWeight.IsByLayer: false } ownStyle)
+                lineWeightCode = LineWeightCode(ownStyle.LineWeight.Value);
+            else
+                lineWeightCode = -1;
+            Pair(370, lineWeightCode);
             Pair(6, Encode(EntityLineTypeName(e)));
             Pair(
                 100,
@@ -402,6 +431,7 @@ public sealed partial class CadDxfStorage
                     "ELLIPSE" => "AcDbEllipse",
                     "LWPOLYLINE" => "AcDbPolyline",
                     "TEXT" => "AcDbText",
+                    "MTEXT" => "AcDbMText",
                     "INSERT" => "AcDbBlockReference",
                     "HATCH" => "AcDbHatch",
                     _ => throw new InvalidOperationException("Unsupported DXF class.")
@@ -634,13 +664,62 @@ public sealed partial class CadDxfStorage
                     Polyline(e, vertices, p.Closed);
                     break;
                 case CadText t:
-                    Common(e, "TEXT");
-                    Point(t.Position);
-                    Pair(40, t.Height * _factor);
-                    Pair(1, Encode(EscapeControlCodes(t.Text)));
-                    Pair(50, t.RotationRadians * 180 / Math.PI);
-                    Pair(7, "Standard");
-                    Pair(100, "AcDbText");
+                    var escapedText = EscapeControlCodes(t.Text);
+                    var isMultiLine = t.Text.Contains('\n') || t.Text.Contains('\r');
+                    var encodedSingleLine = isMultiLine ? null : Encode(escapedText);
+                    if (isMultiLine || encodedSingleLine!.Length > 65536)
+                    {
+                        Common(e, "MTEXT");
+                        Point(t.Position);
+                        Pair(40, t.Height * _factor);
+                        Pair(41, 0);
+                        Pair(71, 7); // Bottom-left attachment matches CadText.Position.
+                        Pair(72, 1);
+                        var formatted = EncodeMText(escapedText);
+                        if (formatted.Length == 0)
+                        {
+                            Pair(1, "");
+                        }
+                        else
+                        {
+                            for (var offset = 0; offset < formatted.Length; offset += 250)
+                            {
+                                var remaining = formatted.Length - offset;
+                                if (remaining > 250)
+                                    Pair(3, formatted.Substring(offset, 250));
+                                else
+                                    Pair(1, formatted.Substring(offset, remaining));
+                            }
+                        }
+                        Pair(7, "Standard");
+                        Pair(50, t.RotationRadians * 180 / Math.PI);
+                    }
+                    else
+                    {
+                        Common(e, "TEXT");
+                        Point(t.Position);
+                        Pair(40, t.Height * _factor);
+                        Pair(1, encodedSingleLine!);
+                        Pair(50, t.RotationRadians * 180 / Math.PI);
+                        if (t.TextStyleId is { } textStyleId &&
+                            _doc.TryGetStyle(textStyleId, out var ts) &&
+                            ts is CadTextStyle textStyle)
+                        {
+                            if (double.IsFinite(textStyle.WidthFactor) &&
+                                textStyle.WidthFactor > 0 &&
+                                Math.Abs(textStyle.WidthFactor - 1.0) > 1e-9)
+                            {
+                                Pair(41, textStyle.WidthFactor);
+                            }
+                            if (double.IsFinite(textStyle.ObliqueAngle) && Math.Abs(textStyle.ObliqueAngle) > 1e-9)
+                            {
+                                var obliqueDegrees = Math.Clamp(textStyle.ObliqueAngle * 180.0 / Math.PI, -84.999, 84.999);
+                                Pair(51, obliqueDegrees);
+                            }
+                        }
+                        Pair(7, "Standard");
+                        Pair(100, "AcDbText");
+                    }
                     break;
                 case CadBlockReference b:
                     Common(e, "INSERT");
@@ -664,6 +743,42 @@ public sealed partial class CadDxfStorage
                     break;
             }
             _subject = null;
+        }
+
+        private static string EncodeMText(string text)
+        {
+            if (text.Length > 65536)
+                throw new InvalidDataException("DXF text exceeds the group budget.");
+            var sb = new StringBuilder(text.Length + 16);
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                switch (c)
+                {
+                    case '\r':
+                        if (i + 1 < text.Length && text[i + 1] == '\n')
+                            i++;
+                        sb.Append("\\P");
+                        break;
+                    case '\n':
+                        sb.Append("\\P");
+                        break;
+                    case '{':
+                    case '}':
+                        sb.Append('\\').Append(c);
+                        break;
+                    case '\\':
+                        sb.Append(@"\\");
+                        break;
+                    default:
+                        if (c is < ' ' or > '~')
+                            sb.Append("\\U+").Append(((int)c).ToString("X4", Culture));
+                        else
+                            sb.Append(c);
+                        break;
+                }
+            }
+            return sb.ToString();
         }
 
         private void WriteBlocks()

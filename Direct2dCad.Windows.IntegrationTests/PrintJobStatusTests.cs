@@ -130,4 +130,27 @@ public sealed unsafe class PrintJobStatusTests
             unknown->Release();
         }
     }
+
+    [Fact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows10.0")]
+    public void StatusSinkToleratesLateCallbackAfterDispose()
+    {
+        var sink = new PrintJobStatusSink();
+        var unknown = (IUnknown*)NativeComWrappers.Instance.GetOrCreateComInterfaceForObject(sink, CreateComInterfaceFlags.None);
+        var events = NativeComWrappers.Query<IPrintDocumentPackageStatusEvent>(unknown);
+        try
+        {
+            Assert.Equal(PrintJobOutcome.Unknown, sink.WaitForCompletion(TimeSpan.Zero, CancellationToken.None).Outcome);
+            sink.Dispose();
+            var late = new PrintDocumentPackageStatus { JobId = 9, Completion = PrintDocumentPackageCompletion.PrintDocumentPackageCompletion_Completed };
+            events->PackageStatusUpdated(&late);
+            Assert.True(sink.IsFinished);
+            Assert.Equal(PrintJobOutcome.Completed, sink.WaitForCompletion(TimeSpan.Zero, CancellationToken.None).Outcome);
+        }
+        finally
+        {
+            events->Release();
+            unknown->Release();
+        }
+    }
 }

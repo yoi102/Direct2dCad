@@ -118,6 +118,7 @@ internal sealed class Direct2DBlockCacheRequestPlanner
         var key = Direct2DBlockCacheKeyFactory.Create(
             reference.DefinitionBlockId,
             style,
+            _document,
             _viewport,
             _options,
             Math.Abs(reference.ScaleX) *

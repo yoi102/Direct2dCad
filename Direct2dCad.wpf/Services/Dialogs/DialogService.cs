@@ -15,8 +15,11 @@ internal sealed class DialogService : IDialogService
 {
     public Task<Direct2dCad.Db.Cad.Settings.CadUnit?> ChooseDxfSourceUnitAsync()
     {
-        var dialog = new DxfUnitDialog { Owner = System.Windows.Application.Current?.MainWindow };
-        return Task.FromResult(dialog.ShowDialog() == true ? dialog.Unit : null);
+        return InvokeOnUiAsync(() =>
+        {
+            var dialog = new DxfUnitDialog { Owner = System.Windows.Application.Current?.MainWindow };
+            return Task.FromResult(dialog.ShowDialog() == true ? dialog.Unit : null);
+        });
     }
     private readonly ICadMessageLog _messageLog;
 
@@ -28,10 +31,11 @@ internal sealed class DialogService : IDialogService
     public IDisposable ShowProgressBarDialog(string dialogIdentifier = ViewServiceIdentifiers.RootDialogHost)
     {
         var identifier = NormalizeIdentifier(dialogIdentifier);
+        ProgressDialog? progressDialog = null;
 
         InvokeOnUi(() =>
         {
-            var progressDialog = new ProgressDialog();
+            progressDialog = new ProgressDialog();
             var dialogSession = DialogHost.GetDialogSession(identifier);
 
             if (dialogSession is not null)
@@ -44,7 +48,13 @@ internal sealed class DialogService : IDialogService
             }
         });
 
-        return new DeferredScope(() => Close(identifier));
+        return new DeferredScope(() =>
+            InvokeOnUi(() =>
+            {
+                var session = DialogHost.GetDialogSession(identifier);
+                if (session is not null && ReferenceEquals(session.Content, progressDialog))
+                    session.Close();
+            }));
     }
 
     public void Close(string dialogIdentifier = ViewServiceIdentifiers.RootDialogHost)
@@ -79,10 +89,13 @@ internal sealed class DialogService : IDialogService
         var width = 350;
         var okButtonContent = Strings.Confirm;
 
-        MessageDialog messageDialog = new(header, message, buttonType);
-        messageDialog.Width = width;
-        messageDialog.SetOKButtonContent(okButtonContent);
-        var result = await ShowReplacingCurrentAsync(() => messageDialog, dialogIdentifier);
+        var result = await ShowReplacingCurrentAsync(() =>
+        {
+            MessageDialog messageDialog = new(header, message, buttonType);
+            messageDialog.Width = width;
+            messageDialog.SetOKButtonContent(okButtonContent);
+            return messageDialog;
+        }, dialogIdentifier);
 
         return result is string resultString && resultString == bool.TrueString;
     }
@@ -166,9 +179,7 @@ internal sealed class DialogService : IDialogService
     private static Task<object?> ShowMessageAsync(
         string header, string message, string dialogIdentifier, MessageDialogButton buttonType = MessageDialogButton.OK)
     {
-        MessageDialog messageDialog = new(header, message, buttonType);
-
-        return ShowReplacingCurrentAsync(() => messageDialog, dialogIdentifier);
+        return ShowReplacingCurrentAsync(() => new MessageDialog(header, message, buttonType), dialogIdentifier);
     }
 
     private static Task<object?> ShowReplacingCurrentAsync(Func<object> dialogFactory, string dialogIdentifier)

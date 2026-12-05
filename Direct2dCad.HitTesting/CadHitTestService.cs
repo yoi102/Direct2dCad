@@ -11,7 +11,7 @@ namespace Direct2dCad.HitTesting;
 public sealed class CadHitTestService
 {
     private readonly CadDocument _cadDocument;
-    private readonly Dictionary<BlockId, double> _definitionMaxModelStrokeWidths = [];
+    private readonly Dictionary<BlockId, (double MaxWidth, bool HasLayerZeroStroke)> _definitionMaxModelStrokeWidths = [];
     private double? _maxModelStrokeWidth;
 
     public CadHitTestService(CadDocument cadDocument)
@@ -161,8 +161,10 @@ public sealed class CadHitTestService
         if (entity is not CadBlockReference blockReference)
             return CadHitTestStyleResolver.ResolveStrokeHitPadding(_cadDocument, entity, resolvedOptions);
 
-        var width = GetDefinitionMaxModelStrokeWidth(blockReference.DefinitionBlockId, new HashSet<BlockId>());
-        return width < 0 ? 0.0 : resolvedOptions.ResolveWorldStrokeWidth(width) * 0.5;
+        var (maxWidth, hasLayerZeroStroke) = GetDefinitionMaxModelStrokeWidth(blockReference.DefinitionBlockId, new HashSet<BlockId>());
+        if (hasLayerZeroStroke)
+            maxWidth = Math.Max(maxWidth, CadHitTestStyleResolver.ResolveLayerModelStrokeWidth(_cadDocument, blockReference.LayerId));
+        return maxWidth < 0 ? 0.0 : resolvedOptions.ResolveWorldStrokeWidth(maxWidth) * 0.5;
     }
 
     private double ComputeMaxModelStrokeWidth()
@@ -170,6 +172,7 @@ public sealed class CadHitTestService
         // Every entity, including block definition content, is in the table, so references need no
         // expansion. Content on layer 0 may draw on its reference's layer, so its own layer state is not used.
         var max = -1.0;
+        var hasLayerZeroBlockChild = false;
         foreach (var entity in _cadDocument.Entities.Values)
         {
             if (entity.IsErased || !entity.IsVisible ||
@@ -178,35 +181,62 @@ public sealed class CadHitTestService
                 continue;
             }
 
+            if (!entity.OwnerBlockId.Equals(BlockId.ModelSpace) && CadHitTestStyleResolver.HasInheritedLayerStroke(entity))
+                hasLayerZeroBlockChild = true;
             if (CadHitTestStyleResolver.TryResolveModelStrokeWidth(_cadDocument, entity, out var width))
                 max = Math.Max(max, width);
+        }
+        if (hasLayerZeroBlockChild)
+        {
+            foreach (var layer in _cadDocument.Layers.Values)
+            {
+                if (layer.IsVisible && !layer.IsFrozen)
+                    max = Math.Max(max, CadHitTestStyleResolver.ResolveLayerModelStrokeWidth(_cadDocument, layer.Id));
+            }
         }
         return max;
     }
 
     /// <summary>Widest line weight of a definition's visible content, nested references included; -1 when none is stroked.</summary>
-    private double GetDefinitionMaxModelStrokeWidth(BlockId definitionId, HashSet<BlockId> visitedBlocks)
+    private (double MaxWidth, bool HasLayerZeroStroke) GetDefinitionMaxModelStrokeWidth(BlockId definitionId, HashSet<BlockId> visitedBlocks)
     {
         if (_definitionMaxModelStrokeWidths.TryGetValue(definitionId, out var cached))
             return cached;
         if (!visitedBlocks.Add(definitionId))
-            return -1.0;
+            return (-1.0, false);
 
         try
         {
             var max = -1.0;
+            var hasLayerZeroStroke = false;
             foreach (var child in _cadDocument.GetEntitiesInBlock(definitionId))
             {
                 if (!CadEdgeGeometry.IsBlockChildVisible(_cadDocument, child))
                     continue;
                 if (child is CadBlockReference nested)
-                    max = Math.Max(max, GetDefinitionMaxModelStrokeWidth(nested.DefinitionBlockId, visitedBlocks));
-                else if (CadHitTestStyleResolver.TryResolveModelStrokeWidth(_cadDocument, child, out var width))
-                    max = Math.Max(max, width);
+                {
+                    var (nestedMax, nestedHasLayerZero) = GetDefinitionMaxModelStrokeWidth(nested.DefinitionBlockId, visitedBlocks);
+                    max = Math.Max(max, nestedMax);
+                    if (nestedHasLayerZero)
+                    {
+                        if (nested.LayerId.Equals(LayerId.Default))
+                            hasLayerZeroStroke = true;
+                        else
+                            max = Math.Max(max, CadHitTestStyleResolver.ResolveLayerModelStrokeWidth(_cadDocument, nested.LayerId));
+                    }
+                }
+                else
+                {
+                    if (CadHitTestStyleResolver.HasInheritedLayerStroke(child))
+                        hasLayerZeroStroke = true;
+                    if (CadHitTestStyleResolver.TryResolveModelStrokeWidth(_cadDocument, child, out var width))
+                        max = Math.Max(max, width);
+                }
             }
 
-            _definitionMaxModelStrokeWidths[definitionId] = max;
-            return max;
+            var result = (max, hasLayerZeroStroke);
+            _definitionMaxModelStrokeWidths[definitionId] = result;
+            return result;
         }
         finally
         {

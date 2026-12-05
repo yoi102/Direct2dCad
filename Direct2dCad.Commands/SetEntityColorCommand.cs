@@ -124,12 +124,13 @@ public sealed class SetEntityColorCommand : ICadCommand
             entity.SetColorSource(state.ColorSource);
         }
 
-        foreach (var style in _createdGraphicStyles)
+        if (_createdGraphicStyles.Count > 0)
         {
-            if (document.Styles.ContainsKey(style.Id) &&
-                document.GetLiveStyleReferenceCount(style.Id) == 0)
+            var usedStyles = document.GetLiveStyleIdsInUse();
+            foreach (var style in _createdGraphicStyles)
             {
-                document.RemoveStyleCore(style.Id);
+                if (document.Styles.ContainsKey(style.Id) && !usedStyles.Contains(style.Id))
+                    document.RemoveStyleCore(style.Id);
             }
         }
 

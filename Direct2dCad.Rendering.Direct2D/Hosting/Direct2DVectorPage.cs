@@ -74,6 +74,7 @@ public sealed class Direct2DVectorPage : IDisposable
         {
             context.Target = commands;
             context.BeginDraw();
+            var completed = false;
             try
             {
                 context.Transform = Matrix3x2.Identity;
@@ -83,8 +84,16 @@ public sealed class Direct2DVectorPage : IDisposable
                 context.PushAxisAlignedClip(new Vortice.RawRectF(clip.X, clip.Y, clip.X + clip.Width, clip.Y + clip.Height), AntialiasMode.Aliased);
                 try { _renderer.BeginFrame(viewportZoom: viewport.Zoom); _renderer.Render(document, viewport, pageOptions); }
                 finally { _renderer.CompleteFrame(); context.PopAxisAlignedClip(); }
+                completed = true;
             }
-            finally { context.EndDraw().CheckError(); context.Target = null; }
+            finally
+            {
+                var endResult = context.EndDraw();
+                context.Target = null;
+                context.Transform = Matrix3x2.Identity;
+                if (completed)
+                    endResult.CheckError();
+            }
             commands.Close().CheckError();
             return commands;
         }
@@ -116,17 +125,21 @@ public sealed class Direct2DVectorPage : IDisposable
         using var readback = context.CreateBitmap(size, IntPtr.Zero, 0, new BitmapProperties1(format, 96, 96, BitmapOptions.CpuRead | BitmapOptions.CannotDraw));
         context.Target = target;
         context.BeginDraw();
+        var completed = false;
         try
         {
             context.Transform = Matrix3x2.CreateScale((float)pixelScale);
             context.Clear(new Color4(1, 1, 1, 1));
             context.DrawImage(_commands!, null, null, InterpolationMode.Linear, CompositeMode.SourceOver);
+            completed = true;
         }
         finally
         {
-            context.EndDraw().CheckError();
+            var endResult = context.EndDraw();
             context.Target = null;
             context.Transform = Matrix3x2.Identity;
+            if (completed)
+                endResult.CheckError();
         }
         readback.CopyFromBitmap(target);
         var stride = checked(size.Width * 4);

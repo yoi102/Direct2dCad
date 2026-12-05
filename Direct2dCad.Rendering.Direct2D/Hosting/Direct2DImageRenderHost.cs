@@ -52,6 +52,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     private bool _baseSceneValid;
     private bool _baseSceneDirty = true;
     private bool _hasRenderedFrame;
+    private bool _prepareResourcesInBackground = true;
     private double _pixelScale = 1.0;
     private bool _disposed;
 
@@ -232,6 +233,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
 
         _document = document ?? throw new ArgumentNullException(nameof(document));
         _viewport = viewport ?? throw new ArgumentNullException(nameof(viewport));
+        _prepareResourcesInBackground = prepareResourcesInBackground;
         _hasRenderedFrame = false;
         InvalidateBaseScene(releaseSnapshot: true);
         EndViewportInteraction();
@@ -377,8 +379,16 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         // The image source tracks its surface in physical pixels.
         _imageSource?.SetSize(pixelWidth, pixelHeight);
 
+        var deviceGenerationBefore = _target.DeviceGeneration;
         if (_imageSource is not null)
             _target.SetSize(dipWidth, dipHeight, pixelScale, pixelWidth, pixelHeight);
+        if (_target.DeviceGeneration != deviceGenerationBefore)
+        {
+            ResetRendererDeviceResources();
+            if (_target.NeedsDeviceRecovery || _renderer.HasVisiblePreparationPending)
+                RenderCacheBuildRequested?.Invoke(this, EventArgs.Empty);
+            return;
+        }
         if (scaleChanged)
         {
             // Tiles hold pixels for the old density; drawing them now would blur or waste memory.
@@ -536,6 +546,12 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             EndViewportInteraction();
             _hasRenderedFrame = false;
             ResetRendererDeviceResources();
+            return false;
+        }
+        catch (Exception ex) when (Direct2DDeviceFailureClassifier.IsRecoverable(ex))
+        {
+            if (!TryRecoverFromDeviceFailure())
+                RenderCacheBuildRequested?.Invoke(this, EventArgs.Empty);
             return false;
         }
     }
@@ -726,6 +742,11 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             return _document is not null && _viewport is not null && _target.IsTargetReady &&
                 _renderer.PrepareRenderCaches(_document, _viewport, _renderOptions,
                     buildStep: true, handleScene: _handleScene, transientScene: _transientScene);
+        }
+        catch (Exception ex) when (Direct2DDeviceFailureClassifier.IsRecoverable(ex))
+        {
+            TryRecoverFromDeviceFailure();
+            return true;
         }
         finally
         {
@@ -1043,6 +1064,27 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
                 baseSceneChanged: true,
                 retryAfterDeviceResourceRecreation: false);
         }
+        catch (Direct2DDeviceResourcesRecreatedException)
+        {
+            // A second consecutive recoverable device loss on the retry frame must not leak an internal exception
+            // out of public Render(); reset device resources and schedule a follow-up frame instead.
+            ResetRendererDeviceResources();
+            RenderCacheBuildRequested?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex) when (Direct2DDeviceFailureClassifier.IsRecoverable(ex))
+        {
+            if (TryRecoverFromDeviceFailure() && retryAfterDeviceResourceRecreation)
+            {
+                RenderCore(
+                    CadRenderInvalidation.Full,
+                    baseSceneChanged: true,
+                    retryAfterDeviceResourceRecreation: false);
+            }
+            else
+            {
+                RenderCacheBuildRequested?.Invoke(this, EventArgs.Empty);
+            }
+        }
     }
 
     private void DrawDirtyRegion(
@@ -1292,20 +1334,27 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             _renderOptions);
         Direct2DParallelFrameMetrics metrics;
         bool rendered;
-        rendered = _multiDeviceRenderer.TryDraw(
-            d3dDevice,
-            context,
-            dwriteFactory,
-            document,
-            viewport,
-            _renderOptions,
-            visibleEntities,
-            _target.Width,
-            _target.Height,
-            () => _renderer.RenderBackground(document, viewport, _renderOptions),
-            out var multiDeviceFrameLease,
-            out metrics);
-        frameLease = multiDeviceFrameLease;
+        Direct2DMultiDeviceFrameLease? multiDeviceFrameLease = null;
+        try
+        {
+            rendered = _multiDeviceRenderer.TryDraw(
+                d3dDevice,
+                context,
+                dwriteFactory,
+                document,
+                viewport,
+                _renderOptions,
+                visibleEntities,
+                _target.Width,
+                _target.Height,
+                () => _renderer.RenderBackground(document, viewport, _renderOptions),
+                out multiDeviceFrameLease,
+                out metrics);
+        }
+        finally
+        {
+            frameLease = multiDeviceFrameLease;
+        }
         if (rendered)
         {
             _renderer.RecordParallelFrame(
@@ -1441,8 +1490,9 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         }
     }
 
-    private void ResetRendererDeviceResources(bool prepareResourcesInBackground = true)
+    private void ResetRendererDeviceResources(bool? prepareResourcesInBackground = null)
     {
+        var prepareInBackground = prepareResourcesInBackground ?? _prepareResourcesInBackground;
         EndViewportInteraction();
         _hasRenderedFrame = false;
         InvalidateBaseScene(releaseSnapshot: true);
@@ -1467,7 +1517,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             _target.Device,
             _target.Context,
             _document,
-            prepareResourcesInBackground);
+            prepareInBackground);
     }
 
     /// <summary>
@@ -1487,6 +1537,14 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         _lastDeviceRecoveryAttempt = 0;
         ResetRendererDeviceResources();
         return _target.IsTargetReady;
+    }
+
+    private bool TryRecoverFromDeviceFailure()
+    {
+        var recovered = _target.HandleRecoverableDeviceLoss();
+        _lastDeviceRecoveryAttempt = recovered ? 0 : Stopwatch.GetTimestamp();
+        ResetRendererDeviceResources();
+        return recovered && _target.IsTargetReady;
     }
 
     private void BeforeDeviceResourcesReleased()

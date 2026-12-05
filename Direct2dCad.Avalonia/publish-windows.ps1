@@ -70,16 +70,21 @@ try {
             if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $report)) { throw "Native smoke failed. Report: $report" }
             $result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
             if (!$result.NativeAot -or $result.Failure -or $result.ExecutableSha256 -ne $smokeHash) { throw 'Native smoke evidence does not match the smoke executable.' }
-            $gpuReport = Join-Path $run 'gpu-report.json'
-            $gpuProcess = Start-Process -FilePath $smokeExe -ArgumentList @('--gpu-test-offscreen', ('"' + $gpuReport + '"')) -WindowStyle Hidden -PassThru
-            if (!$gpuProcess.WaitForExit($GpuTimeoutSeconds * 1000)) { $gpuProcess.Kill(); throw "Offscreen GPU validation exceeded $GpuTimeoutSeconds seconds." }
-            if ($gpuProcess.ExitCode -ne 0 -or !(Test-Path -LiteralPath $gpuReport)) { throw "Offscreen GPU validation failed. Report: $gpuReport" }
-            $gpuResult = Get-Content -LiteralPath $gpuReport -Raw | ConvertFrom-Json
-            if (!$gpuResult.NativeAot -or $gpuResult.Failure -or $gpuResult.ExecutableSha256 -ne $smokeHash -or $gpuResult.SharedFrames -lt 12 -or $gpuResult.CpuReadbacks -ne 0 -or $gpuResult.ApplicationWindowsCreated) { throw 'Shared GPU evidence is incomplete or differs from the smoke executable.' }
-            Copy-Item -LiteralPath $gpuReport -Destination (Join-Path $validation 'gpu-report.json') -Force
+            $gpuResult = $null
+            if ($HeadlessValidation) {
+                Write-Host 'Offscreen GPU: skipped under -HeadlessValidation (hosted runner without physical GPU Keyed-Mutex).'
+            } else {
+                $gpuReport = Join-Path $run 'gpu-report.json'
+                $gpuProcess = Start-Process -FilePath $smokeExe -ArgumentList @('--gpu-test-offscreen', ('"' + $gpuReport + '"')) -WindowStyle Hidden -PassThru
+                if (!$gpuProcess.WaitForExit($GpuTimeoutSeconds * 1000)) { $gpuProcess.Kill(); throw "Offscreen GPU validation exceeded $GpuTimeoutSeconds seconds." }
+                if ($gpuProcess.ExitCode -ne 0 -or !(Test-Path -LiteralPath $gpuReport)) { throw "Offscreen GPU validation failed. Report: $gpuReport" }
+                $gpuResult = Get-Content -LiteralPath $gpuReport -Raw | ConvertFrom-Json
+                if (!$gpuResult.NativeAot -or $gpuResult.Failure -or $gpuResult.ExecutableSha256 -ne $smokeHash -or $gpuResult.SharedFrames -lt 12 -or $gpuResult.CpuReadbacks -ne 0 -or $gpuResult.ApplicationWindowsCreated) { throw 'Shared GPU evidence is incomplete or differs from the smoke executable.' }
+                Copy-Item -LiteralPath $gpuReport -Destination (Join-Path $validation 'gpu-report.json') -Force
+                Write-Host "Offscreen GPU: $($gpuResult.SharedFrames) actual Avalonia imported frames; zero CPU readbacks."
+            }
             Copy-Item -LiteralPath $report -Destination (Join-Path $validation 'report.json') -Force
             Write-Host "Native smoke: $($result.Passed.Count) checks passed; smoke SHA256 $smokeHash; shipped SHA256 $hash"
-            Write-Host "Offscreen GPU: $($gpuResult.SharedFrames) actual Avalonia imported frames; zero CPU readbacks."
         } finally { $env:DIRECT2DCAD_SETTINGS_DIRECTORY = $oldSettings; $env:DIRECT2DCAD_RECOVERY_DIRECTORY = $oldRecovery }
     }
     # Keep previous running builds intact. Each module set gets its own output folder.
@@ -102,13 +107,12 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'THIRD-PARTY-UI-LICENSES.txt') -Destination $portable
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'THIRD-PARTY-INTEROP-LICENSES.txt') -Destination $portable
     if (!$SkipValidation) {
-        foreach ($preview in @('preview-light.png', 'preview-dark.png', 'dialog-light.png', 'dialog-dark.png','dock-auto-hide.png','dock-split.png','dock-guides.png','dock-drag.png','dock-floating-borderless.png','exit-confirmation.png','exit-unsaved.png','print-light.png','print-dark.png','radial-overlay.png','radial-control-stationary.png','radial-released-stationary.png','canvas-context-menu.png','canvas-scrollbar-pressed.png','print-scrollbar-pressed.png','property-compact.png','choices-light.png','choices-dark.png','choices-color-popup.png','choices-list-popup.png','file-menu-compact.png','layer-menu-compact.png','explicit-color-source.png','chinese-menu.png','chinese-unsaved-dialog.png')) {
+        # Keep internal smoke-test screenshots in the validation evidence directory, never in the shipped user ZIP.
+        $validationPreviews = Join-Path $validation 'previews'
+        New-Item -ItemType Directory -Force -Path $validationPreviews | Out-Null
+        foreach ($preview in @('preview-light.png', 'preview-dark.png', 'dialog-light.png', 'dialog-dark.png','dock-auto-hide.png','dock-split.png','dock-guides.png','dock-drag.png','dock-floating-borderless.png','exit-confirmation.png','exit-unsaved.png','print-light.png','print-dark.png','radial-overlay.png','radial-control-stationary.png','radial-released-stationary.png','canvas-context-menu.png','canvas-scrollbar-pressed.png','print-scrollbar-pressed.png','property-compact.png','choices-light.png','choices-dark.png','choices-color-popup.png','choices-list-popup.png','file-menu-compact.png','layer-menu-compact.png','explicit-color-source.png','chinese-menu.png','chinese-unsaved-dialog.png','drawing-icons-light.png','drawing-icons-dark.png','radial-icon-atlas.png')) {
             $previewPath = Join-Path $run $preview
-            if (Test-Path -LiteralPath $previewPath) { Copy-Item -LiteralPath $previewPath -Destination $portable -Force }
-        }
-        foreach ($preview in @('drawing-icons-light.png','drawing-icons-dark.png','radial-icon-atlas.png')) {
-            $previewPath = Join-Path $run $preview
-            if (Test-Path -LiteralPath $previewPath) { Copy-Item -LiteralPath $previewPath -Destination $portable -Force }
+            if (Test-Path -LiteralPath $previewPath) { Copy-Item -LiteralPath $previewPath -Destination $validationPreviews -Force }
         }
         $documentedEvidence = Join-Path $repo 'docs/avalonia-native-verification.json'
         $documentedResult = if (Test-Path -LiteralPath $documentedEvidence) { Get-Content -LiteralPath $documentedEvidence -Raw | ConvertFrom-Json } else { $null }
@@ -118,17 +122,18 @@ try {
             if (Test-Path -LiteralPath $uiEvidencePath) {
                 $uiEvidence = Get-Content -LiteralPath $uiEvidencePath -Raw | ConvertFrom-Json
                 if ($uiEvidence.ExecutableSha256 -eq $hash) {
-                    Copy-Item -LiteralPath $uiEvidencePath -Destination $portable -Force
-                    # Preserve the reviewed screenshot/report pair, even on a fresh run of the same EXE.
+                    Copy-Item -LiteralPath $uiEvidencePath -Destination $validation -Force
+                    # Preserve the reviewed screenshot/report pair in the validation directory, not the user ZIP.
                     foreach ($previewEvidence in $uiEvidence.Screenshots) {
                         $reviewedPreview = Join-Path $repo $previewEvidence.SourcePath
                         if ([IO.Path]::GetFileName($previewEvidence.File) -ne $previewEvidence.File -or
                             (Get-FileHash -LiteralPath $reviewedPreview -Algorithm SHA256).Hash -ne $previewEvidence.Sha256) { throw 'Reviewed UI screenshot differs from its evidence.' }
-                        Copy-Item -LiteralPath $reviewedPreview -Destination (Join-Path $portable $previewEvidence.File) -Force
+                        Copy-Item -LiteralPath $reviewedPreview -Destination (Join-Path $validationPreviews $previewEvidence.File) -Force
                     }
                 }
             }
         } else {
+            $result | Add-Member -NotePropertyName HeadlessValidation -NotePropertyValue ([bool]$HeadlessValidation) -Force
             $result | Add-Member -NotePropertyName Gpu -NotePropertyValue $gpuResult -Force
             # ExecutableSha256 names the smoke executable that ran the checks; this names the shipped one they certify.
             $result | Add-Member -NotePropertyName ProductExecutableSha256 -NotePropertyValue $hash -Force
@@ -137,7 +142,7 @@ try {
     }
     Get-ChildItem -LiteralPath $portable -File | Where-Object { $_.Name -ne 'manifest.json' } | ForEach-Object { [PSCustomObject]@{ File = $_.Name; Sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $portable 'manifest.json') -Encoding utf8
     Compress-Archive -LiteralPath $portable -DestinationPath $archive -Force
-    if (!$SkipValidation) { & (Join-Path $PSScriptRoot 'verify-package.ps1') -PackageDirectory $portable }
+    if (!$SkipValidation) { & (Join-Path $PSScriptRoot 'verify-package.ps1') -PackageDirectory $portable -HeadlessValidation:$HeadlessValidation }
     if (!$SkipValidation) {
         $releaseZip = Join-Path $artifactRoot "Direct2dCad-Avalonia-$ReleaseVersion-win-x64.zip"
         Copy-Item -LiteralPath $archive -Destination $releaseZip -Force

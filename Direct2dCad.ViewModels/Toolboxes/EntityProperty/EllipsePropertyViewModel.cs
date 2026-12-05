@@ -126,7 +126,7 @@ public partial class EllipsePropertyViewModel : EntityPropertyViewModel,
     {
         OnPropertyChanged(nameof(FillColorControlsEnabled));
 
-        if (_isRefreshing || !TryGetEllipse(out var ellipse))
+        if (_isRefreshing || value is null || !TryGetEllipse(out var ellipse))
             return;
 
         CirclePropertyViewModel.ApplyFillStyle(_documentViewModel, EntityId, value, FillColor);
@@ -361,7 +361,7 @@ public partial class TransientEllipsePropertyViewModel : EntityPropertyViewModel
     {
         OnPropertyChanged(nameof(FillColorControlsEnabled));
 
-        if (_isRefreshing)
+        if (_isRefreshing || value is null)
             return;
 
         _documentViewModel.DrawingDefaults.EllipseFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(

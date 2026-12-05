@@ -154,7 +154,7 @@ internal sealed class Direct2DLayoutRenderer(
                 layout,
                 layoutViewport,
                 ResolvePaperRegion(paperViewport, layoutViewport, options),
-                drawGripHandles: true,
+                drawGripHandles: options.DrawGripHandles,
                 includeHiddenEntities: true);
 
             var transientStarted = Stopwatch.GetTimestamp();

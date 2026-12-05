@@ -93,10 +93,11 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
             return false;
         }
 
+        var anyDrawImageSubmitted = false;
         try
         {
             beforeComposite();
-            frameLease = Composite(mainD2DContext, batches);
+            Composite(mainD2DContext, batches, out frameLease, out anyDrawImageSubmitted);
             metrics = new Direct2DParallelFrameMetrics(
                 activeDeviceCount,
                 entities.Count,
@@ -106,7 +107,19 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
         }
         catch
         {
-            Reset();
+            if (anyDrawImageSubmitted && frameLease is not null)
+            {
+                // At least one worker bitmap is already queued on mainD2DContext. Keep the keyed mutexes
+                // and worker pool alive until DrawFrame/AbortDraw finishes EndDraw(), then release & reset.
+                frameLease.DeferCleanup(Reset);
+            }
+            else
+            {
+                frameLease?.Dispose();
+                frameLease = null;
+                Reset();
+            }
+
             throw;
         }
     }
@@ -218,33 +231,48 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
         }
     }
 
-    private Direct2DMultiDeviceFrameLease Composite(
+    private void Composite(
         ID2D1DeviceContext mainContext,
-        IReadOnlyList<Direct2DParallelRenderBatch> batches)
+        IReadOnlyList<Direct2DParallelRenderBatch> batches,
+        out Direct2DMultiDeviceFrameLease? lease,
+        out bool anyDrawImageSubmitted)
     {
-        var lease = new Direct2DMultiDeviceFrameLease(batches.Count);
+        var activeLease = new Direct2DMultiDeviceFrameLease(batches.Count);
+        lease = null;
+        anyDrawImageSubmitted = false;
         var acquired = new bool[batches.Count];
         try
         {
+            // Acquire every worker mutex before submitting any DrawImage so an acquisition failure
+            // cannot release or dispose a bitmap that mainContext has already queued for drawing.
             for (var index = 0; index < batches.Count; index++)
             {
                 var slot = _slots![index];
                 slot.AcquireForMainRead();
                 acquired[index] = true;
-                lease.Add(slot);
+                activeLease.Add(slot);
+            }
+
+            lease = activeLease;
+            for (var index = 0; index < batches.Count; index++)
+            {
+                var slot = _slots![index];
                 mainContext.DrawImage(
                     slot.MainReadableBitmap,
                     null,
                     null,
                     Vortice.Direct2D1.InterpolationMode.NearestNeighbor,
                     CompositeMode.SourceOver);
+                anyDrawImageSubmitted = true;
             }
-
-            return lease;
         }
         catch
         {
-            lease.Dispose();
+            if (anyDrawImageSubmitted)
+                throw;
+
+            lease = null;
+            activeLease.Dispose();
             for (var index = 0; index < batches.Count; index++)
             {
                 if (acquired[index])
@@ -534,6 +562,7 @@ internal sealed class Direct2DMultiDeviceSceneRenderer(CadRenderResourceBudget.D
 internal sealed class Direct2DMultiDeviceFrameLease : IDisposable
 {
     private readonly Direct2DMultiDeviceSceneRenderer.WorkerSlot[] _slots;
+    private Action? _deferredCleanup;
     private int _count;
     private bool _disposed;
 
@@ -550,6 +579,13 @@ internal sealed class Direct2DMultiDeviceFrameLease : IDisposable
         _slots[_count++] = slot;
     }
 
+    public void DeferCleanup(Action cleanup)
+    {
+        if (_disposed)
+            return;
+        _deferredCleanup += cleanup;
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -558,5 +594,9 @@ internal sealed class Direct2DMultiDeviceFrameLease : IDisposable
         for (var index = 0; index < _count; index++)
             Direct2DFailureFilter.Release(_slots[index], static slot => slot.ReleaseToWorker(), "worker read release");
         _disposed = true;
+        var cleanup = _deferredCleanup;
+        _deferredCleanup = null;
+        if (cleanup is not null)
+            Direct2DFailureFilter.Release(cleanup, static action => action(), "worker pool reset");
     }
 }

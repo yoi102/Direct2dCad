@@ -61,6 +61,15 @@ internal static class CadExportGeometryHelper
 {
     public const int MaxBlockDepth = 32;
 
+    /// <summary>Total hatch segments emitted per exported SVG document or PDF page (matches Direct2D print budget).</summary>
+    public const int MaximumExportHatchLines = 524_288;
+
+    /// <summary>Lines drawn per line family of one hatch; a denser family keeps every n-th line.</summary>
+    public const int MaximumLinesPerHatchFamily = 400;
+
+    /// <summary>Maximum expanded block references per exported SVG document or PDF page (matches DXF/native limits).</summary>
+    public const long MaximumExpandedBlockInstances = 1_000_000;
+
     /// <summary>
     /// Hatch lines are one DIP wide (Direct2DHatchRenderer): one pixel on a 96 DPI screen, and 1/96 inch on paper on the
     /// print page, which the same Direct2D renderer records in DIPs (Direct2DVectorPage). Print is the reference.
@@ -332,14 +341,30 @@ internal static class CadExportGeometryHelper
         double strokeWidth,
         double ownerScale)
     {
-        // A line type is a drawing length, so it scales with blocks and viewports; the floor keeps a zero (dot)
-        // visible as on print, where a dash is at least 1/100 of the pen width.
+        // A line type is a drawing length, so it scales with blocks and viewports. Match Direct2D's
+        // GetLineTypeStrokeStyle: under flat dash caps a dot or short dash expands to one pen width
+        // taken from the following gap, and SVG/PDF's start-cap extension is compensated the same way
+        // as built-in stroke dash styles below.
         if (lineType is { IsContinuous: false })
         {
-            var result = new double[lineType.DashPattern.Count];
-            for (var i = 0; i < result.Length; i++)
-                result[i] = Math.Max(Math.Abs(lineType.DashPattern[i]) * ownerScale, 0.01 * strokeWidth);
-            return EvenDashArray(result);
+            var raw = new double[lineType.DashPattern.Count];
+            for (var i = 0; i < raw.Length; i++)
+                raw[i] = Math.Max(Math.Abs(lineType.DashPattern[i]) * ownerScale, 0.001 * strokeWidth);
+            var paired = EvenDashArray(raw);
+            var customDashCapExtends = strokeStyle.DashCap != CadStrokeCap.Flat;
+            var customExportCapExtends = strokeStyle.StartCap is CadStrokeCap.Round or CadStrokeCap.Square;
+            var result = new double[paired.Length];
+            var floor = 0.001 * strokeWidth;
+            for (var i = 0; i < paired.Length; i += 2)
+            {
+                var dash = paired[i];
+                var gap = paired[i + 1];
+                var drawnDash = customDashCapExtends ? dash + strokeWidth : Math.Max(dash, strokeWidth);
+                var drawnGap = Math.Max(dash + gap - drawnDash, floor);
+                result[i] = Math.Max(customExportCapExtends ? drawnDash - strokeWidth : drawnDash, floor);
+                result[i + 1] = Math.Max(customExportCapExtends ? drawnGap + strokeWidth : drawnGap, floor);
+            }
+            return result;
         }
 
         // Stroke dash styles are Direct2D's own (Direct2DStyleResourceCache.ToD2DDashStyle), in pen widths: dashes 2
@@ -447,7 +472,7 @@ internal static class CadExportGeometryHelper
         CadRectD localBounds,
         CadHatchPatternDefinition pattern,
         CadHatchFillStyle style,
-        int maxLinesPerFamily = 400) =>
+        int maxLinesPerFamily = MaximumLinesPerHatchFamily) =>
         BuildHatchFamilies(localBounds, pattern, style.HatchScale, style.HatchAngle, style.HatchOrigin, maxLinesPerFamily);
 
     public static List<CadExportHatchFamily> BuildHatchFamilies(
@@ -456,7 +481,7 @@ internal static class CadExportGeometryHelper
         double scale,
         double angleRadians,
         CadPointD hatchOrigin,
-        int maxLinesPerFamily = 400)
+        int maxLinesPerFamily = MaximumLinesPerHatchFamily)
     {
         var families = new List<CadExportHatchFamily>();
         if (localBounds.IsEmpty || !(scale > 0) || !double.IsFinite(scale) || !double.IsFinite(angleRadians) ||
@@ -516,16 +541,26 @@ internal static class CadExportGeometryHelper
             var b = maxNormal / normalStep;
             var first = Math.Floor(Math.Min(a, b)) - 1;
             var last = Math.Ceiling(Math.Max(a, b)) + 1;
-            if (!double.IsFinite(first) || !double.IsFinite(last))
+            var span = last - first;
+            if (!double.IsFinite(first) || !double.IsFinite(last) || !double.IsFinite(span) || span < 0)
                 continue;
-            var lineStep = Math.Max(1.0, Math.Ceiling((last - first + 1) / Math.Max(1, maxLinesPerFamily)));
-            var lineCount = (long)Math.Floor((last - first) / lineStep);
+            var lineStep = Math.Max(1.0, Math.Ceiling((span + 1) / Math.Max(1, maxLinesPerFamily)));
+            if (!double.IsFinite(lineStep) || lineStep <= 0)
+                continue;
+            var countDouble = Math.Floor(span / lineStep);
+            if (!double.IsFinite(countDouble) || countDouble < 0 || countDouble > maxLinesPerFamily + 4)
+                continue;
+            var lineCount = (long)countDouble;
             var margin = Math.Abs(normalStep) * lineStep;
 
             var family = new CadExportHatchFamily(dir, dashes, phase, (int)Math.Min(lineCount + 1, 1 << 20));
+            var previousIndex = double.NaN;
             for (long k = 0; k <= lineCount; k++)
             {
                 var index = first + k * lineStep;
+                if (k > 0 && index == previousIndex)
+                    break;
+                previousIndex = index;
                 var basePoint = origin + offset * index;
                 var alongOffset = alongStep * index;
                 var startDistance = minAlong - alongOffset - margin;
@@ -547,7 +582,7 @@ internal static class CadExportGeometryHelper
         CadHatchPatternDefinition pattern,
         double scale,
         double angleRadians,
-        int maxLinesPerFamily = 400)
+        int maxLinesPerFamily = MaximumLinesPerHatchFamily)
     {
         var segments = new List<(CadPointD, CadPointD)>();
         foreach (var family in BuildHatchFamilies(localBounds, pattern, scale, angleRadians, CadPointD.Origin, maxLinesPerFamily))
@@ -757,11 +792,13 @@ internal static class CadExportGeometryHelper
     /// </summary>
     public static int MatrixDecimals(CadMatrixD matrix)
     {
-        var largest = Math.Max(
-            Math.Max(Math.Abs(matrix.M11), Math.Abs(matrix.M12)),
-            Math.Max(Math.Abs(matrix.M21), Math.Abs(matrix.M22)));
-        return largest > 0 && double.IsFinite(largest)
-            ? Math.Clamp(6 - (int)Math.Floor(Math.Log10(largest)), 4, MaximumDecimals)
+        var axisX = Math.Sqrt(matrix.M11 * matrix.M11 + matrix.M12 * matrix.M12);
+        var axisY = Math.Sqrt(matrix.M21 * matrix.M21 + matrix.M22 * matrix.M22);
+        var scale = axisX > 0 && axisY > 0
+            ? Math.Min(axisX, axisY)
+            : Math.Max(axisX, axisY);
+        return scale > 0 && double.IsFinite(scale)
+            ? Math.Clamp(6 - (int)Math.Floor(Math.Log10(scale)), 4, MaximumDecimals)
             : 4;
     }
 

@@ -5,21 +5,23 @@ namespace Direct2dCad.ViewModels.Services.Platform;
 /// <summary>
 /// Keeps MCP settings supplied for one launch (<c>--mcp-port</c>, <c>--mcp-token</c>,
 /// <c>DIRECT2DCAD_MCP_TOKEN</c>, or a start by the MCP stdio bridge) out of the saved user
-/// settings. Every save in the session goes through this store, so changing the theme or any
-/// other preference writes the MCP section that was on disk, not the launch values; a token
-/// from the environment is never written to disk that way. Changing MCP itself (in the settings
-/// dialog or through a settings patch) is a deliberate choice: it is saved and ends the override.
+/// settings. Listener overrides (<c>IsEnabled</c>/<c>Port</c>) and access-token overrides are
+/// tracked independently so changing the port or enabling MCP (including through
+/// <c>set_application_settings</c>) never writes a launch-only environment token to disk, while
+/// explicitly changing or generating the token in the settings dialog saves it and ends the
+/// token override.
 /// </summary>
 public sealed class SessionMcpUserSettingsStore(IUserSettingsStore inner) : IUserSettingsStore
 {
     private readonly object _gate = new();
     private CadMcpUserSettings? _saved;
-    private CadMcpUserSettings? _session;
+    private (bool IsEnabled, int Port)? _sessionListener;
+    private string? _sessionToken;
 
-    /// <summary>True while launch values are in effect and saves keep the stored MCP section.</summary>
+    /// <summary>True while any launch-only MCP override (listener or token) is still in effect.</summary>
     public bool HasSessionOverride
     {
-        get { lock (_gate) return _session is not null; }
+        get { lock (_gate) return _sessionListener is not null || _sessionToken is not null; }
     }
 
     public CadUserSettings Load()
@@ -28,8 +30,13 @@ public sealed class SessionMcpUserSettingsStore(IUserSettingsStore inner) : IUse
         lock (_gate)
         {
             _saved = Copy(settings.Mcp);
-            if (_session is { } session)
-                settings.Mcp = Copy(session);
+            if (_sessionListener is { } listener)
+            {
+                settings.Mcp.IsEnabled = listener.IsEnabled;
+                settings.Mcp.Port = listener.Port;
+            }
+            if (_sessionToken is { } token)
+                settings.Mcp.AccessToken = token;
         }
         return settings;
     }
@@ -41,7 +48,14 @@ public sealed class SessionMcpUserSettingsStore(IUserSettingsStore inner) : IUse
         lock (_gate)
         {
             _saved ??= Copy(inner.Load().Mcp);
-            _session = Copy(effective);
+            _sessionListener = effective.IsEnabled != _saved.IsEnabled || effective.Port != _saved.Port
+                ? (effective.IsEnabled, effective.Port)
+                : null;
+            var effectiveToken = NormalizeToken(effective.AccessToken);
+            var savedToken = NormalizeToken(_saved.AccessToken);
+            _sessionToken = !string.Equals(effectiveToken, savedToken, StringComparison.Ordinal)
+                ? effectiveToken
+                : null;
         }
     }
 
@@ -50,22 +64,38 @@ public sealed class SessionMcpUserSettingsStore(IUserSettingsStore inner) : IUse
         ArgumentNullException.ThrowIfNull(settings);
         lock (_gate)
         {
-            if (_session is { } session && Same(settings.Mcp, session))
+            if (_sessionListener is null && _sessionToken is null)
             {
-                var stored = settings.Clone();
-                stored.Mcp = Copy(_saved!);
-                inner.Save(stored);
+                inner.Save(settings);
+                _saved = Copy(settings.Mcp);
                 return;
             }
-            inner.Save(settings);
-            _saved = Copy(settings.Mcp);
-            _session = null;
+
+            var keepSavedListener = _sessionListener is { } listener &&
+                settings.Mcp.IsEnabled == listener.IsEnabled &&
+                settings.Mcp.Port == listener.Port;
+            var keepSavedToken = _sessionToken is not null &&
+                string.Equals(NormalizeToken(settings.Mcp.AccessToken), _sessionToken, StringComparison.Ordinal);
+
+            var stored = settings.Clone();
+            if (keepSavedListener)
+            {
+                stored.Mcp.IsEnabled = _saved!.IsEnabled;
+                stored.Mcp.Port = _saved.Port;
+            }
+            if (keepSavedToken)
+                stored.Mcp.AccessToken = _saved!.AccessToken;
+
+            inner.Save(stored);
+            _saved = Copy(stored.Mcp);
+            if (!keepSavedListener)
+                _sessionListener = null;
+            if (!keepSavedToken)
+                _sessionToken = null;
         }
     }
 
-    private static bool Same(CadMcpUserSettings left, CadMcpUserSettings right) =>
-        left.IsEnabled == right.IsEnabled && left.Port == right.Port &&
-        string.Equals(left.AccessToken?.Trim() ?? string.Empty, right.AccessToken?.Trim() ?? string.Empty, StringComparison.Ordinal);
+    private static string NormalizeToken(string? token) => token?.Trim() ?? string.Empty;
 
     private static CadMcpUserSettings Copy(CadMcpUserSettings source) =>
         new() { IsEnabled = source.IsEnabled, Port = source.Port, AccessToken = source.AccessToken };

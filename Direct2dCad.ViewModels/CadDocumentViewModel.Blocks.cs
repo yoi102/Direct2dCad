@@ -76,10 +76,14 @@ public partial class CadDocumentViewModel
 
     public void EditBlockDefinition(BlockId blockId)
     {
+        if (CadEditor.Document.IsReadOnly)
+            throw new InvalidOperationException(CadEditor.Document.CompatibilityNotice ?? "The document is read-only.");
         var block = CadEditor.Document.GetBlock(blockId);
         if (block.IsSystem || block.IsReadOnly)
             throw new InvalidOperationException($"Block is read-only: {block.Name}");
 
+        if (ActiveLayoutId is null && !IsEditingBlock)
+            _spaceViewportState.Capture(CadEditor.Viewport, layoutId: null);
         ActivateModelSpace();
         CadEditor.ActiveOwnerBlockId = blockId;
         SetEditingBlock(blockId);

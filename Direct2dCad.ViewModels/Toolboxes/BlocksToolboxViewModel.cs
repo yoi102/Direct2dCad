@@ -132,7 +132,9 @@ public partial class BlocksToolboxViewModel : CadToolboxViewModelBase, IDisposab
         }
     }
 
-    private bool CanInsert() => SelectedBlock is { IsSystem: false };
+    private bool CanInsert() =>
+        _documentViewModel?.CadEditor.Document.IsReadOnly != true &&
+        SelectedBlock is { IsSystem: false };
 
     [RelayCommand(CanExecute = nameof(CanEdit))]
     private void Edit()
@@ -150,7 +152,9 @@ public partial class BlocksToolboxViewModel : CadToolboxViewModelBase, IDisposab
         }
     }
 
-    private bool CanEdit() => SelectedBlock is { IsReadOnly: false, IsSystem: false };
+    private bool CanEdit() =>
+        _documentViewModel?.CadEditor.Document.IsReadOnly != true &&
+        SelectedBlock is { IsReadOnly: false, IsSystem: false };
 
     [RelayCommand(CanExecute = nameof(CanExitEdit))]
     private void ExitEdit()
@@ -187,6 +191,7 @@ public partial class BlocksToolboxViewModel : CadToolboxViewModelBase, IDisposab
     }
 
     private bool CanDelete() =>
+        _documentViewModel?.CadEditor.Document.IsReadOnly != true &&
         SelectedBlock is
         {
             IsReadOnly: false,

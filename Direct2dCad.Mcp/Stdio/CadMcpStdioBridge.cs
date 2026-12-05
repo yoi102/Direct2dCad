@@ -11,11 +11,15 @@ public sealed record CadMcpStdioOptions(int Port, string? AccessToken, bool Laun
     /// <summary>Parses the bridge's command line; the token falls back to DIRECT2DCAD_MCP_TOKEN.</summary>
     public static CadMcpStdioOptions Parse(IReadOnlyList<string> arguments, Func<string, string?>? readEnvironment = null)
     {
+        var launch = true;
         for (var index = 0; index < arguments.Count; index++)
         {
             switch (arguments[index])
             {
-                case CadMcpStdioBridge.Argument or "--mcp" or "--no-launch":
+                case CadMcpStdioBridge.Argument or "--mcp":
+                    break;
+                case "--no-launch":
+                    launch = false;
                     break;
                 case "--mcp-port" or "--mcp-token":
                     index++; // Values are validated by the shared parsers below.
@@ -27,7 +31,7 @@ public sealed record CadMcpStdioOptions(int Port, string? AccessToken, bool Laun
         return new(
             CadMcpServer.GetRequestedPort(arguments) ?? CadMcpServer.DefaultPort,
             CadMcpServer.GetRequestedAccessToken(arguments, readEnvironment),
-            !arguments.Contains("--no-launch"),
+            launch,
             DefaultLaunchTimeout);
     }
 }
@@ -50,7 +54,21 @@ public static class CadMcpStdioBridge
         "  --mcp-token  Access token; prefer the DIRECT2DCAD_MCP_TOKEN environment variable.\n" +
         "  --no-launch  Report an error instead of starting Direct2dCad when nothing is listening.";
 
-    public static bool IsRequested(IReadOnlyList<string> arguments) => arguments.Contains(Argument);
+    public static bool IsRequested(IReadOnlyList<string> arguments)
+    {
+        for (var index = 0; index < arguments.Count; index++)
+        {
+            var argument = arguments[index];
+            if (argument is "--mcp-port" or "--mcp-token")
+            {
+                index++;
+                continue;
+            }
+            if (argument == Argument)
+                return true;
+        }
+        return false;
+    }
 
     /// <summary>Runs the bridge on the process's standard streams and returns the exit code.</summary>
     public static int Run(IReadOnlyList<string> arguments)

@@ -326,9 +326,17 @@ public sealed class McpUserSettingsTests
         Assert.Equal(5277, disk.Saved.Last().Mcp.Port);
         Assert.True(store.HasSessionOverride);
 
+        // Changing the port persists the port without leaking the launch-only environment token to disk.
         dialog.Mcp.PortText = "5392";
         Assert.True(dialog.TryApply());
         Assert.Equal(5392, disk.Saved.Last().Mcp.Port);
+        Assert.Empty(disk.Saved.Last().Mcp.AccessToken);
+        Assert.True(store.HasSessionOverride);
+
+        // Explicitly changing the token in the settings dialog saves it and ends the session override.
+        dialog.Mcp.AccessToken = "saved-token";
+        Assert.True(dialog.TryApply());
+        Assert.Equal("saved-token", disk.Saved.Last().Mcp.AccessToken);
         Assert.False(store.HasSessionOverride);
     }
 

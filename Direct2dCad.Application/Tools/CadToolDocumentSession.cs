@@ -63,10 +63,14 @@ public sealed class CadToolDocumentSession : ICadToolDocumentSession, IDisposabl
     public void EditBlockDefinition(BlockId blockId)
     {
         ThrowIfDisposed();
+        if (CadEditor.Document.IsReadOnly)
+            throw new InvalidOperationException(CadEditor.Document.CompatibilityNotice ?? "The document is read-only.");
         var block = CadEditor.Document.GetBlock(blockId);
         if (block.IsSystem || block.IsReadOnly)
             throw new InvalidOperationException("System or read-only blocks cannot be edited.");
         CadEditor.Selection.Clear();
+        ActiveLayoutId = null;
+        ActiveLayoutViewportId = null;
         EditingBlockId = blockId;
         CadEditor.ActiveOwnerBlockId = blockId;
         RequestRender();
@@ -134,6 +138,11 @@ public sealed class CadToolDocumentSession : ICadToolDocumentSession, IDisposabl
     private void OnDocumentChanged(object? sender, CadDocumentChangeSet changes)
     {
         PruneErasedSelection(changes);
+        if (EditingBlockId is { } editingBlockId && !CadEditor.Document.Blocks.ContainsKey(editingBlockId))
+        {
+            ActivateModelSpace();
+            return;
+        }
         if (ActiveLayoutId is not { } id) return;
         if (!CadEditor.Document.TryGetLayout(id, out var layout) || layout is null)
             ActivateModelSpace();

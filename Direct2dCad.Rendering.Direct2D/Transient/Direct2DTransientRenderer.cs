@@ -468,7 +468,9 @@ internal sealed class Direct2DTransientRenderer(
             isLevelOfDetailEnabled,
             transformScaleMultiplier: 1.0,
             tileCache: resourceCache.HatchTiles,
-            statistics: statistics);
+            statistics: statistics,
+            allowDeviceSpaceLines: styleResources.CanStrokeInDeviceSpace,
+            viewMarginPixels: styleResources.ViewMarginPixels);
     }
 
     private static bool HasFill(CadTransientStyle style)
@@ -554,16 +556,18 @@ internal sealed class Direct2DTransientRenderer(
               previousTransform;
         try
         {
+            // Outer PushAxisAlignedClip already clips in post-transform space; pre-transform bounds clipping would
+            // truncate compressed or slanted text before WidthFactor and Shear are applied.
             context.DrawText(
                 text,
                 format,
                 Rect.FromLTRB(
                     (float)origin.X,
                     (float)origin.Y,
-                    (float)(origin.X + Math.Max(bounds.Width, 1e-6)),
-                    (float)(origin.Y + Math.Max(bounds.Height, 1e-6))),
+                    (float)(origin.X + Direct2DTextServices.LayoutExtent),
+                    (float)(origin.Y + Direct2DTextServices.LayoutExtent)),
                 brush,
-                DrawTextOptions.Clip);
+                DrawTextOptions.None);
         }
         finally
         {

@@ -352,6 +352,8 @@ internal sealed class ExplodeBlockAppearance(
         var anchorInFrame = after.ToFrame(anchor);
         var origin = new CadPointD(anchorInFrame.X - after.Bounds.MinX, anchorInFrame.Y - after.Bounds.MaxY);
         var scale = hatch.HatchScale * placement.UniformScale;
+        if (!double.IsFinite(scale) || scale <= 0 || !double.IsFinite(origin.X) || !double.IsFinite(origin.Y))
+            return null;
         angle = NormalizeRadians(angle);
 
         bool Matches(CadHatchFillStyle candidate) =>
@@ -391,9 +393,9 @@ internal sealed class ExplodeBlockAppearance(
         // An off-centre gradient's centre is the fill frame's centre plus GradientOrigin (CadGradientFillLayout); that
         // point moves with the reference and is measured again from the exploded child's own frame centre.
         var origin = gradient.IsCentered
-            ? gradient.GradientOrigin
-            : MeasureGradientOrigin(DrawnGradientCentre(gradient, before, placement), after);
-        return FindOrCreateGradient(gradient, Math.Atan2(direction.Y, direction.X), gradient.GradientScale, origin, gradient.IsCentered);
+            ? CadGradientFillLayout.ClampOrigin(gradient.GradientOrigin)
+            : CadGradientFillLayout.ClampOrigin(MeasureGradientOrigin(DrawnGradientCentre(gradient, before, placement), after));
+        return FindOrCreateGradient(gradient, Math.Atan2(direction.Y, direction.X), CadGradientFillLayout.ClampScale(gradient.GradientScale), origin, gradient.IsCentered);
     }
 
     /// <summary>
@@ -435,14 +437,20 @@ internal sealed class ExplodeBlockAppearance(
         var length = stretched.Length;
         if (!double.IsFinite(length) || length <= double.Epsilon)
             return null;
+        var inverseLength = 1.0 / length;
+        if (!double.IsFinite(inverseLength) || inverseLength <= 0)
+            return null;
+        var newScale = CadGradientFillLayout.ClampScale(inverseLength);
 
         // A centred gradient stays centred while the exploded frame's centre lies on the band drawn at the old one;
         // a polyline's bounds turned by the block do not keep their centre, so its centre is then given as an offset.
         var drawnCentre = DrawnGradientCentre(gradient, before, placement);
         var isCentered = gradient.IsCentered &&
                          Math.Abs((after.ToWorld(GradientFrameCentre(after)) - drawnCentre).Dot(colourGradient)) <= Tolerance;
-        var origin = isCentered ? gradient.GradientOrigin : MeasureGradientOrigin(drawnCentre, after);
-        return FindOrCreateGradient(gradient, Math.Atan2(stretched.Y, stretched.X), 1.0 / length, origin, isCentered);
+        var origin = isCentered
+            ? CadGradientFillLayout.ClampOrigin(gradient.GradientOrigin)
+            : CadGradientFillLayout.ClampOrigin(MeasureGradientOrigin(drawnCentre, after));
+        return FindOrCreateGradient(gradient, Math.Atan2(stretched.Y, stretched.X), newScale, origin, isCentered);
     }
 
     private static CadPointD DrawnGradientCentre(CadGradientFillStyle gradient, CadFillFrame before, CadBlockPlacement placement) =>
@@ -593,18 +601,21 @@ internal sealed class ExplodeBlockAppearance(
     // At most 6 significant digits: a scale of 1e300 is named "x1E+300", not with 300 digits.
     private static string FormatScale(double scale) => scale.ToString("G6", CultureInfo.InvariantCulture);
 
+    internal static CadHatchLineDefinition[] ReflectPatternLines(CadHatchPatternDefinition pattern) =>
+        pattern.Lines.Select(line => new CadHatchLineDefinition(
+                NormalizeDegrees(-line.Angle),
+                new CadPointD(line.Origin.X, Negate(line.Origin.Y)),
+                new CadVectorD(line.Offset.X, Negate(line.Offset.Y)),
+                line.DashPattern))
+            .ToArray();
+
     private HatchPatternId GetMirroredPattern(CadHatchPatternDefinition pattern)
     {
         if (_mirroredPatterns.TryGetValue(pattern.Id, out var cached) && document.HatchPatterns.ContainsKey(cached))
             return cached;
 
         // Reflected across the pattern's x axis; the dashes keep their order along the reflected direction.
-        var lines = pattern.Lines.Select(line => new CadHatchLineDefinition(
-                NormalizeDegrees(-line.Angle),
-                new CadPointD(line.Origin.X, Negate(line.Origin.Y)),
-                new CadVectorD(line.Offset.X, Negate(line.Offset.Y)),
-                line.DashPattern))
-            .ToArray();
+        var lines = ReflectPatternLines(pattern);
         var patternId = document.HatchPatterns.Values
                             .Where(candidate => candidate.Lines.SequenceEqual(lines))
                             .MinBy(candidate => candidate.Id.Value)?.Id ??

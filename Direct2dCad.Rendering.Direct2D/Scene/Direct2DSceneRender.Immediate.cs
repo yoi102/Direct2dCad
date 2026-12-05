@@ -3,6 +3,7 @@ using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Geometry;
+using Direct2dCad.Rendering.Direct2D.Overlays;
 using Direct2dCad.Rendering.Direct2D.Resources;
 using Direct2dCad.Rendering.Handles;
 using Direct2dCad.Rendering.Transient;
@@ -167,8 +168,14 @@ public sealed partial class Direct2DSceneRender
             return Enumerable.Range(0, renderPacket.Entries.Count);
         }
 
-        var queryBounds = bounds.Inflate(
-            Direct2DEntityVisibility.ResolveBroadPhasePadding(_resourceCache, viewport, options));
+        var broadPhasePadding = Direct2DEntityVisibility.ResolveBroadPhasePadding(_resourceCache, viewport, options);
+        if (handleScene is { SelectionReferenceCount: > 0 })
+        {
+            broadPhasePadding = Math.Max(
+                broadPhasePadding,
+                Direct2DSelectionRenderer.ResolveSelectionRenderPadding(handleScene, viewport.Zoom));
+        }
+        var queryBounds = bounds.Inflate(broadPhasePadding);
         IReadOnlyList<EntityId> candidateIds;
         var queryStarted = Stopwatch.GetTimestamp();
         try
@@ -211,7 +218,7 @@ public sealed partial class Direct2DSceneRender
             if (destination is not { } destinationBounds || destinationBounds.Intersects(reach))
                 AddCandidate(entityId);
         }
-        if (handleScene is not null)
+        if (handleScene is { HasTranslatedSelectionReferences: true } or { HasEmptyBoundsSelectionReferences: true })
         {
             foreach (var reference in handleScene.SelectionReferences)
             {

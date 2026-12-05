@@ -196,6 +196,12 @@ internal static partial class NativeSmoke
         await Task.Delay(100);
         var floatingHost = (HostWindow)shell.Root.Windows!.Single().Host!;
         floatingHost.UpdateLayout();
+        // The host builds its chrome after it is shown; on a busy machine that takes longer than the pause above.
+        for (var attempt = 0; attempt < 40 && !floatingHost.GetVisualDescendants().OfType<ToolChromeControl>().Any(control => control.IsEffectivelyVisible); attempt++)
+        {
+            await Task.Delay(50);
+            floatingHost.UpdateLayout();
+        }
         assert(
             ReferenceEquals(MainWindow.Of(floatingHost), window),
             "A floating dock window does not lead back to its main window, so F6 and tool panel focus would ignore it.");

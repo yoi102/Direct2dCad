@@ -3015,4 +3015,49 @@
   <data name="L10nErrorExportImageUnavailable" xml:space="preserve">
     <value>このホストではオフスクリーン PNG エクスポートを利用できません。</value>
   </data>
+  <data name="L10nExportBlockLimit" xml:space="preserve">
+    <value>ブロック展開の上限に達しました</value>
+  </data>
+  <data name="FillGradient" xml:space="preserve">
+    <value>グラデーション</value>
+  </data>
+  <data name="L10nTerminalSelectionLocked" xml:space="preserve">
+    <value>選択したエンティティはロックされているため削除できません。</value>
+  </data>
+  <data name="L10nTerminalScriptUsage" xml:space="preserve">
+    <value>使用法: SCRIPT "絶対パス.scr"</value>
+  </data>
+  <data name="L10nTerminalScriptTooLarge" xml:space="preserve">
+    <value>スクリプトのサイズは 1 MiB 以下である必要があります。</value>
+  </data>
+  <data name="L10nTerminalScriptTooManyLines" xml:space="preserve">
+    <value>スクリプトは 10,000 行以下である必要があります。</value>
+  </data>
+  <data name="L10nTerminalScriptActiveDocumentChanged" xml:space="preserve">
+    <value>アクティブな図面がスクリプト外で変更されました。</value>
+  </data>
+  <data name="L10nTerminalScriptNestedUnsupported" xml:space="preserve">
+    <value>入れ子の SCRIPT コマンドはサポートされていません。</value>
+  </data>
+  <data name="L10nTerminalScriptCompletedFormat" xml:space="preserve">
+    <value>スクリプトが完了しました: {0} 件のコマンドを実行しました。各コマンドは通常の元に戻す動作を保持します。</value>
+  </data>
+  <data name="L10nTerminalScriptStoppedFormat" xml:space="preserve">
+    <value>スクリプトは {1} 件のコマンド実行後、{0} 行目で停止しました: {2}{3}それ以前に完了したコマンドは適用されたままです。対応している操作は UNDO で元に戻せます。</value>
+  </data>
+  <data name="L10nTerminalPointRelativeRequiresBase" xml:space="preserve">
+    <value>相対座標には前の作図点が必要です。</value>
+  </data>
+  <data name="L10nTerminalPointFormatInvalid" xml:space="preserve">
+    <value>点の形式は X,Y、@dX,dY、または @距離&lt;角度 で指定してください。</value>
+  </data>
+  <data name="L10nTerminalPointPolarRelativeInvalid" xml:space="preserve">
+    <value>相対極座標の形式は @距離&lt;角度 で指定してください。</value>
+  </data>
+  <data name="L10nTerminalPointPolarAbsoluteInvalid" xml:space="preserve">
+    <value>極座標の形式は 距離&lt;角度 で指定してください。</value>
+  </data>
+  <data name="L10nTerminalPointOutOfRange" xml:space="preserve">
+    <value>点がサポートされている座標範囲外です。</value>
+  </data>
 </root>

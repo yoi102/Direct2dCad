@@ -342,8 +342,12 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
         CadAgentToolset toolset,
         CancellationToken cancellationToken)
     {
+        var expectedCount = _conversation.Messages.Count + 1;
         _conversation.AddUser(prompt, contentParts);
-        var result = await _agentRunner.RunAsync(
+        AgentRunResult result;
+        try
+        {
+            result = await _agentRunner.RunAsync(
                 new AgentRunRequest(
                     Endpoint,
                     SelectedModel!,
@@ -356,6 +360,12 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
                     ApproveToolCall: ApproveToolCallAsync),
                 ReportAgentEventAsync,
                 cancellationToken);
+        }
+        catch
+        {
+            _conversation.RemoveTrailingUserMessage(expectedCount);
+            throw;
+        }
 
         ContextWindowTokens = result.ContextWindowTokens;
         SaveSettings();

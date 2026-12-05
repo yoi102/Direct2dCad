@@ -148,8 +148,7 @@ internal static class CadAgentToolSelector
         var isEntityQuery = ContainsAny(normalized, EntityQueryTerms);
         if (isEntityQuery && !ContainsAny(normalized,
                 "measure", "measurement", "distance", "perimeter", "area", "angle", "length",
-                "\u6d4b\u91cf", "\u8ddd\u79bb", "\u5468\u957f", "\u9762\u79ef", "\u89d2\u5ea6", "\u957f\u5ea6",
-                "æµ‹é‡", "è·ç¦»", "å‘¨é•¿", "é¢ç§¯", "è§’åº¦", "é•¿åº¦"))
+                "\u6d4b\u91cf", "\u8ddd\u79bb", "\u5468\u957f", "\u9762\u79ef", "\u89d2\u5ea6", "\u957f\u5ea6"))
             Add(["list_entities"]);
 
         if (ContainsAny(normalized, ImageTerms))
@@ -177,7 +176,8 @@ internal static class CadAgentToolSelector
             Add(["export_svg"]);
         if (ContainsAny(normalized, "pdf"))
             Add(["export_pdf"]);
-        if (ContainsAny(normalized, "export png", "png export", "save as png", "导出png", "导出 png", "导出图片", "png画像", "png で書き出"))
+        if (ContainsAny(normalized, "export png", "export to png", "export as png", "png export", "save as png", "导出png", "导出 png", "导出图片", "png画像", "png で書き出") ||
+            (ContainsAny(normalized, "png") && ContainsAny(normalized, "export", "save", "导出", "書き出")))
             priority.Add("export_png");
         if (ContainsAny(normalized, "explode", "分解", "炸开"))
             priority.Add("explode_entities");

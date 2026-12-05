@@ -15,7 +15,8 @@ public enum FillStyleOptionKind
 {
     None,
     Solid,
-    Hatch
+    Hatch,
+    Gradient
 }
 
 public sealed record FillStyleOption(StyleId? Id, string Name, FillStyleOptionKind Kind, string StyleName = "")
@@ -75,14 +76,27 @@ internal static class FillStyleCatalog
         return options;
     }
 
-    /// <summary>Adds an option for the hatch pattern of <paramref name="styleId"/> when none of the options stands for it.</summary>
+    /// <summary>Adds an option for a non-built-in hatch pattern or non-solid gradient of <paramref name="styleId"/>.</summary>
     public static void AddPatternOption(CadDocument document, List<FillStyleOption> options, StyleId? styleId)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(options);
-        if (styleId is not { } id ||
-            !document.Styles.TryGetValue(id, out var style) ||
-            style is not CadHatchFillStyle hatch ||
+        if (styleId is not { } id || !document.Styles.TryGetValue(id, out var style))
+            return;
+
+        if (style is CadGradientFillStyle { IsSolid: false } gradient)
+        {
+            if (options.Any(option => option.Kind == FillStyleOptionKind.Gradient && Nullable.Equals(option.Id, id)))
+                return;
+            var prefix = Text("FillGradient", "Gradient");
+            var label = string.IsNullOrWhiteSpace(gradient.Name)
+                ? prefix
+                : $"{prefix}: {gradient.Name}";
+            options.Add(new(id, label, FillStyleOptionKind.Gradient, gradient.Name));
+            return;
+        }
+
+        if (style is not CadHatchFillStyle hatch ||
             !document.HatchPatterns.TryGetValue(hatch.PatternId, out var pattern) ||
             FindHatchOption(document, options, hatch) is not null)
         {
@@ -114,6 +128,9 @@ internal static class FillStyleCatalog
         {
             CadGradientFillStyle { IsSolid: true } => options.FirstOrDefault(option => option.Kind == FillStyleOptionKind.Solid) ??
                                                       options.FirstOrDefault(),
+            CadGradientFillStyle { IsSolid: false } => options.FirstOrDefault(option => option.Kind == FillStyleOptionKind.Gradient && Nullable.Equals(option.Id, styleId)) ??
+                                                       options.FirstOrDefault(option => option.Kind == FillStyleOptionKind.Gradient) ??
+                                                       options.FirstOrDefault(),
             CadHatchFillStyle hatch => FindHatchOption(document, options, hatch) ?? options.FirstOrDefault(),
             _ => options.FirstOrDefault()
         };
@@ -372,7 +389,7 @@ internal static class FillStyleCatalog
     }
 
     public static bool SupportsFillColor(FillStyleOption? option)
-        => option is not null && option.Kind != FillStyleOptionKind.None;
+        => option is not null && option.Kind is FillStyleOptionKind.Solid or FillStyleOptionKind.Hatch;
 
     private static StyleId? ResolveFillStyleId(
         CadDocument document,

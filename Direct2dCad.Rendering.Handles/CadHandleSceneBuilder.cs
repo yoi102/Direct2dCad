@@ -304,12 +304,18 @@ public sealed class CadHandleSceneBuilder
                 AddBoundsGripHandles(items, entity.Id, entity.Bounds, gripStyle);
                 break;
 
-            case CadText:
-                AddBoundsGripHandles(items, entity.Id, entity.Bounds, gripStyle);
+            case CadText text:
+                AddRotatedBoundsGripHandles(
+                    items,
+                    text.Id,
+                    text.IsInverted ? text.InvertedBackgroundBounds : text.TextBounds,
+                    text.Position,
+                    text.RotationRadians,
+                    gripStyle);
                 break;
 
-            case CadShapeText:
-                AddBoundsGripHandles(items, entity.Id, entity.Bounds, gripStyle);
+            case CadShapeText shapeText:
+                AddShapeTextGripHandles(items, shapeText, gripStyle);
                 break;
 
             case CadImage image:
@@ -467,6 +473,58 @@ public sealed class CadHandleSceneBuilder
         AddGrip(items, entityId, new CadPointD(bounds.MaxX, bounds.MaxY), CadHandleType.BoundsCorner, gripStyle);
         AddGrip(items, entityId, new CadPointD(bounds.MinX, bounds.MaxY), CadHandleType.BoundsCorner, gripStyle);
         AddGrip(items, entityId, bounds.Center, CadHandleType.Center, gripStyle);
+    }
+
+    private static void AddRotatedBoundsGripHandles(
+        List<CadHandleItem> items,
+        EntityId entityId,
+        CadRectD localBounds,
+        CadPointD pivot,
+        double rotationRadians,
+        CadHandleStyle gripStyle)
+    {
+        if (localBounds.IsEmpty)
+            return;
+
+        if (Math.Abs(rotationRadians) <= 1e-12)
+        {
+            AddBoundsGripHandles(items, entityId, localBounds, gripStyle);
+            return;
+        }
+
+        CadPointD ToWorld(CadPointD point) => RotateAround(point, pivot, rotationRadians);
+        AddGrip(items, entityId, ToWorld(new CadPointD(localBounds.MinX, localBounds.MinY)), CadHandleType.BoundsCorner, gripStyle);
+        AddGrip(items, entityId, ToWorld(new CadPointD(localBounds.MaxX, localBounds.MinY)), CadHandleType.BoundsCorner, gripStyle);
+        AddGrip(items, entityId, ToWorld(new CadPointD(localBounds.MaxX, localBounds.MaxY)), CadHandleType.BoundsCorner, gripStyle);
+        AddGrip(items, entityId, ToWorld(new CadPointD(localBounds.MinX, localBounds.MaxY)), CadHandleType.BoundsCorner, gripStyle);
+        AddGrip(items, entityId, ToWorld(localBounds.Center), CadHandleType.Center, gripStyle);
+    }
+
+    private static void AddShapeTextGripHandles(
+        List<CadHandleItem> items,
+        CadShapeText text,
+        CadHandleStyle gripStyle)
+    {
+        if (Math.Abs(text.RotationRadians) <= 1e-12)
+        {
+            AddBoundsGripHandles(items, text.Id, text.Bounds, gripStyle);
+            return;
+        }
+
+        var localBounds = CadRectD.Empty;
+        foreach (var segment in text.CreateStrokeSegments())
+        {
+            localBounds = localBounds
+                .ExpandToInclude(RotateAround(segment.Start, text.Position, -text.RotationRadians))
+                .ExpandToInclude(RotateAround(segment.End, text.Position, -text.RotationRadians));
+        }
+
+        if (localBounds.IsEmpty)
+            localBounds = CadRectD.FromCenter(text.Position, text.Height, text.Height);
+        if (text.IsInverted)
+            localBounds = localBounds.Inflate(text.GetInvertedMargin());
+
+        AddRotatedBoundsGripHandles(items, text.Id, localBounds, text.Position, text.RotationRadians, gripStyle);
     }
 
     public IReadOnlyList<CadHandleItem> BuildImageGripHandles(

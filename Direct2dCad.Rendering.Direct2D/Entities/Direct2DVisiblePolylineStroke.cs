@@ -23,9 +23,11 @@ internal static class Direct2DVisiblePolylineStroke
         ID2D1DeviceContext context, ID2D1Factory? factory, CadEntity entity,
         ID2D1Geometry geometry, Direct2DResourceCache.EntityResourceBucket resources,
         CadViewport viewport, ID2D1Brush brush, float strokeWidth, ID2D1StrokeStyle? strokeStyle,
-        Direct2DLineTypeOverride? lineTypeOverride = null)
+        Direct2DLineTypeOverride? lineTypeOverride = null,
+        bool isRecordingCommandList = false)
     {
-        if (entity is not CadPolyline { Points.Count: >= MinimumPointCount } polyline ||
+        if (isRecordingCommandList ||
+            entity is not CadPolyline { Points.Count: >= MinimumPointCount } polyline ||
             !ReferenceEquals(geometry, resources.Geometry) ||
             polyline.StrokeStyle.DashStyle != CadStrokeDashStyle.Solid ||
             Direct2DLineTypeOverride.HasLineType(lineTypeOverride, resources) || factory is null)

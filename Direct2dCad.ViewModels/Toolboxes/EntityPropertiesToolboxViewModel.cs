@@ -18,6 +18,8 @@ public partial class EntityPropertiesToolboxViewModel : CadToolboxViewModelBase,
     private readonly ISystemFontCatalog _systemFontCatalog;
     private readonly ISnackbarService _snackbarService;
     private BlockId? _selectedBlockDefinitionId;
+    private bool _hasBeenOpened;
+    private bool _needsRefresh;
     private (Editor.CadEditor Editor, long DocumentVersion, long SelectionVersion,
         BlockId Owner, BlockId? Definition, CadCanvasToolMode Mode)? _lastSelectionRefresh;
     private (Editor.CadEditor Editor, long SelectionVersion, BlockId Owner, EntityId[] Ids)? _validSelection;
@@ -37,6 +39,7 @@ public partial class EntityPropertiesToolboxViewModel : CadToolboxViewModelBase,
         _interactionStateChangedSubscription = interactionStateChangedSubscriber.Subscribe(OnInteractionStateChanged);
         _blockDefinitionSelectionChangedSubscription = blockDefinitionSelectionChangedSubscriber.Subscribe(
             OnBlockDefinitionSelectionChanged);
+        PropertyChanged += OnToolboxPropertyChanged;
         Icon = toolboxIconProvider.Git;
         Shortcut = "Ctrl+Shift+G";
         CanClose = false;
@@ -51,7 +54,10 @@ public partial class EntityPropertiesToolboxViewModel : CadToolboxViewModelBase,
     {
         if (ReferenceEquals(_documentViewModel, documentViewModel))
         {
-            Refresh();
+            if (ShouldDeferRefresh)
+                _needsRefresh = true;
+            else
+                Refresh();
             return;
         }
 
@@ -62,7 +68,33 @@ public partial class EntityPropertiesToolboxViewModel : CadToolboxViewModelBase,
         _lastSelectionRefresh = null;
         _validSelection = null;
 
+        if (_documentViewModel is null)
+        {
+            _needsRefresh = false;
+            return;
+        }
+
+        if (ShouldDeferRefresh)
+        {
+            _needsRefresh = true;
+            return;
+        }
+
         Refresh();
+    }
+
+    // Only defer after the host has actually opened and then closed the toolbox; headless callers
+    // and unit tests that never drive IsOpen keep synchronous updates.
+    private bool ShouldDeferRefresh => _hasBeenOpened && !IsOpen;
+
+    private void OnToolboxPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(IsOpen) || !IsOpen)
+            return;
+
+        _hasBeenOpened = true;
+        if (_needsRefresh)
+            Refresh();
     }
 
     private void OnInteractionStateChanged(CadDocumentInteractionStateChangedMessage message)
@@ -72,6 +104,12 @@ public partial class EntityPropertiesToolboxViewModel : CadToolboxViewModelBase,
 
         if (message.ClearBlockDefinitionSelection)
             _selectedBlockDefinitionId = null;
+        if (ShouldDeferRefresh)
+        {
+            _needsRefresh = true;
+            return;
+        }
+
         Refresh();
     }
 
@@ -81,11 +119,18 @@ public partial class EntityPropertiesToolboxViewModel : CadToolboxViewModelBase,
             return;
 
         _selectedBlockDefinitionId = message.BlockId;
+        if (ShouldDeferRefresh)
+        {
+            _needsRefresh = true;
+            return;
+        }
+
         Refresh();
     }
 
     public void Dispose()
     {
+        PropertyChanged -= OnToolboxPropertyChanged;
         _interactionStateChangedSubscription.Dispose();
         _blockDefinitionSelectionChangedSubscription.Dispose();
     }
@@ -96,11 +141,18 @@ public partial class EntityPropertiesToolboxViewModel : CadToolboxViewModelBase,
         if (_documentViewModel is null)
             return;
         _lastSelectionRefresh = null;
+        if (ShouldDeferRefresh)
+        {
+            _needsRefresh = true;
+            return;
+        }
+
         Refresh();
     }
 
     private void Refresh()
     {
+        _needsRefresh = false;
         if (_documentViewModel is null)
         {
             Entity = null;

@@ -46,8 +46,8 @@ public sealed class CadSelectionRegion
         Outside
     }
 
-    /// <summary>Visible content of a definition in its own coordinates: bounds, widest stroke padding, and whether anything is drawn.</summary>
-    private readonly record struct DefinitionSummary(CadRectD Bounds, double Padding, bool HasGeometry);
+    /// <summary>Visible content of a definition in its own coordinates: bounds, widest stroke padding, whether any layer-0 stroke inherits its reference layer, and whether anything is drawn.</summary>
+    private readonly record struct DefinitionSummary(CadRectD Bounds, double Padding, bool HasLayerZeroStroke, bool HasGeometry);
 
     private readonly CadDocument _document;
     private readonly CadPointD[] _region;
@@ -83,7 +83,7 @@ public sealed class CadSelectionRegion
     {
         ArgumentNullException.ThrowIfNull(entity);
         _remainingBlockExpansions = MaximumExpandedBlockInstances;
-        return Touches(entity, CadMatrixD.Identity, 0);
+        return Touches(entity, CadMatrixD.Identity, inheritedLayerId: null, 0);
     }
 
     /// <summary>True when the entity has visible geometry and all of it, including its stroke padding, lies inside the region.</summary>
@@ -91,10 +91,10 @@ public sealed class CadSelectionRegion
     {
         ArgumentNullException.ThrowIfNull(entity);
         _remainingBlockExpansions = MaximumExpandedBlockInstances;
-        return Contained(entity, CadMatrixD.Identity, 0) == Containment.Inside;
+        return Contained(entity, CadMatrixD.Identity, inheritedLayerId: null, 0) == Containment.Inside;
     }
 
-    private bool Touches(CadEntity entity, CadMatrixD transform, int depth)
+    private bool Touches(CadEntity entity, CadMatrixD transform, LayerId? inheritedLayerId, int depth)
     {
         if (entity.IsErased)
             return false;
@@ -107,14 +107,23 @@ public sealed class CadSelectionRegion
             {
                 if (!summary.HasGeometry)
                     return false;
+                var childInheritedLayerId = reference.LayerId.Equals(LayerId.Default) && inheritedLayerId is { } outer
+                    ? outer
+                    : reference.LayerId;
+                var effectivePadding = summary.HasLayerZeroStroke
+                    ? Math.Max(summary.Padding, CadHitTestStyleResolver.ResolveLayerStrokeHitPadding(_document, childInheritedLayerId, _options))
+                    : summary.Padding;
                 var contentBounds = summary.Bounds.Transform(childTransform);
-                if (RectRegionDistance(contentBounds) > summary.Padding)
+                if (RectRegionDistance(contentBounds) > effectivePadding)
                     return false;
 
                 foreach (var child in _document.GetEntitiesInBlock(reference.DefinitionBlockId))
                 {
-                    if (CadEdgeGeometry.IsBlockChildVisible(_document, child) && Touches(child, childTransform, depth + 1))
+                    if (CadEdgeGeometry.IsBlockChildVisible(_document, child) &&
+                        Touches(child, childTransform, childInheritedLayerId, depth + 1))
+                    {
                         return true;
+                    }
                 }
                 return false;
             }
@@ -124,7 +133,7 @@ public sealed class CadSelectionRegion
             }
         }
 
-        var padding = CadHitTestStyleResolver.ResolveStrokeHitPadding(_document, entity, _options);
+        var padding = CadHitTestStyleResolver.ResolveStrokeHitPadding(_document, entity, _options, inheritedLayerId);
         var bounds = WorldBounds(entity, transform);
         if (!bounds.IsEmpty && RectRegionDistance(bounds) > padding)
             return false;
@@ -140,7 +149,7 @@ public sealed class CadSelectionRegion
         return false;
     }
 
-    private Containment Contained(CadEntity entity, CadMatrixD transform, int depth)
+    private Containment Contained(CadEntity entity, CadMatrixD transform, LayerId? inheritedLayerId, int depth)
     {
         if (entity.IsErased)
             return Containment.Empty;
@@ -153,8 +162,14 @@ public sealed class CadSelectionRegion
             {
                 if (!summary.HasGeometry)
                     return Containment.Empty;
+                var childInheritedLayerId = reference.LayerId.Equals(LayerId.Default) && inheritedLayerId is { } outer
+                    ? outer
+                    : reference.LayerId;
+                var effectivePadding = summary.HasLayerZeroStroke
+                    ? Math.Max(summary.Padding, CadHitTestStyleResolver.ResolveLayerStrokeHitPadding(_document, childInheritedLayerId, _options))
+                    : summary.Padding;
                 var contentBounds = summary.Bounds.Transform(childTransform);
-                if (RectContained(contentBounds.Inflate(summary.Padding)))
+                if (RectContained(contentBounds.Inflate(effectivePadding)))
                     return Containment.Inside;
                 if (!contentBounds.Intersects(_regionBounds))
                     return Containment.Outside;
@@ -164,7 +179,7 @@ public sealed class CadSelectionRegion
                 {
                     if (!CadEdgeGeometry.IsBlockChildVisible(_document, child))
                         continue;
-                    switch (Contained(child, childTransform, depth + 1))
+                    switch (Contained(child, childTransform, childInheritedLayerId, depth + 1))
                     {
                         case Containment.Outside:
                             return Containment.Outside;
@@ -181,7 +196,7 @@ public sealed class CadSelectionRegion
             }
         }
 
-        var padding = CadHitTestStyleResolver.ResolveStrokeHitPadding(_document, entity, _options);
+        var padding = CadHitTestStyleResolver.ResolveStrokeHitPadding(_document, entity, _options, inheritedLayerId);
         if (CadEdgeGeometry.TryGetArea(entity, transform, out var area))
             return AreaContained(area, padding) ? Containment.Inside : Containment.Outside;
 
@@ -250,6 +265,7 @@ public sealed class CadSelectionRegion
         truncated = false;
         var bounds = CadRectD.Empty;
         var padding = 0.0;
+        var hasLayerZeroStroke = false;
         var hasGeometry = false;
         foreach (var child in _document.GetEntitiesInBlock(definitionId))
         {
@@ -283,6 +299,13 @@ public sealed class CadSelectionRegion
                         continue;
                     hasGeometry = true;
                     padding = Math.Max(padding, inner.Padding);
+                    if (inner.HasLayerZeroStroke)
+                    {
+                        if (nested.LayerId.Equals(LayerId.Default))
+                            hasLayerZeroStroke = true;
+                        else
+                            padding = Math.Max(padding, CadHitTestStyleResolver.ResolveLayerStrokeHitPadding(_document, nested.LayerId, _options));
+                    }
                     bounds = bounds.Union(inner.Bounds.Transform(CadBlockTransform.Create(nestedDefinition, nested)));
                 }
                 finally
@@ -295,11 +318,13 @@ public sealed class CadSelectionRegion
             if (!CadEdgeGeometry.TryGetArea(child, CadMatrixD.Identity, out _) && Collect(child, CadMatrixD.Identity).Count == 0)
                 continue;
             hasGeometry = true;
+            if (CadHitTestStyleResolver.HasInheritedLayerStroke(child))
+                hasLayerZeroStroke = true;
             padding = Math.Max(padding, CadHitTestStyleResolver.ResolveStrokeHitPadding(_document, child, _options));
             bounds = bounds.Union(child.Bounds);
         }
 
-        var summary = new DefinitionSummary(bounds, padding, hasGeometry && !bounds.IsEmpty);
+        var summary = new DefinitionSummary(bounds, padding, hasLayerZeroStroke, hasGeometry && !bounds.IsEmpty);
         if (!truncated)
             _definitions[definitionId] = summary;
         return summary;

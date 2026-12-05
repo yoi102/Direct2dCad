@@ -140,9 +140,14 @@ internal sealed class CadObjectSnapController
             }
             void Visit(CadEntity entity, CadMatrixD transform, CadMatrixD inverse, int depth)
             {
+                var visible = depth == 0
+                    ? CadEntityAccessPolicy.IsSelectable(document, entity)
+                    : !entity.IsErased && entity.IsVisible &&
+                      (entity.LayerId.Equals(LayerId.Default) ||
+                       document.TryGetLayer(entity.LayerId, out var layer) && layer is { IsVisible: true, IsFrozen: false });
                 if (--budget < 0
                     || depth > 32
-                    || !CadEntityAccessPolicy.IsSelectable(document, entity)
+                    || !visible
                     || !entity.Bounds.Transform(transform).Intersects(bounds)) return;
                 if (depth == 0) owner = entity.Id;
                 if (entity is CadBlockReference reference)

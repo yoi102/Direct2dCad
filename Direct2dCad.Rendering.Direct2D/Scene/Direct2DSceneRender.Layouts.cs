@@ -97,7 +97,7 @@ public sealed partial class Direct2DSceneRender
             layout,
             layoutViewport,
             paperRegion,
-            drawGripHandles: isActiveViewport,
+            drawGripHandles: isActiveViewport && options.DrawGripHandles,
             includeHiddenEntities: isActiveViewport);
         var tiles = Direct2DLayoutTileCaches.CanUse(layoutViewport) ? _layoutTileCaches.Get(layoutViewport.Id) : null;
         var orderedEntities = _entityOrderCache.GetOrderedEntities(

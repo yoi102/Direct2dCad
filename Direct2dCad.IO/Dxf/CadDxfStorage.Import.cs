@@ -36,6 +36,7 @@ public sealed partial class CadDxfStorage
         private readonly Dictionary<string, List<Record>> _blockItems = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, (int Depth, long ExpandedInstances)> _blockStats = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<(CadColor Color, LineTypeId LineType), StyleId> _graphicStyles = [];
+        private readonly Dictionary<(double WidthFactor, double ObliqueRadians), StyleId> _textStyles = [];
         private readonly Dictionary<CadColor, StyleId> _solidFillStyles = [];
         // Gradient styles by every value but angle and scale, then by the angle's bucket (GradientFillStyle).
         private readonly Dictionary<string, Dictionary<long, List<(double Angle, double Scale, StyleId Id)>>> _gradientFillStyles = new(StringComparer.Ordinal);
@@ -217,6 +218,7 @@ public sealed partial class CadDxfStorage
                     lineBuffer.Append(readBuffer, start, chunkCount);
                 }
             }
+            var readGroups = 0;
             try
             {
                 while ((line = ReadBoundedLine(out var codeExceeded)) is not null)
@@ -233,11 +235,17 @@ public sealed partial class CadDxfStorage
                     if (value is null)
                         throw new InvalidDataException("Truncated DXF group pair.");
                     lineNumber++;
-                    if (valueExceeded || value.Length > maxLineLength || _pairCount >= _limits.MaximumGroups)
+                    if (valueExceeded || value.Length > maxLineLength || readGroups >= _limits.MaximumGroups)
                         throw new InvalidDataException("DXF exceeds its group/text budget.");
+                    readGroups++;
+                    // Group 999 is a standard DXF comment record allowed anywhere in an ASCII DXF stream.
+                    if (code == 999)
+                        continue;
                     if (_pairCount == _pairs.Length)
                         Array.Resize(ref _pairs, (int)Math.Min(Array.MaxLength, Math.Max(1024L, _pairs.Length + (long)_pairs.Length / 2)));
-                    _pairs[_pairCount++] = new(code, Share(code, value.TrimEnd()), codeLine);
+                    // Preserve trailing spaces on text chunks (group 1 and 3) so split MTEXT words do not fuse.
+                    var storedValue = code is 1 or 3 ? value : value.TrimEnd();
+                    _pairs[_pairCount++] = new(code, Share(code, storedValue), codeLine);
                 }
             }
             catch (DecoderFallbackException ex) { throw new InvalidDataException($"DXF text is not valid {encoding.WebName}.", ex); }
@@ -278,7 +286,7 @@ public sealed partial class CadDxfStorage
         {
             var header = Section("HEADER");
             string Header(string key) => header.SkipWhile(p => p.Code != 9 || p.Value != key).Skip(1).Select(p => p.Value).FirstOrDefault() ?? "";
-            var version = Header("$ACADVER");
+            var version = Header("$ACADVER").Trim();
             if (version.Length > 0 && version is not ("AC1009" or "AC1015" or "AC1018" or "AC1021" or "AC1024" or "AC1027" or "AC1032"))
                 throw new InvalidDataException("Unsupported DXF version: " + version);
             var unitCode = int.TryParse(Header("$INSUNITS"), NumberStyles.Integer, Culture, out var declared) ? declared : 0;
@@ -338,7 +346,7 @@ public sealed partial class CadDxfStorage
                 layer.SetColor(ReadColor(record));
                 ReportColor(record, _report);
                 ReadLayerLineType(layer, record);
-                if (record.Number(370) > 0)
+                if (record.Find(370) is not null && record.Number(370) >= 0)
                     layer.SetLineWeight(new(record.Number(370) / 100));
             }
         }
@@ -638,6 +646,8 @@ public sealed partial class CadDxfStorage
                 {
                     var a = vertices[i];
                     var b = vertices[(i + 1) % vertices.Count].Point;
+                    if (a.Point.DistanceTo(b) <= CadGeometryTolerance.Absolute)
+                        continue;
                     if (Math.Abs(a.Bulge) < 1e-12)
                         segments.Add(new CadCompositeLineSegment(b));
                     else
@@ -648,6 +658,11 @@ public sealed partial class CadDxfStorage
                         segments.Add(new CadCompositeArcSegment(center, 4 * Math.Atan(a.Bulge)));
                     }
                 }
+                if (segments.Count == 0)
+                {
+                    Count(_report, "Invalid polyline");
+                    return null;
+                }
                 entity = _document.AddCompositePath(vertices[0].Point, segments, closed, layer);
             }
             if (wide)
@@ -657,7 +672,9 @@ public sealed partial class CadDxfStorage
 
         private CadEntity? ReadText(Record r, LayerId layer)
         {
-            if (r.Integer(71) != 0 || r.Number(51) != 0 || Math.Abs(r.Number(41, 1) - 1) > 1e-12)
+            var widthFactor = r.Number(41, 1);
+            var obliqueDegrees = r.Number(51);
+            if (r.Integer(71) != 0 || !(widthFactor > 0) || Math.Abs(obliqueDegrees) >= 85)
             {
                 Count(_report, "TEXT alignment/shape");
                 return null;
@@ -692,7 +709,24 @@ public sealed partial class CadDxfStorage
                     position = OffsetRotated(alignPoint, dx, dy, rotation);
                 }
             }
-            var text = _document.AddText(content, position, height, rotation, layer);
+            StyleId? textStyleId = null;
+            if (Math.Abs(widthFactor - 1.0) > 1e-9 || Math.Abs(obliqueDegrees) > 1e-9)
+            {
+                var obliqueRadians = obliqueDegrees * Math.PI / 180.0;
+                var key = (Math.Round(widthFactor, 9), Math.Round(obliqueRadians, 9));
+                if (!_textStyles.TryGetValue(key, out var styleId))
+                {
+                    styleId = _document.CreateTextStyle(
+                        $"DXF Text {_textStyles.Count + 1}",
+                        "Meiryo",
+                        height,
+                        widthFactor,
+                        obliqueRadians);
+                    _textStyles[key] = styleId;
+                }
+                textStyleId = styleId;
+            }
+            var text = _document.AddText(content, position, height, rotation, layer, textStyleId: textStyleId);
             Count(_report, "TEXT font substituted");
             return text;
         }
@@ -715,7 +749,7 @@ public sealed partial class CadDxfStorage
                 }
             }
             raw.Append(r.Get(1));
-            var content = TranslateControlCodes(StripMTextFormatting(Decode(raw.ToString()), _token), _token);
+            var content = TranslateControlCodes(StripMTextFormatting(raw.ToString(), _token), _token);
             if (string.IsNullOrEmpty(content))
                 return null;
 
@@ -833,9 +867,9 @@ public sealed partial class CadDxfStorage
                     var verts = new List<(CadPointD Point, double Bulge)>(Math.Min(vertexCount, count - idx));
                     for (var v = 0; v < vertexCount; v++)
                     {
-                        while (idx < count && values[idx].Code != 10)
+                        while (idx < count && values[idx].Code != 10 && values[idx].Code is not (97 or 92 or 75 or 76 or 98 or 450 or 470))
                             idx++;
-                        if (idx >= count)
+                        if (idx >= count || values[idx].Code != 10)
                             break;
                         var x = FiniteScaled(Parse(values[idx++], r.Type), _factor);
                         var y = 0d;
@@ -883,16 +917,16 @@ public sealed partial class CadDxfStorage
                     var edgeCount = (int)Math.Truncate(Parse(values[idx++], r.Type));
                     for (var e = 0; e < edgeCount; e++)
                     {
-                        while (idx < count && values[idx].Code != 72)
+                        while (idx < count && values[idx].Code != 72 && values[idx].Code is not (97 or 92 or 75 or 76 or 98 or 450 or 470))
                             idx++;
-                        if (idx >= count)
+                        if (idx >= count || values[idx].Code != 72)
                         {
                             Count(_report, "HATCH");
                             return null;
                         }
                         var edgeType = (int)Math.Truncate(Parse(values[idx++], r.Type));
                         var edgeStartIdx = idx;
-                        while (idx < count && values[idx].Code is not (72 or 97 or 92 or 75))
+                        while (idx < count && values[idx].Code is not (72 or 97 or 92 or 75 or 76 or 98 or 450 or 470))
                             idx++;
                         var slice = values.Slice(edgeStartIdx, idx - edgeStartIdx);
                         var edgeRec = new Record("HATCH", slice);
@@ -964,10 +998,18 @@ public sealed partial class CadDxfStorage
             var gradient = isSolid ? ReadHatchGradient(tail, fillColor) : null;
             var pattern = isSolid ? null : ReadHatchPattern(tail, patternName);
             var region = _document.AddRegion(contours, layer);
-            region.SetFillStyleInternal(
-                gradient is not null ? GradientFillStyle(gradient, CadGradientFillLayout.GetFrameBounds(region)) :
-                pattern is null ? SolidFillStyle(fillColor) :
-                HatchFillStyle(pattern, fillColor, region.Bounds));
+            try
+            {
+                region.SetFillStyleInternal(
+                    gradient is not null ? GradientFillStyle(gradient, CadGradientFillLayout.GetFrameBounds(region)) :
+                    pattern is null ? SolidFillStyle(fillColor) :
+                    HatchFillStyle(pattern, fillColor, region.Bounds));
+            }
+            catch
+            {
+                _document.RemoveEntity(region.Id);
+                throw;
+            }
             return region;
         }
 
@@ -1010,8 +1052,6 @@ public sealed partial class CadDxfStorage
                         break;
                     case 470: name = Decode(pair.Value).Trim(); break;
                 }
-                if (pair.Code == 470)
-                    break;
             }
             CadColor? Color((double? Aci, double? Rgb) entry)
             {
@@ -1026,6 +1066,9 @@ public sealed partial class CadDxfStorage
                     : null;
             }
             var color1 = Color(colors[0]) ?? fillColor;
+            // 452 (one colour) and 462 (its tint) only tell the dialog how the second colour was chosen; the colour
+            // drawn is the one stored, as AutoCAD writes it for one-colour gradients too. The tint stands in for a
+            // second colour the writer left out.
             var color2 = Color(colors[1]) ?? Tint(color1, double.IsFinite(tint) ? Math.Clamp(tint, 0, 1) : 1);
             return new DxfGradient(name.Length == 0 ? "LINEAR" : name, angle, shift, color1, color2);
         }
@@ -1174,7 +1217,8 @@ public sealed partial class CadDxfStorage
             for (var i = 0; i < a.Count; i++)
             {
                 var tolerance = 1e-9 * Math.Max(1, a[i].Offset.Length);
-                if (Math.Abs(a[i].Angle - b[i].Angle) > 1e-9 ||
+                // A file gives a line angle only as the difference of two angles, each of which a writer may wrap.
+                if (Math.Abs(Math.IEEERemainder(a[i].Angle - b[i].Angle, 360)) > 1e-9 ||
                     a[i].Origin.DistanceTo(b[i].Origin) > tolerance ||
                     (a[i].Offset - b[i].Offset).Length > tolerance ||
                     a[i].DashPattern.Count != b[i].DashPattern.Count ||
@@ -1274,14 +1318,15 @@ public sealed partial class CadDxfStorage
             ReportColor(r, _report);
             // A graphic style holds both the colour and the line type, so an explicit colour also fixes the line type.
             var (lineType, followsLayer) = EntityLineType(r, layer, owner);
-            if (r.Get(420).Length > 0 || r.Integer(62, 256) is not (0 or 256))
+            var color62 = Math.Truncate(r.Number(62, 256));
+            if (r.Get(420).Length > 0 || color62 is not (0 or 256))
             {
                 (entity as ICadGraphicStyledEntity)?.SetGraphicStyleInternal(GraphicStyle(ReadColor(r), lineType.Id));
                 entity.SetColorSource(CadColorSource.Explicit);
             }
             else
             {
-                if (r.Integer(62, 256) == 0)
+                if (color62 == 0)
                     entity.SetColorSource(CadColorSource.ByBlock);
                 // Its own line type needs a style unless the layer gives the same one; on layer 0 in a block the layer is
                 // the reference's (Direct2DBlockReferenceStyleResolver.ResolveChildStroke), so it always does. The style's
@@ -1290,7 +1335,7 @@ public sealed partial class CadDxfStorage
                                       layer == LayerId.Default && owner != BlockId.ModelSpace))
                     (entity as ICadGraphicStyledEntity)?.SetGraphicStyleInternal(GraphicStyle(_document.GetLayer(layer).Color, lineType.Id));
             }
-            if (r.Number(370) > 0)
+            if (r.Find(370) is not null && r.Number(370) >= 0)
                 entity.SetLineWeight(new(r.Number(370) / 100));
             entity.SetStrokeStyle(entity.StrokeStyle with { DashStyle = lineType.DashStyle });
         }
@@ -1362,6 +1407,33 @@ public sealed partial class CadDxfStorage
                         var codeEnd = NextSemicolon(i + 1);
                         if (codeEnd >= 0)
                             i = codeEnd;
+                        break;
+                    case 'U':
+                    case 'u':
+                        if (i + 5 < input.Length && input[i + 1] == '+' &&
+                            int.TryParse(input.AsSpan(i + 2, 4), NumberStyles.HexNumber, Culture, out var codeUnit))
+                        {
+                            sb.Append((char)codeUnit);
+                            i += 5;
+                            break;
+                        }
+                        sb.Append(next);
+                        break;
+                    case 'M':
+                    case 'm':
+                        if (i + 6 < input.Length && input[i + 1] == '+' &&
+                            input[i + 2] is >= '1' and <= '5' &&
+                            int.TryParse(input.AsSpan(i + 3, 4), NumberStyles.HexNumber, Culture, out var mbcsValue))
+                        {
+                            var decoded = TryDecodeMbcs(input[i + 2], mbcsValue);
+                            if (decoded is not null)
+                                sb.Append(decoded);
+                            else
+                                sb.Append(input, i - 1, 8);
+                            i += 6;
+                            break;
+                        }
+                        sb.Append(next);
                         break;
                     default:
                         sb.Append(next);

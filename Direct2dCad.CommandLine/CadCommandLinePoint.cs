@@ -1,5 +1,6 @@
 using System.Globalization;
 using Direct2dCad.Db.Cad.Settings;
+using Direct2dCad.Lang;
 
 namespace Direct2dCad.CommandLine;
 
@@ -38,7 +39,7 @@ public static class CadCommandLinePointParser
         if (isRelative && relativeBase is null)
         {
             point = default;
-            error = "A relative point requires a previous drawing point.";
+            error = CadUiText.Get(LangKeys.L10nTerminalPointRelativeRequiresBase);
             return false;
         }
 
@@ -49,7 +50,7 @@ public static class CadCommandLinePointParser
         if (parts.Length != 2 || !TryParseNumber(parts[0], out var x) || !TryParseNumber(parts[1], out var y))
         {
             point = default;
-            error = "Point format must be X,Y, @dX,dY, or @distance<angle.";
+            error = CadUiText.Get(LangKeys.L10nTerminalPointFormatInvalid);
             return false;
         }
 
@@ -75,9 +76,9 @@ public static class CadCommandLinePointParser
         {
             point = default;
             // Name the form the user typed: absolute "distance<angle" or relative "@distance<angle".
-            error = isRelative
-                ? "Polar point format must be @distance<angle."
-                : "Polar point format must be distance<angle.";
+            error = CadUiText.Get(isRelative
+                ? LangKeys.L10nTerminalPointPolarRelativeInvalid
+                : LangKeys.L10nTerminalPointPolarAbsoluteInvalid);
             return false;
         }
 
@@ -99,7 +100,7 @@ public static class CadCommandLinePointParser
         }
 
         point = default;
-        error = "Point is outside the supported coordinate range.";
+        error = CadUiText.Get(LangKeys.L10nTerminalPointOutOfRange);
         return false;
     }
 

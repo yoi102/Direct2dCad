@@ -23,6 +23,7 @@ internal sealed partial class WindowsPrintPreview : IDisposable
     public CadPaperScaling Scaling => (CadPaperScaling)Math.Max(0, _scale.SelectedIndex);
     public double Percent => (double)(_percent.Value ?? 100);
     public int Dpi => (int)(_dpi.Value ?? 300);
+    public int ResolvedDpi { get; private set; } = 300;
     private readonly CadPrintRequest _request;
     private readonly ComboBox _printers = new(), _paper = new(), _orientation = new(), _scale = new(), _range = new();
     private readonly CadNumericUpDown _copies = new() { Minimum = 1, Maximum = 999, Value = 1 }, _dpi = new()
@@ -160,6 +161,7 @@ internal sealed partial class WindowsPrintPreview : IDisposable
                 var next = new WindowsPrinterSettings(name);
                 Printer?.Dispose();
                 Printer = next;
+                driver.IsEnabled = true;
                 // The preview starts in the drawing's orientation, as WPF's does, and keeps the user's choice across
                 // printers; only the driver's own settings dialog sets it from the driver.
                 SynchronizeDriver(_orientation.SelectedIndex < 0 ? CadPrintPages.PrefersLandscape(_request.PaperBounds) : _orientation.SelectedIndex == 1);
@@ -167,16 +169,39 @@ internal sealed partial class WindowsPrintPreview : IDisposable
             }
             catch (Exception ex)
             {
+                // Drop the previous printer so changing another control cannot re-enable Print against the wrong device.
+                Printer?.Dispose();
+                Printer = null!;
+                driver.IsEnabled = false;
+                _syncing = true;
+                try
+                {
+                    _paper.ItemsSource = null;
+                    _paper.SelectedItem = null;
+                }
+                finally { _syncing = false; }
                 _print.IsEnabled = false;
                 _message.Text = ex.Message;
             }
         };
-        foreach (var combo in new[] { _paper, _orientation, _scale, _range })
+        _paper.SelectionChanged += (_, _) =>
+        {
+            if (!_syncing) _customDriverPaper = false;
+            Update();
+        };
+        foreach (var combo in new[] { _orientation, _scale, _range })
             combo.SelectionChanged += (_, _) => Update();
-        foreach (var input in new[] { _copies, _dpi, _percent })
+        _dpi.ValueChanged += (_, _) =>
+        {
+            if (!_syncing) _customDriverDpi = false;
+            Update();
+        };
+        foreach (var input in new[] { _copies, _percent })
             input.ValueChanged += (_, _) => Update();
         driver.Click += (_, _) =>
         {
+            if (Printer is null)
+                return;
             try
             {
                 if (Printer.ShowDriverSettings(Window.TryGetPlatformHandle()?.Handle ?? Window.Owner?.TryGetPlatformHandle()?.Handle ?? 0))
@@ -191,40 +216,72 @@ internal sealed partial class WindowsPrintPreview : IDisposable
                 _message.Text = ex.Message;
             }
         };
-        _printers.SelectedItem = names.FirstOrDefault(name => string.Equals(name, WindowsPrinterSettings.DefaultPrinter(), StringComparison.OrdinalIgnoreCase))
-            ?? names[0];
+        // Start with the default printer when available; if it is offline or broken, fall back to the next usable
+        // printer (matching WPF's CadPrintService.GetInstalledPrinters) instead of blocking Print Preview entirely.
+        var defaultPrinter = WindowsPrinterSettings.DefaultPrinter();
+        var candidates = names
+            .OrderByDescending(name => string.Equals(name, defaultPrinter, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        foreach (var candidate in candidates)
+        {
+            _printers.SelectedItem = candidate;
+            if (Printer is not null)
+                break;
+        }
         if (Printer is null)
             throw new IOException(_message.Text);
     }
+    private bool _customDriverPaper;
+    private bool _customDriverDpi;
+
     private void SynchronizeDriver(bool? landscape = null)
     {
         _syncing = true;
         try
         {
             _paper.ItemsSource = Printer.Papers;
-            _paper.SelectedItem = Printer.Papers.FirstOrDefault(p => p.Id == Printer.PaperId) ?? Printer.Papers.FirstOrDefault();
+            var matchedPaper = Printer.Papers.FirstOrDefault(p => p.Id == Printer.PaperId);
+            _customDriverPaper = matchedPaper is null;
+            // A driver paper that is not in the list shows no selection: showing the first paper said one size and
+            // printed another, and picking that very paper raised no change to clear the driver's.
+            _paper.SelectedItem = matchedPaper;
             _orientation.SelectedIndex = (landscape ?? Printer.Landscape) ? 1 : 0;
             _copies.Value = Printer.Copies;
             if (Printer.Dpi is { } dpi)
+            {
+                _customDriverDpi = false;
                 _dpi.Value = dpi;
+            }
+            else
+            {
+                _customDriverDpi = true;
+            }
         }
         finally { _syncing = false; }
     }
     private void Update()
     {
-        if (_syncing || _disposed || Printer is null || _paper.SelectedItem is not WindowsPaper paper)
+        if (_syncing || _disposed || Printer is null)
+            return;
+        var paper = _paper.SelectedItem as WindowsPaper;
+        if (paper is null && !_customDriverPaper)
             return;
         _print.IsEnabled = false;
         _percent.IsVisible = Scaling == CadPaperScaling.Custom;
         nint dc = 0;
         try
         {
-            Printer.Apply(paper.Id, _orientation.SelectedIndex == 1, (int)(_copies.Value ?? 1), Dpi);
+            Printer.Apply(
+                _customDriverPaper ? null : paper!.Id,
+                _orientation.SelectedIndex == 1,
+                (int)(_copies.Value ?? 1),
+                _customDriverDpi ? null : Dpi);
             dc = Printer.CreateContext();
             var dx = GetDeviceCaps(dc, 88);
             var dy = GetDeviceCaps(dc, 90);
             if (dx <= 0 || dy <= 0)
                 throw new IOException("Invalid printer resolution.");
+            ResolvedDpi = Math.Clamp(_customDriverDpi ? Math.Max(dx, dy) : (Printer.Dpi ?? Math.Max(dx, dy)), 72, 1200);
             PageWidth = GetDeviceCaps(dc, 110) * 96d / dx;
             PageHeight = GetDeviceCaps(dc, 111) * 96d / dy;
             Printable = CadRectD.FromXYWH(

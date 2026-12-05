@@ -35,6 +35,12 @@ public sealed record CadPdfExportOptions(
 
     /// <summary>The font for Han characters; by default the one of the current UI language.</summary>
     public CadPdfHanFont HanFont { get; init; } = CadPdfExporter.DefaultHanFont(CultureInfo.CurrentUICulture);
+
+    /// <summary>Total hatch lines allowed per exported PDF page; extra hatches are omitted and reported.</summary>
+    public int MaximumHatchLines { get; init; } = CadExportGeometryHelper.MaximumExportHatchLines;
+
+    /// <summary>Maximum expanded block references per exported PDF page; excess instances are skipped and reported.</summary>
+    public long MaximumExpandedBlockInstances { get; init; } = CadExportGeometryHelper.MaximumExpandedBlockInstances;
 }
 
 /// <summary>
@@ -132,7 +138,7 @@ public sealed class CadPdfExporter
             else
             {
                 var bounds = CadExportGeometryHelper.ComputeContentBounds(document, options.OwnerBlockId);
-                var margin = Math.Max(0.0, options.MarginMm);
+                var margin = double.IsFinite(options.MarginMm) ? Math.Max(0.0, options.MarginMm) : 10.0;
                 if (bounds.IsEmpty)
                     bounds = CadRectD.FromXYWH(0, 0, 100, 100);
                 origin = new CadPointD(bounds.MinX - margin, bounds.MinY - margin);
@@ -189,6 +195,8 @@ public sealed class CadPdfExporter
         private readonly Dictionary<CadGradientFillStyle, (string Name, int Id)> _gradientShadings =
             new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<(CadGradientFillStyle Gradient, int Opacity, string Box), (string Name, int Id)> _gradientMasks = [];
+        private readonly Dictionary<CadImage, PdfPendingImage> _sharedImages = new(ReferenceEqualityComparer.Instance);
+        private readonly HashSet<int> _writtenImageIds = [];
         // Objects that pages refer to, written after the pages (a page's content stream is open while it is built).
         private readonly List<Action> _deferredObjects = [];
 
@@ -240,7 +248,10 @@ public sealed class CadPdfExporter
             WriteStream(contentId, "", options.CompressStreams, builder.Build);
 
             foreach (var image in builder.Images)
-                WriteImage(image);
+            {
+                if (_writtenImageIds.Add(image.ObjectId))
+                    WriteImage(image);
+            }
 
             var resources = new StringBuilder("<< /ProcSet [/PDF /Text /ImageB /ImageC]");
             if (builder.Fonts.Count > 0)
@@ -267,8 +278,12 @@ public sealed class CadPdfExporter
             if (builder.Images.Count > 0)
             {
                 resources.Append(" /XObject <<");
+                var pageImageIds = new HashSet<int>();
                 foreach (var image in builder.Images)
-                    resources.Append(" /Im").Append(image.ObjectId).Append(' ').Append(image.ObjectId).Append(" 0 R");
+                {
+                    if (pageImageIds.Add(image.ObjectId))
+                        resources.Append(" /Im").Append(image.ObjectId).Append(' ').Append(image.ObjectId).Append(" 0 R");
+                }
                 resources.Append(" >>");
             }
             resources.Append(" >>");
@@ -347,14 +362,29 @@ public sealed class CadPdfExporter
             var functions = new List<string>();
             var bounds = new List<double>();
             var stops = gradient.Stops;
+            var lastBound = 0.0;
             for (var index = 0; index + 1 < stops.Count; index++)
             {
-                if (stops[index + 1].Offset <= stops[index].Offset)
+                var startRounded = Math.Round(stops[index].Offset, 4);
+                var endRounded = Math.Round(stops[index + 1].Offset, 4);
+                if (stops[index + 1].Offset <= stops[index].Offset || endRounded <= startRounded)
                     continue;
                 if (functions.Count > 0)
-                    bounds.Add(stops[index].Offset);
+                {
+                    // ISO 32000-1 §7.10.4 requires strictly increasing /Bounds strictly inside (0, 1).
+                    if (startRounded <= lastBound || startRounded >= 1.0)
+                        continue;
+                    bounds.Add(startRounded);
+                    lastBound = startRounded;
+                }
                 functions.Add(
                     $"<< /FunctionType 2 /Domain [0 1] /C0 [{color(stops[index].Color)}] /C1 [{color(stops[index + 1].Color)}] /N 1 >>");
+            }
+            if (functions.Count == 0)
+            {
+                var firstColor = stops.Count > 0 ? stops[0].Color : CadColor.Black;
+                var lastColor = stops.Count > 0 ? stops[^1].Color : firstColor;
+                functions.Add($"<< /FunctionType 2 /Domain [0 1] /C0 [{color(firstColor)}] /C1 [{color(lastColor)}] /N 1 >>");
             }
             var function = functions.Count == 1
                 ? functions[0]
@@ -383,11 +413,21 @@ public sealed class CadPdfExporter
             return id;
         }
 
+        public PdfPendingImage? FindSharedImage(CadImage image) => _sharedImages.GetValueOrDefault(image);
+
         public PdfPendingImage AddImage(CadImage? image, CadExportRaster? raster, bool hasAlpha)
         {
+            if (image is not null)
+            {
+                if (_sharedImages.TryGetValue(image, out var existing))
+                    return existing;
+                var shared = new PdfPendingImage(Reserve(), hasAlpha ? Reserve() : null, image, null);
+                _sharedImages[image] = shared;
+                return shared;
+            }
             var id = Reserve();
             int? maskId = hasAlpha ? Reserve() : null;
-            return new PdfPendingImage(id, maskId, image, raster);
+            return new PdfPendingImage(id, maskId, null, raster);
         }
 
         public static string FontResourceName(PdfFont font) => font switch
@@ -528,6 +568,7 @@ public sealed class CadPdfExporter
                 (width, height, stride, bottomUp) = (raster.PixelWidth, raster.PixelHeight, raster.Stride, false);
             }
 
+            var unpremultiply = pending.Image is not null;
             var row = new byte[alpha ? width : width * 3];
             for (var y = 0; y < height; y++)
             {
@@ -536,6 +577,32 @@ public sealed class CadPdfExporter
                 {
                     for (var x = 0; x < width; x++)
                         row[x] = source[x * 4 + 3];
+                }
+                else if (unpremultiply)
+                {
+                    // CadImage stores premultiplied BGRA32, while PDF /DeviceRGB + /SMask expects straight RGB samples.
+                    for (var x = 0; x < width; x++)
+                    {
+                        var a = source[x * 4 + 3];
+                        if (a is > 0 and < 255)
+                        {
+                            row[x * 3] = (byte)Math.Min(255, (source[x * 4 + 2] * 255 + (a >> 1)) / a);
+                            row[x * 3 + 1] = (byte)Math.Min(255, (source[x * 4 + 1] * 255 + (a >> 1)) / a);
+                            row[x * 3 + 2] = (byte)Math.Min(255, (source[x * 4] * 255 + (a >> 1)) / a);
+                        }
+                        else if (a == 0)
+                        {
+                            row[x * 3] = 0;
+                            row[x * 3 + 1] = 0;
+                            row[x * 3 + 2] = 0;
+                        }
+                        else
+                        {
+                            row[x * 3] = source[x * 4 + 2];
+                            row[x * 3 + 1] = source[x * 4 + 1];
+                            row[x * 3 + 2] = source[x * 4];
+                        }
+                    }
                 }
                 else
                 {
@@ -699,6 +766,8 @@ public sealed class CadPdfExporter
         private readonly double _scale = page.Scale;
         private PdfContentWriter _w = null!;
         private CadColor _paperColor = CadColor.White;
+        private int _remainingHatchLines = Math.Max(0, options.MaximumHatchLines);
+        private long _expandedBlockInstances;
 
         public List<PdfPendingImage> Images { get; } = [];
         public SortedSet<PdfFont> Fonts { get; } = [];
@@ -784,6 +853,12 @@ public sealed class CadPdfExporter
                 {
                     return;
                 }
+                if (_expandedBlockInstances >= Math.Max(0L, options.MaximumExpandedBlockInstances))
+                {
+                    report.Add(CadExportReport.BlockExpansionLimitKey);
+                    return;
+                }
+                _expandedBlockInstances++;
                 EmitBlock(def.Id, CadBlockTransform.Create(def, blockRef) * transform, referenceStyle, depth + 1);
                 return;
             }
@@ -960,11 +1035,28 @@ public sealed class CadPdfExporter
 
         private void EmitHatch(CadEntity entity, CadHatchFillStyle hatch, CadHatchPatternDefinition pattern, CadMatrixD transform, bool evenOdd)
         {
+            if (_remainingHatchLines <= 0)
+            {
+                report.Add(CadExportReport.FillOmittedKey);
+                return;
+            }
             // In the entity's frame, as the screen and print lay it out: a rotated rectangle's or ellipse's pattern
             // turns with it and is anchored at its own top-left corner.
-            var families = CadExportGeometryHelper.BuildHatchFamilies(CadGradientFillLayout.GetFrameBounds(entity), pattern, hatch);
+            // Built as it would be with the whole budget left: a fill that no longer fits is left out and reported,
+            // not drawn with fewer lines, which looked like another pattern and depended on the draw order.
+            var families = CadExportGeometryHelper.BuildHatchFamilies(
+                CadGradientFillLayout.GetFrameBounds(entity), pattern, hatch, CadExportGeometryHelper.MaximumLinesPerHatchFamily);
             if (families.Count == 0)
                 return;
+            var totalSegments = 0;
+            foreach (var family in families)
+                totalSegments += family.Segments.Count;
+            if (totalSegments > _remainingHatchLines)
+            {
+                report.Add(CadExportReport.FillOmittedKey);
+                return;
+            }
+            _remainingHatchLines -= totalSegments;
             var frameTransform = CadGradientFillLayout.GetFrameToOwner(entity) * transform;
             _w.Op("q "u8);
             AppendEntityPath(entity, transform);
@@ -1227,8 +1319,9 @@ public sealed class CadPdfExporter
 
         private void EmitImage(CadImage image, CadMatrixD transform, CadExportAppearance app)
         {
-            var hasAlpha = HasTransparency(image.PixelMemory.Span, image.PixelWidth, image.PixelHeight, image.Stride);
-            var pending = file.AddImage(image, null, hasAlpha);
+            // An image drawn again (a block inserted many times) is already known: its pixels are scanned once.
+            var pending = file.FindSharedImage(image) ??
+                file.AddImage(image, null, HasTransparency(image.PixelMemory.Span, image.PixelWidth, image.PixelHeight, image.Stride));
             Images.Add(pending);
             EmitXObject(pending.ObjectId, CadExportGeometryHelper.ImageUnitSquareToOwner(image.FrameBounds, image.RotationRadians) * transform, app.Opacity);
         }
@@ -1374,11 +1467,40 @@ public sealed class CadPdfExporter
 
         private void AppendDash(double[] dashes, double phase)
         {
+            var maxDash = 0.0;
+            foreach (var dash in dashes)
+            {
+                if (double.IsFinite(dash) && dash > maxDash)
+                    maxDash = dash;
+            }
+            // ISO 32000-1 §8.4.3.6 forbids an all-zero dash array; fall back to solid when no positive dash exists.
+            if (!(maxDash > 0))
+            {
+                _w.Op("[] 0 d "u8);
+                return;
+            }
+            var decimals = maxDash < 0.001
+                ? Math.Clamp(4 - (int)Math.Floor(Math.Log10(maxDash)), 4, CadExportGeometryHelper.MaximumDecimals)
+                : 4;
+            if (maxDash < 0.5 * Math.Pow(10.0, -decimals))
+            {
+                _w.Op("[] 0 d "u8);
+                return;
+            }
             _w.Byte((byte)'[');
             foreach (var dash in dashes)
-                _w.Num(dash);
+            {
+                var safe = double.IsFinite(dash) && dash > 0 ? dash : 0.0;
+                if (decimals > 4)
+                    _w.Num(safe, decimals);
+                else
+                    _w.Num(safe);
+            }
             _w.Op("] "u8);
-            _w.Num(phase);
+            if (decimals > 4)
+                _w.Num(phase, decimals);
+            else
+                _w.Num(phase);
             _w.Op("d "u8);
         }
 
@@ -1413,10 +1535,11 @@ public sealed class CadPdfExporter
 
         private void AppendMatrix(CadMatrixD m)
         {
-            _w.Num(m.M11);
-            _w.Num(m.M12);
-            _w.Num(m.M21);
-            _w.Num(m.M22);
+            var decimals = Math.Max(6, CadExportGeometryHelper.MatrixDecimals(m));
+            _w.Num(m.M11, decimals);
+            _w.Num(m.M12, decimals);
+            _w.Num(m.M21, decimals);
+            _w.Num(m.M22, decimals);
             _w.Num(m.OffsetX);
             _w.Num(m.OffsetY);
         }

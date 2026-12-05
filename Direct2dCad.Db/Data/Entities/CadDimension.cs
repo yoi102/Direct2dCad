@@ -122,13 +122,25 @@ public sealed class CadDimension : CadEntity
         SetLineWeight(new CadLineWeight(definition.Style.LineWeight));
     }
 
+    public static IReadOnlyList<CadStrokeTextSegment> CreatePreviewStrokes(CadDimensionDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        return new CadDimension(
+            new EntityId(1),
+            LayerId.Default,
+            BlockId.ModelSpace,
+            definition).Strokes;
+    }
+
     internal void SetDefinition(CadDimensionDefinition definition)
     {
         definition.Validate();
+        var previousStyleLineWeight = Definition.Style.LineWeight;
         Definition = definition.Copy();
         AssociationState = Definition.Anchors.Any(a => a.Reference is not null) ? CadAssociationState.Valid : CadAssociationState.Detached;
         Rebuild();
-        SetLineWeight(new CadLineWeight(definition.Style.LineWeight));
+        if (Math.Abs(definition.Style.LineWeight - previousStyleLineWeight) > 1e-9)
+            SetLineWeight(new CadLineWeight(definition.Style.LineWeight));
     }
 
     // Setting a definition assumes its references resolve. Undo puts back a captured state

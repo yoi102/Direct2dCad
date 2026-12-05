@@ -72,18 +72,18 @@ public sealed class ArrayEntitiesCommand : ICadCommand
                     CadEntityTransform.ValidateRotation(e, placement.Angle);
             }
         }
-        var changes = CadDocumentChangeSet.Empty;
         if (_executed.Count > 0)
         {
             var completed = new List<ICadCommand>();
+            var changeSets = new List<CadDocumentChangeSet>(_executed.Count);
             try
             {
                 foreach (var command in _executed)
                 {
-                    changes = CadDocumentChangeSet.Combine([changes, command.Execute(document)]);
+                    changeSets.Add(command.Execute(document));
                     completed.Add(command);
                 }
-                return changes;
+                return CadDocumentChangeSet.Combine(changeSets);
             }
             catch
             {
@@ -94,14 +94,14 @@ public sealed class ArrayEntitiesCommand : ICadCommand
         }
         EnsurePlacementsFinite(document);
         var ids = new List<EntityId>();
-        var existing = document.Entities.Keys.ToHashSet();
+        var changeSetsNew = new List<CadDocumentChangeSet>(_placements.Count * 2);
         var existingBlocks = document.Blocks.Keys.ToHashSet();
         try
         {
             foreach (var placement in _placements)
             {
                 var duplicate = new DuplicateEntitiesCommand(_ids, placement.Delta, owner);
-                changes = CadDocumentChangeSet.Combine([changes, duplicate.Execute(document)]);
+                changeSetsNew.Add(duplicate.Execute(document));
                 _executed.Add(duplicate);
                 ids.AddRange(duplicate.CreatedEntityIds);
                 if (duplicate.CreatedEntityIds.Count != _ids.Length)
@@ -117,19 +117,22 @@ public sealed class ArrayEntitiesCommand : ICadCommand
                         var moved = CadMatrixD.CreateRotation(placement.Angle, _center).TransformPoint(bounds.Center);
                         transform = new MoveEntitiesCommand(duplicate.CreatedEntityIds, moved - bounds.Center);
                     }
-                    changes = CadDocumentChangeSet.Combine([changes, transform.Execute(document)]);
+                    changeSetsNew.Add(transform.Execute(document));
                     _executed.Add(transform);
                 }
             }
             CreatedEntityIds = ids;
-            return changes;
+            return CadDocumentChangeSet.Combine(changeSetsNew);
         }
         catch
         {
             foreach (var command in _executed.AsEnumerable().Reverse())
                 command.Undo(document);
-            foreach (var id in document.Entities.Keys.Where(id => !existing.Contains(id)).ToArray())
-                document.RemoveEntity(id);
+            foreach (var id in ids)
+            {
+                if (document.Entities.ContainsKey(id))
+                    document.RemoveEntity(id);
+            }
             foreach (var id in document.Blocks.Keys.Where(id => !existingBlocks.Contains(id)).ToArray())
                 document.RemoveBlockDefinition(id);
             _executed.Clear();
@@ -168,9 +171,9 @@ public sealed class ArrayEntitiesCommand : ICadCommand
     }
     public CadDocumentChangeSet Undo(CadDocument document)
     {
-        var changes = CadDocumentChangeSet.Empty;
-        foreach (var command in _executed.AsEnumerable().Reverse())
-            changes = CadDocumentChangeSet.Combine([changes, command.Undo(document)]);
-        return changes;
+        var changeSets = new List<CadDocumentChangeSet>(_executed.Count);
+        for (var i = _executed.Count - 1; i >= 0; i--)
+            changeSets.Add(_executed[i].Undo(document));
+        return CadDocumentChangeSet.Combine(changeSets);
     }
 }

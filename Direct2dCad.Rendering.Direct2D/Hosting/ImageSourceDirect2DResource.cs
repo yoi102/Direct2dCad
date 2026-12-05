@@ -65,7 +65,11 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
     private bool _isDrawing;
     private bool _surfaceBound;
     private bool _surfaceBindingAttempted;
+    private int _deviceGeneration;
     private IReadOnlyList<CadScreenRect>? _pendingPresentDirtyRects;
+
+    /// <summary>Incremented each time device resources are torn down for recovery.</summary>
+    internal int DeviceGeneration => _deviceGeneration;
 
     /// <summary>Target size in DIPs, the unit the renderer and viewport use.</summary>
     public int Width => _width;
@@ -290,6 +294,7 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
 
         try
         {
+            BeforeSetSizeTextureCreationForTesting?.Invoke();
             CreateD3D11RenderTargetTexture();
             CreateD2DTargetBitmap();
             if (UsesD3D9Surface)
@@ -302,6 +307,23 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
             ApplyContextDpi();
 
             BindImageSurface();
+        }
+        catch (Exception ex) when (Direct2DDeviceFailureClassifier.IsRecoverable(ex))
+        {
+            // A GPU reset, RDP reconnect or display switch often fires WM_DPICHANGED / SizeChanged before EndDraw()
+            // observes the lost device. Enter the normal recovery path instead of crashing the UI thread or leaving
+            // IsTargetReady=false with NeedsDeviceRecovery=false.
+            _surfaceBound = false;
+            ReleaseImageTarget();
+            NeedsDeviceRecovery = true;
+            try
+            {
+                RecoverFromDeviceLoss();
+            }
+            catch
+            {
+                // NeedsDeviceRecovery stays true; the host retries on its next frame.
+            }
         }
         catch
         {
@@ -1148,6 +1170,21 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
     /// <summary>Test hook: runs before the base scene or frame snapshot texture is copied, and may throw.</summary>
     internal Action? BeforeSnapshotCopyForTesting { get; set; }
 
+    /// <summary>Test hook: runs before SetSize allocates the new D3D11 render target texture, and may throw.</summary>
+    internal Action? BeforeSetSizeTextureCreationForTesting { get; set; }
+
+    /// <summary>
+    /// Marks the device as needing recovery after a recoverable failure outside <see cref="EndDraw(CadScreenRect?, bool)"/>
+    /// and attempts immediate recovery. Returns true once the device and target exist again.
+    /// </summary>
+    internal bool HandleRecoverableDeviceLoss()
+    {
+        if (_disposed)
+            return false;
+        NeedsDeviceRecovery = true;
+        return TryRecoverDevice();
+    }
+
     /// <summary>Retries a failed device recreation. Returns true once the device and target exist again.</summary>
     internal bool TryRecoverDevice()
     {
@@ -1187,6 +1224,7 @@ internal sealed class ImageSourceDirect2DResource : IDisposable
         }
 
         _surfaceBound = false;
+        _deviceGeneration++;
         _beforeDeviceResourcesReleased?.Invoke();
         ReleaseImageTarget();
         ReleaseDeviceResources();

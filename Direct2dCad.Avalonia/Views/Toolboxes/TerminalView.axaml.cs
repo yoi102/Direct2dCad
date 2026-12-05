@@ -17,6 +17,7 @@ public partial class TerminalView : UserControl
     {
         InitializeComponent();
         Output.AddHandler(KeyDownEvent, CopyOutput, RoutingStrategies.Tunnel);
+        Input.AddHandler(KeyDownEvent, TerminalKey, RoutingStrategies.Tunnel);
         _timer.Tick += (_, _) =>
         {
             AttachScroll();
@@ -81,8 +82,19 @@ public partial class TerminalView : UserControl
         var text = OutputText(Output.SelectedItems?.OfType<CadCommandLineEntryViewModel>() ?? []);
         if (text.Length == 0 || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
             return;
-        _ = clipboard.SetTextAsync(text);
+        CopyToClipboardAsync(clipboard, text);
         e.Handled = true;
+    }
+    private static async void CopyToClipboardAsync(IClipboard clipboard, string text)
+    {
+        try
+        {
+            await clipboard.SetTextAsync(text);
+        }
+        catch (Exception exception)
+        {
+            Services.AppCrashLog.Write(exception, "Terminal clipboard copy");
+        }
     }
     internal static string OutputText(IEnumerable<CadCommandLineEntryViewModel> entries) =>
         string.Join(Environment.NewLine, entries.Select(entry => $"{entry.Timestamp:HH:mm:ss} {entry.Text}"));

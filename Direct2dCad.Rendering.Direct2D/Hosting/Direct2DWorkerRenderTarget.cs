@@ -12,6 +12,7 @@ internal sealed class Direct2DWorkerRenderTarget : IDisposable
     private ID3D11Texture2D? _mainTexture;
     private IDXGIKeyedMutex? _workerMutex;
     private IDXGIKeyedMutex? _mainMutex;
+    private bool _disposed;
     public ID2D1Bitmap1 Target { get; private set; } = null!;
     public ID2D1Bitmap1 MainReadableBitmap { get; private set; } = null!;
 
@@ -64,11 +65,20 @@ internal sealed class Direct2DWorkerRenderTarget : IDisposable
     }
 
     public void AcquireForDraw() => AcquireMutex(_workerMutex, 0, uint.MaxValue);
-    public void FinishDraw(bool ready) => _workerMutex?.ReleaseSync(ready ? 1u : 0u);
+    public void FinishDraw(bool ready)
+    {
+        if (_disposed) return;
+        _workerMutex?.ReleaseSync(ready ? 1u : 0u);
+    }
     public void AcquireForRead() => AcquireMutex(_mainMutex, 1, uint.MaxValue);
-    public void ReleaseRead() => _mainMutex?.ReleaseSync(0);
+    public void ReleaseRead()
+    {
+        if (_disposed) return;
+        _mainMutex?.ReleaseSync(0);
+    }
     public void ReleaseUnreadFrame()
     {
+        if (_disposed) return;
         if (_mainMutex is not null && TryAcquireMutex(_mainMutex, 1, 0))
             _mainMutex.ReleaseSync(0);
     }
@@ -96,12 +106,21 @@ internal sealed class Direct2DWorkerRenderTarget : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+            return;
+        _disposed = true;
         MainReadableBitmap?.Dispose();
+        MainReadableBitmap = null!;
         Target?.Dispose();
+        Target = null!;
         _mainMutex?.Dispose();
+        _mainMutex = null;
         _mainTexture?.Dispose();
+        _mainTexture = null;
         _workerMutex?.Dispose();
+        _workerMutex = null;
         _texture?.Dispose();
+        _texture = null;
     }
 
     private static ID2D1Bitmap1 CreateBitmap(ID2D1DeviceContext context,

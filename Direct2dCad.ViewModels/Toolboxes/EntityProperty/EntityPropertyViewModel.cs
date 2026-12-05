@@ -660,15 +660,20 @@ public abstract class EntityPropertyViewModel : ObservableObject,
 
     private void CommitStrokeStyleChange()
     {
-        if (_isRefreshingStrokeStyle)
+        if (_isRefreshingStrokeStyle ||
+            SelectedStartCapOption is null ||
+            SelectedEndCapOption is null ||
+            SelectedDashCapOption is null ||
+            SelectedDashStyleOption is null ||
+            SelectedLineJoinOption is null)
             return;
 
         var strokeStyle = new CadStrokeStyle(
-            SelectedStartCapOption?.Value ?? CadStrokeStyle.Default.StartCap,
-            SelectedEndCapOption?.Value ?? CadStrokeStyle.Default.EndCap,
-            SelectedDashCapOption?.Value ?? CadStrokeStyle.Default.DashCap,
-            SelectedDashStyleOption?.Value ?? CadStrokeStyle.Default.DashStyle,
-            SelectedLineJoinOption?.Value ?? CadStrokeStyle.Default.LineJoin);
+            SelectedStartCapOption.Value,
+            SelectedEndCapOption.Value,
+            SelectedDashCapOption.Value,
+            SelectedDashStyleOption.Value,
+            SelectedLineJoinOption.Value);
 
         if (_isDrawingLayerSelection)
         {

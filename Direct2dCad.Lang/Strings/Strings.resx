@@ -3244,4 +3244,49 @@
   <data name="L10nErrorExportImageUnavailable" xml:space="preserve">
     <value>Offscreen PNG export is not available in this host.</value>
   </data>
+  <data name="L10nExportBlockLimit" xml:space="preserve">
+    <value>Block expansion limit reached</value>
+  </data>
+  <data name="FillGradient" xml:space="preserve">
+    <value>Gradient</value>
+  </data>
+  <data name="L10nTerminalSelectionLocked" xml:space="preserve">
+    <value>Selected entities are locked and cannot be deleted.</value>
+  </data>
+  <data name="L10nTerminalScriptUsage" xml:space="preserve">
+    <value>Usage: SCRIPT "absolute-path.scr"</value>
+  </data>
+  <data name="L10nTerminalScriptTooLarge" xml:space="preserve">
+    <value>Scripts must be at most 1 MiB.</value>
+  </data>
+  <data name="L10nTerminalScriptTooManyLines" xml:space="preserve">
+    <value>Scripts must contain at most 10,000 lines.</value>
+  </data>
+  <data name="L10nTerminalScriptActiveDocumentChanged" xml:space="preserve">
+    <value>The active document changed outside the script.</value>
+  </data>
+  <data name="L10nTerminalScriptNestedUnsupported" xml:space="preserve">
+    <value>Nested SCRIPT commands are not supported.</value>
+  </data>
+  <data name="L10nTerminalScriptCompletedFormat" xml:space="preserve">
+    <value>Script completed: {0} commands. Each command retains its normal undo behavior.</value>
+  </data>
+  <data name="L10nTerminalScriptStoppedFormat" xml:space="preserve">
+    <value>Script stopped at line {0} after {1} commands: {2}{3}Earlier completed commands remain applied; use UNDO where supported.</value>
+  </data>
+  <data name="L10nTerminalPointRelativeRequiresBase" xml:space="preserve">
+    <value>A relative point requires a previous drawing point.</value>
+  </data>
+  <data name="L10nTerminalPointFormatInvalid" xml:space="preserve">
+    <value>Point format must be X,Y, @dX,dY, or @distance&lt;angle.</value>
+  </data>
+  <data name="L10nTerminalPointPolarRelativeInvalid" xml:space="preserve">
+    <value>Polar point format must be @distance&lt;angle.</value>
+  </data>
+  <data name="L10nTerminalPointPolarAbsoluteInvalid" xml:space="preserve">
+    <value>Polar point format must be distance&lt;angle.</value>
+  </data>
+  <data name="L10nTerminalPointOutOfRange" xml:space="preserve">
+    <value>Point is outside the supported coordinate range.</value>
+  </data>
 </root>

@@ -31,6 +31,9 @@ public static class CadEntityAccessPolicy
         if (IsEditable(document, entity))
             return;
 
+        if (document.IsReadOnly)
+            throw new InvalidOperationException(document.CompatibilityNotice ?? "The document is read-only.");
+
         if (entity.IsLocked)
             throw new InvalidOperationException($"Entity is locked: {entity.Id}");
 
@@ -54,6 +57,9 @@ public static class CadEntityAccessPolicy
     {
         if (CanAddToLayer(document, layerId))
             return;
+
+        if (document.IsReadOnly)
+            throw new InvalidOperationException(document.CompatibilityNotice ?? "The document is read-only.");
 
         var layer = document.GetLayer(layerId);
         throw new InvalidOperationException(layer.IsFrozen

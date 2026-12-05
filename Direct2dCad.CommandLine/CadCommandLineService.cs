@@ -161,7 +161,7 @@ public sealed class CadCommandLineService : ICadCommandLineService
         RegisterMode("ORIGIN", "OR", "ORIGIN", "Enter origin placement mode.", CadCommandLineDrawingMode.SetOrigin);
         RegisterMode("MVIEW", "MV", "MVIEW", "Create and adjust a paper-space model viewport.", CadCommandLineDrawingMode.LayoutViewport);
         RegisterMode("MOVE", "M", "MOVE", "Move selected objects by base point and displacement.", CadCommandLineDrawingMode.Move);
-        RegisterMode("COPYOBJ", "CP, DUPLICATE", "COPYOBJ", "Copy selected objects interactively by base point.", CadCommandLineDrawingMode.Copy);
+        RegisterMode("COPYOBJ", "CP, DUP, DUPLICATE", "COPYOBJ", "Copy selected objects interactively by base point.", CadCommandLineDrawingMode.Copy);
         RegisterMode("ROTATE", "RO", "ROTATE", "Rotate selected objects around a base point.", CadCommandLineDrawingMode.Rotate);
         RegisterMode("SCALE", "SC", "SCALE", "Scale selected objects about a base point.", CadCommandLineDrawingMode.Scale);
         RegisterMode("MIRROR", "MI", "MIRROR", "Mirror selected objects across a two-point axis.", CadCommandLineDrawingMode.Mirror);
@@ -304,10 +304,15 @@ public sealed class CadCommandLineService : ICadCommandLineService
 
     private static CadCommandLineResult ExecuteErase(CadCommandLineRequest request)
     {
+        if (request.Context.IsReadOnly)
+            return ReadOnly();
+        var selectedCount = request.Context.SelectionCount;
         var count = request.Context.DeleteSelection();
-        return count > 0
-            ? Success(CadUiText.Format(LangKeys.L10nTerminalDeletedFormat, count))
-            : Failure(CadUiText.Get(LangKeys.L10nTerminalNothingSelected));
+        if (count > 0)
+            return Success(CadUiText.Format(LangKeys.L10nTerminalDeletedFormat, count));
+        return Failure(selectedCount > 0
+            ? CadUiText.Get(LangKeys.L10nTerminalSelectionLocked)
+            : CadUiText.Get(LangKeys.L10nTerminalNothingSelected));
     }
 
     private static CadCommandLineResult ExecuteRenderStatistics(CadCommandLineRequest request)

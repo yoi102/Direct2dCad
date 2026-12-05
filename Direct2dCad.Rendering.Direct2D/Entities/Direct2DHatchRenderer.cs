@@ -459,7 +459,7 @@ internal static class Direct2DHatchRenderer
             return new VectorDashPattern(VectorDashKind.Solid, [], 0);
 
         var absoluteScale = Math.Abs(scale);
-        var dotLength = (double)Math.Max(strokeWidth, 0.01f);
+        var dotLength = (double)Math.Max(strokeWidth, 1e-6f);
         var ink = new List<(double Start, double End)>(dashPattern.Count + 1);
         var position = 0.0;
         var full = false;
@@ -556,11 +556,73 @@ internal static class Direct2DHatchRenderer
         ID2D1Brush brush,
         float strokeWidth)
     {
+        var sink = new DashLineDrawer(lines, basePoint, direction, brush, strokeWidth);
+        return WalkDashes(ref sink, startDistance, endDistance, dashPattern, scale, patternLength, strokeWidth);
+    }
+
+    /// <summary>Receives the drawn pieces of one dashed line as distances along it.</summary>
+    internal interface IDashSink
+    {
+        void Draw(double from, double to);
+    }
+
+    private readonly struct DashLineDrawer(
+        HatchLineSink lines, CadPointD basePoint, CadVectorD direction, ID2D1Brush brush, float strokeWidth) : IDashSink
+    {
+        public void Draw(double from, double to) => lines.Draw(
+            ToVector2(basePoint + direction * from), ToVector2(basePoint + direction * to), brush, strokeWidth);
+    }
+
+    /// <summary>
+    /// Walks the dash pattern from <paramref name="startDistance"/> to <paramref name="endDistance"/> along a line
+    /// and reports each dash and dot. Returns the number of pieces drawn. A pattern that cannot advance (no segment
+    /// long enough, or one too short to change the position at this distance) ends in one solid piece.
+    /// </summary>
+    internal static int WalkDashes<TSink>(
+        ref TSink sink,
+        double startDistance,
+        double endDistance,
+        IReadOnlyList<double> dashPattern,
+        double scale,
+        double patternLength,
+        float strokeWidth)
+        where TSink : struct, IDashSink
+    {
         if (endDistance <= startDistance || patternLength <= 1e-6)
             return 0;
 
-        var lineSubmissions = 0;
         var absoluteScale = Math.Abs(scale);
+        if (!double.IsFinite(absoluteScale) || absoluteScale <= 0.0 ||
+            !double.IsFinite(startDistance) || !double.IsFinite(endDistance) ||
+            !double.IsFinite(patternLength))
+        {
+            return 0;
+        }
+
+        var hasAdvancingSegment = false;
+        var hasDrawableSegment = false;
+        for (var index = 0; index < dashPattern.Count; index++)
+        {
+            var dash = dashPattern[index];
+            if (!double.IsFinite(dash))
+                return 0;
+            if (Math.Abs(dash) * absoluteScale > 1e-6)
+                hasAdvancingSegment = true;
+            if (dash >= 0)
+                hasDrawableSegment = true;
+        }
+
+        if (!hasAdvancingSegment)
+        {
+            if (!hasDrawableSegment)
+                return 0;
+
+            sink.Draw(startDistance, endDistance);
+            return 1;
+        }
+
+        const int maxSubmissionsPerLine = 262_144;
+        var lineSubmissions = 0;
         var position = startDistance;
         var cyclePosition = PositiveModulo(position, patternLength);
         var segmentIndex = 0;
@@ -593,18 +655,24 @@ internal static class Direct2DHatchRenderer
 
         while (position < endDistance)
         {
+            if (lineSubmissions >= maxSubmissionsPerLine)
+            {
+                if (hasDrawableSegment)
+                {
+                    sink.Draw(position, endDistance);
+                    lineSubmissions++;
+                }
+
+                break;
+            }
+
             var dash = dashPattern[segmentIndex];
             var segmentLength = Math.Abs(dash) * absoluteScale;
             if (segmentLength <= 1e-6)
             {
                 if (dash >= 0)
                 {
-                    var point = basePoint + direction * position;
-                    lines.Draw(
-                        ToVector2(point),
-                        ToVector2(point + direction * Math.Max(strokeWidth, 0.01f)),
-                        brush,
-                        strokeWidth);
+                    sink.Draw(position, position + Math.Max(strokeWidth, 1e-6f));
                     lineSubmissions++;
                 }
 
@@ -614,13 +682,32 @@ internal static class Direct2DHatchRenderer
             }
 
             var next = Math.Min(endDistance, position + segmentLength - segmentOffset);
-            if (dash > 0 && next > position)
+            if (!(next > position))
             {
-                lines.Draw(
-                    ToVector2(basePoint + direction * position),
-                    ToVector2(basePoint + direction * next),
-                    brush,
-                    strokeWidth);
+                // The line starts at the very end of this segment: its offset into the segment equals the
+                // segment's length to within rounding, as every other line of a staggered pattern does. Nothing
+                // of the segment is left, and the next one starts here. Taking this for a pattern that cannot
+                // advance drew those lines solid from end to end.
+                if (segmentOffset > 0)
+                {
+                    segmentIndex = (segmentIndex + 1) % dashPattern.Count;
+                    segmentOffset = 0.0;
+                    continue;
+                }
+
+                // A whole segment that does not move the position: it is too short for this distance.
+                if (hasDrawableSegment)
+                {
+                    sink.Draw(position, endDistance);
+                    lineSubmissions++;
+                }
+
+                break;
+            }
+
+            if (dash > 0)
+            {
+                sink.Draw(position, next);
                 lineSubmissions++;
             }
 

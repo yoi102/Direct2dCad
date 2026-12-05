@@ -24,6 +24,8 @@ internal sealed class Direct2DBlockReferenceRenderer(
     private readonly HashSet<BlockId> _recordVisitedBlocks = [];
     private readonly List<BlockVisibilityBuffers> _visibilityBuffers = [];
     private readonly Direct2DBlockDefinitionCommandListCache _definitionCache = new(statistics);
+    // What the recordings were made with; see Direct2DContentSettings.
+    private Scene.Direct2DContentSettings? _contentSettings;
     // Request plans for the last few view profiles. A layout prepares each of its model viewports in turn, at
     // their own scales; with a single plan every viewport's preparation replaced the previous one's, so
     // preparation never finished and the host kept preparing and refreshing for as long as the layout showed.
@@ -103,12 +105,15 @@ internal sealed class Direct2DBlockReferenceRenderer(
         IReadOnlyList<CadEntity> orderedEntities,
         bool buildStep)
     {
+        // Recordings made from here on are made with these settings.
+        _contentSettings ??= Scene.Direct2DContentSettings.From(document);
         // Definitions are recorded in their own coordinates and placed by a double-precision reference
         // transform, so a far view needs no gate; far content inside a definition is excluded per definition.
         if (HidesDefinitionContent(document, options, reuseAnswer: false))
             return false;
 
         var profileKey = Direct2DBlockCacheRequestProfileKey.Create(
+            document,
             options,
             viewport.Zoom);
         if (PrepareRequestPlan(
@@ -139,11 +144,16 @@ internal sealed class Direct2DBlockReferenceRenderer(
     public void ApplyChanges(CadDocument document, CadDocumentChangeSet changes)
     {
         ArgumentNullException.ThrowIfNull(document);
-        _definitionCache.ApplyChanges(changes);
+        // Settings only change through a view settings change, so any earlier change is a chance to note them.
+        if (!changes.AffectsViewSettings)
+            _contentSettings ??= Scene.Direct2DContentSettings.From(document);
+        var contentSettingsChanged = changes.AffectsViewSettings &&
+            Scene.Direct2DContentSettings.Changed(ref _contentSettings, document);
+        _definitionCache.ApplyChanges(changes, contentSettingsChanged);
         if (!changes.DocumentChanged)
             return;
 
-        if (changes.AffectsDocumentStructure || changes.AffectsLayerOrder)
+        if (changes.AffectsDocumentStructure || changes.AffectsLayerOrder || contentSettingsChanged)
         {
             InvalidateAllRequestMetadata();
             return;
@@ -163,9 +173,21 @@ internal sealed class Direct2DBlockReferenceRenderer(
             static change => (change.Kind & CadEntityChangeKind.Fill) != 0);
         var hasGeometryChange = changes.EntityChanges.Any(
             static change => (change.Kind & CadEntityChangeKind.Geometry) != 0);
+        var hasVisibilityChange = changes.EntityChanges.Any(
+            static change => (change.Kind & CadEntityChangeKind.Visibility) != 0);
         var affectedDefinitionMetadata = InvalidateAffectedDefinitionMetadata(
             changes.EntityChanges,
-            removeMetadata: hasFillChange || hasGeometryChange);
+            removeMetadata: hasFillChange || hasGeometryChange || hasVisibilityChange);
+        var invalidatedNegativeCacheability = false;
+        if (hasFillChange || hasVisibilityChange)
+        {
+            var changedNonSystemDefinitionEntity = changes.EntityChanges.Any(change =>
+                (change.Kind & (CadEntityChangeKind.Fill | CadEntityChangeKind.Visibility)) != 0 &&
+                document.TryGetEntity(change.EntityId, out var entity) && entity is not null &&
+                document.TryGetBlock(entity.OwnerBlockId, out var owner) && owner is { IsSystem: false });
+            if (changedNonSystemDefinitionEntity)
+                invalidatedNegativeCacheability = ClearNegativeDefinitionCacheability();
+        }
 
         var changedBlockReference = changes.EntityChanges.Any(change =>
             document.TryGetEntity(change.EntityId, out var entity) &&
@@ -174,8 +196,8 @@ internal sealed class Direct2DBlockReferenceRenderer(
             (change.Kind & CadEntityChangeKind.Geometry) != 0 &&
             document.TryGetEntity(change.EntityId, out var entity) && entity is not null &&
             document.TryGetBlock(entity.OwnerBlockId, out var owner) && owner is { IsSystem: false });
-        if (changedBlockReference || changedDefinitionGeometry ||
-            (hasFillChange || hasGeometryChange) && affectedDefinitionMetadata)
+        if (changedBlockReference || changedDefinitionGeometry || invalidatedNegativeCacheability ||
+            (hasFillChange || hasGeometryChange || hasVisibilityChange) && affectedDefinitionMetadata)
             MarkRequestPlanDirty();
     }
 
@@ -186,6 +208,7 @@ internal sealed class Direct2DBlockReferenceRenderer(
         _currentRequests = [];
         _definitionCacheability.Clear();
         _definitionDependencies.Clear();
+        _dependentBlocksByEntity.Clear();
         _staleDefinitionIds.Clear();
         _requestPlanBuilder = null;
         _preparedDocument = null;
@@ -305,12 +328,14 @@ internal sealed class Direct2DBlockReferenceRenderer(
         try
         {
             if (!HidesDefinitionContent(document, options, reuseAnswer: true) &&
+                !HasShear(context.Transform) &&
                 !resourceCache.RequiresPrecision(document, reference.DefinitionBlockId) &&
                 _definitionCache.TryDraw(
                     context,
                     Direct2DBlockCacheKeyFactory.Create(
                         reference.DefinitionBlockId,
                         referenceStyle,
+                        document,
                         viewport,
                         options,
                         context.Transform)))
@@ -576,6 +601,34 @@ internal sealed class Direct2DBlockReferenceRenderer(
         _definitionDependencies.Clear();
         _dependentBlocksByEntity.Clear();
         _staleDefinitionIds.Clear();
+    }
+
+    private bool ClearNegativeDefinitionCacheability()
+    {
+        _staleDefinitionIds.Clear();
+        foreach (var pair in _definitionCacheability)
+        {
+            if (!pair.Value)
+                _staleDefinitionIds.Add(pair.Key);
+        }
+
+        if (_staleDefinitionIds.Count == 0)
+            return false;
+
+        foreach (var blockId in _staleDefinitionIds)
+            _definitionCacheability.Remove(blockId);
+        _definitionCache.InvalidateFailures(_staleDefinitionIds);
+        return true;
+    }
+
+    private static bool HasShear(Matrix3x2 transform)
+    {
+        var scaleXSquared = transform.M11 * transform.M11 + transform.M12 * transform.M12;
+        var scaleYSquared = transform.M21 * transform.M21 + transform.M22 * transform.M22;
+        if (scaleXSquared <= 1e-12f || scaleYSquared <= 1e-12f)
+            return false;
+        var dot = transform.M11 * transform.M21 + transform.M12 * transform.M22;
+        return dot * dot > 1e-8f * scaleXSquared * scaleYSquared;
     }
 
     private bool InvalidateAffectedDefinitionMetadata(

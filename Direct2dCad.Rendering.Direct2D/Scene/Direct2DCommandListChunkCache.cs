@@ -18,7 +18,7 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
 {
     private const int MinimumEntityCount = 1024;
     private const int MinimumSpatialChunkEntityCount = 64;
-    private const int EntitiesPerChunk = 384;
+    internal const int EntitiesPerChunk = 384;
     private const int MaximumProfiles = 4;
     private const double BuildBudgetMilliseconds = 5.0;
     private const double PlanBuildBudgetMilliseconds = 2.0;
@@ -38,6 +38,8 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
     private readonly Dictionary<BlockId, RenderChunkPlanBuilder> _planBuilders = [];
     private readonly HashSet<BlockId> _invalidOwners = [];
     private CadDocument? _document;
+    // What the chunks of this document were recorded with; see Direct2DContentSettings.
+    private Direct2DContentSettings? _contentSettings;
     private long _usageStamp;
     private long _frameStartStamp;
     // The view the last preparation was for; a budget eviction remembers it.
@@ -314,7 +316,8 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
         LastInvalidatedChunkCount = 0;
         ThrowIfDisposed();
         EnsureDocument(document);
-        if (changes.AffectsDocumentStructure || changes.AffectsLayerOrder || changes.AffectsViewSettings)
+        if (changes.AffectsDocumentStructure || changes.AffectsLayerOrder ||
+            changes.AffectsViewSettings && Direct2DContentSettings.Changed(ref _contentSettings, document))
         {
             ClearChunkCaches();
             return;
@@ -948,6 +951,7 @@ internal sealed class Direct2DCommandListChunkCache : IDisposable
             return;
         ClearChunkCaches();
         _document = document;
+        _contentSettings = Direct2DContentSettings.From(document);
     }
 
     private void TrimProfiles(RenderProfileKey currentKey)

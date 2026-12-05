@@ -40,8 +40,12 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
 
     public IReadOnlyList<EntityId> CreatedEntityIds { get; private set; } = [];
 
-    public static bool CanExplode(CadEntity entity) =>
-        entity is CadBlockReference or CadPolyline or CadRectangle or CadCompositePath or CadRegion;
+    public static bool CanExplode(CadEntity entity) => entity switch
+    {
+        CadBlockReference or CadPolyline or CadRectangle or CadRegion => true,
+        CadCompositePath path => !path.Segments.OfType<CadCompositeSplineSegment>().Any(),
+        _ => false
+    };
 
     public CadDocumentChangeSet Execute(CadDocument document)
     {
@@ -267,6 +271,22 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
             throw new NotSupportedException(
                 $"Cannot explode mirrored block '{definition.Name}': it contains {DescribeUnmirrorable(unmirrorable)}, which cannot be mirrored.");
         }
+        // Mirroring on both axes is a 180-degree rotation, which OLE objects cannot represent.
+        if (scaleX < 0 && scaleY < 0 && children.Any(static child => child is CadOleObject))
+        {
+            throw new NotSupportedException(
+                $"Cannot explode rotated block '{definition.Name}': it contains an OLE object, which cannot be rotated.");
+        }
+
+        var canInheritReferenceLayer = !reference.LayerId.Equals(LayerId.Default) &&
+                                       CadEntityAccessPolicy.CanAddToLayer(document, reference.LayerId);
+        foreach (var child in children)
+        {
+            var resolvedLayerId = canInheritReferenceLayer && child.LayerId.Equals(LayerId.Default)
+                ? reference.LayerId
+                : child.LayerId;
+            CadEntityAccessPolicy.EnsureCanAddToLayer(document, resolvedLayerId);
+        }
 
         var snapshot = CadClipboardSnapshotFactory.Create(document, children.Select(child => child.Id));
         if (snapshot is null)
@@ -276,16 +296,28 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
             snapshot,
             CadVectorD.Zero,
             targetLayerId: null,
-            ownerBlockId: reference.OwnerBlockId);
+            ownerBlockId: reference.OwnerBlockId,
+            validateResolvedLayers: false);
         var pasteChanges = paste.Execute(document);
         _blockPastes.Add(paste);
 
         var placement = CadBlockPlacement.Of(definition, reference);
         var baseOffset = new CadVectorD(-definition.BasePoint.X, -definition.BasePoint.Y);
         var posOffset = new CadVectorD(reference.Position.X, reference.Position.Y);
-        var canInheritReferenceLayer = !reference.LayerId.Equals(LayerId.Default) &&
-                                       CadEntityAccessPolicy.CanAddToLayer(document, reference.LayerId);
+        var hasLinearTransform = Math.Abs(absX - 1.0) > 1e-9 ||
+                                 scaleX < 0 ||
+                                 scaleY < 0 ||
+                                 Math.Abs(reference.RotationRadians) > 1e-12;
         var (referenceStyle, ownerStyle) = appearance.ResolveStyles(reference);
+
+        if (hasLinearTransform)
+        {
+            foreach (var createdId in paste.CreatedEntityIds)
+            {
+                if (document.GetEntity(createdId) is CadDimension dimension)
+                    dimension.RefreshAssociation(document);
+            }
+        }
 
         foreach (var createdId in paste.CreatedEntityIds)
         {
@@ -293,8 +325,23 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
             var fill = appearance.CaptureFill(child);
             var drawn = appearance.CaptureColor(child, referenceStyle);
 
-            if (!baseOffset.NearEquals(CadVectorD.Zero))
+            if (child is CadDimension dimension && hasLinearTransform)
+            {
+                if (!baseOffset.NearEquals(CadVectorD.Zero))
+                {
+                    var d = dimension.Definition;
+                    dimension.SetDefinition(d with
+                    {
+                        Placement = d.Placement + baseOffset,
+                        Anchors = d.Anchors.Select(a => a with { Point = a.Point + baseOffset }).ToArray()
+                    });
+                }
+            }
+            else if (!baseOffset.NearEquals(CadVectorD.Zero))
+            {
                 CadEntityTransform.Translate(child, baseOffset);
+            }
+
             if (Math.Abs(absX - 1.0) > 1e-9)
                 CadEntityTransform.UniformScale(child, CadPointD.Origin, absX);
             if (scaleX < 0)
@@ -318,6 +365,15 @@ public sealed class ExplodeEntitiesCommand : ICadCommand
             appearance.ResolveStroke(child, drawn, ownerStyle, placement.UniformScale);
 
             allCreated.Add(createdId);
+        }
+
+        if (!hasLinearTransform)
+        {
+            foreach (var createdId in paste.CreatedEntityIds)
+            {
+                if (document.GetEntity(createdId) is CadDimension dimension)
+                    dimension.RefreshAssociation(document);
+            }
         }
 
         return pasteChanges;

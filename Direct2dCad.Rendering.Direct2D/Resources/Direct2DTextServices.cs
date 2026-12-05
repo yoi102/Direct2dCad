@@ -10,7 +10,7 @@ namespace Direct2dCad.Rendering.Direct2D.Resources;
 
 internal static class Direct2DTextServices
 {
-    private const float LayoutExtent = 1_000_000.0f;
+    internal const float LayoutExtent = 1_000_000.0f;
 
     public static IDWriteTextFormat? CreateTextFormat(
         IDWriteFactory? writeFactory,
@@ -70,7 +70,9 @@ internal static class Direct2DTextServices
 
         var safeText = string.IsNullOrEmpty(text) ? " " : text;
         using var format = CreateTextFormat(writeFactory, CreateTextFormatKey(document, textStyleId, height));
-        using var layout = writeFactory.CreateTextLayout(safeText, format, LayoutExtent, LayoutExtent);
+        // With NoWrap + Leading/Near alignment, a 0x0 layout box makes OverhangMetrics.Right/Bottom exact
+        // ink extents relative to the origin (a large box makes Right/Bottom negative by LayoutExtent).
+        using var layout = writeFactory.CreateTextLayout(safeText, format, 0.0f, 0.0f);
         var metrics = layout.Metrics;
         var overhang = layout.OverhangMetrics;
 
@@ -78,10 +80,10 @@ internal static class Direct2DTextServices
         var top = (double)Math.Min(metrics.Top, -overhang.Top);
         var right = (double)Math.Max(
             metrics.Left + Math.Max(metrics.WidthIncludingTrailingWhitespace, metrics.Width),
-            metrics.Left + Math.Max(metrics.WidthIncludingTrailingWhitespace, metrics.Width) + overhang.Right);
+            overhang.Right);
         var bottom = (double)Math.Max(
             metrics.Top + metrics.Height,
-            metrics.Top + metrics.Height + overhang.Bottom);
+            overhang.Bottom);
 
         var minWidth = Math.Max(height * CadText.FontSizeScale * 0.25, 1e-6);
         var minHeight = Math.Max(height, 1e-6);

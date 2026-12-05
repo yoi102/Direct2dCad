@@ -21,6 +21,12 @@ public sealed record CadSvgExportOptions(
 
     /// <summary>Draws OLE content; without it, or when it fails, OLE objects are exported as their frame.</summary>
     public CadExportOleRasterizer? OleRasterizer { get; init; }
+
+    /// <summary>Total hatch lines allowed in the exported document; extra hatches are omitted and reported.</summary>
+    public int MaximumHatchLines { get; init; } = CadExportGeometryHelper.MaximumExportHatchLines;
+
+    /// <summary>Maximum expanded block references in the exported document; excess instances are skipped and reported.</summary>
+    public long MaximumExpandedBlockInstances { get; init; } = CadExportGeometryHelper.MaximumExpandedBlockInstances;
 }
 
 /// <summary>
@@ -92,6 +98,8 @@ public sealed class CadSvgExporter
         private readonly Dictionary<BlockId, CadEntity[]> _orderedBlocks = [];
         private readonly HashSet<BlockId> _activeBlocks = [];
         private int _defCounter;
+        private int _remainingHatchLines = Math.Max(0, options.MaximumHatchLines);
+        private long _expandedBlockInstances;
         private CadMatrixD _toSvg = CadMatrixD.Identity;
         private CadColor _paperColor = CadColor.White;
 
@@ -113,7 +121,7 @@ public sealed class CadSvgExporter
             else
             {
                 var bounds = CadExportGeometryHelper.ComputeContentBounds(document, options.OwnerBlockId);
-                var margin = Math.Max(0.0, options.MarginMm);
+                var margin = double.IsFinite(options.MarginMm) ? Math.Max(0.0, options.MarginMm) : 10.0;
                 if (bounds.IsEmpty)
                     bounds = CadRectD.FromXYWH(0, 0, 100, 100);
                 widthMm = Math.Max(1.0, bounds.Width + margin * 2);
@@ -249,6 +257,12 @@ public sealed class CadSvgExporter
                 {
                     return;
                 }
+                if (_expandedBlockInstances >= Math.Max(0L, options.MaximumExpandedBlockInstances))
+                {
+                    report.Add(CadExportReport.BlockExpansionLimitKey);
+                    return;
+                }
+                _expandedBlockInstances++;
                 var childMatrix = CadBlockTransform.Create(def, blockRef) * transform;
                 WriteBlock(def.Id, childMatrix, referenceStyle, depth + 1, groupByLayer: false);
                 return;
@@ -458,9 +472,26 @@ public sealed class CadSvgExporter
             CadMatrixD frameTransform,
             bool evenOdd)
         {
-            var families = CadExportGeometryHelper.BuildHatchFamilies(frameBounds, pattern, hatch);
+            if (_remainingHatchLines <= 0)
+            {
+                report.Add(CadExportReport.FillOmittedKey);
+                return;
+            }
+            // Built as it would be with the whole budget left: a fill that no longer fits is left out and reported,
+            // not drawn with fewer lines, which looked like another pattern and depended on the draw order.
+            var families = CadExportGeometryHelper.BuildHatchFamilies(frameBounds, pattern, hatch, CadExportGeometryHelper.MaximumLinesPerHatchFamily);
             if (families.Count == 0)
                 return;
+
+            var totalSegments = 0;
+            foreach (var family in families)
+                totalSegments += family.Segments.Count;
+            if (totalSegments > _remainingHatchLines)
+            {
+                report.Add(CadExportReport.FillOmittedKey);
+                return;
+            }
+            _remainingHatchLines -= totalSegments;
 
             var clipId = NextDefId("hatch");
             writer.WriteStartElement("defs");
@@ -609,8 +640,11 @@ public sealed class CadSvgExporter
 
         private static string FormatFontFamily(string family)
         {
-            var name = CadExportGeometryHelper.SanitizeXml(family).Replace("'", "", StringComparison.Ordinal)
-                .Replace("\"", "", StringComparison.Ordinal).Trim();
+            var name = CadExportGeometryHelper.SanitizeXml(family)
+                .Replace("\\", "", StringComparison.Ordinal)
+                .Replace("'", "", StringComparison.Ordinal)
+                .Replace("\"", "", StringComparison.Ordinal)
+                .Trim();
             return name.Length == 0 ? "sans-serif" : $"'{name}', sans-serif";
         }
 
@@ -646,10 +680,10 @@ public sealed class CadSvgExporter
             byte[] png;
             try
             {
-                // Image pixels are stored bottom row first (as the screen and the print page draw them).
+                // Image pixels are stored premultiplied BGRA32 bottom row first (as Direct2D draws them).
                 png = CadPngWriter.EncodeBgra32(
                     image.PixelMemory.Span, image.PixelWidth, image.PixelHeight, image.Stride,
-                    premultipliedAlpha: false, bottomUp: true);
+                    premultipliedAlpha: true, bottomUp: true);
             }
             catch (ArgumentException)
             {
@@ -774,12 +808,30 @@ public sealed class CadSvgExporter
 
         private void WriteDashArray(double[] dashes)
         {
+            var maxDash = 0.0;
+            foreach (var dash in dashes)
+            {
+                if (double.IsFinite(dash) && dash > maxDash)
+                    maxDash = dash;
+            }
+            if (!(maxDash > 0))
+                return;
+            var decimals = maxDash < 0.001
+                ? Math.Clamp(4 - (int)Math.Floor(Math.Log10(maxDash)), 4, CadExportGeometryHelper.MaximumDecimals)
+                : 4;
+            // Avoid emitting an all-zero dasharray when a sub-precision dash rounds to 0 at MaximumDecimals.
+            if (maxDash < 0.5 * Math.Pow(10.0, -decimals))
+                return;
             writer.WriteStartAttribute("stroke-dasharray");
             for (var i = 0; i < dashes.Length; i++)
             {
                 if (i > 0)
                     writer.WriteString(" ");
-                WriteNumber(dashes[i]);
+                var safe = double.IsFinite(dashes[i]) && dashes[i] > 0 ? dashes[i] : 0.0;
+                if (decimals > 4)
+                    WriteFactor(safe, decimals);
+                else
+                    WriteNumber(safe);
             }
             writer.WriteEndAttribute();
         }

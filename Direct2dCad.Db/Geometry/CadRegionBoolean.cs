@@ -174,24 +174,69 @@ public static class CadRegionBoolean
             token.ThrowIfCancellationRequested();
             var loop = new List<CadPlanarPrimitive> { boundary[0] };
             boundary.RemoveAt(0);
-            while (!CadGeometryTolerance.Coincident(loop[^1].End, loop[0].Start))
+            while (loop.Count > 0 && !CadGeometryTolerance.Coincident(loop[^1].End, loop[0].Start))
             {
                 token.ThrowIfCancellationRequested();
                 var last = loop[^1];
-                var tangent = Tangent(last, 1);
-                var candidates = boundary.Select((p, i) => (p, i)).Where(x => CadGeometryTolerance.Coincident(x.p.Start, last.End))
-                    .OrderBy(
-                        x => CadPlanarPrimitive.PositiveAngle(Math.Atan2(CadPlanarGeometry.Cross(tangent, Tangent(x.p, 0)), tangent.Dot(Tangent(x.p, 0)))))
-                    .ToArray();
-                if (candidates.Length == 0)
+                var back = Tangent(last, 1) * -1;
+                var bestIndex = -1;
+                var bestAngle = double.NegativeInfinity;
+                var bestLookaheadAngle = double.NegativeInfinity;
+                for (var i = 0; i < boundary.Count; i++)
+                {
+                    var candidate = boundary[i];
+                    if (!CadGeometryTolerance.Coincident(candidate.Start, last.End))
+                        continue;
+                    var outTangent = Tangent(candidate, 0);
+                    var angle = LeftTurnAngleFromBack(back, outTangent);
+                    var lookahead = (candidate.At(0.05) - candidate.Start).Normalize();
+                    var lookaheadAngle = lookahead.Length > 0 ? LeftTurnAngleFromBack(back, lookahead) : angle;
+                    if (bestIndex < 0 ||
+                        angle > bestAngle + 1e-9 ||
+                        (Math.Abs(angle - bestAngle) <= 1e-9 && lookaheadAngle > bestLookaheadAngle))
+                    {
+                        bestIndex = i;
+                        bestAngle = angle;
+                        bestLookaheadAngle = lookaheadAngle;
+                    }
+                }
+                if (bestIndex < 0)
                     throw new InvalidOperationException("Could not close the result boundary within geometry tolerance.");
-                loop.Add(candidates[0].p);
-                boundary.RemoveAt(candidates[0].i);
+                var chosen = boundary[bestIndex];
+                boundary.RemoveAt(bestIndex);
+                loop.Add(chosen);
+
+                // If the path revisits an intermediate vertex (e.g., vertex-touching lobes or a hole touching an
+                // outer boundary), peel off the inner simple cycle immediately instead of merging into a figure-8.
+                for (var k = 1; k < loop.Count; k++)
+                {
+                    if (CadGeometryTolerance.Coincident(chosen.End, loop[k].Start))
+                    {
+                        var cycle = loop.GetRange(k, loop.Count - k);
+                        loop.RemoveRange(k, loop.Count - k);
+                        contours.Add(new CadRegionContour(cycle));
+                        break;
+                    }
+                }
             }
-            contours.Add(new CadRegionContour(loop));
+            if (loop.Count > 0)
+                contours.Add(new CadRegionContour(loop));
         }
         return contours.AsReadOnly();
     }
+
+    private static double LeftTurnAngleFromBack(CadVectorD back, CadVectorD outgoing)
+    {
+        var cross = CadPlanarGeometry.Cross(back, outgoing);
+        var dot = back.Dot(outgoing);
+        // Exact reversal stays at 0 (lowest priority) instead of wrapping negative-zero noise to 2*pi.
+        if (Math.Abs(cross) <= 1e-12 && dot > 0)
+            return 0.0;
+        return CadPlanarPrimitive.PositiveAngle(Math.Atan2(cross, dot));
+    }
+
+    private static double PointTolerance(CadPointD point) =>
+        CadGeometryTolerance.For(Math.Max(Math.Abs(point.X), Math.Abs(point.Y))) * 4;
 
     private static void ValidateSimple(IReadOnlyList<CadRegionContour> contours, CancellationToken token)
     {
@@ -215,8 +260,10 @@ public static class CadRegionBoolean
                     if (!atAEnd || !atBEnd || (!adjacent && a.ci == b.ci))
                         throw new InvalidOperationException("Self-intersecting or overlapping contours cannot be used in a Boolean operation.");
                 }
-                if (CadRegionGeometry.Distance(a.p, b.p.At(.5)) <= CadGeometryTolerance.Absolute &&
-                    CadRegionGeometry.Distance(b.p, a.p.At(.5)) <= CadGeometryTolerance.Absolute)
+                var aMid = a.p.At(.5);
+                var bMid = b.p.At(.5);
+                if (CadRegionGeometry.Distance(a.p, bMid) <= PointTolerance(bMid) &&
+                    CadRegionGeometry.Distance(b.p, aMid) <= PointTolerance(aMid))
                     throw new InvalidOperationException("Overlapping boundaries within an operand are not supported.");
             }
         }
@@ -228,7 +275,8 @@ public static class CadRegionBoolean
         // Node collinear and coincident circular/elliptical overlaps at both operands' endpoints.
         foreach (var q in new[] { a.Start, a.End, b.Start, b.End })
         {
-            if (CadRegionGeometry.Distance(a, q) <= CadGeometryTolerance.Absolute && CadRegionGeometry.Distance(b, q) <= CadGeometryTolerance.Absolute)
+            var tolerance = PointTolerance(q);
+            if (CadRegionGeometry.Distance(a, q) <= tolerance && CadRegionGeometry.Distance(b, q) <= tolerance)
                 yield return q;
         }
     }

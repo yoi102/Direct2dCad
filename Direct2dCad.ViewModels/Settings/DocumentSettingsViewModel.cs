@@ -47,7 +47,14 @@ public partial class DocumentSettingsViewModel : ObservableObject, IDocumentSett
             return false;
         }
 
-        var settings = new CadViewSettings();
+        var current = _editorTab.CadDocumentViewModel.CadEditor.Document.ViewSettings;
+        var settings = new CadViewSettings
+        {
+            Snap = current.Snap,
+            BackgroundColor = current.BackgroundColor
+        };
+        settings.Grid.SnapSpacingX = current.Grid.SnapSpacingX;
+        settings.Grid.SnapSpacingY = current.Grid.SnapSpacingY;
         foreach (var section in Sections)
         {
             if (section.TryApplyTo(settings))
@@ -81,7 +88,8 @@ public partial class DocumentSettingsViewModel : ObservableObject, IDocumentSett
         var leftOrigin = left.Origin;
         var rightOrigin = right.Origin;
 
-        return left.BackgroundColor == right.BackgroundColor &&
+        return left.Snap == right.Snap &&
+               left.BackgroundColor == right.BackgroundColor &&
                leftGrid.Type == rightGrid.Type &&
                leftGrid.SpacingX == rightGrid.SpacingX &&
                leftGrid.SpacingY == rightGrid.SpacingY &&

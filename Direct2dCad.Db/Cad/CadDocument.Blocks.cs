@@ -36,12 +36,15 @@ public sealed partial class CadDocument
         block.Rename(name);
     }
 
-    public void SetBlockDefinitionBasePoint(BlockId blockId, CadPointD basePoint)
+    public void SetBlockDefinitionBasePoint(BlockId blockId, CadPointD basePoint) =>
+        _ = SetBlockDefinitionBasePointCore(blockId, basePoint);
+
+    internal IReadOnlyList<EntityId> SetBlockDefinitionBasePointCore(BlockId blockId, CadPointD basePoint)
     {
         var block = GetBlock(blockId);
         EnsureBlockCanBeEdited(block);
         block.SetBasePoint(basePoint);
-        RefreshBlockReferenceBounds();
+        return RefreshBlockReferenceBounds();
     }
 
     public bool RemoveBlockDefinition(BlockId blockId)

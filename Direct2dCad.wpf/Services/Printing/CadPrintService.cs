@@ -361,8 +361,12 @@ public sealed class CadPrintService : ICadPrintService
     {
         var baseline = ResolveBaselineTicket(selection.DriverTicket, queue.UserPrintTicket, queue.DefaultPrintTicket);
         var requested = baseline.Clone();
-        requested.PageMediaSize = selection.MediaSize; requested.PageOrientation = selection.Orientation; requested.CopyCount = selection.Copies;
-        requested.PageResolution = new PageResolution(selection.RenderDpi, selection.RenderDpi);
+        if (!selection.PreserveDriverMediaSize)
+            requested.PageMediaSize = selection.MediaSize;
+        requested.PageOrientation = selection.Orientation;
+        requested.CopyCount = selection.Copies;
+        if (!selection.PreserveDriverResolution)
+            requested.PageResolution = new PageResolution(selection.RenderDpi, selection.RenderDpi);
         return queue.MergeAndValidatePrintTicket(baseline, requested).ValidatedPrintTicket;
     }
 
@@ -443,28 +447,27 @@ public sealed class CadPrintService : ICadPrintService
             Orientation = choice.Orientation is PageOrientation.Landscape or PageOrientation.Portrait ? choice.Orientation.Value : selection.Orientation,
             Copies = choice.Copies is { } copies && copies > 0 ? Math.Clamp(copies, 1, 999) : selection.Copies,
             RenderDpi = choice.Dpi is { } dpi ? Math.Clamp(dpi, MinimumRenderDpi, MaximumRenderDpi) : selection.RenderDpi,
+            PreserveDriverResolution = choice.Dpi is null,
             ValidatedTicket = null,
             Placement = null
         };
 
     /// <summary>
-    /// The validated page as the preview shows it: the shared print page's pixels over the page and the whole range
-    /// (which may run off the paper), tinted where the printable area clips it, with the paper's edge and the
-    /// printable area outlined on top.
+    /// The validated page as the preview shows it: the shared print page's pixels over the paper,
+    /// tinted where the printable area clips it, with the paper's edge and the printable area outlined on top.
     /// </summary>
     internal static ImageSource CreatePagePreview(CadPrintRequest request, CadRectD range, CadPrintPreviewSelection selection)
     {
         var placement = selection.Placement ?? throw new InvalidOperationException("Missing print placement.");
         var page = new Rect(0, 0, selection.PageWidth, selection.PageHeight);
         var printable = ToRect(placement.Printable);
-        var area = Rect.Union(page, ToRect(placement.Output));
         var pixels = CreateBitmap(CadPrintPages.RenderPreview(
-            request, range, placement, CadRectD.FromXYWH(area.X, area.Y, area.Width, area.Height)));
+            request, range, placement, CadRectD.FromXYWH(page.X, page.Y, page.Width, page.Height)));
         var drawing = new DrawingGroup();
         using (var context = drawing.Open())
         {
-            context.DrawImage(pixels, area);
-            var outside = Geometry.Combine(new RectangleGeometry(area), new RectangleGeometry(printable), GeometryCombineMode.Exclude, null);
+            context.DrawImage(pixels, page);
+            var outside = Geometry.Combine(new RectangleGeometry(page), new RectangleGeometry(printable), GeometryCombineMode.Exclude, null);
             context.DrawGeometry(new SolidColorBrush(Color.FromArgb(45, 205, 92, 92)), null, outside);
             context.DrawRectangle(null, new Pen(Brushes.SlateGray, .6), page);
             context.DrawRectangle(null, new Pen(Brushes.IndianRed, .8) { DashStyle = DashStyles.Dash }, printable);

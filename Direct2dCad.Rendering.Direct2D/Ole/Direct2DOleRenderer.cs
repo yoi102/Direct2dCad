@@ -529,14 +529,14 @@ internal sealed class Direct2DOleRenderer(
         CadViewport viewport,
         Matrix3x2 transform)
     {
-        if (!TryResolveDestinations(bounds, viewport, transform, out var full, out var visible))
+        if (!TryResolveDestinations(bounds, viewport, transform, out var full, out var visible, out var renderWidth, out var renderHeight))
             return;
 
-        var size = ResolveRenderSize(context, full.Right - full.Left, full.Bottom - full.Top);
+        var size = ResolveRenderSize(context, renderWidth, renderHeight);
         if (_cache.TryGetValue(key, size.Width, size.Height, out var active) &&
             active.CanReuseFor(size.Width, size.Height))
         {
-            var visibleTiles = ResolveVisibleTiles(full, visible, active);
+            var visibleTiles = ResolveVisibleTiles(bounds, transform, full, visible, active);
             if (TryPopulateTiles(context, key, bytes, active, visibleTiles))
             {
                 active.MarkTilesUsed(visibleTiles, _cache.Frame);
@@ -548,7 +548,7 @@ internal sealed class Direct2DOleRenderer(
         }
 
         var replacement = new Direct2DOleBitmapCache.Entry(size.Width, size.Height);
-        var replacementTiles = ResolveVisibleTiles(full, visible, replacement);
+        var replacementTiles = ResolveVisibleTiles(bounds, transform, full, visible, replacement);
         if (!TryPopulateTiles(context, key, bytes, replacement, replacementTiles))
         {
             replacement.Dispose();
@@ -604,19 +604,20 @@ internal sealed class Direct2DOleRenderer(
         bool allowDraw)
     {
         allowDraw &= !_suppressDrawDuringFrame;
-        if (!TryResolveDestinations(bounds, viewport, context.Transform, out var full, out var visible))
+        var transform = context.Transform;
+        if (!TryResolveDestinations(bounds, viewport, transform, out var full, out var visible, out var renderWidth, out var renderHeight))
             return false;
 
-        var size = ResolveRenderSize(context, full.Right - full.Left, full.Bottom - full.Top);
+        var size = ResolveRenderSize(context, renderWidth, renderHeight);
         if (!_cache.TryGetValue(key, size.Width, size.Height, out var active))
         {
             if (!allowDraw)
             {
-                Defer(key, bounds, bytes, viewport, context.Transform, size);
+                Defer(key, bounds, bytes, viewport, transform, size);
                 return _deferredTiles.ContainsKey((key, size.Width, size.Height));
             }
             var initial = new Direct2DOleBitmapCache.Entry(size.Width, size.Height);
-            var tiles = ResolveVisibleTiles(full, visible, initial);
+            var tiles = ResolveVisibleTiles(bounds, transform, full, visible, initial);
             if (!TryPopulateTiles(context, key, bytes, initial, tiles))
             {
                 initial.Dispose();
@@ -625,29 +626,29 @@ internal sealed class Direct2DOleRenderer(
 
             SetCacheEntry(key, initial);
             RetireDisplaced();
-            DrawTiles(context, full, initial, tiles, opacity);
+            DrawTiles(context, bounds, initial, tiles, opacity);
             return false;
         }
 
         if (active.CanReuseFor(size.Width, size.Height))
         {
-            var tiles = ResolveVisibleTiles(full, visible, active);
+            var tiles = ResolveVisibleTiles(bounds, transform, full, visible, active);
             if (ContainsAllTiles(active, tiles))
             {
-                DrawTiles(context, full, active, tiles, opacity);
+                DrawTiles(context, bounds, active, tiles, opacity);
                 active.MarkTilesUsed(tiles, _cache.Frame);
                 return false;
             }
 
             if (!allowDraw)
             {
-                DrawTiles(context, full, active, tiles, opacity);
-                Defer(key, bounds, bytes, viewport, context.Transform, size);
+                DrawTiles(context, bounds, active, tiles, opacity);
+                Defer(key, bounds, bytes, viewport, transform, size);
                 return false;
             }
 
             _ = TryPopulateTiles(context, key, bytes, active, tiles);
-            DrawTiles(context, full, active, tiles, opacity);
+            DrawTiles(context, bounds, active, tiles, opacity);
             active.MarkTilesUsed(tiles, _cache.Frame);
             return false;
         }
@@ -656,24 +657,24 @@ internal sealed class Direct2DOleRenderer(
         {
             DrawTiles(
                 context,
-                full,
+                bounds,
                 active,
-                ResolveVisibleTiles(full, visible, active),
+                ResolveVisibleTiles(bounds, transform, full, visible, active),
                 opacity);
-            Defer(key, bounds, bytes, viewport, context.Transform, size);
+            Defer(key, bounds, bytes, viewport, transform, size);
             return false;
         }
 
         var replacement = new Direct2DOleBitmapCache.Entry(size.Width, size.Height);
-        var replacementTiles = ResolveVisibleTiles(full, visible, replacement);
+        var replacementTiles = ResolveVisibleTiles(bounds, transform, full, visible, replacement);
         if (!TryPopulateTiles(context, key, bytes, replacement, replacementTiles))
         {
             replacement.Dispose();
             DrawTiles(
                 context,
-                full,
+                bounds,
                 active,
-                ResolveVisibleTiles(full, visible, active),
+                ResolveVisibleTiles(bounds, transform, full, visible, active),
                 opacity);
             return false;
         }
@@ -682,7 +683,7 @@ internal sealed class Direct2DOleRenderer(
         // lives until the frame completes.
         SetCacheEntry(key, replacement);
         RetireDisplaced();
-        DrawTiles(context, full, replacement, replacementTiles, opacity);
+        DrawTiles(context, bounds, replacement, replacementTiles, opacity);
         return false;
     }
 
@@ -761,17 +762,30 @@ internal sealed class Direct2DOleRenderer(
 
     private static bool DrawTiles(
         ID2D1DeviceContext context,
-        RawRectF full,
+        CadRectD bounds,
         Direct2DOleBitmapCache.Entry entry,
         IReadOnlySet<Direct2DOleBitmapCache.TileKey> tiles,
         double opacity)
     {
         var drew = false;
+        var resolvedOpacity = ToOpacity(opacity);
+        // Draw in the OLE object's local Y-down frame under the active world/block/viewport transform
+        // so rotations, mirrors and large world offsets stay exact.
+        var localTransform =
+            CadMatrixD.CreateScale(1.0, -1.0) *
+            CadMatrixD.CreateTranslation(bounds.MinX, bounds.MaxY);
+        using var scope = Direct2DCoordinateSystem.Push(context, localTransform);
         foreach (var key in tiles)
         {
             if (!entry.Tiles.TryGetValue(key, out var bitmap))
                 continue;
-            DrawBitmapInDeviceSpace(context, bitmap, CreateTileDestination(full, entry, key), opacity);
+            context.DrawBitmap(
+                bitmap,
+                CreateTileLocalDestination(bounds, entry, key),
+                resolvedOpacity,
+                InterpolationMode.Linear,
+                null,
+                null);
             drew = true;
         }
         return drew;
@@ -782,59 +796,37 @@ internal sealed class Direct2DOleRenderer(
         CadViewport viewport,
         Matrix3x2 transform,
         out RawRectF full,
-        out RawRectF visible)
+        out RawRectF visible,
+        out float renderWidth,
+        out float renderHeight)
     {
         full = default;
         visible = default;
+        renderWidth = 0f;
+        renderHeight = 0f;
         if (bounds.IsEmpty)
             return false;
-        full = TransformWorldBoundsToDeviceRect(bounds, transform);
+        var topLeft = Vector2.Transform(new Vector2((float)bounds.MinX, (float)bounds.MaxY), transform);
+        var topRight = Vector2.Transform(new Vector2((float)bounds.MaxX, (float)bounds.MaxY), transform);
+        var bottomLeft = Vector2.Transform(new Vector2((float)bounds.MinX, (float)bounds.MinY), transform);
+        var bottomRight = Vector2.Transform(new Vector2((float)bounds.MaxX, (float)bounds.MinY), transform);
+        renderWidth = Vector2.Distance(topLeft, topRight);
+        renderHeight = Vector2.Distance(topLeft, bottomLeft);
+        if (!float.IsFinite(renderWidth) || !float.IsFinite(renderHeight) ||
+            renderWidth <= 0f || renderHeight <= 0f)
+        {
+            return false;
+        }
+
+        var minX = MathF.Min(MathF.Min(topLeft.X, topRight.X), MathF.Min(bottomLeft.X, bottomRight.X));
+        var minY = MathF.Min(MathF.Min(topLeft.Y, topRight.Y), MathF.Min(bottomLeft.Y, bottomRight.Y));
+        var maxX = MathF.Max(MathF.Max(topLeft.X, topRight.X), MathF.Max(bottomLeft.X, bottomRight.X));
+        var maxY = MathF.Max(MathF.Max(topLeft.Y, topRight.Y), MathF.Max(bottomLeft.Y, bottomRight.Y));
+        full = new RawRectF(minX, minY, maxX, maxY);
         if (full.Right <= full.Left || full.Bottom <= full.Top)
             return false;
         visible = IntersectRects(full, new RawRectF(0, 0, (float)viewport.ViewWidth, (float)viewport.ViewHeight));
         return visible.Right > visible.Left && visible.Bottom > visible.Top;
-    }
-
-    private static void DrawBitmapInDeviceSpace(
-        ID2D1DeviceContext context,
-        ID2D1Bitmap bitmap,
-        RawRectF destination,
-        double opacity)
-    {
-        var transform = context.Transform;
-        context.Transform = Matrix3x2.Identity;
-        try
-        {
-            context.DrawBitmap(bitmap, destination, ToOpacity(opacity), InterpolationMode.Linear, null, null);
-        }
-        finally
-        {
-            context.Transform = transform;
-        }
-    }
-
-    private static RawRectF TransformWorldBoundsToDeviceRect(CadRectD bounds, Matrix3x2 transform)
-    {
-        Span<Vector2> points =
-        [
-            Vector2.Transform(new Vector2((float)bounds.MinX, (float)bounds.MaxY), transform),
-            Vector2.Transform(new Vector2((float)bounds.MaxX, (float)bounds.MaxY), transform),
-            Vector2.Transform(new Vector2((float)bounds.MinX, (float)bounds.MinY), transform),
-            Vector2.Transform(new Vector2((float)bounds.MaxX, (float)bounds.MinY), transform)
-        ];
-        var minX = points[0].X;
-        var minY = points[0].Y;
-        var maxX = minX;
-        var maxY = minY;
-        for (var index = 1; index < points.Length; index++)
-        {
-            minX = Math.Min(minX, points[index].X);
-            minY = Math.Min(minY, points[index].Y);
-            maxX = Math.Max(maxX, points[index].X);
-            maxY = Math.Max(maxY, points[index].Y);
-        }
-
-        return new RawRectF(minX, minY, maxX, maxY);
     }
 
     private ReadOnlyMemory<byte> GetEntityBytes(CadOleObject ole)
@@ -890,16 +882,58 @@ internal sealed class Direct2DOleRenderer(
     }
 
     private IReadOnlySet<Direct2DOleBitmapCache.TileKey> ResolveVisibleTiles(
+        CadRectD bounds,
+        Matrix3x2 transform,
         RawRectF full,
         RawRectF visible,
         Direct2DOleBitmapCache.Entry entry)
     {
-        var width = full.Right - full.Left;
-        var height = full.Bottom - full.Top;
-        var minX = Math.Clamp((int)Math.Floor((visible.Left - full.Left) / width * entry.PixelWidth), 0, entry.PixelWidth - 1);
-        var minY = Math.Clamp((int)Math.Floor((visible.Top - full.Top) / height * entry.PixelHeight), 0, entry.PixelHeight - 1);
-        var maxX = Math.Clamp((int)Math.Ceiling((visible.Right - full.Left) / width * entry.PixelWidth), minX + 1, entry.PixelWidth);
-        var maxY = Math.Clamp((int)Math.Ceiling((visible.Bottom - full.Top) / height * entry.PixelHeight), minY + 1, entry.PixelHeight);
+        int minX, minY, maxX, maxY;
+        var localToDevice =
+            CadMatrixD.CreateScale(1.0, -1.0) *
+            CadMatrixD.CreateTranslation(bounds.MinX, bounds.MaxY) *
+            Direct2DCoordinateSystem.FromNative(transform);
+        var determinant = localToDevice.M11 * localToDevice.M22 - localToDevice.M12 * localToDevice.M21;
+        if (Math.Abs(determinant) > 1e-12 && bounds.Width > 0 && bounds.Height > 0)
+        {
+            var minU = double.PositiveInfinity;
+            var minV = double.PositiveInfinity;
+            var maxU = double.NegativeInfinity;
+            var maxV = double.NegativeInfinity;
+            Span<(double X, double Y)> corners =
+            [
+                (visible.Left, visible.Top),
+                (visible.Right, visible.Top),
+                (visible.Left, visible.Bottom),
+                (visible.Right, visible.Bottom)
+            ];
+            for (var index = 0; index < corners.Length; index++)
+            {
+                var dx = corners[index].X - localToDevice.OffsetX;
+                var dy = corners[index].Y - localToDevice.OffsetY;
+                var u = (dx * localToDevice.M22 - dy * localToDevice.M21) / determinant;
+                var v = (-dx * localToDevice.M12 + dy * localToDevice.M11) / determinant;
+                minU = Math.Min(minU, u);
+                minV = Math.Min(minV, v);
+                maxU = Math.Max(maxU, u);
+                maxV = Math.Max(maxV, v);
+            }
+
+            minX = Math.Clamp((int)Math.Floor(minU / bounds.Width * entry.PixelWidth), 0, entry.PixelWidth - 1);
+            minY = Math.Clamp((int)Math.Floor(minV / bounds.Height * entry.PixelHeight), 0, entry.PixelHeight - 1);
+            maxX = Math.Clamp((int)Math.Ceiling(maxU / bounds.Width * entry.PixelWidth), minX + 1, entry.PixelWidth);
+            maxY = Math.Clamp((int)Math.Ceiling(maxV / bounds.Height * entry.PixelHeight), minY + 1, entry.PixelHeight);
+        }
+        else
+        {
+            var width = full.Right - full.Left;
+            var height = full.Bottom - full.Top;
+            minX = Math.Clamp((int)Math.Floor((visible.Left - full.Left) / width * entry.PixelWidth), 0, entry.PixelWidth - 1);
+            minY = Math.Clamp((int)Math.Floor((visible.Top - full.Top) / height * entry.PixelHeight), 0, entry.PixelHeight - 1);
+            maxX = Math.Clamp((int)Math.Ceiling((visible.Right - full.Left) / width * entry.PixelWidth), minX + 1, entry.PixelWidth);
+            maxY = Math.Clamp((int)Math.Ceiling((visible.Bottom - full.Top) / height * entry.PixelHeight), minY + 1, entry.PixelHeight);
+        }
+
         _visibleTileKeys.Clear();
         for (var row = minY / TilePixelSide; row <= (maxY - 1) / TilePixelSide; row++)
             for (var column = minX / TilePixelSide; column <= (maxX - 1) / TilePixelSide; column++)
@@ -920,8 +954,8 @@ internal sealed class Direct2DOleRenderer(
         return true;
     }
 
-    private static RawRectF CreateTileDestination(
-        RawRectF full,
+    private static RawRectF CreateTileLocalDestination(
+        CadRectD bounds,
         Direct2DOleBitmapCache.Entry entry,
         Direct2DOleBitmapCache.TileKey key)
     {
@@ -929,13 +963,11 @@ internal sealed class Direct2DOleRenderer(
         var y = key.Row * TilePixelSide;
         var width = Math.Min(TilePixelSide, entry.PixelWidth - x);
         var height = Math.Min(TilePixelSide, entry.PixelHeight - y);
-        var destinationWidth = full.Right - full.Left;
-        var destinationHeight = full.Bottom - full.Top;
         return new RawRectF(
-            full.Left + x / (float)entry.PixelWidth * destinationWidth,
-            full.Top + y / (float)entry.PixelHeight * destinationHeight,
-            full.Left + (x + width) / (float)entry.PixelWidth * destinationWidth,
-            full.Top + (y + height) / (float)entry.PixelHeight * destinationHeight);
+            (float)(x / (double)entry.PixelWidth * bounds.Width),
+            (float)(y / (double)entry.PixelHeight * bounds.Height),
+            (float)((x + width) / (double)entry.PixelWidth * bounds.Width),
+            (float)((y + height) / (double)entry.PixelHeight * bounds.Height));
     }
 
     private static RawRectF IntersectRects(RawRectF left, RawRectF right)

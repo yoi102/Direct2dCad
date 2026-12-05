@@ -52,7 +52,7 @@
                 <TextBox Style="{DynamicResource PropertyTextEditor}" AutomationProperties.Name="{I18N {x:Static r:LangKeys.LineWeight}}" IsReadOnly="True"
                          Text="{Binding LineWeight, Mode=OneWay, StringFormat=F3}"
                          Visibility="{Binding LineWeightControlsEnabled, Converter={x:Static cv:DefaultToVisibilityConverter.CollapsedInstance}}" />
-                            <CheckBox Style="{DynamicResource PropertyCheckBox}" FontSize="12" MinHeight="24" VerticalAlignment="Center" Content="{I18N {x:Static r:LangKeys.ByLayer}}" IsChecked="{Binding UseByLayerLineWeight, Mode=TwoWay}" IsThreeState="True" />
+                            <CheckBox Style="{DynamicResource PropertyCheckBox}" FontSize="12" MinHeight="24" VerticalAlignment="Center" Content="{I18N {x:Static r:LangKeys.ByLayer}}" IsChecked="{Binding UseByLayerLineWeight, Mode=TwoWay}" IsThreeState="False" />
                         </StackPanel>
                     </Grid>
                     <property:StrokeStylePropertySection ViewModel="{Binding}" Visibility="{Binding SupportsStrokeStyle, Converter={StaticResource BooleanToVisibilityConverter}}" />
@@ -108,7 +108,7 @@
                     </StackPanel>
                     <StackPanel Grid.Row="1" Grid.ColumnSpan="2" IsEnabled="{Binding IsEditable, Mode=OneWay}">
                         <TextBlock Margin="0,0,0,3" FontStyle="Italic" Opacity="0.7" Text="{I18N {x:Static r:LangKeys.MultipleValues}}" Visibility="{Binding HasMixedVisibility, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                        <CheckBox Style="{DynamicResource PropertyCheckBox}" FontSize="12" MinHeight="24" Content="{I18N {x:Static r:LangKeys.Visible}}" IsChecked="{Binding IsVisible, Mode=TwoWay}" IsThreeState="True" />
+                        <CheckBox Style="{DynamicResource PropertyCheckBox}" FontSize="12" MinHeight="24" Content="{I18N {x:Static r:LangKeys.Visible}}" IsChecked="{Binding IsVisible, Mode=TwoWay}" IsThreeState="False" />
                     </StackPanel>
                     <StackPanel Grid.Row="2" Grid.ColumnSpan="2">
                         <TextBlock Margin="0,0,0,3" FontStyle="Italic" Opacity="0.7" Text="{I18N {x:Static r:LangKeys.MultipleValues}}" Visibility="{Binding HasMixedLock, Converter={StaticResource BooleanToVisibilityConverter}}" />

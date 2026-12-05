@@ -148,16 +148,17 @@ public partial class CadDocumentViewModel
                 finally { _loadingDimension = false; }
             }
         }
-        foreach (var name in new[]
-        {
-            nameof(IsDimensionTool),
-            nameof(IsDimensionContext),
-            nameof(HasSelectedDimension),
-            nameof(DimensionAssociationDisplay),
-            nameof(CanEditDimensionParameters)
-        })
+        foreach (var name in DimensionContextPropertyNames)
             OnPropertyChanged(name);
     }
+    private static readonly string[] DimensionContextPropertyNames =
+    [
+        nameof(IsDimensionTool),
+        nameof(IsDimensionContext),
+        nameof(HasSelectedDimension),
+        nameof(DimensionAssociationDisplay),
+        nameof(CanEditDimensionParameters)
+    ];
     private void BeginDimension(CadCanvasToolMode mode)
     {
         _dimensionAnchors.Clear();

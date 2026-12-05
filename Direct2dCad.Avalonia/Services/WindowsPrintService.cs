@@ -55,10 +55,8 @@ internal sealed class WindowsPrintService(IMainWindowAccessor windows) : ICadPri
             // What the job needs, copied now: the preview and its DEVMODE close with this method; the job runs on.
             var bounds = preview.Bounds;
             var placement = CadPrintPlacement.Calculate(bounds, preview.Printable, preview.Scaling, preview.Percent);
-            var (printerName, pageWidth, pageHeight, dpi) = (preview.Printer.Name, preview.PageWidth, preview.PageHeight, preview.Dpi);
-            var mode = preview.Printer.Mode;
-            var devMode = new byte[(ushort)Marshal.ReadInt16(mode, 68) + (ushort)Marshal.ReadInt16(mode, 70)];
-            Marshal.Copy(mode, devMode, 0, devMode.Length);
+            var (printerName, pageWidth, pageHeight, dpi) = (preview.Printer.Name, preview.PageWidth, preview.PageHeight, preview.ResolvedDpi);
+            var devMode = preview.Printer.CopyDevModeBytes();
             return await CadPrintJobs.StartAsync(onSubmitted =>
             {
                 var jobMode = Marshal.AllocHGlobal(devMode.Length);

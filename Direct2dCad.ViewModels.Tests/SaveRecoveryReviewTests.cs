@@ -84,6 +84,28 @@ public sealed class SaveRecoveryReviewTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveForToolWithExplicitCurrentPathWithoutOverwriteRefusesToOverwriteExistingFile()
+    {
+        using var context = new CadToolboxTestContext();
+        var original = Path.Combine(_directory, "open-drawing.d2cad");
+        context.Document.CadEditor.AddLine(default, new(10, 0));
+        new CadDocumentStorage().Save(context.Document.CadEditor.Document, original);
+        using var tab = context.CreateEditorTab(new RecordingDialogService(), new RecordingFileDialogs(), new CadDocumentStorage());
+        tab.Load(new CadDocumentStorage().Load(original), original);
+
+        // Mutate in memory; passing the open document's own path without overwrite=true must NOT silently overwrite it.
+        tab.CadDocumentViewModel.CadEditor.AddLine(new(0, 5), new(20, 5));
+        await Assert.ThrowsAsync<CadFileConflictException>(() => tab.SaveForToolAsync(original, new(), default));
+        Assert.True(tab.IsModified);
+        Assert.Single(new CadDocumentStorage().Load(original).Entities);
+
+        // Explicit overwrite=true succeeds.
+        Assert.True(await tab.SaveForToolAsync(original, new(Overwrite: true), default));
+        Assert.False(tab.IsModified);
+        Assert.Equal(2, new CadDocumentStorage().Load(original).Entities.Count);
+    }
+
+    [Fact]
     public async Task SavingADrawingRemovesTheCopiesACrashedSessionLeftOfIt()
     {
         using var context = new CadToolboxTestContext();

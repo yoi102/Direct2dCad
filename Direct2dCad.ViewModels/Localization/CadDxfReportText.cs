@@ -44,6 +44,7 @@ public static class CadDxfReportText
         ["Shape text"] = LangKeys.L10nDxfShapeText,
         ["Raster image"] = LangKeys.L10nDxfRasterImage,
         ["OLE object"] = LangKeys.L10nDxfOleObject,
+        ["Block expansion limit reached"] = LangKeys.L10nExportBlockLimit,
         ["Path with spline segments"] = LangKeys.L10nDxfSplinePath
     };
 
