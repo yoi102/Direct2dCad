@@ -1,6 +1,6 @@
 param(
-    [string]$ReleaseVersion = '0.2.1',
-    [string]$InstallerVersion = '1.1.1',
+    [string]$ReleaseVersion = '0.2.2',
+    [string]$InstallerVersion = '1.1.2',
     [switch]$SkipValidation,
     [switch]$HeadlessValidation,
     # Only for hosts without a physical GPU (hosted CI runners): -HeadlessValidation alone still checks the GPU path,

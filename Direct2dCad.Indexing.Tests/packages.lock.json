@@ -131,7 +131,7 @@
       "direct2dcad.indexing": {
         "type": "Project",
         "dependencies": {
-          "Direct2dCad.Db": "[0.2.1, )"
+          "Direct2dCad.Db": "[0.2.2, )"
         }
       },
       "StronglyTypedId": {

@@ -1,4 +1,4 @@
-param([string]$OutputDirectory='TestResults/local-package',[string]$Version='0.2.1')
+param([string]$OutputDirectory='TestResults/local-package',[string]$Version='0.2.2')
 $ErrorActionPreference='Stop'
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $packageRoot=[IO.Path]::GetFullPath((Join-Path $repoRoot $OutputDirectory))
