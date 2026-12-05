@@ -17,12 +17,14 @@ $publish = Join-Path $artifactRoot ('avalonia-native-' + [Guid]::NewGuid().ToStr
 $validation = Join-Path $artifactRoot 'avalonia-native-validation'
 $archive = Join-Path $artifactRoot 'Direct2dCad-Avalonia-win-x64.zip'
 New-Item -ItemType Directory -Force -Path $artifactRoot, $validation | Out-Null
-# NativeAOT stores string literals as UTF-16; the harness's command-line switches exist only in a smoke build.
+# NativeAOT stores string literals as UTF-16. The markers are literals that only the harness's code (inside
+# SMOKE_TESTS) contains; the launch switches themselves are not markers, because the shared start-file parser
+# names them to refuse opening a drawing passed beside a diagnostic switch.
 function Test-SmokeHarness([string]$Executable) {
     $bytes = [IO.File]::ReadAllBytes($Executable)
     foreach ($offset in 0, 1) {
         $text = [Text.Encoding]::Unicode.GetString($bytes, $offset, $bytes.Length - $offset)
-        if ($text.Contains('--smoke-test') -or $text.Contains('--gpu-test-offscreen')) { return $true }
+        if ($text.Contains('smoke-profile') -or $text.Contains('native-smoke.json')) { return $true }
     }
     return $false
 }
