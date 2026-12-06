@@ -4,23 +4,22 @@
     "net11.0-windows7.0": {
       "Avalonia": {
         "type": "Direct",
-        "requested": "[12.1.6, )",
-        "resolved": "12.1.6",
-        "contentHash": "juogZu7ASS2KMtSqOMa8nGJ5I1Ile/3PG3JR+tD73liDr30qgilEsqNVQw3KIXJvuFc9m3Mf9NzGWc3sQvnlXA==",
+        "requested": "[12.2.1, )",
+        "resolved": "12.2.1",
+        "contentHash": "3OeS94XuqNelXFQSQ4Sl/0P7QMdrTQtjINvoddPF8AEDCeNlN8M9Mu3q0KSPSc6xev51xv6g+HlrHfc3hp4ArA==",
         "dependencies": {
-          "Avalonia.BuildServices": "11.3.2",
-          "Avalonia.Remote.Protocol": "12.1.6",
-          "MicroCom.Runtime": "0.11.6"
+          "Avalonia.BuildServices": "12.0.0",
+          "Avalonia.Remote.Protocol": "12.2.1",
+          "MicroCom.Runtime": "0.11.7"
         }
       },
       "Avalonia.Controls.ColorPicker": {
         "type": "Direct",
-        "requested": "[12.1.6, )",
-        "resolved": "12.1.6",
-        "contentHash": "Pf5mGlKt/Y0EFT07tY6ZldyxSeGUwE5CfaWyCTjN54QUAZyzjseQB10mtutchdScuh1fszZBmXHtj2G4qYz/7Q==",
+        "requested": "[12.2.1, )",
+        "resolved": "12.2.1",
+        "contentHash": "g0eRlSTcq4fufsVP19ING5vJvCQfABHNx3A+/oMkprrQciTywl6KfTfLEyPNep+KsKznZ2MvDfDzYSqTpIdGVQ==",
         "dependencies": {
-          "Avalonia": "12.1.6",
-          "Avalonia.Remote.Protocol": "12.1.6"
+          "Avalonia": "12.2.1"
         }
       },
       "Avalonia.Controls.DataGrid": {
@@ -34,11 +33,11 @@
       },
       "Avalonia.HarfBuzz": {
         "type": "Direct",
-        "requested": "[12.1.6, )",
-        "resolved": "12.1.6",
-        "contentHash": "Y+0vG5+ObryzJl/fs1Vc25E7raOvW+inDkLU7QDxmdXgsxUq3wVx5S/k35vYn2fB9gWtFdGwSrEfLdOQev39Ag==",
+        "requested": "[12.2.1, )",
+        "resolved": "12.2.1",
+        "contentHash": "jcM+jd/Qi2Iz1dpCKbc8nLvN081UUIyORsU5TBxcURroRV2g9EWgUeJ95iPZJ8HHXuZPNuNxnD+hixGQTmFcLw==",
         "dependencies": {
-          "Avalonia": "12.1.6",
+          "Avalonia": "12.2.1",
           "HarfBuzzSharp": "8.3.1.3",
           "HarfBuzzSharp.NativeAssets.Linux": "8.3.1.3",
           "HarfBuzzSharp.NativeAssets.WebAssembly": "8.3.1.3"
@@ -46,25 +45,22 @@
       },
       "Avalonia.Headless": {
         "type": "Direct",
-        "requested": "[12.1.6, )",
-        "resolved": "12.1.6",
-        "contentHash": "xnhxqnaumfhd0i6TVQ1CCtAYJcQNZLqsNuE3UKslgaiDS5Vx4wCQ0YJ8G+eDqL4LDJOCbGF88Dzf8gDTskVvZQ==",
+        "requested": "[12.2.1, )",
+        "resolved": "12.2.1",
+        "contentHash": "yJ0oD8NXmoatTN7hXFh/pMFyu+eIFo8uyMZpqr3+Q0eGRx5bFd/0UavRgBvOjF2zZHLZy/7VLDAuo5chVk0sTg==",
         "dependencies": {
-          "Avalonia": "12.1.6",
-          "Avalonia.Fonts.Inter": "12.1.6",
-          "Avalonia.HarfBuzz": "12.1.6"
+          "Avalonia": "12.2.1",
+          "Avalonia.Fonts.Inter": "12.2.1",
+          "Avalonia.HarfBuzz": "12.2.1"
         }
       },
       "Avalonia.Skia": {
         "type": "Direct",
-        "requested": "[12.1.6, )",
-        "resolved": "12.1.6",
-        "contentHash": "6Ampu5kpbuhx/tk2aw9DF664q+fOjMjpsF6N76/lulCt/g+Tkoz4rr8dk9lsmHvOI9KQ/dmERO9MrJ5/mVDwlQ==",
+        "requested": "[12.2.1, )",
+        "resolved": "12.2.1",
+        "contentHash": "Nc7Ur/r4ILIT1/r4lRcV6kxDxBuv+sByM1Q1JK7buEZYk6C+9QaBPNjGXMvmX1ENgucfWU67F1ab/AYiE78JaA==",
         "dependencies": {
-          "Avalonia": "12.1.6",
-          "HarfBuzzSharp": "8.3.1.3",
-          "HarfBuzzSharp.NativeAssets.Linux": "8.3.1.3",
-          "HarfBuzzSharp.NativeAssets.WebAssembly": "8.3.1.3",
+          "Avalonia": "12.2.1",
           "SkiaSharp": "3.119.4",
           "SkiaSharp.NativeAssets.Linux": "3.119.4",
           "SkiaSharp.NativeAssets.WebAssembly": "3.119.4"
@@ -72,85 +68,85 @@
       },
       "Avalonia.Themes.Fluent": {
         "type": "Direct",
-        "requested": "[12.1.6, )",
-        "resolved": "12.1.6",
-        "contentHash": "CafSFU8q6I2ij7VRWy3D5qw3ObrDEOXRqIvFqVuEh7vqk1EC9ob94KYRmbHLZRsyj3Ob2xsF/tgcF5YF2uiKzQ==",
+        "requested": "[12.2.1, )",
+        "resolved": "12.2.1",
+        "contentHash": "Da+juhSGx7lg/X/JPaT/FNr+w2oGdgl+Ezc3nGn/pKBBCvl8cWFNApBbhXLVarMeKpqZQ826Bb9EF3cNc3GWMw==",
         "dependencies": {
-          "Avalonia": "12.1.6"
+          "Avalonia": "12.2.1"
         }
       },
       "Avalonia.Win32": {
         "type": "Direct",
-        "requested": "[12.1.6, )",
-        "resolved": "12.1.6",
-        "contentHash": "AZjU48WnzqNoi79bf8wHA7mxfgEi3MEv1vyn7N7HQpaegCnwh7TJ5jwrEbcwNqjP2JviXl/1H7CQ6tPbrgNw3A==",
+        "requested": "[12.2.1, )",
+        "resolved": "12.2.1",
+        "contentHash": "71/9Vf1zlgWgY75z4z51MdzuHLa20HzX0Zs9F4dPW4KqZiPaXTidXdg+ElRavl1tBLB+C7M9LK731mlrZIdkPQ==",
         "dependencies": {
-          "Avalonia": "12.1.6",
+          "Avalonia": "12.2.1",
           "Avalonia.Angle.Windows.Natives": "2.1.27548.20260419"
         }
       },
       "DialogHost.Avalonia": {
         "type": "Direct",
-        "requested": "[0.12.3, )",
-        "resolved": "0.12.3",
-        "contentHash": "vKro74xGIqug59Ku/JO7Y+qdx8Z0DRvcDRbJvQYrnII1CEbaUPLvsd1tN59XomZnsrCi8DnTANXXDvldWJlENA==",
+        "requested": "[0.12.4, )",
+        "resolved": "0.12.4",
+        "contentHash": "jRFqi8/fPhZzYsK2uV9n2GEwzxUz7jJMUAhzfxiXX6s1BSMD6bXu+yE7nK40TF3Ji/lrwUxBCpodzH/Id34Zmg==",
         "dependencies": {
           "Avalonia": "12.0.0"
         }
       },
       "Dock.Avalonia": {
         "type": "Direct",
-        "requested": "[12.1.5, )",
-        "resolved": "12.1.5",
-        "contentHash": "/U4/ZqLpI0eDt78yjeov+xUeQ/s+0wX9FzYRT625Qo+zAq4/1wFbCXIAwQvJzJrPxigqO30NmUT3aKt2kZrr/g==",
+        "requested": "[12.2.0, )",
+        "resolved": "12.2.0",
+        "contentHash": "7k/qFomU5G9wzqpDQJEQk1DonuHjzObGTwqukADlGfhkuAADg4S33mbDXqV0zkAY8Sikp8cDyWnhxhRhCbmaWA==",
         "dependencies": {
-          "Avalonia": "12.1.5",
-          "Dock.Controls.DeferredContentControl": "12.1.5",
-          "Dock.Controls.ProportionalStackPanel": "12.1.5",
-          "Dock.Controls.Recycling": "12.1.5",
-          "Dock.MarkupExtension": "12.1.5",
-          "Dock.Model": "12.1.5",
-          "Dock.Settings": "12.1.5"
+          "Avalonia": "12.2.0",
+          "Dock.Controls.DeferredContentControl": "12.2.0",
+          "Dock.Controls.ProportionalStackPanel": "12.2.0",
+          "Dock.Controls.Recycling": "12.2.0",
+          "Dock.MarkupExtension": "12.2.0",
+          "Dock.Model": "12.2.0",
+          "Dock.Settings": "12.2.0"
         }
       },
       "Dock.Avalonia.Themes.Fluent": {
         "type": "Direct",
-        "requested": "[12.1.5, )",
-        "resolved": "12.1.5",
-        "contentHash": "NNjtjyww86lKmjbFcca51uYvGzzOVHFETj9cXu1ao6/Uw/uI60dbvmVH40SyTEPRQTQ6cfKrdV7/hFCrnBJ26A==",
+        "requested": "[12.2.0, )",
+        "resolved": "12.2.0",
+        "contentHash": "9Y3maOPFRK+NRiFmyMEtHmME+hWD2E9cRpAspcBFp6MJPgaeTnIPhaCafuvhABx3YR/0wryJQ5CwuAnoc5K3lw==",
         "dependencies": {
-          "Avalonia": "12.1.5",
-          "Dock.Avalonia": "12.1.5"
+          "Avalonia": "12.2.0",
+          "Dock.Avalonia": "12.2.0"
         }
       },
       "Dock.Model.Mvvm": {
         "type": "Direct",
-        "requested": "[12.1.5, )",
-        "resolved": "12.1.5",
-        "contentHash": "mx3sLOk+hln/svIHR73jVGb/k6WJgSsUsDJApaYZFMvxkkcrteWpazofTgpBFLf1QCKxl5h8uLCOoCINW8mgxQ==",
+        "requested": "[12.2.0, )",
+        "resolved": "12.2.0",
+        "contentHash": "U71tJMdP6TxayHR+Sm8zisHsU4m4lsElMtJ6ZmPMrVdRXc/zgib5FR0J7shRSQZY9KsH+9k/bQeRI0ZaXLBNeg==",
         "dependencies": {
           "CommunityToolkit.Mvvm": "8.4.0",
-          "Dock.Model": "12.1.5"
+          "Dock.Model": "12.2.0"
         }
       },
       "Material.Avalonia": {
         "type": "Direct",
-        "requested": "[3.21.0, )",
-        "resolved": "3.21.0",
-        "contentHash": "MYVBy3EkmB7Vlr25d2WbMyw8hziUra6KOcbDtL2KP3qQxUBRSmVPRogSdvzGS26MDN4dlocxT+Jyxkq886SqfQ==",
+        "requested": "[3.22.1, )",
+        "resolved": "3.22.1",
+        "contentHash": "FYvClJxTtzFaAIbHoJ8yxxAylkdCmbQK3PqzFvb55U84mBo7EBkjjSeNiEzRcZFhpZ6Vyjknajph+KbYNF+z/Q==",
         "dependencies": {
-          "Avalonia": "12.1.1"
+          "Avalonia": "12.2.0"
         }
       },
       "Material.Avalonia.DataGrid": {
         "type": "Direct",
-        "requested": "[3.21.0, )",
-        "resolved": "3.21.0",
-        "contentHash": "AkqddKxI6ajT9ZV2Y6buF1/eeQUwryolwpgQUZsg3XBbbJvx0RAeYypH5zlvZvwmy3tchWRkmU5drI2K0LgyTA==",
+        "requested": "[3.22.1, )",
+        "resolved": "3.22.1",
+        "contentHash": "Yg8+wOuloazI4RUCO8iElMRuaZrfzNw8S1+mE0cK27pPloeJ/kjbwn/34vRu8IY+uHYGrkZ2R5tA+XEE5qaVLQ==",
         "dependencies": {
-          "Avalonia": "12.1.1",
+          "Avalonia": "12.2.0",
           "Avalonia.Controls.DataGrid": "12.1.1",
-          "Material.Avalonia": "3.21.0"
+          "Material.Avalonia": "3.22.1"
         }
       },
       "Microsoft.DotNet.ILCompiler": {
@@ -178,75 +174,75 @@
       },
       "Avalonia.BuildServices": {
         "type": "Transitive",
-        "resolved": "11.3.2",
-        "contentHash": "qHDToxto1e3hci5YqbG9n0Ty8mlp3zBUN5wT66wKqaDVzXyQ0do3EnRILd4Ke9jpvsktaPpgE0YjEk7hornryQ=="
+        "resolved": "12.0.0",
+        "contentHash": "mHSNmYzSl5TyclIJYDGqygGTTIf6tWOTr0ugKZ76kgRJT65JjmaWyzCB+tfVDVAIgMqpGY2hhQmkBM4rebqf4Q=="
       },
       "Avalonia.Fonts.Inter": {
         "type": "Transitive",
-        "resolved": "12.1.6",
-        "contentHash": "sb0jH+oKHCWGo5PHuYtsK3cJ2dcsiE7PQEJJ94ZrFewxwwyeUn0+EsvnzKPEfL2c4cvRXInL0O741yUf3aHX2Q==",
+        "resolved": "12.2.1",
+        "contentHash": "hh4P6TUEKa649lk/RPqch4voIh5ierkvgnxY49+bTp5r3s5Ks/JCLu+9Sl9R9a0ohxz4xeViQiX0X7XzYMpYtQ==",
         "dependencies": {
-          "Avalonia": "12.1.6"
+          "Avalonia": "12.2.1"
         }
       },
       "Avalonia.Remote.Protocol": {
         "type": "Transitive",
-        "resolved": "12.1.6",
-        "contentHash": "55fcjPpzkzPaSSMczUjpKHKWcuJo6dJHHkLXgT8nMP80ijYASzdPdf86173R7CqPitw8E8nJ229Jqpu/EyUVow=="
+        "resolved": "12.2.1",
+        "contentHash": "WhPe2SUMWr04Pn8DSalcrPbU7dUDEckoTA5tzrylL9rzj0Dn+gpVyD5t5jUqpcwn1f4mRtwlHzx1S1sg9+gTjQ=="
       },
       "Dock.Controls.DeferredContentControl": {
         "type": "Transitive",
-        "resolved": "12.1.5",
-        "contentHash": "OVAwqLB3zJtkiHXY3xr95IOjnVPlJN3UvD6ZUroBTH3B0oUA4IkXGTM82IW12yGSFM8B9HzSlswt2QkcupKomw==",
+        "resolved": "12.2.0",
+        "contentHash": "CNgLlQRQeaVdN6YYOxRfGuFKQP4fa3YZy9E1NIJd3cpwhxewXwJ+5C4/7A022EyId+e6gWKRI4hU0QaPDUyAWg==",
         "dependencies": {
-          "Avalonia": "12.1.5"
+          "Avalonia": "12.2.0"
         }
       },
       "Dock.Controls.ProportionalStackPanel": {
         "type": "Transitive",
-        "resolved": "12.1.5",
-        "contentHash": "zX1SBVflDHpUHeYrA0rW8/ecFiPHtipATmX+AM/FMBAd6+AnGHmlaI7N2+na0qtg473IuL2X+szjCyDC+y+Pow==",
+        "resolved": "12.2.0",
+        "contentHash": "9evqYEgWcnMWTSSYPB9DcLBibtjwLWou+vQhWaghJRthuU9sj4ffmqZPxO6lum+AQyosGoj4pzN1Y36EdGs+cw==",
         "dependencies": {
-          "Avalonia": "12.1.5"
+          "Avalonia": "12.2.0"
         }
       },
       "Dock.Controls.Recycling": {
         "type": "Transitive",
-        "resolved": "12.1.5",
-        "contentHash": "6r7vpEjVQpTQ10UpDPcd9JZbwLR8rKzNwENxv2OP7YMGCbDue89SbCcw3KZteHmJkmzslvO1JXq1+iQmWbZbJA==",
+        "resolved": "12.2.0",
+        "contentHash": "GPFMzReKjqlq3JGPsmtrfBzncKfZ0Magd1ArX5VIY4kotfNE4O7sPP58wG4eXjcLovfEw6/buIQZC2bbovLu9w==",
         "dependencies": {
-          "Avalonia": "12.1.5",
-          "Dock.Controls.Recycling.Model": "12.1.5"
+          "Avalonia": "12.2.0",
+          "Dock.Controls.Recycling.Model": "12.2.0"
         }
       },
       "Dock.Controls.Recycling.Model": {
         "type": "Transitive",
-        "resolved": "12.1.5",
-        "contentHash": "wbMdJ4zhHy5BgYGXVqim2G0tzZNn2h0H1toUaTmOrSt9CmGccwwaznbTm8jDSlkf9o5LBLkEHZgaIGzWxBXa/A=="
+        "resolved": "12.2.0",
+        "contentHash": "yBe1Ms1C5oo2mg1jcRsKqw+X0uR9Bc7wkfNwFFUGMaWNMbakTC2LV+Ozn1S3h/+LIyBgGRyK3VUtOh/YqCPU6Q=="
       },
       "Dock.MarkupExtension": {
         "type": "Transitive",
-        "resolved": "12.1.5",
-        "contentHash": "TXL2fqO2V5gLyccml9x7UfrMk6sWMiS3nDihp7Tw55kDpB3GzveK86URQs2frMe9ur7LwuJk8nsb7C/FO+KDKg==",
+        "resolved": "12.2.0",
+        "contentHash": "hpwO7OqiDuYTqLk6mSik808jI5mVp+RNNQ4jsN/TGca8jkMkFpqddR88BbIqJ7LF8RHdEqUgqsDZbA51iGPF8w==",
         "dependencies": {
-          "Avalonia": "12.1.5"
+          "Avalonia": "12.2.0"
         }
       },
       "Dock.Model": {
         "type": "Transitive",
-        "resolved": "12.1.5",
-        "contentHash": "Y8DwUTydrgQCMZotmLHo6bxML+bNfLj3q0qcBXqf5+g3TnE66DYJptkb2+dGIwo9LeKaEQ8XjEYI/gLh8RGu9w==",
+        "resolved": "12.2.0",
+        "contentHash": "flDHrJl7WsNdwoGUJnhe06IhT2mEQDYOQmpfma6FNRoM/G8mythB/QkUzIsP0zCw7ayfdL8RPXnVq0K6DsP4pQ==",
         "dependencies": {
-          "Dock.Controls.Recycling.Model": "12.1.5"
+          "Dock.Controls.Recycling.Model": "12.2.0"
         }
       },
       "Dock.Settings": {
         "type": "Transitive",
-        "resolved": "12.1.5",
-        "contentHash": "z4DP7H9dQYH/eBb1D3vk8XV9Ra3YETEYhFkwtpwP4asN1LSNaSyyQUAIr+3kRbtqfflEIetrelhIAytW0fqnPw==",
+        "resolved": "12.2.0",
+        "contentHash": "NDwd20jHsaMFmQQPy+Ts+JpwIcwrHJjUFX0M+EPL8pETIFFeWZqaXXWDb3oULmEDbAdhd0zVD3DOdCmFhbuwLg==",
         "dependencies": {
-          "Avalonia": "12.1.5",
-          "Dock.Model": "12.1.5"
+          "Avalonia": "12.2.0",
+          "Dock.Model": "12.2.0"
         }
       },
       "HarfBuzzSharp": {
@@ -290,8 +286,8 @@
       },
       "MicroCom.Runtime": {
         "type": "Transitive",
-        "resolved": "0.11.6",
-        "contentHash": "NdNWGDiZ6eS/Mf/9+QHR91cj1K7Hy+PX9yrHI/zM7xFYuj9IWT2uxtB6sCHjrnxAeLV9fut1R6zHDUGKX6f9lQ=="
+        "resolved": "0.11.7",
+        "contentHash": "zCwrbHqXE77aR5+fMh+WVDBfnAFSqwsC69pM9iutyuuxGWXAB0KeAhhX7akWsqRcXSbgRNvRsVweXP2zVeVaEg=="
       },
       "Microsoft.Extensions.AI.Abstractions": {
         "type": "Transitive",
@@ -419,36 +415,24 @@
         }
       },
       "direct2dcad.changetracking": {
-        "type": "Project",
-        "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )"
-        }
+        "type": "Project"
       },
       "direct2dcad.client.common": {
         "type": "Project",
         "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Rendering": "[0.2.2, )"
         }
       },
       "direct2dcad.commandline": {
         "type": "Project",
         "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Lang": "[0.2.2, )"
         }
       },
       "direct2dcad.commands": {
         "type": "Project",
         "dependencies": {
-          "Direct2dCad.ChangeTracking": "[0.2.2, )",
-          "Direct2dCad.Db": "[0.2.2, )"
-        }
-      },
-      "direct2dcad.db": {
-        "type": "Project",
-        "dependencies": {
-          "StronglyTypedId": "[1.0.0-beta08, )"
+          "Direct2dCad.ChangeTracking": "[0.2.2, )"
         }
       },
       "direct2dcad.desktop": {
@@ -467,28 +451,20 @@
         "dependencies": {
           "Direct2dCad.ChangeTracking": "[0.2.2, )",
           "Direct2dCad.Commands": "[0.2.2, )",
-          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.HitTesting": "[0.2.2, )",
           "Direct2dCad.Indexing": "[0.2.2, )",
           "Direct2dCad.Rendering": "[0.2.2, )"
         }
       },
       "direct2dcad.hittesting": {
-        "type": "Project",
-        "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )"
-        }
+        "type": "Project"
       },
       "direct2dcad.indexing": {
-        "type": "Project",
-        "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )"
-        }
+        "type": "Project"
       },
       "direct2dcad.io": {
         "type": "Project",
         "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )",
           "MessagePack": "[3.1.12, )",
           "Riok.Mapperly": "[5.0.0-next.13, )"
         }
@@ -510,7 +486,6 @@
         "type": "Project",
         "dependencies": {
           "Direct2dCad.ChangeTracking": "[0.2.2, )",
-          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Rendering.Handles": "[0.2.2, )",
           "Direct2dCad.Rendering.Transient": "[0.2.2, )"
         }
@@ -519,7 +494,6 @@
         "type": "Project",
         "dependencies": {
           "Direct2dCad.ChangeTracking": "[0.2.2, )",
-          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Rendering": "[0.2.2, )",
           "Direct2dCad.Rendering.Handles": "[0.2.2, )",
           "Direct2dCad.Rendering.Transient": "[0.2.2, )",
@@ -529,16 +503,10 @@
         }
       },
       "direct2dcad.rendering.handles": {
-        "type": "Project",
-        "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )"
-        }
+        "type": "Project"
       },
       "direct2dcad.rendering.transient": {
-        "type": "Project",
-        "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )"
-        }
+        "type": "Project"
       },
       "direct2dcad.viewmodels": {
         "type": "Project",
@@ -559,9 +527,9 @@
           "Direct2dCad.Rendering.Transient": "[0.2.2, )",
           "Direct2dCad.ViewModels.Abstractions": "[0.2.2, )",
           "Direct2dCad.ViewModels.Services": "[0.2.2, )",
-          "Dirkster.AvalonDock.Core": "[5.0.2, )",
-          "Dirkster.AvalonDock.Mvvm": "[5.0.2, )",
-          "Dirkster.AvalonDock.Mvvm.CommunityToolkit": "[5.0.2, )",
+          "Dirkster.AvalonDock.Core": "[5.1.0, )",
+          "Dirkster.AvalonDock.Mvvm": "[5.1.0, )",
+          "Dirkster.AvalonDock.Mvvm.CommunityToolkit": "[5.1.0, )",
           "MessagePipe": "[1.8.2, )"
         }
       },
@@ -581,7 +549,6 @@
           "Direct2dCad.ChangeTracking": "[0.2.2, )",
           "Direct2dCad.Client.Common": "[0.2.2, )",
           "Direct2dCad.Commands": "[0.2.2, )",
-          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Editor": "[0.2.2, )",
           "Direct2dCad.IO": "[0.2.2, )",
           "Direct2dCad.Rendering": "[0.2.2, )",
@@ -608,27 +575,27 @@
       },
       "Dirkster.AvalonDock.Core": {
         "type": "CentralTransitive",
-        "requested": "[5.0.2, )",
-        "resolved": "5.0.2",
-        "contentHash": "viL+5loMFdTIsnKW7833OK1y0FdlX5o7Kacl76ArRD9DYUD8BcmpV1IeLffrTX7vXv/cNLvGx6OHSKaYfDVe6g=="
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "/pdmfABnyEJcS8I7sFp9XEnzqG0+skEVYn3OlEaAT6OCGUX+VjOCbWkfwVVB8zjbFkuAfPEsT0PDU44xoasoLQ=="
       },
       "Dirkster.AvalonDock.Mvvm": {
         "type": "CentralTransitive",
-        "requested": "[5.0.2, )",
-        "resolved": "5.0.2",
-        "contentHash": "Ajxq5K92ykQWqU68qkUI6gmW1Gq51l1UGNbVOU9CgG0xFZPXW+ZY66cZitccWkF3zBJUeLVAgC2N7JFRQsrgnQ==",
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "2Nhj3zE3gHDZorr3HFvh0vfr4JZbu4IlNaZmcp5YFuZwfKpYApwwucrpxJf/vEnawBU+TJLcJYXN66I7J0oWcw==",
         "dependencies": {
-          "Dirkster.AvalonDock.Core": "5.0.2"
+          "Dirkster.AvalonDock.Core": "5.1.0"
         }
       },
       "Dirkster.AvalonDock.Mvvm.CommunityToolkit": {
         "type": "CentralTransitive",
-        "requested": "[5.0.2, )",
-        "resolved": "5.0.2",
-        "contentHash": "dC0ZG2IB5ipcCu0Ls/RFhhEsvwjTsA/q6UGImyvh9sSBvJDHlFJxe+Qn2ziNKFRzr0d/zCG/iGldcC6hqxImvw==",
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "RUZkxyW8EZXG/WayBW35ljUp0SCPDxYEhh1urPxpxBh/zghMzClyIN+nu7pDtF0csD29PupzQE795aN+OryE9A==",
         "dependencies": {
           "CommunityToolkit.Mvvm": "8.4.0",
-          "Dirkster.AvalonDock.Core": "5.0.2"
+          "Dirkster.AvalonDock.Core": "5.1.0"
         }
       },
       "MessagePack": {
@@ -662,12 +629,6 @@
         "requested": "[5.0.0-next.13, )",
         "resolved": "5.0.0-next.13",
         "contentHash": "dq2TArxLeSD30rakasL9/mngnkJM9pQPIY5mRuCGGZ+ySO2uDEc7HNuZTikP1jvOKAZqQjDCTW9XziReWu5lzg=="
-      },
-      "StronglyTypedId": {
-        "type": "CentralTransitive",
-        "requested": "[1.0.0-beta08, )",
-        "resolved": "1.0.0-beta08",
-        "contentHash": "OH6JM8O+zhukeyOhtkh6Ya1Fj/bSvvR4wTCPeP3/R93hlV+oaTAmPn05yvuPCF3RwCRuA6FYAsleNEpQmwB1pw=="
       },
       "Vortice.Direct2D1": {
         "type": "CentralTransitive",
