@@ -26,10 +26,10 @@ MSI 内部产品版本由发布版本推导（`scripts/delivery/ReleaseVersion.p
 | 内容 | WPF 版 | Avalonia 版 |
 | --- | --- | --- |
 | 设置 | `%APPDATA%\Direct2dCad` | `%APPDATA%\Direct2dCad\Avalonia` |
-| 运行日志 `app-yyyyMMdd.log` 与崩溃日志 `crash-*.log` | `%APPDATA%\Direct2dCad\logs` | `%LOCALAPPDATA%\Direct2dCad\Avalonia\logs` |
+| 运行日志 `app-yyyyMMdd.log` 与崩溃日志 `crash-*.log` | `%LOCALAPPDATA%\Direct2dCad\logs`（0.2.2 及以前的崩溃日志在 `%APPDATA%\Direct2dCad\logs`） | `%LOCALAPPDATA%\Direct2dCad\Avalonia\logs` |
 | 恢复副本 | `%LOCALAPPDATA%\Direct2dCad\Recovery` | `%LOCALAPPDATA%\Direct2dCad\Recovery` |
 
-设了 `DIRECT2DCAD_SETTINGS_DIRECTORY` 时，设置和日志都在该目录（日志在其下的 `logs`）；`DIRECT2DCAD_RECOVERY_DIRECTORY` 指定恢复副本的位置。运行日志记录每次启动与退出、提示给用户的失败操作（含完整异常）、设置文件修复、MCP 与 Direct2D 的问题；保留 14 天，每天最多 8 MB。命令行参数不记录（其中可能有 MCP 令牌）。排查问题时请附上对应日期的运行日志和崩溃日志。
+设了 `DIRECT2DCAD_SETTINGS_DIRECTORY` 时，设置和日志都在该目录（日志在其下的 `logs`）；`DIRECT2DCAD_RECOVERY_DIRECTORY` 指定恢复副本的位置。运行日志记录每次启动与退出、提示给用户的失败操作（含完整异常）、设置文件修复、MCP 与 Direct2D 的问题；保留 14 天，每天最多 8 MB，其中最后八分之一只留给错误；一分钟内重复的同一条消息只写一次并计数，警告和普通消息每分钟最多 60 条。命令行参数不记录（其中可能有 MCP 令牌）。排查问题时请附上对应日期的运行日志和崩溃日志。
 ## 版本与工具链
 
 - 产品版本只在 `Directory.Build.props` 的 `Direct2dCadVersion` 定义；`ReleaseVersionConsistencyTests` 检查发布脚本、MSI 工程和工作流中的默认版本与它一致。

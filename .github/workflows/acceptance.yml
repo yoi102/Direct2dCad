@@ -51,6 +51,8 @@ jobs:
           $current = 'TestResults/acceptance/current'
           $releases = @(gh release list --repo $env:GITHUB_REPOSITORY --exclude-drafts --exclude-pre-releases --limit 100 --json tagName |
             ConvertFrom-Json | ForEach-Object { $_.tagName })
+          # Without the list there is no previous release to upgrade from: fail rather than skip those checks.
+          if ($LASTEXITCODE -ne 0) { throw 'Listing the published releases failed.' }
           if (!$env:ARTIFACT) {
             $tag = $releases | Where-Object { ($_ -replace '^v', '') -eq $version } | Select-Object -First 1
             if (!$tag) { throw "No published release $version." }

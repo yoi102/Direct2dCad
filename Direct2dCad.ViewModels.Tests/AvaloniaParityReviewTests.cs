@@ -147,6 +147,17 @@ public sealed class AvaloniaParityReviewTests
     }
 
     [Fact]
+    public void DocumentTabsShowTheFilePathLikeWpf()
+    {
+        // WPF's tab shows EditorTabViewModel.ToolTip (the file's path, or the name of an unsaved drawing); the Avalonia
+        // tab had no tooltip at all.
+        Assert.Contains("{Binding Model.ToolTip}", Source("Direct2dCad.wpf", "MainWindow.xaml"));
+        var code = Source("Direct2dCad.Avalonia", "MainWindow.axaml.cs");
+        Assert.Contains("ToolTip.SetTip(tab, document.ToolTip);", code);
+        Assert.Matches(@"PropertyName == nameof\(EditorTabViewModel\.ToolTip\)\)\s*ToolTip\.SetTip\(tab, document\.ToolTip\);", code);
+    }
+
+    [Fact]
     public void DocumentTabMenuUsesTheSharedCloseCommands()
     {
         var menus = Source("Direct2dCad.Avalonia", "MainWindow.Menus.cs");

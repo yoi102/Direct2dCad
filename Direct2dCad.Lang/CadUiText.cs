@@ -10,6 +10,17 @@ public static class CadUiText
 
     public static string Get(string key) => Strings.Strings.ResourceManager.GetString(key, CultureInfo.CurrentUICulture) ?? key;
 
+    /// <summary>The UI languages the settings offer: English (the neutral resources), Japanese and Chinese.</summary>
+    public static IReadOnlyList<CultureInfo> Languages { get; } =
+        [CultureInfo.GetCultureInfo(1033), CultureInfo.GetCultureInfo(1041), CultureInfo.GetCultureInfo(2052)];
+
+    /// <summary>
+    /// The text for <paramref name="key"/> in each of <see cref="Languages"/>, to recognize text the program wrote into
+    /// a drawing under a language other than the current one.
+    /// </summary>
+    public static IReadOnlyList<string> GetInEveryLanguage(string key) =>
+        Languages.Select(culture => Strings.Strings.ResourceManager.GetString(key, culture) ?? key).Distinct(StringComparer.Ordinal).ToArray();
+
     /// <summary>The text for <paramref name="key"/>, or <paramref name="fallback"/> when the resources have no such key.</summary>
     public static string GetOrDefault(string key, string fallback) =>
         Strings.Strings.ResourceManager.GetString(key, CultureInfo.CurrentUICulture) ?? fallback;

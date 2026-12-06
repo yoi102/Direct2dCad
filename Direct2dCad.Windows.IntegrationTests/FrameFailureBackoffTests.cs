@@ -63,6 +63,169 @@ public sealed class FrameFailureBackoffTests
     }
 
     [Fact]
+    public void ANewDeviceOrSurfaceStartsOverButItsFailuresStillCountForTheRecovery()
+    {
+        var backoff = new Direct2DFrameFailureBackoff();
+        backoff.RecordFailure(Start);
+        backoff.RecordFailure(Start);
+        backoff.RecordFailure(Start);
+        Assert.True(backoff.IsWaiting(Start));
+
+        backoff.Reset();
+
+        Assert.False(backoff.IsWaiting(Start));
+        Assert.Equal(TimeSpan.Zero, backoff.Delay);
+        Assert.Equal(Direct2DFrameFailureChange.DeviceLost, backoff.RecordFailure(Start));
+        Assert.False(backoff.IsWaiting(Start));
+        Assert.Equal(4, backoff.RecordSuccess());
+    }
+
+    [Fact]
+    public void AResizedViewDrawsAtOnceButAFrameThatFailsAgainWaitsLonger()
+    {
+        var backoff = new Direct2DFrameFailureBackoff();
+        backoff.RecordFailure(Start);
+        backoff.RecordFailure(Start);
+        backoff.RecordFailure(Start);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), backoff.Delay);
+
+        backoff.EndWait();
+
+        Assert.False(backoff.IsWaiting(Start));
+        Assert.Equal(Direct2DFrameFailureChange.None, backoff.RecordFailure(Start));
+        Assert.Equal(TimeSpan.FromMilliseconds(1000), backoff.Delay);
+        Assert.True(backoff.IsWaiting(Start));
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsIntegration")]
+    public void CachePreparationThatKeepsFailingOnARecreatedDeviceBacksOffWithTheFramesAndResumes()
+    {
+        using var host = new Direct2DImageRenderHost();
+        var imageSource = new CountingImageSource();
+        StartScene(host, imageSource);
+        var failPreparation = true;
+        var attempts = 0;
+        host.BeforePrepareRenderCachesForTesting = () =>
+        {
+            attempts++;
+            if (failPreparation)
+                throw new SharpGen.Runtime.SharpGenException(Vortice.Direct2D1.ResultCode.RecreateTarget);
+        };
+        var deviceGeneration = host.Target.DeviceGeneration;
+        using var trace = new TraceCapture();
+
+        // The hosts' loop: steps until preparation is done or waits (or their 9 ms slice ends; here a step count, as
+        // recreating a device can take longer than a slice).
+        Assert.True(PrepareBatch(host, maximumSteps: 50));
+
+        Assert.Equal(2, attempts); // The step and its immediate retry, as for frames; then the host waits.
+        Assert.Equal(deviceGeneration + 2, host.Target.DeviceGeneration);
+        Assert.True(host.IsRenderCachePreparationWaiting);
+        // While waiting, a step neither prepares nor recreates the device, but stays pending, so it is not lost.
+        Assert.True(host.PrepareRenderCacheStep());
+        Assert.Equal(2, attempts);
+        host.Render(CadRenderInvalidation.Full);
+        Assert.Equal(1, imageSource.PresentCount);
+
+        failPreparation = false;
+        Thread.Sleep(Direct2DFrameFailureBackoff.InitialDelay + TimeSpan.FromMilliseconds(50));
+        var deadline = Stopwatch.StartNew();
+        while (PrepareBatch(host, maximumSteps: 50) && deadline.Elapsed < TimeSpan.FromSeconds(5))
+            Thread.Sleep(5);
+        Assert.True(attempts > 2);
+        Assert.Equal(deviceGeneration + 2, host.Target.DeviceGeneration);
+        host.Render(CadRenderInvalidation.Full);
+        Assert.Equal(2, imageSource.PresentCount);
+
+        var lines = trace.Messages.Where(message => message.Contains("Rendering:", StringComparison.Ordinal)).ToArray();
+        Assert.Single(lines, line => line.Contains("graphics device was lost", StringComparison.Ordinal));
+        Assert.Single(lines, line => line.Contains("keep failing", StringComparison.Ordinal));
+        Assert.Single(lines, line => line.Contains("recovered", StringComparison.Ordinal) && line.Contains("2 failed frame", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsIntegration")]
+    public void AResizedViewAReattachedSurfaceOrANewDeviceDrawsWithoutWaitingOutTheBackoff()
+    {
+        var failFrames = false;
+        var endDraws = 0;
+        using var host = new Direct2DImageRenderHost(context =>
+        {
+            endDraws++;
+            return failFrames ? Vortice.Direct2D1.ResultCode.RecreateTarget : context.EndDraw();
+        });
+        var imageSource = new CountingImageSource();
+        StartScene(host, imageSource);
+        failFrames = true;
+        endDraws = 0;
+        host.Render(CadRenderInvalidation.Full);
+        Assert.Equal(2, endDraws);
+        Assert.True(host.IsRenderCachePreparationWaiting);
+
+        // Resized: the frame is tried at once; failing again, it waits longer, without an immediate retry.
+        host.SetSize(80, 80);
+        host.Render(CadRenderInvalidation.Full);
+        Assert.Equal(3, endDraws);
+        host.Render(CadRenderInvalidation.Full);
+        Assert.Equal(3, endDraws);
+
+        // A reattached surface starts over: its first frame and the immediate retry of its failure.
+        var reattached = new CountingImageSource();
+        host.AttachImageSource(reattached);
+        host.Render(CadRenderInvalidation.Full);
+        Assert.Equal(5, endDraws);
+        host.Render(CadRenderInvalidation.Full);
+        Assert.Equal(5, endDraws);
+
+        // So does a device that could not be created for a while: once it exists, its first failure is retried at once.
+        var failDeviceCreation = true;
+        host.Target.FailDeviceCreationForTesting = () => failDeviceCreation;
+        Thread.Sleep(Direct2DFrameFailureBackoff.InitialDelay + TimeSpan.FromMilliseconds(50));
+        host.Render(CadRenderInvalidation.Full);
+        Assert.Equal(6, endDraws);
+        Assert.True(host.Target.NeedsDeviceRecovery);
+        failDeviceCreation = false;
+        Thread.Sleep(2 * Direct2DFrameFailureBackoff.InitialDelay + TimeSpan.FromMilliseconds(50));
+        host.Render(CadRenderInvalidation.Full);
+        Assert.False(host.Target.NeedsDeviceRecovery);
+        Assert.Equal(8, endDraws);
+
+        // Resized while the new device's frames back off: drawn at once.
+        failFrames = false;
+        host.SetSize(72, 72);
+        host.Render(CadRenderInvalidation.Full);
+        Assert.Equal(1, reattached.PresentCount);
+        host.Render(CadRenderInvalidation.Full);
+        Assert.Equal(2, reattached.PresentCount);
+    }
+
+    private static void StartScene(Direct2DImageRenderHost host, CountingImageSource imageSource)
+    {
+        host.AttachImageSource(imageSource);
+        host.SetSize(64, 64);
+        var document = CadDocument.Create("Frame failure backoff");
+        document.AddLine(new(-20, -20), new(20, 20));
+        var viewport = new CadViewport();
+        viewport.SetSize(64, 64);
+        viewport.SetView(1, new(32, 32));
+        host.SetScene(document, viewport, prepareResourcesInBackground: false);
+        host.SetRenderOptions(new CadRenderOptions { DrawGrid = false, DrawOrigin = false, DrawGripHandles = false });
+        host.Render(CadRenderInvalidation.Full);
+        Assert.Equal(1, imageSource.PresentCount);
+    }
+
+    // CadCanvas.PrepareRenderCacheBatch and the Avalonia canvas's ScheduleCache loop.
+    private static bool PrepareBatch(Direct2DImageRenderHost host, int maximumSteps)
+    {
+        var steps = 0;
+        bool pending;
+        do { pending = host.PrepareRenderCacheStep(); }
+        while (pending && !host.IsRenderCachePreparationWaiting && ++steps < maximumSteps);
+        return pending;
+    }
+
+    [Fact]
     [Trait("Category", "WindowsIntegration")]
     public void FramesThatKeepFailingOnARecreatedDeviceBackOffAndLogEachChangeOnce()
     {

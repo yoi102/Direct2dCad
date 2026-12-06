@@ -205,6 +205,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             {
                 _imageSource = _target.ImageSource;
                 _hasRenderedFrame = false;
+                _frameFailureBackoff.Reset();
                 InvalidateBaseScene(releaseSnapshot: true);
                 EndViewportInteraction();
                 ResetRendererDeviceResources();
@@ -377,6 +378,9 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         var sizeChanged = scaleChanged || dipWidth != _target.Width || dipHeight != _target.Height ||
                           pixelWidth != _target.PixelWidth || pixelHeight != _target.PixelHeight;
         _pixelScale = pixelScale;
+        // A resized view draws at once, even while failed frames back off.
+        if (sizeChanged)
+            _frameFailureBackoff.EndWait();
         // The image source tracks its surface in physical pixels.
         _imageSource?.SetSize(pixelWidth, pixelHeight);
 
@@ -740,13 +744,18 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             return true;
         try
         {
+            BeforePrepareRenderCachesForTesting?.Invoke();
             return _document is not null && _viewport is not null && _target.IsTargetReady &&
                 _renderer.PrepareRenderCaches(_document, _viewport, _renderOptions,
                     buildStep: true, handleScene: _handleScene, transientScene: _transientScene);
         }
         catch (Exception ex) when (Direct2DDeviceFailureClassifier.IsRecoverable(ex))
         {
+            // Counted as a failed frame: preparation that keeps failing on a recreated device waits with the frames
+            // (the host polls while IsRenderCachePreparationWaiting) instead of recreating it at every step. Counted
+            // once the device is back, as for frames, so the wait is not spent recreating it.
             TryRecoverFromDeviceFailure();
+            RecordFrameFailure();
             return true;
         }
         finally
@@ -755,6 +764,9 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             _multiDeviceRenderer.EnforceResourceBudget();
         }
     }
+
+    /// <summary>Test hook: runs at the start of each preparation step that reaches the device, and may throw.</summary>
+    internal Action? BeforePrepareRenderCachesForTesting { get; set; }
 
     /// <summary>Whether the last frame drew OLE objects (inside blocks) without the bitmaps it could not build.</summary>
     internal bool HasDeferredOleTiles => _renderer.HasDeferredOleTiles;
@@ -1543,6 +1555,8 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         if (!_target.TryRecoverDevice())
             return false;
         _lastDeviceRecoveryAttempt = 0;
+        // A device that could not be created for a while exists again; the old one's failures say nothing about it.
+        _frameFailureBackoff.Reset();
         ResetRendererDeviceResources();
         return _target.IsTargetReady;
     }
@@ -1550,7 +1564,10 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     // A monotonic clock for the frame-failure backoff.
     private static TimeSpan Now() => Stopwatch.GetElapsedTime(0);
 
-    /// <summary>Records a frame that failed on a lost device; logs one line when frames start failing and when they back off.</summary>
+    /// <summary>
+    /// Records a frame or preparation step that failed on a lost device; logs one line when frames start failing and
+    /// when they back off.
+    /// </summary>
     private void RecordFrameFailure()
     {
         switch (_frameFailureBackoff.RecordFailure(Now()))

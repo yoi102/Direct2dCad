@@ -7,6 +7,7 @@ namespace Direct2dCad.ViewModels.Services.Documents;
 public sealed class CadDocumentSaveSession : IDisposable
 {
     private readonly ICadDocumentWriter _writer;
+    private readonly Func<string, string?>? _nameForFile;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _lifetimeLock = new();
     private CancellationTokenSource _lifetime = new();
@@ -21,13 +22,17 @@ public sealed class CadDocumentSaveSession : IDisposable
     public bool IsModified => string.IsNullOrWhiteSpace(FilePath) ||
         !_editor.DocumentHistoryEquals(_savedHistory) || _directVersion != _savedDirectVersion;
 
-    public CadDocumentSaveSession(CadEditor editor, ICadDocumentWriter writer, string filePath = "")
+    /// <param name="nameForFile">Given the file a save writes, the name that file stores instead of the drawing's own,
+    /// or null. Called on the owner thread before each capture; the caller renames the drawing once the save commits.</param>
+    public CadDocumentSaveSession(CadEditor editor, ICadDocumentWriter writer, string filePath = "",
+        Func<string, string?>? nameForFile = null)
     {
         ArgumentNullException.ThrowIfNull(editor);
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(filePath);
         _editor = editor;
         _writer = writer;
+        _nameForFile = nameForFile;
         FilePath = filePath;
         _savedHistory = editor.CreateDocumentHistorySnapshot();
         _fileRevision = string.IsNullOrWhiteSpace(filePath) ? null :
@@ -115,7 +120,12 @@ public sealed class CadDocumentSaveSession : IDisposable
                 var capture = new CadSnapshotCaptureOptions(
                     () => ReferenceEquals(editor, _editor) && editor.DocumentChangeVersion == version && _directVersion == directVersion,
                     async ct => await Task.Delay(1, ct))
-                { ExpectedDestination = expected, AllowCompatibilityCopy = isCompatibilityCopy, UpdateOrigin = !isCompatibilityCopy };
+                {
+                    ExpectedDestination = expected,
+                    AllowCompatibilityCopy = isCompatibilityCopy,
+                    UpdateOrigin = !isCompatibilityCopy,
+                    DocumentName = _nameForFile?.Invoke(filePath),
+                };
                 try { await _writer.SaveAsync(editor.Document, filePath, capture, token); }
                 catch (CadSnapshotChangedException) when (attempt < 2) { continue; }
 

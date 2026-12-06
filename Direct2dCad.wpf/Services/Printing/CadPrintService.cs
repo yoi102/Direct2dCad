@@ -404,10 +404,10 @@ public sealed class CadPrintService : ICadPrintService
         using var server = new LocalPrintServer(); using var queue = server.GetPrintQueue(selection.QueueName);
         var ticket = ValidateTicket(queue, selection);
         var caps = queue.GetPrintCapabilities(ticket); var area = caps.PageImageableArea;
-        var width = PositiveOrFallback(ticket.PageMediaSize?.Width ?? double.NaN, DefaultPageWidth);
-        var height = PositiveOrFallback(ticket.PageMediaSize?.Height ?? double.NaN, DefaultPageHeight);
-        if (ticket.PageOrientation == PageOrientation.Landscape && height > width || ticket.PageOrientation == PageOrientation.Portrait && width > height)
-            (width, height) = (height, width);
+        var (width, height) = OrientPage(
+            PositiveOrFallback(ticket.PageMediaSize?.Width ?? double.NaN, DefaultPageWidth),
+            PositiveOrFallback(ticket.PageMediaSize?.Height ?? double.NaN, DefaultPageHeight),
+            ticket.PageOrientation);
         var printable = CadRectD.FromXYWH(PositiveOrZero(area?.OriginWidth ?? 0), PositiveOrZero(area?.OriginHeight ?? 0),
             PositiveOrFallback(area?.ExtentWidth ?? double.NaN, width), PositiveOrFallback(area?.ExtentHeight ?? double.NaN, height));
         var range = ResolveRange(request, selection);
@@ -425,6 +425,17 @@ public sealed class CadPrintService : ICadPrintService
             return new CadValidatedPrintPreview(validated, null, ex.Message);
         }
     });
+
+    /// <summary>
+    /// The page a ticket's paper and orientation print on. Landscape turns a tall sheet on its side; a sheet that is
+    /// already wide is taken as one the driver reported turned. Portrait prints the paper as the driver gives it, so
+    /// a wide custom or "rotated" paper stays wide: it used to be turned upright, and the page was laid out across the
+    /// wrong way.
+    /// </summary>
+    internal static (double Width, double Height) OrientPage(double width, double height, PageOrientation? orientation) =>
+        orientation is PageOrientation.Landscape or PageOrientation.ReverseLandscape && height > width
+            ? (height, width)
+            : (width, height);
 
     // Whether two validated selections print the same page (the preview's inputs other than the request).
     private static bool ShowsSamePage(CadPrintPreviewSelection first, CadPrintPreviewSelection second) =>

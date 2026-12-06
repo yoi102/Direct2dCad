@@ -91,6 +91,8 @@ internal sealed class RecordingDocumentWriter : ICadDocumentWriter
 {
     public Exception? Failure { get; set; }
     public int Writes { get; private set; }
+    /// <summary>The drawing name each write stored.</summary>
+    public List<string> StoredNames { get; } = [];
     public Task SaveAsync(CadDocument document, string filePath, CadSnapshotCaptureOptions capture,
         CancellationToken cancellationToken = default)
     {
@@ -98,6 +100,7 @@ internal sealed class RecordingDocumentWriter : ICadDocumentWriter
         if (Failure is not null) return Task.FromException(Failure);
         Assert.True(capture.IsCurrent());
         Writes++;
+        StoredNames.Add(capture.DocumentName ?? document.Name);
         return Task.CompletedTask;
     }
 }

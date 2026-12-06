@@ -44,3 +44,24 @@ public static class CadDocumentOrigin
         Origins.AddOrUpdate(document, new(revision));
     public static CadFileRevision? Get(CadDocument document) => Origins.TryGetValue(document, out var origin) ? origin.Revision : null;
 }
+
+/// <summary>Who chose a drawing's name in this session.</summary>
+public enum CadDocumentNameSource
+{
+    /// <summary>Not recorded: a drawing file does not say who named it, so the name itself has to tell.</summary>
+    Unknown,
+    /// <summary>The program, such as the name of the DXF file a drawing was imported from.</summary>
+    Program,
+    /// <summary>The user, or an assistant acting for the user, typed it.</summary>
+    User,
+}
+
+/// <summary>Like <see cref="CadDocumentOrigin"/>, runtime metadata that the document format does not store.</summary>
+public static class CadDocumentNameOrigin
+{
+    private static readonly ConditionalWeakTable<CadDocument, StrongBox<CadDocumentNameSource>> Sources = new();
+    public static void Set(CadDocument document, CadDocumentNameSource source) =>
+        Sources.AddOrUpdate(document, new(source));
+    public static CadDocumentNameSource Get(CadDocument document) =>
+        Sources.TryGetValue(document, out var source) ? source.Value : CadDocumentNameSource.Unknown;
+}

@@ -17,6 +17,9 @@ public sealed record CadSnapshotCaptureOptions(
     public CadFileRevision? ExpectedDestination { get; init; }
     public bool AllowCompatibilityCopy { get; init; }
     public bool UpdateOrigin { get; init; } = true;
+    /// <summary>The name the file stores instead of the document's own, so a save that renames the drawing can
+    /// rename it in memory only once the file is written.</summary>
+    public string? DocumentName { get; init; }
 }
 
 public sealed class CadSnapshotChangedException() : InvalidOperationException(

@@ -40,6 +40,24 @@ public sealed class CadSettingsLocation
             ? new CadSettingsLocation(defaultDirectory)
             : new CadSettingsLocation(configured) { IsOverridden = true };
     }
+
+    /// <summary>
+    /// Where crash logs and the running log go: <paramref name="defaultDirectory"/>, machine-local diagnostics that do
+    /// not roam with the settings, or <c>logs</c> in the directory <see cref="DirectoryEnvironmentVariable"/> names, so
+    /// an isolated run keeps its logs beside its settings.
+    /// </summary>
+    public static string ResolveLogsDirectory(string defaultDirectory) =>
+        ResolveLogsDirectory(defaultDirectory, Environment.GetEnvironmentVariable(DirectoryEnvironmentVariable));
+
+    /// <param name="defaultDirectory">The logs folder when the settings directory is not overridden.</param>
+    /// <param name="configuredSettingsDirectory">The value of <see cref="DirectoryEnvironmentVariable"/>, if any.</param>
+    public static string ResolveLogsDirectory(string defaultDirectory, string? configuredSettingsDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(defaultDirectory);
+        return string.IsNullOrWhiteSpace(configuredSettingsDirectory)
+            ? Path.GetFullPath(defaultDirectory)
+            : new CadSettingsLocation(configuredSettingsDirectory).GetPath("logs");
+    }
 }
 
 /// <summary>How a settings file read ended.</summary>

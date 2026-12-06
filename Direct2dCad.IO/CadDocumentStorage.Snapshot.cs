@@ -93,7 +93,9 @@ public sealed partial class CadDocumentStorage
         var payloads = new Queue<ISectionPayload>();
         try
         {
-            payloads.Enqueue(Capture(CadSectionKind.Document, CadDocumentMapper.ToDocumentSection(document)));
+            var documentSection = CadDocumentMapper.ToDocumentSection(document);
+            if (capture.DocumentName is { } name) documentSection.Name = name;
+            payloads.Enqueue(Capture(CadSectionKind.Document, documentSection));
             payloads.Enqueue(Capture(CadSectionKind.Settings, CadDocumentMapper.ToSettingsSection(document)));
             await CheckpointAsync();
             payloads.Enqueue(Capture(CadSectionKind.Layers, CadDocumentMapper.ToLayerSection(document)));

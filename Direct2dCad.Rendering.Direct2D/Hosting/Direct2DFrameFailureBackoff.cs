@@ -4,15 +4,18 @@ namespace Direct2dCad.Rendering.Direct2D.Hosting;
 /// When the render host may draw again after frames failed on a lost device. The first failure is retried at once,
 /// as a recreated device usually draws. Each further consecutive failure (the device is recreated, but its frames keep
 /// failing) waits <see cref="InitialDelay"/>, doubling up to <see cref="MaximumDelay"/>: the host used to recreate the
-/// device and fail again in a tight loop. A frame that draws ends the wait. Times come from the caller's clock.
+/// device and fail again in a tight loop. A frame that draws ends the wait. Cache preparation that fails on the device
+/// counts as a failed frame. A new device or image surface starts over (<see cref="Reset"/>), and a resized view is
+/// drawn at once (<see cref="EndWait"/>). Times come from the caller's clock.
 /// </summary>
 internal sealed class Direct2DFrameFailureBackoff
 {
     internal static readonly TimeSpan InitialDelay = TimeSpan.FromMilliseconds(250);
     internal static readonly TimeSpan MaximumDelay = TimeSpan.FromSeconds(5);
     private TimeSpan _retryAt;
+    private int _failuresSinceDraw;
 
-    /// <summary>Failed frames since the last frame that drew.</summary>
+    /// <summary>Failed frames since the last frame that drew or the last <see cref="Reset"/>.</summary>
     public int ConsecutiveFailures { get; private set; }
 
     /// <summary>How long the next frame waits after the last failure; zero while failures are retried at once.</summary>
@@ -25,6 +28,7 @@ internal sealed class Direct2DFrameFailureBackoff
     public Direct2DFrameFailureChange RecordFailure(TimeSpan now)
     {
         var wasWaiting = Delay > TimeSpan.Zero;
+        _failuresSinceDraw++;
         ConsecutiveFailures++;
         Delay = ConsecutiveFailures == 1 ? TimeSpan.Zero
             : !wasWaiting ? InitialDelay
@@ -38,12 +42,28 @@ internal sealed class Direct2DFrameFailureBackoff
     /// <summary>Records a frame that drew; returns how many failed frames it ended (zero when none had failed).</summary>
     public int RecordSuccess()
     {
-        var failures = ConsecutiveFailures;
+        var failures = _failuresSinceDraw;
+        _failuresSinceDraw = 0;
+        Reset();
+        return failures;
+    }
+
+    /// <summary>
+    /// Starts over on a new device or image surface, which the old one's failures say nothing about: its first failure
+    /// is retried at once again. The failures still count in what <see cref="RecordSuccess"/> returns.
+    /// </summary>
+    public void Reset()
+    {
         ConsecutiveFailures = 0;
         Delay = TimeSpan.Zero;
         _retryAt = TimeSpan.Zero;
-        return failures;
     }
+
+    /// <summary>
+    /// Lets the next frame draw at once (the view was resized) but keeps the failures, so a device whose frames still
+    /// fail waits longer instead of being recreated at every step of a resize.
+    /// </summary>
+    public void EndWait() => _retryAt = TimeSpan.Zero;
 }
 
 internal enum Direct2DFrameFailureChange

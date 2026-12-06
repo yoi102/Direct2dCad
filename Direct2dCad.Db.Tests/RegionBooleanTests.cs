@@ -157,6 +157,130 @@ public sealed class RegionBooleanTests
             Assert.Equal(area, contour.SignedArea, 1e-4);
         }
     }
+    [Theory]
+    [InlineData(0d, 1.3, 30d)]
+    [InlineData(0d, 1.9, 10d)]
+    [InlineData(1e6, 1.6, 30d)]
+    [InlineData(1e6, 1.9, 20d)]
+    public void CurvesSeparatedByADroppedSliverMeetSoTheResultIsAnOperandAgain(double origin, double tolerances, double degrees)
+    {
+        // B's circle crosses A's circle 1.3-1.9 tolerances above A's seam at (10, 0), leaning `degrees` from vertical.
+        // B is cut at the crossing and at the seam's projection; the sliver between them is dropped, so tracing joins a
+        // piece of B to a piece of A across a 1x-2x gap. That gap used to be bridged by a line whose far end lay within
+        // the next Boolean's vertex test of A, which then rejected the result as self-intersecting.
+        var o = new CadPointD(origin, origin);
+        var lift = CadGeometryTolerance.For(origin + 10) * tolerances / 10;
+        var crossing = new CadPointD(o.X + 10 * Math.Cos(lift), o.Y + 10 * Math.Sin(lift));
+        var lean = degrees * Math.PI / 180;
+        var bCenter = crossing + new CadVectorD(-Math.Cos(lean), -Math.Sin(lean)) * 10;
+        var a = SplitCircle(o, 10, 0, 2);
+        var b = SplitCircle(bCenter, 10, Math.Atan2(crossing.Y - bCenter.Y, crossing.X - bCenter.X) + 1, 2);
+        var cCenter = new CadPointD(o.X - 3, o.Y - 2);
+        var c = SplitCircle(cCenter, 4, 0, 2);
+        var d = bCenter.DistanceTo(o);
+        var lens = 200 * Math.Acos(d / 20) - d / 2 * Math.Sqrt(400 - d * d);
+        var random = new Random(4113);
+        foreach (var (operation, area) in new[]
+        {
+            (CadBooleanOperation.Union, 200 * Math.PI - lens),
+            (CadBooleanOperation.Intersection, lens),
+            (CadBooleanOperation.Difference, 100 * Math.PI - lens)
+        })
+        {
+            var first = CadRegionBoolean.Compute([[a], [b]], operation);
+            Assert.DoesNotContain(first.SelectMany(contour => contour.Edges), e => e.IsLine);
+            Assert.Equal(area, CadRegionGeometry.Area(first), 1e-6);
+            foreach (var next in Enum.GetValues<CadBooleanOperation>())
+            {
+                var second = CadRegionBoolean.Compute([first, [c]], next);
+                for (var i = 0; i < 200; i++)
+                {
+                    var p = new CadPointD(o.X + random.NextDouble() * 40 - 15, o.Y + random.NextDouble() * 40 - 25);
+                    var (da, db, dc) = (p.DistanceTo(o), p.DistanceTo(bCenter), p.DistanceTo(cCenter));
+                    if (Math.Abs(da - 10) < 1e-4 || Math.Abs(db - 10) < 1e-4 || Math.Abs(dc - 4) < 1e-4) continue;
+                    var inFirst = operation switch
+                    {
+                        CadBooleanOperation.Union => da < 10 || db < 10,
+                        CadBooleanOperation.Intersection => da < 10 && db < 10,
+                        _ => da < 10 && db >= 10
+                    };
+                    var expected = next switch
+                    {
+                        CadBooleanOperation.Union => inFirst || dc < 4,
+                        CadBooleanOperation.Intersection => inFirst && dc < 4,
+                        _ => inFirst && dc >= 4
+                    };
+                    Assert.Equal(expected, CadRegionGeometry.Contains(second, p));
+                }
+            }
+        }
+    }
+    [Theory]
+    [InlineData(0d, 2)]
+    [InlineData(1e6, 3)]
+    public void RepeatedBooleansAcrossNearlyCoincidentSeamsKeepEveryResultAnOperand(double origin, int seed)
+    {
+        // Each step lays a circle's boundary across a seam of the current result (two pieces of one curve), passing
+        // within +-4 tolerances of it at a transversal angle: the regime where cutting drops sub-tolerance slivers and
+        // tracing closes the gaps they leave. A step may refuse, but every result it returns must be accepted by the
+        // next Boolean and hold exactly the material an independent predicate gives.
+        var random = new Random(seed);
+        var o = new CadPointD(origin, origin);
+        IReadOnlyList<CadRegionContour> far = [SplitCircle(new(o.X + 1000, o.Y), 1, 0, 2)];
+        var completed = 0;
+        for (var trial = 0; trial < 24; trial++)
+        {
+            IReadOnlyList<CadRegionContour> region = [SplitCircle(o, 10, random.NextDouble() * 6, 2 + random.Next(3))];
+            Func<CadPointD, bool> inside = p => p.DistanceTo(o) < 10;
+            var circles = new List<(CadPointD Center, double Radius)> { (o, 10) };
+            for (var step = 0; step < 5 && region.Count > 0; step++)
+            {
+                var seams = region.SelectMany(contour => contour.Edges.Where((e, i) =>
+                    CadConicIntersections.SameSupport(e, contour.Edges[(i + 1) % contour.Edges.Count]))).ToArray();
+                if (seams.Length == 0)
+                    break;
+                var seamEdge = seams[random.Next(seams.Length)];
+                var seam = seamEdge.End;
+                var tangent = seamEdge.TangentAt(1).Normalize();
+                var offset = (random.NextDouble() * 8 - 4) * CadGeometryTolerance.For(Math.Max(Math.Abs(seam.X), Math.Abs(seam.Y)));
+                double angle; CadVectorD normal;
+                do
+                {
+                    angle = random.NextDouble() * 2 * Math.PI;
+                    normal = new CadVectorD(Math.Cos(angle), Math.Sin(angle));
+                }
+                while (Math.Abs(normal.Dot(tangent)) < Math.Sin(Math.PI / 18));
+                var radius = 2 + random.NextDouble() * 13;
+                var center = seam - normal * (radius + offset);
+                var shape = SplitCircle(center, radius, random.Next(2) == 0 ? angle : random.NextDouble() * 6, 2 + random.Next(3));
+                var operation = (CadBooleanOperation)random.Next(3);
+                IReadOnlyList<CadRegionContour> result;
+                try { result = CadRegionBoolean.Compute([region, [shape]], operation); }
+                catch (InvalidOperationException) { continue; }
+                completed++;
+                var previous = inside;
+                inside = operation switch
+                {
+                    CadBooleanOperation.Union => p => previous(p) || p.DistanceTo(center) < radius,
+                    CadBooleanOperation.Intersection => p => previous(p) && p.DistanceTo(center) < radius,
+                    _ => p => previous(p) && p.DistanceTo(center) >= radius
+                };
+                circles.Add((center, radius));
+                Assert.DoesNotContain(result.SelectMany(contour => contour.Edges), e => e.IsLine);
+                CadRegionBoolean.Compute([result, far], CadBooleanOperation.Union);
+                for (var i = 0; i < 100; i++)
+                {
+                    var p = new CadPointD(o.X + random.NextDouble() * 60 - 30, o.Y + random.NextDouble() * 60 - 30);
+                    if (circles.Any(circle => Math.Abs(p.DistanceTo(circle.Center) - circle.Radius) < 1e-4)) continue;
+                    Assert.Equal(inside(p), CadRegionGeometry.Contains(result, p));
+                }
+                region = result;
+            }
+        }
+        Assert.True(completed >= 30, $"Only {completed} steps completed.");
+    }
+    private static CadRegionContour SplitCircle(CadPointD center, double radius, double start, int pieces) =>
+        new(Enumerable.Range(0, pieces).Select(i => CadPlanarPrimitive.Arc(center, radius, start + i * 2 * Math.PI / pieces, 2 * Math.PI / pieces)));
     [Fact]
     public void RejectOpenUnsupportedAndSelfIntersectingInputs()
     {

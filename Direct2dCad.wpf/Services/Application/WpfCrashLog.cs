@@ -4,7 +4,7 @@ using System.Windows.Threading;
 namespace Direct2dCad.wpf.Services.Application;
 
 /// <summary>
-/// Persists unhandled exceptions next to the user settings (logs/crash-*.log), matching the
+/// Persists unhandled exceptions in the logs folder (crash-*.log, see ApplicationSettingsPathResolver.LogsDirectory), matching the
 /// Avalonia client's AppCrashLog. It only records; it never marks an exception as handled.
 /// </summary>
 internal static class WpfCrashLog
@@ -23,7 +23,7 @@ internal static class WpfCrashLog
     {
         try
         {
-            var directory = ApplicationSettingsPathResolver.Resolve("logs");
+            var directory = ApplicationSettingsPathResolver.LogsDirectory;
             Directory.CreateDirectory(directory);
             File.WriteAllText(
                 Path.Combine(directory, $"crash-{DateTime.UtcNow:yyyyMMdd-HHmmss-fffffff}-{Environment.ProcessId}.log"),

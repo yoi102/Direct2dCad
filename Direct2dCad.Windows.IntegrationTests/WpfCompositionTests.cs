@@ -18,4 +18,13 @@ public sealed class WpfCompositionTests
 
         Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(MainWindow));
     }
+
+    [Fact]
+    public void LogsAreKeptOnThisMachineRatherThanRoamingWithTheSettings()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+        Assert.Equal(Path.Combine(local, "Direct2dCad", "logs"),
+            Direct2dCad.wpf.Services.Application.ApplicationSettingsPathResolver.DefaultLogsDirectory);
+    }
 }

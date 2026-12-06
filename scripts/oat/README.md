@@ -1,6 +1,6 @@
 # 运行验收（OAT）
 
-本目录的脚本验收发布包装到机器上以后的运行行为：便携包的启动、保存、强杀后恢复和从上一版本升级（`Invoke-LocalOat.ps1`），以及 MSI 的安装、升级、降级拦截、修复、两个版本并存和卸载（`Test-MsiLifecycle.ps1`）。两者都通过程序自带的本机 MCP 接口操作被测程序，不发送鼠标或键盘输入；运行期间桌面上会出现程序窗口并被关闭、重开。共用的结果记录和 MCP 客户端在 `OatCommon.psm1`。WPF 版（`Direct2dCad.exe`）和 Avalonia 版（`Direct2dCad.Avalonia.exe`）都适用。脚本在 Windows PowerShell 5.1 上运行验证过，也按 PowerShell 7 的兼容写法编写；GitHub Actions 用 PowerShell 7 运行。
+本目录的脚本验收发布包装到机器上以后的运行行为：便携包的启动、保存、强杀后恢复和从上一版本升级（`Invoke-LocalOat.ps1`），以及 MSI 的安装、升级、降级拦截、修复、两个版本并存和卸载（`Test-MsiLifecycle.ps1`）。两者都通过程序自带的本机 MCP 接口操作被测程序，不发送鼠标或键盘输入；运行期间桌面上会出现程序窗口并被关闭、重开。共用的结果记录和 MCP 客户端在 `OatCommon.psm1`。WPF 版（`Direct2dCad.exe`）和 Avalonia 版（`Direct2dCad.Avalonia.exe`）都适用。`Invoke-LocalOat.ps1` 在 Windows PowerShell 5.1 上运行验证过；`Test-MsiLifecycle.ps1` 会改动机器，本机只做过语法检查和读取 MSI 表的检查，实际运行要在一次性机器上。两者都按 PowerShell 7 的兼容写法编写；GitHub Actions 用 PowerShell 7 运行。
 
 [`.github/workflows/acceptance.yml`](../../.github/workflows/acceptance.yml) 在 GitHub 托管的干净 Windows runner 上依次运行两个版本的便携包验收和 MSI 生命周期验收，并与上一个已发布版本的附件比较。`release.yml` 在创建草稿 Release 之前调用它，验收失败就不创建草稿；也可以手动运行它，验收一个已经发布的版本。上一版本取比被测版本旧的最新已发布 Release；没有时（例如 0.2.2 之前的版本在 GitHub 上已无 Release），升级相关的检查被跳过。
 
@@ -31,12 +31,14 @@
 
 依次检查：
 
-1. 安装上一版本（给出 `-PreviousMsi` 时）：退出码、控制面板中只有一项且版本正确、开始菜单和桌面快捷方式、程序文件版本；用 MCP 启动、画图保存并改一项设置。
+1. 安装上一版本（给出 `-PreviousMsi` 时）：退出码、控制面板中只有一项且版本正确、开始菜单和桌面快捷方式、程序文件版本、.d2cad"打开方式"登记；用 MCP 启动、画图保存并改一项设置。文件关联从 0.2.3 起才有：安装包的 Registry 表里有这项登记时检查它存在且命令指向安装的程序，没有时（0.2.2 及以前）检查它不存在。
 2. 安装被测版本（升级）：同上，并确认上一版本已被替换；程序能启动且报告被测版本；设置保留；上一版本保存的图纸从磁盘打开后计数一致。
-3. 再装上一版本：必须被拒绝，被测版本仍在。
+3. 再装上一版本：必须因版本降级被拒绝（退出码 1603，安装日志里有 `WIX_DOWNGRADE_DETECTED`；其他失败，如另一安装正在进行，不算通过），被测版本仍在。
 4. 删掉程序 EXE 后用 `msiexec /fa` 修复：文件恢复且版本正确。
 5. 安装另一版本（给出 `-OtherEditionMsi` 时）：两者并存。
-6. 卸载被测版本：控制面板项、快捷方式、程序目录和本产品的注册表值都被删除；`%APPDATA%\Direct2dCad` 下的设置和图纸文件一个不少。另一版本仍然安装、能启动，随后也被卸载并做同样的检查。
+6. 卸载被测版本：控制面板项、快捷方式、程序目录、本产品的注册表值和文件关联都被删除；`%APPDATA%\Direct2dCad` 与 `%LOCALAPPDATA%\Direct2dCad` 下的设置、恢复副本和日志一个不少，图纸仍在。另一版本仍然安装、能启动，随后也被卸载并做同样的检查。
+
+中途失败时，脚本结束前会卸载本次装上的产品（运行前已拒绝"已安装"的情况，所以此时装着的都是本次装的），下一个版本的运行不会被"已安装"挡住、能报告自己的结果。
 
 ```powershell
 # 只在一次性的机器上，用管理员 PowerShell

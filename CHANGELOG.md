@@ -13,12 +13,16 @@ Entries before 0.2.1 are summarized from the release commits.
   passed on the command line, and with `-PreviousPackage` check that a drawing, a recovery copy and a preference left
   by the previous release survive the upgrade. `Test-MsiLifecycle.ps1` installs the previous release's MSI, upgrades,
   checks that a downgrade is refused, repairs a deleted file, installs the other edition beside it and uninstalls,
-  checking shortcuts, registry values, the file association and that user settings and drawings stay. The release
-  workflow runs both on a clean runner and creates the draft release only if they pass.
-- A running log, `logs/app-yyyyMMdd.log` beside the settings (WPF `%APPDATA%\Direct2dCad\logs`, Avalonia
-  `%LOCALAPPDATA%\Direct2dCad\Avalonia\logs`): each start and exit, failed operations shown to the user with the full
-  exception, settings repairs, MCP problems and Direct2D failures. Kept 14 days, at most 8 MB a day. Crash logs stay
-  separate. Recovery cleanup and MCP shutdown failures, which used `Debug.WriteLine` and so vanished from release
+  checking shortcuts, registry values, the file association (where the package registers one) and that user settings,
+  recovery copies and drawings stay; after a failure it removes what it installed. The release workflow runs both on a
+  clean runner and creates the draft release only if they pass.
+- A running log, `app-yyyyMMdd.log` (WPF `%LOCALAPPDATA%\Direct2dCad\logs`, Avalonia
+  `%LOCALAPPDATA%\Direct2dCad\Avalonia\logs`, or `logs` under `DIRECT2DCAD_SETTINGS_DIRECTORY`): each start and exit,
+  failed operations shown to the user with the full exception, settings repairs, MCP problems and Direct2D failures.
+  Kept 14 days, at most 8 MB a day, the last eighth for errors only. A message repeated within a minute is written
+  once and counted, and at most 60 warnings and messages a minute are written, so a flood cannot silence the rest of
+  the day. Several running instances take turns writing to the same file. Crash logs stay separate. Recovery cleanup,
+  MCP shutdown, toolbox layout and render budget failures, which used `Debug.WriteLine` and so vanished from release
   builds, now reach it.
 - Both MSIs list their edition under "Open with" for `.d2cad` files; double-clicking a drawing opens it. The default
   program is left to Windows and the user, so both editions can stay installed side by side.
@@ -27,12 +31,21 @@ Entries before 0.2.1 are summarized from the release commits.
 - Weekly checks: the local package lifecycle (install, upgrade, rollback, tamper rejection, uninstall) and,
   experimentally and without failing the run, the UI automation suite on a hosted runner.
 
+### Changed
+
+- WPF writes crash logs to `%LOCALAPPDATA%\Direct2dCad\logs`, beside the running log, instead of the roaming
+  `%APPDATA%\Direct2dCad\logs`: they describe one machine and need not travel with the profile. Older crash logs stay
+  where they are. With `DIRECT2DCAD_SETTINGS_DIRECTORY` set, logs stay in its `logs` folder as before.
+
 ### Fixed
 
 - A drawing saved from a new document kept the tab title "Untitled" for good, also when opened later; every recovery
   copy was named "Untitled". A drawing whose name the program chose (a new drawing, a template, the sample, a recovery
-  copy, or the file it was last saved to) now takes the name of the file it is saved to or opened from; a name the user
-  typed is kept. The tab tooltip shows the file's path.
+  copy, a DXF import, or the file it was last saved to) now takes the name of the file it is saved to or opened from,
+  and the file stores that name, so the drawing reopens under it; a save that fails or is cancelled leaves the name as
+  it was. A name the user typed (a rename, the assistant's rename or create tools, a named template drawing) is kept,
+  for the rest of the session even when it matches the file name. Sample and recovered names are recognized whatever
+  UI language they were made under. The tab tooltip shows the file's path, in the Avalonia host too.
 - The weekly mutation-testing job ran out of time (45 minutes) after more Commands tests were added; it now has 90.
 - `Test-LocalPackage.ps1` and `Build-LocalPackage.ps1` needed PowerShell 7 (`pwsh`); they now also run on Windows
   PowerShell 5.1.
@@ -41,19 +54,27 @@ Entries before 0.2.1 are summarized from the release commits.
   the style is found or created when a shape is drawn, in the same undo step as the shape.
 - WPF print preview: when the printer driver's own dialog chose a paper the printer does not list, the paper list kept
   showing the previous paper while the custom one printed. The list now shows and selects a "Custom (W × H mm)" entry,
-  and choosing a listed paper afterwards prints that paper.
+  and choosing a listed paper afterwards prints that paper. A paper wider than it is tall, printed in portrait, was
+  turned upright and the page laid out across it; it now prints as the driver gives it.
 - After a graphics device recovered but its frames kept failing, the render host recreated the device in a tight loop.
   From the second consecutive failure it now waits 250 ms, doubling up to 5 s, until a frame draws, and the running log
-  records the device loss, the backoff and the recovery.
+  records the device loss, the backoff and the recovery. Render cache preparation that keeps failing waits the same
+  way; a resized view, a reattached surface or a newly created device draws without waiting out the backoff.
 - PDF export drew characters outside the Basic Multilingual Plane (emoji, CJK Extension B and later) as "?". They are
   now drawn with the first installed font that has them (Meiryo, Segoe UI Emoji, Segoe UI Symbol, SimSun-ExtB,
   MingLiU-ExtB, Segoe UI Historic), embedded as a subset with a mapping for copy and search; "?" remains only when no
-  font has the character.
-- DXF import placed centred and right-aligned MTEXT using a width of 0.6 × height per character. It now uses the
-  entity's actual width (group 42) when present, and otherwise estimates per character (full-width characters one em,
-  others about 0.47 em). TEXT alignment uses the same estimate and its width factor.
+  font has the character. A font whose licence forbids embedding a subset is skipped, and one unreadable glyph fails
+  only its own character. Invisible characters (joiners, variation selectors such as the one after an emoji, the soft
+  hyphen) draw nothing; before, they drew a box or a full-width gap. Characters are not shaped: an emoji sequence
+  (skin tone, flag, family) is drawn as its separate emoji, in one colour.
+- DXF import placed centred and right-aligned MTEXT and TEXT using a width of 0.6 × height per character, so the text
+  drifted off its alignment point. The width is now the one this program draws the text at, from Meiryo's own
+  character widths (an estimate per character where Meiryo is not installed), and MTEXT with a reference width is
+  wrapped to it, after spaces and between CJK characters, before it is placed by its wrapped lines.
 - Region booleans cut at four times the tolerance but traced contours at one, so a vertex 1-4 tolerances from an edge
-  could leave a result that "could not close". Tracing now uses the same tolerance and closes the small gaps it bridges.
+  could leave a result that "could not close". Tracing now uses the same tolerance; where two curves end a little apart
+  they are trimmed or extended to meet, so the result can be used in the next boolean, and the operation reports an
+  error when they cannot meet.
 - Avalonia: the view-details flyout has the close button (`CloseViewSettingsButton`) the WPF host has.
 ## [0.2.2] - 2026-12-06
 

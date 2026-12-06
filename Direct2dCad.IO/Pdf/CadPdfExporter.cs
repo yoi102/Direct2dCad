@@ -113,8 +113,8 @@ public sealed class CadPdfExporter
 
         var pages = ResolvePages(document, options);
         var report = new CadExportReport();
-        var writer = new PdfFileWriter(output, document, options, report, token);
-        writer.WritePdf(pages);
+        using (var writer = new PdfFileWriter(output, document, options, report, token))
+            writer.WritePdf(pages);
         output.Flush();
         return report;
     }
@@ -211,13 +211,16 @@ public sealed class CadPdfExporter
         public SortedDictionary<int, int> Glyphs { get; } = [];
     }
 
-    /// <summary>Writes objects with exact byte offsets; streams go straight to the output.</summary>
+    /// <summary>
+    /// Writes objects with exact byte offsets; streams go straight to the output. Disposing it closes the fallback font
+    /// files, which stay open while the export reads glyphs from them.
+    /// </summary>
     private sealed class PdfFileWriter(
         Stream output,
         CadDocument document,
         CadPdfExportOptions options,
         CadExportReport report,
-        CancellationToken token)
+        CancellationToken token) : IDisposable
     {
         private readonly CountingStream _out = new(output);
         private readonly List<long> _offsets = [0];
@@ -236,6 +239,13 @@ public sealed class CadPdfExporter
         private readonly HashSet<int> _writtenImageIds = [];
         // Objects that pages refer to, written after the pages (a page's content stream is open while it is built).
         private readonly List<Action> _deferredObjects = [];
+
+        public void Dispose()
+        {
+            foreach (var font in _fallbackFonts)
+                font?.Dispose();
+            _fallbackFonts.Clear();
+        }
 
         public void WritePdf(List<PdfPage> pages)
         {
@@ -1330,7 +1340,9 @@ public sealed class CadPdfExporter
                 var c = text[i];
                 if (c == '\t')
                     c = ' ';
-                if (c < 0x20)
+                // Default-ignorable characters (joiners, variation selectors, the soft hyphen, bidi controls) draw
+                // nothing and advance nothing, as on screen; the CJK fonts drew a box or a full-width gap for them.
+                if (c < 0x20 || CadTextCharacters.IsDefaultIgnorable(c))
                     continue;
                 int font;
                 var code = (int)c;
@@ -1343,9 +1355,9 @@ public sealed class CadPdfExporter
                     if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
                     {
                         var codePoint = char.ConvertToUtf32(c, text[++i]);
-                        // Tags and the ideographic variation selectors (U+E0000-U+E0FFF) are default-ignorable: nothing
-                        // is drawn for them, rather than a '?' after the character they qualify.
-                        if (codePoint is >= 0xE0000 and <= 0xE0FFF)
+                        // Tags, the ideographic variation selectors and the other default-ignorable characters beyond
+                        // the BMP: nothing is drawn for them, rather than a '?' after the character they qualify.
+                        if (CadTextCharacters.IsDefaultIgnorable(codePoint))
                             continue;
                         fallback = file.FindFallbackGlyph(codePoint);
                     }

@@ -8,9 +8,9 @@ Security fixes go into the latest release only.
 
 ## 报告漏洞 / Reporting a vulnerability
 
-请不要在公开的 Issue 里报告安全问题。请在仓库的 **Security → Report a vulnerability**（GitHub 私密漏洞报告）中提交，写明受影响的版本、复现步骤和影响。收到后会在 GitHub 上回复并在修复发布后公开说明。
+请不要在公开的 Issue 里报告安全问题。请在仓库的 **Security → Report a vulnerability**（GitHub 私密漏洞报告）中提交，写明受影响的版本、复现步骤和影响。收到后会在 GitHub 上回复并在修复发布后公开说明。如果看不到这个入口，请开一个只写"需要私下报告安全问题"、不含任何细节的 Issue，会在那里约定私下联系的方式。
 
-Please do not open a public issue for a security problem. Report it privately through **Security → Report a vulnerability** on this repository, with the affected version, steps to reproduce and the impact. You will get a reply on GitHub, and the fix is disclosed once a release contains it.
+Please do not open a public issue for a security problem. Report it privately through **Security → Report a vulnerability** on this repository, with the affected version, steps to reproduce and the impact. You will get a reply on GitHub, and the fix is disclosed once a release contains it. If that button is not there, open an issue that only says you need to report a security problem privately, with no details, and a private channel will be arranged there.
 
 ## 范围 / Scope
 

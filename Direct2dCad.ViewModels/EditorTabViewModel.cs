@@ -87,7 +87,7 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         _viewCaptureService = viewCaptureService;
         _documentSummaryChangedPublisher = documentSummaryChangedPublisher;
         CadDocumentViewModel = cadDocumentViewModel;
-        _saveSession = new(CadDocumentViewModel.CadEditor, documentWriter);
+        _saveSession = new(CadDocumentViewModel.CadEditor, documentWriter, nameForFile: NameForFile);
         LayoutWorkspace = new LayoutWorkspaceViewModel(CadDocumentViewModel);
         CadDocumentViewModel.ApplyUserSettings(_userSettings);
         try
@@ -775,9 +775,10 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
             {
                 void OnCommitted()
                 {
-                    var previousFilePath = CurrentFilePath;
+                    // Asked before CurrentFilePath moves, as the save asked when it chose the name the file stores.
+                    var adoptedName = NameForFile(_saveSession.FilePath);
                     CurrentFilePath = _saveSession.FilePath;
-                    AdoptFileNameIfAutomatic(previousFilePath);
+                    if (adoptedName is not null) AdoptFileName(adoptedName);
                     SaveWorkspaceSettings();
                     RefreshModifiedState();
                 }
@@ -1013,6 +1014,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         if (!TryNormalizeDocumentName(name, out var normalizedName))
             return false;
 
+        // A typed name stays when the drawing is saved to another file, even one named like it (Save As suggests that).
+        CadDocumentNameOrigin.Set(CadDocumentViewModel.CadEditor.Document, CadDocumentNameSource.User);
         if (CadDocumentViewModel.CadEditor.Document.Name == normalizedName)
             return true;
 
@@ -1466,21 +1469,25 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
     }
 
     /// <summary>
-    /// After a save to a new file, a drawing still under a name the program chose takes the file's name, so its tab,
-    /// the document explorer and its recovery copies say which file it is. A name the user typed is kept.
+    /// The name a drawing saved to <paramref name="filePath"/> takes, or null to keep its own. A drawing still under a
+    /// name the program chose takes the name of a new file, so its tab, the document explorer and its recovery copies
+    /// say which file it is. A name the user typed is kept.
     /// </summary>
-    private void AdoptFileNameIfAutomatic(string? previousFilePath)
+    private string? NameForFile(string filePath)
     {
-        var filePath = CurrentFilePath;
-        if (string.IsNullOrWhiteSpace(filePath)) return;
+        var previousFilePath = CurrentFilePath;
         if (!string.IsNullOrWhiteSpace(previousFilePath) &&
-            string.Equals(Path.GetFullPath(previousFilePath), Path.GetFullPath(filePath), StringComparison.OrdinalIgnoreCase)) return;
+            string.Equals(Path.GetFullPath(previousFilePath), Path.GetFullPath(filePath), StringComparison.OrdinalIgnoreCase)) return null;
         var document = CadDocumentViewModel.CadEditor.Document;
-        if (!CadDocumentNames.IsAutomatic(document.Name, previousFilePath)) return;
-        var name = CadDocumentNames.FromFilePath(filePath);
-        if (string.IsNullOrWhiteSpace(name) || name == document.Name) return;
-        // The file already holds the previous name; the next save stores this one. Renaming is not an edit.
-        document.Rename(name);
+        if (!CadDocumentNames.IsAutomatic(document, previousFilePath)) return null;
+        var name = CadDocumentNames.FromFilePath(filePath).Trim();
+        return name.Length == 0 || name == document.Name ? null : name;
+    }
+
+    private void AdoptFileName(string name)
+    {
+        // The save already stored this name in the file. Renaming is not an edit: no undo step, still unmodified.
+        CadDocumentViewModel.CadEditor.Document.Rename(name);
         Title = name;
         OnPropertyChanged(nameof(DocumentName));
         PublishDocumentSummaryChanged();
@@ -1510,7 +1517,7 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         LayoutWorkspace.RefreshDocumentStructure();
         // A drawing saved under the program's default name opens under its file's name. Only the copy in memory is
         // renamed; the file keeps its stored name until the next save, and the drawing stays unmodified.
-        if (!string.IsNullOrWhiteSpace(fileName) && CadDocumentNames.IsAutomatic(document.Name))
+        if (!string.IsNullOrWhiteSpace(fileName) && CadDocumentNames.IsAutomatic(document))
             document.Rename(CadDocumentNames.FromFilePath(fileName));
         CurrentFilePath = fileName;
         _saveSession.Reset(CadDocumentViewModel.CadEditor, fileName);

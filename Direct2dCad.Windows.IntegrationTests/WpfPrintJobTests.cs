@@ -276,6 +276,21 @@ public sealed class WpfPrintJobTests
         Assert.True(validated.PageWidth > validated.PageHeight);
     }
 
+    // Landscape turns a tall sheet on its side (and leaves one the driver already reported turned); portrait prints the
+    // paper as given. A wide custom paper in portrait used to be turned upright, so the page was laid out the wrong way.
+    [Theory]
+    [InlineData(793.7, 1122.5, PageOrientation.Portrait, 793.7, 1122.5)]
+    [InlineData(793.7, 1122.5, PageOrientation.Landscape, 1122.5, 793.7)]
+    [InlineData(793.7, 1122.5, PageOrientation.ReverseLandscape, 1122.5, 793.7)]
+    [InlineData(1122.5, 793.7, PageOrientation.Landscape, 1122.5, 793.7)]
+    [InlineData(1920, 480, PageOrientation.Portrait, 1920, 480)]
+    [InlineData(1920, 480, null, 1920, 480)]
+    public void ThePageFollowsTheOrientationWithoutTurningAWidePortraitPaper(
+        double width, double height, PageOrientation? orientation, double expectedWidth, double expectedHeight)
+    {
+        Assert.Equal((expectedWidth, expectedHeight), CadPrintService.OrientPage(width, height, orientation));
+    }
+
     // A custom paper chosen in the driver's dialog printed, but the paper list kept showing the previous paper, and
     // choosing that paper again changed nothing. The list now shows and selects the custom size as its own entry, the
     // only one that keeps the driver's size (the dialog's PreserveDriverMediaSize): a printer paper chosen afterwards

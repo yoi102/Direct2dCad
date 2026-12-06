@@ -39,27 +39,41 @@ function Get-FileReleaseVersion([string]$Path) {
     return ((Get-Item -LiteralPath $Path).VersionInfo.ProductVersion -split '\+')[0]
 }
 
-# Reads the Property table through the Windows Installer automation object, releasing it so msiexec can open the file.
-function Get-MsiInfo([string]$Path) {
-    $installer = New-Object -ComObject WindowsInstaller.Installer
-    $database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($Path, 0))
-    $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @('SELECT `Property`, `Value` FROM `Property`'))
+# Runs a query on an MSI database and returns each row as an array of strings (an empty list when the table is absent).
+function Read-MsiTable($Database, [string]$Query, [int]$Columns) {
+    try { $view = $Database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $Database, @($Query)) }
+    catch { return ,@() }
     $null = $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
-    $properties = @{}
+    $rows = New-Object System.Collections.Generic.List[object]
     while ($record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)) {
-        $properties[$record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1)] =
-            $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 2)
+        $rows.Add(@(1..$Columns | ForEach-Object { $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, $_) }))
         $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($record)
     }
     $null = $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null)
-    foreach ($item in $view, $database, $installer) { $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($item) }
+    $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($view)
+    return ,$rows.ToArray()
+}
+
+# Reads the Property and Registry tables through the Windows Installer automation object, releasing it so msiexec can
+# open the file. Releases before 0.2.3 do not register the .d2cad "Open with" entry, so it is only expected of a
+# package that writes it.
+function Get-MsiInfo([string]$Path) {
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($Path, 0))
+    $properties = @{}
+    foreach ($row in (Read-MsiTable $database 'SELECT `Property`, `Value` FROM `Property`' 2)) { $properties[$row[0]] = $row[1] }
+    $registryKeys = @((Read-MsiTable $database 'SELECT `Key` FROM `Registry`' 1) | ForEach-Object { $_[0] })
+    foreach ($item in $database, $installer) { $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($item) }
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     return [pscustomobject]@{
         Path = $Path; Name = $properties['ProductName']; ProductCode = $properties['ProductCode']; UpgradeCode = $properties['UpgradeCode']
         ProductVersion = $properties['ProductVersion']; ReleaseVersion = $properties['ARPVERSION']
+        RegistersAssociation = @($registryKeys | Where-Object { $_ -eq 'Software\Classes\.d2cad\OpenWithProgids' }).Count -gt 0
     }
 }
 
+# Always an array: Windows PowerShell 5.1 unrolls a one-item array returned from a function into the item itself, and
+# a single [pscustomobject] there has no Count. Callers wrap the call in @() as well.
 function Get-InstalledEntries([string]$ProductName) {
     @(Get-ChildItem -LiteralPath $uninstallRoot | ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } |
         Where-Object { $_.DisplayName -eq $ProductName } | ForEach-Object { [pscustomobject]@{ ProductCode = $_.PSChildName; DisplayVersion = $_.DisplayVersion } })
@@ -83,10 +97,13 @@ function Get-Shortcuts($Info) {
     return @($found)
 }
 
+# Everything the program keeps for the user: settings under the roaming profile, and AI settings, recovery copies and
+# logs under the local one.
 function Get-ProfileFiles {
-    $folder = Join-Path $env:APPDATA 'Direct2dCad'
-    if (!(Test-Path -LiteralPath $folder)) { return @() }
-    @(Get-ChildItem -LiteralPath $folder -Recurse -File | ForEach-Object { $_.FullName.Substring($folder.Length) } | Sort-Object)
+    $files = foreach ($folder in (Join-Path $env:APPDATA 'Direct2dCad'), (Join-Path $env:LOCALAPPDATA 'Direct2dCad')) {
+        if (Test-Path -LiteralPath $folder) { Get-ChildItem -LiteralPath $folder -Recurse -File | ForEach-Object FullName }
+    }
+    @($files | Sort-Object)
 }
 
 # The .d2cad "Open with" registration of an edition (Product.wxs): its ProgId's open command and its entry in
@@ -102,24 +119,26 @@ function Get-Association($Info) {
 
 # Checks that the edition is installed at exactly the expected version and returns the installed executable.
 function Assert-Installed([string]$Scenario, [string]$Step, $Info, [int]$ExitCode) {
-    $entries = Get-InstalledEntries $Info.Name
-    $shortcuts = Get-Shortcuts $Info
+    $entries = @(Get-InstalledEntries $Info.Name)
+    $shortcuts = @(Get-Shortcuts $Info)
     $targets = @($shortcuts | ForEach-Object Target | Sort-Object -Unique)
     $executable = if ($targets.Count -eq 1) { $targets[0] } else { $null }
     $fileVersion = if ($executable) { Get-FileReleaseVersion $executable } else { $null }
     $association = Get-Association $Info
-    $associated = $executable -and $association.Listed -and $association.Command -eq ('"' + $executable + '" "%1"')
+    # A package that does not register the association (a release before 0.2.3) must not have it either.
+    $associated = if ($Info.RegistersAssociation) { $executable -and $association.Listed -and $association.Command -eq ('"' + $executable + '" "%1"') }
+        else { !$association.Listed }
     $passed = ($ExitCode -in 0, 3010) -and $entries.Count -eq 1 -and $entries[0].ProductCode -eq $Info.ProductCode -and
         $entries[0].DisplayVersion -eq $Info.ProductVersion -and $shortcuts.Count -eq 2 -and $executable -and $fileVersion -eq $Info.ReleaseVersion -and $associated
-    Add-OatResult $Scenario $Step $passed @{ exitCode = $ExitCode; entries = $entries; shortcuts = $shortcuts; executable = $executable; fileVersion = $fileVersion; expected = $Info.ReleaseVersion; association = $association }
+    Add-OatResult $Scenario $Step $passed @{ exitCode = $ExitCode; entries = $entries; shortcuts = $shortcuts; executable = $executable; fileVersion = $fileVersion; expected = $Info.ReleaseVersion; association = $association; associationExpected = $Info.RegistersAssociation }
     return $executable
 }
 
 function Assert-Removed([string]$Scenario, [string]$Step, $Info, [string]$Executable, [int]$ExitCode, [string]$ProductKey, [string[]]$ProfileBefore, [string]$Drawing) {
     $installFolder = if ($Executable) { Split-Path -Parent $Executable } else { $null }
     $leftFiles = if ($installFolder -and (Test-Path -LiteralPath $installFolder)) { @(Get-ChildItem -LiteralPath $installFolder -Recurse -File | ForEach-Object FullName) } else { @() }
-    $entries = Get-InstalledEntries $Info.Name
-    $shortcuts = Get-Shortcuts $Info
+    $entries = @(Get-InstalledEntries $Info.Name)
+    $shortcuts = @(Get-Shortcuts $Info)
     $values = if (Test-Path -LiteralPath $ProductKey) { @((Get-Item -LiteralPath $ProductKey).GetValueNames()) } else { @() }
     $association = Get-Association $Info
     $passed = ($ExitCode -in 0, 3010) -and $entries.Count -eq 0 -and $shortcuts.Count -eq 0 -and $leftFiles.Count -eq 0 -and $values.Count -eq 0 -and
@@ -177,10 +196,14 @@ function Invoke-EditionLifecycle($Current, $Previous, $Other) {
 
     if ($Previous) {
         $exit = Invoke-Msiexec '/i' $Previous.Path 'downgrade'
-        $entries = Get-InstalledEntries $Current.Name
+        $entries = @(Get-InstalledEntries $Current.Name)
         $stillCurrent = $entries.Count -eq 1 -and $entries[0].ProductCode -eq $Current.ProductCode -and
             (Get-FileReleaseVersion $executable) -eq $Current.ReleaseVersion
-        Add-OatResult $scenario 'downgrade is refused' ($exit -notin 0, 3010 -and $stillCurrent) @{ exitCode = $exit; entries = $entries }
+        # Refused by MajorUpgrade's downgrade check (fatal error 1603 after FindRelatedProducts found the newer
+        # product), not by something else such as another installation in progress (1618) or a bad package (1619).
+        $log = Join-Path $resultsDirectory 'msiexec-downgrade.log'
+        $detected = (Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw) -match 'WIX_DOWNGRADE_DETECTED'
+        Add-OatResult $scenario 'downgrade is refused' ($exit -eq 1603 -and $detected -and $stillCurrent) @{ exitCode = $exit; downgradeDetected = $detected; entries = $entries }
     }
 
     Remove-Item -LiteralPath $executable -Force
@@ -192,8 +215,8 @@ function Invoke-EditionLifecycle($Current, $Previous, $Other) {
     if ($Other) {
         $exit = Invoke-Msiexec '/i' $Other.Path 'install-other-edition'
         $otherExecutable = Assert-Installed 'side-by-side' "install $($Other.Name) beside $($Current.Name)" $Other $exit
-        $currentStill = (Get-InstalledEntries $Current.Name).Count -eq 1 -and (Get-Shortcuts $Current).Count -eq 2
-        Add-OatResult 'side-by-side' "$($Current.Name) stays installed" $currentStill @{ entries = Get-InstalledEntries $Current.Name }
+        $currentStill = @(Get-InstalledEntries $Current.Name).Count -eq 1 -and @(Get-Shortcuts $Current).Count -eq 2
+        Add-OatResult 'side-by-side' "$($Current.Name) stays installed" $currentStill @{ entries = @(Get-InstalledEntries $Current.Name) }
     }
 
     $profileBefore = Get-ProfileFiles
@@ -202,7 +225,7 @@ function Invoke-EditionLifecycle($Current, $Previous, $Other) {
 
     if ($Other -and $otherExecutable) {
         $otherAssociation = Get-Association $Other
-        $otherIntact = (Get-InstalledEntries $Other.Name).Count -eq 1 -and (Get-Shortcuts $Other).Count -eq 2 -and (Test-Path -LiteralPath $otherExecutable) -and
+        $otherIntact = @(Get-InstalledEntries $Other.Name).Count -eq 1 -and @(Get-Shortcuts $Other).Count -eq 2 -and (Test-Path -LiteralPath $otherExecutable) -and
             $otherAssociation.Listed -and $otherAssociation.Command -eq ('"' + $otherExecutable + '" "%1"')
         $app = Start-OatApp -Executable $otherExecutable
         Stop-OatApp $app
@@ -213,8 +236,22 @@ function Invoke-EditionLifecycle($Current, $Previous, $Other) {
     }
 }
 
+# After a failure, removes whatever this run left installed, so the next edition's run on the same machine reports its
+# own result instead of refusing to start. The run refuses to start when either edition is installed, so anything
+# installed now was installed by it.
+function Remove-LeftoverProducts($Infos) {
+    foreach ($info in @($Infos | Where-Object { $_ })) {
+        foreach ($entry in @(Get-InstalledEntries $info.Name)) {
+            $exit = Invoke-Msiexec '/x' $entry.ProductCode "cleanup-$($entry.ProductCode.Trim('{}'))"
+            Add-OatResult 'run' "remove $($info.Name) $($entry.DisplayVersion) left installed by the failed run" ($exit -in 0, 3010) @{ exitCode = $exit; productCode = $entry.ProductCode }
+        }
+    }
+}
+
 $failed = 1
 $current = $null
+$other = $null
+$started = $false
 try {
     Initialize-OatRun $resultsDirectory $Port
     $current = Get-MsiInfo (Resolve-InputPath $Msi)
@@ -234,11 +271,16 @@ try {
     }
     $alreadyInstalled = @(@($current) + @($other | Where-Object { $_ }) | ForEach-Object { Get-InstalledEntries $_.Name } | Where-Object { $_ })
     if ($alreadyInstalled.Count -gt 0) { throw "Refusing to run: already installed on this machine: $(($alreadyInstalled | ForEach-Object ProductCode) -join ', ')." }
+    $started = $true
     Invoke-EditionLifecycle $current $previous $other
 }
 catch { Add-OatResult 'run' 'aborted' $false @{ error = "$_"; line = $_.InvocationInfo.ScriptLineNumber } }
 finally {
     Stop-OatApps
+    if ($started) {
+        try { Remove-LeftoverProducts @($current, $other) }
+        catch { Add-OatResult 'run' 'remove products left installed' $false @{ error = "$_" } }
+    }
     if (Test-Path -LiteralPath $resultsDirectory) {
         $name = if ($current) { $current.Name } else { 'MSI' }
         $failed = Complete-OatRun $resultsDirectory "MSI lifecycle: $name"

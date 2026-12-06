@@ -242,16 +242,55 @@ public static class CadRegionBoolean
             var start = welded[next].Start;
             if (CadGeometryTolerance.Coincident(end, start))
                 continue;
-            // A line can absorb the gap; a curve's ends must stay on the curve, so two curves get a bridging line.
+            // A line can absorb the gap. A curve's ends must stay on the curve, so two curves are trimmed or extended
+            // to where their supports meet. A bridging line (1x-4x long) is no answer: its far end would lie within the
+            // next Boolean's 4x vertex test of the other curve, so the result could not be used as an operand again.
             if (welded[next].IsLine)
                 welded[next] = welded[next] with { Start = end };
             else if (welded[i].IsLine)
                 welded[i] = welded[i] with { End = start };
+            else if (next != i && Meet(welded[i], welded[next]) is var (a, b))
+                (welded[i], welded[next]) = (a, b);
             else
-                welded.Insert(++i, CadPlanarPrimitive.Line(end, start));
+                throw new InvalidOperationException("Could not close the result boundary within geometry tolerance.");
         }
         return welded;
     }
+
+    /// <summary>
+    /// Re-ends <paramref name="a"/> and re-starts <paramref name="b"/> where their supports meet within the tracing
+    /// tolerance of both ends; null when they do not, or when the moved ends would not survive the next Boolean.
+    /// </summary>
+    private static (CadPlanarPrimitive, CadPlanarPrimitive)? Meet(CadPlanarPrimitive a, CadPlanarPrimitive b)
+    {
+        CadPointD? meeting = null;
+        if (CadConicIntersections.SameSupport(a, b))
+            meeting = a.End;
+        else
+        {
+            double Gap(CadPointD q) => Math.Max(q.DistanceTo(a.End), q.DistanceTo(b.Start));
+            foreach (var q in CadPlanarGeometry.Intersections(a, b, extendA: true, extendB: true))
+            {
+                if (Joined(q, a.End) && Joined(q, b.Start) && (meeting is not { } m || Gap(q) < Gap(m)))
+                    meeting = q;
+            }
+        }
+        if (meeting is not { } x)
+            return null;
+        var ta = a.Parameter(x);
+        var tb = b.Parameter(x);
+        // Only move the junction along each curve; never flip or swallow a piece.
+        if (!(ta > 0 && tb < 1))
+            return null;
+        var endA = a.Slice(0, ta) with { Start = a.Start, End = x };
+        var startB = b.Slice(tb, 1) with { Start = x, End = b.End };
+        // Pieces end at extrema because every Boolean cuts there. Extended past one by over 2x, a curve would be cut
+        // there again, leaving a piece at x too long to drop and too close to the other curve to separate.
+        return ExtremumBeyond(endA, 1 / ta, 1, x) || ExtremumBeyond(startB, 0, -tb / (1 - tb), x) ? null : (endA, startB);
+    }
+
+    private static bool ExtremumBeyond(CadPlanarPrimitive p, double from, double to, CadPointD x) =>
+        p.ExtremaParameters().Any(t => t >= from - 1e-11 && t <= to + 1e-11 && p.At(t).DistanceTo(x) > PointTolerance(x) / 2);
 
     private static double LeftTurnAngleFromBack(CadVectorD back, CadVectorD outgoing)
     {

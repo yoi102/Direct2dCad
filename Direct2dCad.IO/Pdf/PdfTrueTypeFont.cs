@@ -1,45 +1,62 @@
 using System.Buffers.Binary;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Direct2dCad.IO.Pdf;
 
 /// <summary>
 /// A TrueType font file read only as far as drawing characters beyond the Basic Multilingual Plane from it in a PDF
 /// needs: its full-Unicode cmap (format 12), the outlines and advance widths of the glyphs used, and a subset of them
-/// to embed. Tables are read from the file when needed, so a 20 MB CJK font is not loaded to look up one character.
+/// to embed. Outlines are read from the file when needed, so a 20 MB CJK font is not loaded to look up one character;
+/// the file stays open until the font is disposed, so they come from the file the tables were read from.
 /// </summary>
-internal sealed class PdfTrueTypeFont
+internal sealed class PdfTrueTypeFont : IDisposable
 {
     private const uint TrueTypeVersion = 0x00010000;
     private const int MaximumCompositeDepth = 16;
 
-    private readonly string _path;
-    private readonly Dictionary<string, (long Offset, int Length)> _tables;
+    // OS/2 fsType (OpenType): bits 1-3 are the usage permission, the least restrictive one applying when several are
+    // set. A restricted-license font may not be embedded at all, and the outline subset written here is not allowed
+    // for a font that forbids subsetting or allows only its bitmaps to be embedded.
+    private const int UsagePermissions = 0x000E;
+    private const int RestrictedLicenseEmbedding = 0x0002;
+    private const int NoSubsetting = 0x0100;
+    private const int BitmapEmbeddingOnly = 0x0200;
+
+    private static readonly string[] RequiredTables = ["head", "hhea", "maxp", "hmtx", "loca", "glyf", "cmap"];
+
+    private readonly SafeFileHandle _file;
+    private readonly long _length;
+    private readonly (long Offset, int Length) _glyf;
     // Start code, end code and start glyph of each format 12 group, ordered by start code.
     private readonly uint[] _groups;
+    private readonly uint[] _loca;
+    private readonly byte[] _hmtx;
+    private readonly byte[] _maxp;
     private readonly int _numberOfHMetrics;
-    private readonly bool _longLoca;
     private readonly byte[] _head;
     private readonly byte[] _hhea;
     private readonly Dictionary<int, byte[]> _glyphs = [];
-    // Read with the first glyph, so that writing the subset needs the file no more.
-    private readonly Dictionary<string, byte[]> _extraTables = new(StringComparer.Ordinal);
-    private uint[]? _loca;
-    private byte[]? _hmtx;
-    private byte[]? _maxp;
-    private bool _unreadable;
+    // Hinting programs and the OS/2 metrics some readers look for go into the subset as they are.
+    private readonly Dictionary<string, byte[]> _extraTables;
 
-    private PdfTrueTypeFont(string path, Dictionary<string, (long, int)> tables, uint[] groups, byte[] head, byte[] hhea, int glyphCount, string postScriptName)
+    private PdfTrueTypeFont(
+        SafeFileHandle file, long length, (long, int) glyf, uint[] groups, uint[] loca, byte[] hmtx, byte[] maxp,
+        byte[] head, byte[] hhea, Dictionary<string, byte[]> extraTables, string postScriptName)
     {
-        _path = path;
-        _tables = tables;
+        _file = file;
+        _length = length;
+        _glyf = glyf;
         _groups = groups;
+        _loca = loca;
+        _hmtx = hmtx;
+        _maxp = maxp;
         _head = head;
         _hhea = hhea;
-        GlyphCount = glyphCount;
+        _extraTables = extraTables;
+        GlyphCount = loca.Length - 1;
         PostScriptName = postScriptName;
         UnitsPerEm = BinaryPrimitives.ReadUInt16BigEndian(head.AsSpan(18));
-        _longLoca = BinaryPrimitives.ReadInt16BigEndian(head.AsSpan(50)) != 0;
         _numberOfHMetrics = BinaryPrimitives.ReadUInt16BigEndian(hhea.AsSpan(34));
     }
 
@@ -54,51 +71,82 @@ internal sealed class PdfTrueTypeFont
     public short Ascent => BinaryPrimitives.ReadInt16BigEndian(_hhea.AsSpan(4));
     public short Descent => BinaryPrimitives.ReadInt16BigEndian(_hhea.AsSpan(6));
 
-    /// <summary>Opens the first font of a .ttf or .ttc file; null when it is missing, unreadable or not TrueType.</summary>
+    /// <summary>
+    /// Opens the first font of a .ttf or .ttc file; null when it is missing, unreadable, not TrueType or its licence
+    /// does not allow embedding a subset of its outlines.
+    /// </summary>
     public static PdfTrueTypeFont? TryOpen(string path)
+    {
+        SafeFileHandle? file = null;
+        try
+        {
+            file = File.OpenHandle(path);
+            var length = RandomAccess.GetLength(file);
+            if (ReadTableDirectory(file, length) is not { } tables || !RequiredTables.All(tables.ContainsKey))
+                return null;
+
+            var extraTables = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            if (tables.TryGetValue("OS/2", out var os2Table))
+            {
+                var os2 = ReadTable(file, length, os2Table);
+                if (os2.Length >= 10 && !AllowsSubsetEmbedding(BinaryPrimitives.ReadUInt16BigEndian(os2.AsSpan(8))))
+                    return null;
+                extraTables["OS/2"] = os2;
+            }
+            if (ReadMetrics(file, length, tables) is not { } metrics)
+                return null;
+            var glyphCount = BinaryPrimitives.ReadUInt16BigEndian(metrics.Maxp.AsSpan(4));
+            var locaTable = ReadTable(file, length, tables["loca"]);
+            var longLoca = BinaryPrimitives.ReadInt16BigEndian(metrics.Head.AsSpan(50)) != 0;
+            if (locaTable.Length < (glyphCount + 1) * (longLoca ? 4 : 2))
+                return null;
+            var loca = new uint[glyphCount + 1];
+            for (var i = 0; i <= glyphCount; i++)
+            {
+                loca[i] = longLoca
+                    ? BinaryPrimitives.ReadUInt32BigEndian(locaTable.AsSpan(i * 4))
+                    : BinaryPrimitives.ReadUInt16BigEndian(locaTable.AsSpan(i * 2)) * 2u;
+            }
+            foreach (var tag in new[] { "cvt ", "fpgm", "prep" })
+            {
+                if (tables.TryGetValue(tag, out var extra))
+                    extraTables[tag] = ReadTable(file, length, extra);
+            }
+            var name = tables.TryGetValue("name", out var nameTable) ? ReadPostScriptName(ReadTable(file, length, nameTable)) : null;
+            var font = new PdfTrueTypeFont(file, length, tables["glyf"], metrics.Groups, loca, metrics.Hmtx, metrics.Maxp,
+                metrics.Head, metrics.Hhea, extraTables, name ?? SanitizeName(Path.GetFileNameWithoutExtension(path)));
+            file = null;
+            return font;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+        finally
+        {
+            file?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The advance widths of the first font of a .ttf or .ttc file, read whole so the file is closed again; null when it
+    /// is missing, unreadable or not TrueType. Measuring is not embedding, so the licence is not asked.
+    /// </summary>
+    public static TrueTypeAdvanceWidths? TryReadAdvanceWidths(string path)
     {
         try
         {
             using var file = File.OpenHandle(path);
             var length = RandomAccess.GetLength(file);
-            var header = Read(file, length, 0, 16);
-            var fontOffset = 0L;
-            if (header.AsSpan(0, 4).SequenceEqual("ttcf"u8))
-                fontOffset = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(12));
-            var offsetTable = Read(file, length, fontOffset, 12);
-            // CFF ('OTTO') outlines would need a CIDFontType0 program; only glyf outlines are embedded.
-            if (BinaryPrimitives.ReadUInt32BigEndian(offsetTable) is not (TrueTypeVersion or 0x74727565))
-                return null;
-            int tableCount = BinaryPrimitives.ReadUInt16BigEndian(offsetTable.AsSpan(4));
-            var records = Read(file, length, fontOffset + 12, tableCount * 16);
-            var tables = new Dictionary<string, (long Offset, int Length)>(StringComparer.Ordinal);
-            for (var i = 0; i < tableCount; i++)
+            if (ReadTableDirectory(file, length) is not { } tables || !RequiredTables.All(tables.ContainsKey) ||
+                ReadMetrics(file, length, tables) is not { } metrics)
             {
-                var record = records.AsSpan(i * 16, 16);
-                var offset = (long)BinaryPrimitives.ReadUInt32BigEndian(record[8..]);
-                var size = BinaryPrimitives.ReadUInt32BigEndian(record[12..]);
-                if (offset + size > length || size > int.MaxValue)
-                    return null;
-                tables[Encoding.ASCII.GetString(record[..4])] = (offset, (int)size);
+                return null;
             }
-            if (!new[] { "head", "hhea", "maxp", "hmtx", "loca", "glyf", "cmap" }.All(tables.ContainsKey))
-                return null;
-
-            var head = ReadTable(file, length, tables["head"]);
-            var hhea = ReadTable(file, length, tables["hhea"]);
-            var maxp = ReadTable(file, length, tables["maxp"]);
-            if (head.Length < 54 || hhea.Length < 36 || maxp.Length < 6)
-                return null;
-            var unitsPerEm = BinaryPrimitives.ReadUInt16BigEndian(head.AsSpan(18));
-            var glyphCount = BinaryPrimitives.ReadUInt16BigEndian(maxp.AsSpan(4));
-            if (unitsPerEm is < 16 or > 16384 || glyphCount == 0 || BinaryPrimitives.ReadUInt16BigEndian(hhea.AsSpan(34)) == 0)
-                return null;
-            var groups = ReadFullUnicodeCmap(ReadTable(file, length, tables["cmap"]));
-            if (groups.Length == 0)
-                return null;
-            var name = tables.TryGetValue("name", out var nameTable) ? ReadPostScriptName(ReadTable(file, length, nameTable)) : null;
-            return new PdfTrueTypeFont(path, tables, groups, head, hhea, glyphCount,
-                name ?? SanitizeName(Path.GetFileNameWithoutExtension(path)));
+            return new TrueTypeAdvanceWidths(metrics.Groups, metrics.Hmtx,
+                BinaryPrimitives.ReadUInt16BigEndian(metrics.Hhea.AsSpan(34)),
+                BinaryPrimitives.ReadUInt16BigEndian(metrics.Maxp.AsSpan(4)),
+                BinaryPrimitives.ReadUInt16BigEndian(metrics.Head.AsSpan(18)));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
         {
@@ -106,35 +154,95 @@ internal sealed class PdfTrueTypeFont
         }
     }
 
+    public void Dispose() => _file.Dispose();
+
     /// <summary>The glyph drawing <paramref name="codePoint"/>, if the font maps it to one that has an outline.</summary>
     public bool TryGetGlyph(int codePoint, out int glyph)
     {
-        glyph = 0;
-        int low = 0, high = _groups.Length / 3 - 1;
-        while (low <= high)
+        glyph = MapCharacter(_groups, codePoint);
+        if (glyph == 0 || glyph >= GlyphCount || !LoadGlyph(glyph, 0) || _glyphs[glyph].Length == 0)
         {
-            var mid = (low + high) >>> 1;
-            if ((uint)codePoint < _groups[mid * 3])
-                high = mid - 1;
-            else if ((uint)codePoint > _groups[mid * 3 + 1])
-                low = mid + 1;
-            else
-            {
-                var id = _groups[mid * 3 + 2] + ((uint)codePoint - _groups[mid * 3]);
-                if (id == 0 || id >= GlyphCount || !LoadGlyph((int)id, 0) || _glyphs[(int)id].Length == 0)
-                    return false;
-                glyph = (int)id;
-                return true;
-            }
+            glyph = 0;
+            return false;
         }
-        return false;
+        return true;
     }
 
     /// <summary>Advance width of a glyph TryGetGlyph returned, in font units.</summary>
-    public int Advance(int glyph)
+    public int Advance(int glyph) => ReadAdvance(_hmtx, _numberOfHMetrics, glyph);
+
+    // The glyph a format 12 cmap maps a character to; 0 (the missing glyph) when it maps none.
+    internal static int MapCharacter(uint[] groups, int codePoint)
     {
-        var metric = Math.Min(glyph, _numberOfHMetrics - 1);
-        return BinaryPrimitives.ReadUInt16BigEndian(_hmtx!.AsSpan(metric * 4));
+        int low = 0, high = groups.Length / 3 - 1;
+        while (low <= high)
+        {
+            var mid = (low + high) >>> 1;
+            if ((uint)codePoint < groups[mid * 3])
+                high = mid - 1;
+            else if ((uint)codePoint > groups[mid * 3 + 1])
+                low = mid + 1;
+            else
+            {
+                var id = groups[mid * 3 + 2] + ((uint)codePoint - groups[mid * 3]);
+                return id > ushort.MaxValue ? 0 : (int)id;
+            }
+        }
+        return 0;
+    }
+
+    // A glyph's advance in font units; the glyphs after the last long metric share its advance.
+    internal static int ReadAdvance(byte[] hmtx, int numberOfHMetrics, int glyph) =>
+        BinaryPrimitives.ReadUInt16BigEndian(hmtx.AsSpan(Math.Min(glyph, numberOfHMetrics - 1) * 4));
+
+    private static bool AllowsSubsetEmbedding(int fsType) =>
+        (fsType & UsagePermissions) != RestrictedLicenseEmbedding && (fsType & (NoSubsetting | BitmapEmbeddingOnly)) == 0;
+
+    // The table directory of the first font in the file; null when it is not a TrueType font.
+    private static Dictionary<string, (long Offset, int Length)>? ReadTableDirectory(SafeFileHandle file, long length)
+    {
+        var header = Read(file, length, 0, 16);
+        var fontOffset = 0L;
+        if (header.AsSpan(0, 4).SequenceEqual("ttcf"u8))
+            fontOffset = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(12));
+        var offsetTable = Read(file, length, fontOffset, 12);
+        // CFF ('OTTO') outlines would need a CIDFontType0 program; only glyf outlines are embedded.
+        if (BinaryPrimitives.ReadUInt32BigEndian(offsetTable) is not (TrueTypeVersion or 0x74727565))
+            return null;
+        int tableCount = BinaryPrimitives.ReadUInt16BigEndian(offsetTable.AsSpan(4));
+        var records = Read(file, length, fontOffset + 12, tableCount * 16);
+        var tables = new Dictionary<string, (long Offset, int Length)>(StringComparer.Ordinal);
+        for (var i = 0; i < tableCount; i++)
+        {
+            var record = records.AsSpan(i * 16, 16);
+            var offset = (long)BinaryPrimitives.ReadUInt32BigEndian(record[8..]);
+            var size = BinaryPrimitives.ReadUInt32BigEndian(record[12..]);
+            if (offset + size > length || size > int.MaxValue)
+                return null;
+            tables[Encoding.ASCII.GetString(record[..4])] = (offset, (int)size);
+        }
+        return tables;
+    }
+
+    // The tables measuring needs, checked against each other; null when they do not fit together.
+    private static (byte[] Head, byte[] Hhea, byte[] Maxp, byte[] Hmtx, uint[] Groups)? ReadMetrics(
+        SafeFileHandle file, long length, Dictionary<string, (long Offset, int Length)> tables)
+    {
+        var head = ReadTable(file, length, tables["head"]);
+        var hhea = ReadTable(file, length, tables["hhea"]);
+        var maxp = ReadTable(file, length, tables["maxp"]);
+        if (head.Length < 54 || hhea.Length < 36 || maxp.Length < 6)
+            return null;
+        var unitsPerEm = BinaryPrimitives.ReadUInt16BigEndian(head.AsSpan(18));
+        var glyphCount = BinaryPrimitives.ReadUInt16BigEndian(maxp.AsSpan(4));
+        var numberOfHMetrics = BinaryPrimitives.ReadUInt16BigEndian(hhea.AsSpan(34));
+        if (unitsPerEm is < 16 or > 16384 || glyphCount == 0 || numberOfHMetrics == 0)
+            return null;
+        var hmtx = ReadTable(file, length, tables["hmtx"]);
+        if (hmtx.Length < numberOfHMetrics * 4 + (glyphCount - Math.Min(numberOfHMetrics, glyphCount)) * 2)
+            return null;
+        var groups = ReadFullUnicodeCmap(ReadTable(file, length, tables["cmap"]));
+        return groups.Length == 0 ? null : (head, hhea, maxp, hmtx, groups);
     }
 
     /// <summary>
@@ -147,7 +255,7 @@ internal sealed class PdfTrueTypeFont
         AddWithComponents(0, used, 0);
         foreach (var glyph in glyphs)
             AddWithComponents(glyph, used, 0);
-        if (_hmtx is null || _maxp is null || used.Count == 0)
+        if (used.Count == 0)
             throw new InvalidOperationException("Only a font that gave glyphs can be subset.");
         var count = used.Max + 1;
 
@@ -204,56 +312,35 @@ internal sealed class PdfTrueTypeFont
             AddWithComponents(component, used, depth + 1);
     }
 
-    // Reads a glyph's outline and those of the glyphs it is composed of, once.
+    // Reads a glyph's outline and those of the glyphs it is composed of, once. A glyph that cannot be read (outside the
+    // glyf table, a component out of range or nested too deep, a read error) fails alone: its character falls back.
     private bool LoadGlyph(int glyph, int depth)
     {
         if (_glyphs.ContainsKey(glyph))
             return true;
-        if (_unreadable || glyph >= GlyphCount || depth > MaximumCompositeDepth)
+        if ((uint)glyph >= (uint)GlyphCount || depth > MaximumCompositeDepth)
+            return false;
+        var start = _loca[glyph];
+        var end = _loca[glyph + 1];
+        if (end < start || end > _glyf.Length)
             return false;
         try
         {
-            using var file = File.OpenHandle(_path);
-            var length = RandomAccess.GetLength(file);
-            if (_loca is null)
-            {
-                var table = ReadTable(file, length, _tables["loca"]);
-                var loca = new uint[GlyphCount + 1];
-                for (var i = 0; i <= GlyphCount; i++)
-                {
-                    loca[i] = _longLoca
-                        ? BinaryPrimitives.ReadUInt32BigEndian(table.AsSpan(i * 4))
-                        : BinaryPrimitives.ReadUInt16BigEndian(table.AsSpan(i * 2)) * 2u;
-                }
-                var hmtx = ReadTable(file, length, _tables["hmtx"]);
-                if (hmtx.Length < _numberOfHMetrics * 4 + (GlyphCount - Math.Min(_numberOfHMetrics, GlyphCount)) * 2)
-                    throw new InvalidDataException("Truncated hmtx table.");
-                // Hinting programs and the OS/2 metrics some readers look for go into the subset as they are.
-                foreach (var tag in new[] { "cvt ", "fpgm", "prep", "OS/2" })
-                {
-                    if (_tables.TryGetValue(tag, out var extra))
-                        _extraTables[tag] = ReadTable(file, length, extra);
-                }
-                (_loca, _hmtx, _maxp) = (loca, hmtx, ReadTable(file, length, _tables["maxp"]));
-            }
-            var (glyfOffset, glyfLength) = _tables["glyf"];
-            var start = _loca[glyph];
-            var end = _loca[glyph + 1];
-            if (end < start || end > glyfLength)
-                throw new InvalidDataException("Glyph outside the glyf table.");
-            var data = Read(file, length, glyfOffset + start, (int)(end - start));
+            var data = Read(_file, _length, _glyf.Offset + start, (int)(end - start));
             _glyphs[glyph] = data;
             foreach (var component in Components(data))
             {
                 if (!LoadGlyph(component, depth + 1))
-                    throw new InvalidDataException("Missing component glyph.");
+                {
+                    _glyphs.Remove(glyph);
+                    return false;
+                }
             }
             return true;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             _glyphs.Remove(glyph);
-            _unreadable = true;
             return false;
         }
     }
@@ -391,10 +478,10 @@ internal sealed class PdfTrueTypeFont
         return sum;
     }
 
-    private static byte[] ReadTable(Microsoft.Win32.SafeHandles.SafeFileHandle file, long length, (long Offset, int Length) table) =>
+    private static byte[] ReadTable(SafeFileHandle file, long length, (long Offset, int Length) table) =>
         Read(file, length, table.Offset, table.Length);
 
-    private static byte[] Read(Microsoft.Win32.SafeHandles.SafeFileHandle file, long length, long offset, int count)
+    private static byte[] Read(SafeFileHandle file, long length, long offset, int count)
     {
         if (count < 0 || offset < 0 || offset + count > length)
             throw new InvalidDataException("Font data outside the file.");
@@ -408,5 +495,25 @@ internal sealed class PdfTrueTypeFont
             read += n;
         }
         return buffer;
+    }
+}
+
+/// <summary>
+/// The advance widths of a font's characters (<see cref="PdfTrueTypeFont.TryReadAdvanceWidths"/>), held in memory and
+/// never changed, so one instance can be shared by every thread.
+/// </summary>
+internal sealed class TrueTypeAdvanceWidths(uint[] groups, byte[] hmtx, int numberOfHMetrics, int glyphCount, int unitsPerEm)
+{
+    /// <summary>The advance of <paramref name="codePoint"/> in em, if the font maps it to a glyph.</summary>
+    public bool TryGetAdvance(int codePoint, out double ems)
+    {
+        var glyph = PdfTrueTypeFont.MapCharacter(groups, codePoint);
+        if (glyph == 0 || glyph >= glyphCount)
+        {
+            ems = 0;
+            return false;
+        }
+        ems = PdfTrueTypeFont.ReadAdvance(hmtx, numberOfHMetrics, glyph) / (double)unitsPerEm;
+        return true;
     }
 }

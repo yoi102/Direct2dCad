@@ -249,7 +249,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
     internal EditorTabViewModel CreateTemplateDocument(string key, string? name)
     {
         var document = Direct2dCad.Db.Cad.CadEngineeringTemplates.Create(key);
-        if (!string.IsNullOrWhiteSpace(name)) document.Rename(name);
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            document.Rename(name);
+            CadDocumentNameOrigin.Set(document, CadDocumentNameSource.User);
+        }
         var tab = _dockLayoutService.OpenOrActivateDocument(e => false, () => _editorTabFactory.Create(newTab =>
         {
             newTab.Load(document, string.Empty);

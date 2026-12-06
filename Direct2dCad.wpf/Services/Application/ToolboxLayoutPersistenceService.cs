@@ -66,7 +66,7 @@ public sealed class ToolboxLayoutPersistenceService
         }
         catch (Exception ex) when (IsPersistenceException(ex))
         {
-            Debug.WriteLine($"Failed to save toolbox settings: {ex}");
+            Trace.TraceWarning($"Failed to save toolbox settings: {ex}");
         }
     }
 
@@ -107,7 +107,7 @@ public sealed class ToolboxLayoutPersistenceService
         }
         catch (Exception ex) when (IsPersistenceException(ex))
         {
-            Debug.WriteLine($"Failed to restore toolbox layout: {ex}");
+            Trace.TraceWarning($"Failed to restore toolbox layout: {ex}");
             return false;
         }
     }
@@ -351,7 +351,7 @@ public sealed class ToolboxLayoutPersistenceService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Debug.WriteLine($"Failed to delete temporary toolbox layout file: {ex}");
+            Trace.TraceWarning($"Failed to delete temporary toolbox layout file: {ex}");
         }
     }
 

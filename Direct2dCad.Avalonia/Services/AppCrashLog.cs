@@ -15,16 +15,12 @@ internal static class AppCrashLog
         Dispatcher.UIThread.UnhandledException += (_, e) => Write(e.Exception, "Dispatcher");
         TaskScheduler.UnobservedTaskException += (_, e) => Write(e.Exception, "UnobservedTask");
     }
-    /// <summary>Where crash logs and the running log (app-yyyyMMdd.log) go: logs beside the settings.</summary>
-    public static string LogsDirectory
-    {
-        get
-        {
-            var settings = Environment.GetEnvironmentVariable("DIRECT2DCAD_SETTINGS_DIRECTORY");
-            return Path.Combine(string.IsNullOrWhiteSpace(settings)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Direct2dCad", "Avalonia") : settings, "logs");
-        }
-    }
+    /// <summary>
+    /// Where crash logs and the running log (app-yyyyMMdd.log) go: %LOCALAPPDATA%\Direct2dCad\Avalonia\logs, or logs in
+    /// the settings directory that DIRECT2DCAD_SETTINGS_DIRECTORY names (as for the WPF edition).
+    /// </summary>
+    public static string LogsDirectory => ViewModels.Services.Platform.CadSettingsLocation.ResolveLogsDirectory(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Direct2dCad", "Avalonia", "logs"));
 
     /// <summary>Starts the running log; see <see cref="ViewModels.Services.Platform.Diagnostics.CadDiagnosticLog"/>.</summary>
     public static void InstallRunningLog() =>

@@ -71,7 +71,7 @@ public sealed class DxfTextAndHatchFidelityTests(ITestOutputHelper output)
         var offset = new CadPointD(100, 200) - text.Position;
         var cos = Math.Cos(text.RotationRadians);
         var sin = Math.Sin(text.RotationRadians);
-        var blockWidth = 4 * .6 * CadText.FontSizeScale * height; // The import's width estimate: 0.6 em a Latin letter.
+        var blockWidth = CadDxfStorage.EstimateTextWidth("ABCD", height); // The width the app draws the line at.
         var blockHeight = 5 * height * LinePitch;
         Assert.Equal(across * blockWidth, offset.X * cos + offset.Y * sin, 9);
         Assert.Equal(up * blockHeight, offset.Y * cos - offset.X * sin, 9);
@@ -80,15 +80,20 @@ public sealed class DxfTextAndHatchFidelityTests(ITestOutputHelper output)
     [Theory]
     [InlineData(8, .5, "")]
     [InlineData(9, 1, "")]
-    [InlineData(8, .5, "41\n100\n")]
-    [InlineData(9, 1, "41\n100\n")]
-    public async Task CentredAndRightAlignedMTextUseTheWidthOfGroup42(int attachment, double across, string rectangle)
+    [InlineData(8, .5, "42\n20\n")]
+    [InlineData(9, 1, "42\n20\n")]
+    [InlineData(9, 1, "42\n5\n")]
+    [InlineData(8, .5, "41\n100\n42\n20\n")]
+    [InlineData(9, 1, "41\n100\n42\n20\n")]
+    public async Task CentredAndRightAlignedMTextAnchorByTheWidthThisAppDrawsWhateverGroup42Says(int attachment, double across, string groups)
     {
-        // Group 42 is the width the writer laid the text out at. The reference rectangle (41) does not move a line
-        // justified inside it by the attachment point.
-        var text = await ImportMTextAsync(attachment, "ABC", rectangle + "42\n12.5\n");
+        // Group 42 is the width the writer laid the text out at in its own font: AutoCAD's 20 for "SCALE 1:50" put the
+        // end of the line drawn here in Meiryo (about 11.3 wide) 8.7 units short of the insertion point. The reference
+        // rectangle (41) does not move a line justified inside it by the attachment point.
+        var text = await ImportMTextAsync(attachment, "SCALE 1:50", groups);
 
-        Assert.Equal(100 - across * 12.5, text.Position.X, 9);
+        Assert.Equal("SCALE 1:50", text.Text);
+        Assert.Equal(100 - across * CadDxfStorage.EstimateTextWidth("SCALE 1:50", 2.5), text.Position.X, 9);
         Assert.Equal(200, text.Position.Y, 9);
     }
 
@@ -97,18 +102,100 @@ public sealed class DxfTextAndHatchFidelityTests(ITestOutputHelper output)
     [InlineData(9, 1, "")]
     [InlineData(8, .5, "41\n100\n")]
     [InlineData(9, 1, "41\n100\n")]
-    public async Task CentredAndRightAlignedMTextWithoutGroup42CountWideCharactersAsAWholeEm(int attachment, double across, string rectangle)
+    public async Task CentredAndRightAlignedMTextCountWideCharactersAsAWholeEm(int attachment, double across, string rectangle)
     {
         // The renderer draws imported text in Meiryo at an em of CadText.FontSizeScale heights: kana and ideographs (one
-        // of them a surrogate pair) advance a whole em, Latin letters about 0.6.
+        // of them a surrogate pair) advance a whole em.
         const double em = 2.5 * CadText.FontSizeScale;
-        foreach (var (content, ems) in new[] { ("ABCD", 2.4), ("漢字かな", 4.0), ("AB𠮟る", 3.2) })
+        foreach (var (content, width) in new[] { ("漢字かな", 4 * em), ("AB𠮟る", CadDxfStorage.EstimateTextWidth("AB", 2.5) + 2 * em) })
         {
             var text = await ImportMTextAsync(attachment, content, rectangle);
 
             Assert.Equal(content, text.Text);
-            Assert.Equal(100 - across * ems * em, text.Position.X, 9);
+            Assert.Equal(100 - across * width, text.Position.X, 9);
         }
+    }
+
+    [Fact]
+    public void ImportedTextIsMeasuredWithMeiryosOwnAdvanceWidths()
+    {
+        // Every Latin letter was 0.6 em: "iiii" is a quarter of that in Meiryo and "WWWW" two thirds more.
+        var meiryo = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "meiryo.ttc");
+        Assert.SkipUnless(File.Exists(meiryo), "Needs the Windows font Meiryo.");
+        const double oneEm = 1 / CadText.FontSizeScale; // The height whose em is one unit.
+
+        Assert.Equal(4 * 520 / 2048.0, CadDxfStorage.EstimateTextWidth("iiii", oneEm), 9);
+        Assert.Equal(4 * 2051 / 2048.0, CadDxfStorage.EstimateTextWidth("WWWW", oneEm), 9);
+        Assert.Equal(11862 / 2048.0, CadDxfStorage.EstimateTextWidth("SCALE 1:50", oneEm), 9);
+        Assert.Equal(4.0, CadDxfStorage.EstimateTextWidth("○※①■", oneEm), 9);
+        // Joiners, variation selectors and the soft hyphen are drawn as nothing, whatever the font's glyph for them.
+        Assert.Equal(CadDxfStorage.EstimateTextWidth("ab", oneEm), CadDxfStorage.EstimateTextWidth("a­‍b️", oneEm), 12);
+    }
+
+    [Theory]
+    [InlineData("○※①→■", 5)] // East Asian Ambiguous symbols Meiryo draws a whole em wide.
+    [InlineData("😀👍", 2)] // Emoji.
+    [InlineData("漢字かなｶ", 4.6)] // Halfwidth katakana stays narrow.
+    [InlineData(" \t", .68)] // Spaces and tabs about a third of an em.
+    [InlineData("a­b‍️c\U000E0001", 1.8)] // Default-ignorable characters take no room.
+    public void WithoutMeiryoTheWidthIsEstimatedPerCharacter(string line, double ems)
+    {
+        Assert.Equal(ems, CadDxfStorage.EstimateTextWidth(line, 1 / CadText.FontSizeScale, font: null), 9);
+    }
+
+    [Theory]
+    [InlineData(1, 0, 1)]
+    [InlineData(2, .5, 1)]
+    [InlineData(3, 1, 1)]
+    [InlineData(5, .5, .5)]
+    [InlineData(7, 0, 0)]
+    [InlineData(9, 1, 0)]
+    public async Task MTextWrapsToItsReferenceRectangleAndIsPlacedByItsWrappedLines(int attachment, double across, double up)
+    {
+        // Only \P broke lines, so a paragraph AutoCAD wraps to the rectangle (41) was one long line, placed by the width
+        // of the widest wrapped line (42) and the height of one line. It is wrapped at spaces where it fills the
+        // rectangle as drawn here, the spaces at the breaks are dropped, and the block placed by its wrapped lines.
+        const double height = 2.5;
+        var rectangle = CadDxfStorage.EstimateTextWidth("ABCD ABCD", height) * 1.001;
+        var groups = $"11\n0.8660254037844387\n21\n0.5\n31\n0\n41\n{rectangle.ToString("R", CultureInfo.InvariantCulture)}\n42\n50\n";
+
+        var text = await ImportMTextAsync(attachment, "ABCD ABCD  ABCD ABCD", groups);
+
+        Assert.Equal("ABCD ABCD\nABCD ABCD", text.Text);
+        Assert.Equal(Math.PI / 6, text.RotationRadians, 12);
+        var offset = new CadPointD(100, 200) - text.Position;
+        var cos = Math.Cos(text.RotationRadians);
+        var sin = Math.Sin(text.RotationRadians);
+        Assert.Equal(across * CadDxfStorage.EstimateTextWidth("ABCD ABCD", height), offset.X * cos + offset.Y * sin, 9);
+        Assert.Equal(up * 2 * height * LinePitch, offset.Y * cos - offset.X * sin, 9);
+    }
+
+    [Theory]
+    [InlineData("漢字漢字漢字", "漢字", "漢字\n漢字\n漢字")] // Between East Asian characters.
+    [InlineData("ABCD漢字", "ABCD", "ABCD\n漢字")] // Between Latin and East Asian text.
+    [InlineData("AAAAAAAAAA", "AAAA", "AAAA\nAAAA\nAA")] // Inside a word only when it alone is wider than the rectangle.
+    [InlineData("AB CD\\PABCD ABCD ABCD\\P\\PAB", "ABCD ABCD", "AB CD\nABCD ABCD\nABCD\n\nAB")] // Each paragraph on its own.
+    public async Task MTextWrapsBetweenEastAsianCharactersAndInsideAWordWiderThanTheRectangle(string content, string fits, string expected)
+    {
+        // The rectangle is just wider than the line "fits" as drawn here.
+        var rectangle = CadDxfStorage.EstimateTextWidth(fits, 2.5) * 1.001;
+
+        var text = await ImportMTextAsync(7, content, $"41\n{rectangle.ToString("R", CultureInfo.InvariantCulture)}\n");
+
+        Assert.Equal(expected, text.Text);
+        Assert.Equal(new CadPointD(100, 200), text.Position);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("41\n0\n")]
+    public async Task MTextWithoutAReferenceWidthIsNotWrapped(string groups)
+    {
+        var text = await ImportMTextAsync(3, "ABCD ABCD ABCD ABCD ABCD ABCD", groups + "42\n1\n");
+
+        Assert.Equal("ABCD ABCD ABCD ABCD ABCD ABCD", text.Text);
+        Assert.Equal(100 - CadDxfStorage.EstimateTextWidth(text.Text, 2.5), text.Position.X, 9);
+        Assert.Equal(200 - 2.5 * LinePitch, text.Position.Y, 9);
     }
 
     [Fact]

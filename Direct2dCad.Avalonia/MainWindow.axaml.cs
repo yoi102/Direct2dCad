@@ -235,11 +235,6 @@ public partial class MainWindow : Window
             if (_tabs.ContainsKey(document))
                 continue;
             var title = new TextBlock { Text = document.Title, VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center };
-            document.PropertyChanged += (_, change) =>
-            {
-                if (change.PropertyName == "Title")
-                    title.Text = document.Title;
-            };
             var close = new Button { Content = "×", Padding = new global::Avalonia.Thickness(4, 0), Margin = new global::Avalonia.Thickness(8, 0, 0, 0) };
             close.Click += (_, _) => _model.CloseEditorDocumentCommand.Execute(document);
             Loc.Track(close, global::Avalonia.Automation.AutomationProperties.NameProperty, Direct2dCad.Lang.LangKeys.Close);
@@ -247,6 +242,15 @@ public partial class MainWindow : Window
             header.Children.Add(title);
             header.Children.Add(close);
             var tab = new TabItem { Header = header, Content = new Views.EditorView(document), Tag = document };
+            // Like the WPF tab: the file's path, or the name of a drawing not saved yet.
+            ToolTip.SetTip(tab, document.ToolTip);
+            document.PropertyChanged += (_, change) =>
+            {
+                if (change.PropertyName == nameof(EditorTabViewModel.Title))
+                    title.Text = document.Title;
+                else if (change.PropertyName == nameof(EditorTabViewModel.ToolTip))
+                    ToolTip.SetTip(tab, document.ToolTip);
+            };
             tab.ContextMenu = CreateDocumentMenu(document);
             _tabs.Add(document, tab);
             Documents.Items.Add(tab);

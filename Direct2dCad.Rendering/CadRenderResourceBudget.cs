@@ -67,7 +67,7 @@ public sealed class CadRenderResourceBudget
             // another document from acquiring or releasing its resource allowance.
             foreach (var handler in BudgetChanged?.GetInvocationList() ?? [])
                 try { ((EventHandler)handler)(this, EventArgs.Empty); }
-                catch (Exception error) { System.Diagnostics.Debug.WriteLine(error); }
+                catch (Exception error) { System.Diagnostics.Trace.TraceWarning($"A render budget change handler failed: {error}"); }
         }
         internal DocumentLease(CadRenderResourceBudget owner) => _owner = owner;
         public long LimitBytes

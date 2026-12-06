@@ -149,6 +149,150 @@ public sealed partial class VectorExportFidelityReviewTests
     }
 
     [Fact]
+    public void PdfDrawsNothingAndAdvancesNothingForDefaultIgnorableCharacters()
+    {
+        // Variation selectors, joiners, the soft hyphen and the like went to the CJK font (or WinAnsi's hyphen), which
+        // drew a box or a full-width gap between the characters they join or qualify.
+        var doc = CadDocument.Create("ignorables");
+        doc.AddText("❤️", new(0, 0), 5);
+        doc.AddText("x‍y­z​⁠﻿!", new(0, 10), 5);
+        doc.AddText("a\U0001D173b\U000E0001c", new(0, 20), 5);
+
+        var pdf = ExportPdf(doc, "en-US", new CadPdfExportOptions(CompressStreams: false) { FallbackFontFiles = [] });
+        var content = pdf.PageContents()[0];
+
+        // One run each: nothing is drawn between the characters, so nothing moves the ones after them.
+        Assert.Equal(["<2764>"], Regex.Matches(content, "<[0-9A-F]+>").Select(m => m.Value));
+        Assert.Contains("(xyz!) Tj", content, StringComparison.Ordinal);
+        Assert.Contains("(abc) Tj", content, StringComparison.Ordinal);
+        Assert.Equal(3, Regex.Matches(content, " Tj").Count);
+    }
+
+    [Fact]
+    public void PdfDrawsAZeroWidthJoinerSequenceAsItsEmojiAlone()
+    {
+        var emoji = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "seguiemj.ttf");
+        Assert.SkipUnless(File.Exists(emoji), "Needs the Windows font Segoe UI Emoji.");
+        var doc = CadDocument.Create("family");
+        doc.AddText("👨‍👩‍👧", new(0, 0), 5);
+
+        var pdf = ExportPdf(doc, "en-US", new CadPdfExportOptions(CompressStreams: false) { FallbackFontFiles = [emoji] });
+        var content = pdf.PageContents()[0];
+
+        // The three emoji in one run of the embedded font (shaping them into one glyph is not done), no CJK font gap.
+        Assert.Matches(@"/E1 [\d.]+ Tf <[0-9A-F]{12}> Tj", content);
+        Assert.Single(Regex.Matches(content, " Tj"));
+        Assert.DoesNotContain("/C1", content, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0x0002, false)] // Restricted-license embedding.
+    [InlineData(0x0100, false)] // No subsetting.
+    [InlineData(0x0200, false)] // Bitmap embedding only.
+    [InlineData(0x0006, true)] // Restricted and preview & print: the least restrictive applies.
+    [InlineData(0x0008, true)] // Editable embedding.
+    public void PdfEmbedsAFallbackFontOnlyWhenItsLicenceAllowsASubsetOfItsOutlines(int fsType, bool embedded)
+    {
+        // OS/2 fsType was never read, so a font that forbids it was embedded as a subset; such a font is passed over.
+        var fonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+        var symbol = Path.Combine(fonts, "seguisym.ttf");
+        var emoji = Path.Combine(fonts, "seguiemj.ttf");
+        Assert.SkipUnless(File.Exists(symbol) && File.Exists(emoji), "Needs the Windows fonts Segoe UI Symbol and Segoe UI Emoji.");
+        var directory = Directory.CreateTempSubdirectory("d2cad-font-");
+        try
+        {
+            var patched = Path.Combine(directory.FullName, "patched.ttf");
+            var font = File.ReadAllBytes(symbol);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(font.AsSpan(TrueTypeTableOffset(font, "OS/2") + 8), (ushort)fsType);
+            File.WriteAllBytes(patched, font);
+            var doc = CadDocument.Create("licence");
+            doc.AddText("\U0001F600", new(0, 0), 5);
+
+            var pdf = ExportPdf(doc, "en-US", new CadPdfExportOptions(CompressStreams: false) { FallbackFontFiles = [patched, emoji] });
+
+            var type0 = Assert.Single(pdf.ObjectIds.Select(pdf.Body), b => b.Contains("/Subtype /Type0", StringComparison.Ordinal));
+            Assert.Matches(embedded ? @"/BaseFont /[A-Z]{6}\+SegoeUISymbol " : @"/BaseFont /[A-Z]{6}\+SegoeUIEmoji ", type0);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void PdfFallsBackForAGlyphThatCannotBeReadAndStillDrawsTheFontsOtherGlyphs()
+    {
+        // The first glyph that failed to read marked the whole font unreadable, so whatever came after it in the export
+        // was '?' too, depending on the order of the text.
+        var symbol = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "seguisym.ttf");
+        Assert.SkipUnless(File.Exists(symbol), "Needs the Windows font Segoe UI Symbol.");
+        var directory = Directory.CreateTempSubdirectory("d2cad-font-");
+        try
+        {
+            var patched = Path.Combine(directory.FullName, "patched.ttf");
+            var font = File.ReadAllBytes(symbol);
+            var intact = TrueTypeGlyphId(font, 0x1F601);
+            Assert.NotEqual(0, intact);
+            // The grinning face becomes a composite of a glyph id beyond the font.
+            var (glyph, length) = TrueTypeGlyphRange(font, TrueTypeGlyphId(font, 0x1F600));
+            Assert.True(length >= 16);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16BigEndian(font.AsSpan(glyph), -1);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(font.AsSpan(glyph + 10), 0);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(font.AsSpan(glyph + 12), ushort.MaxValue);
+            File.WriteAllBytes(patched, font);
+
+            foreach (var text in new[] { "\U0001F600\U0001F601", "\U0001F601\U0001F600" })
+            {
+                var doc = CadDocument.Create("broken glyph");
+                doc.AddText(text, new(0, 0), 5);
+
+                var content = ExportPdf(doc, "en-US", new CadPdfExportOptions(CompressStreams: false) { FallbackFontFiles = [patched] })
+                    .PageContents()[0];
+
+                Assert.Matches($@"/E1 [\d.]+ Tf <{intact:X4}> Tj", content);
+                Assert.Contains("(?) Tj", content, StringComparison.Ordinal);
+            }
+            // The export closed the font file again.
+            File.Delete(patched);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void AnOpenFallbackFontKeepsItsFileUntilDisposed()
+    {
+        // The file was opened again by path for every glyph, so one replaced during an export was read at the offsets
+        // of the table directory read from the old one.
+        var symbol = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "seguisym.ttf");
+        Assert.SkipUnless(File.Exists(symbol), "Needs the Windows font Segoe UI Symbol.");
+        var directory = Directory.CreateTempSubdirectory("d2cad-font-");
+        try
+        {
+            var copy = Path.Combine(directory.FullName, "copy.ttf");
+            File.Copy(symbol, copy);
+            var font = PdfTrueTypeFont.TryOpen(copy);
+            try
+            {
+                Assert.NotNull(font);
+                Assert.Throws<IOException>(() => File.WriteAllBytes(copy, new byte[16]));
+                Assert.True(font.TryGetGlyph(0x1F600, out _));
+            }
+            finally
+            {
+                font?.Dispose();
+            }
+            File.Delete(copy);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    [Fact]
     public void PdfWithTextImagesAndManyObjectsKeepsExactXrefOffsetsAndStreamLengths()
     {
         var doc = CreateRichDocument();
@@ -579,6 +723,42 @@ public sealed partial class VectorExportFidelityReviewTests
             .ToDictionary(i => Encoding.ASCII.GetString(font, 12 + i * 16, 4), i => (int)U32(font, 12 + i * 16 + 8));
         Assert.Equal(1, System.Buffers.Binary.BinaryPrimitives.ReadInt16BigEndian(font.AsSpan(tables["head"] + 50)));
         return (int)(U32(font, tables["loca"] + (glyph + 1) * 4) - U32(font, tables["loca"] + glyph * 4));
+    }
+
+    // Where a table starts in a TrueType file that is not a collection.
+    private static int TrueTypeTableOffset(byte[] font, string tag)
+    {
+        var count = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(font.AsSpan(4));
+        var record = Enumerable.Range(0, count).Single(i => Encoding.ASCII.GetString(font, 12 + i * 16, 4) == tag);
+        return (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(font.AsSpan(12 + record * 16 + 8));
+    }
+
+    // The glyph the Windows full-Unicode cmap (format 12) of a TrueType file maps a character to; 0 for none.
+    private static int TrueTypeGlyphId(byte[] font, int codePoint)
+    {
+        static uint U32(byte[] data, int at) => System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(at));
+        static int U16(byte[] data, int at) => System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(at));
+        var cmap = TrueTypeTableOffset(font, "cmap");
+        var subtable = Enumerable.Range(0, U16(font, cmap + 2)).Select(i => cmap + 4 + i * 8)
+            .Where(at => U16(font, at) == 3 && U16(font, at + 2) == 10).Select(at => cmap + (int)U32(font, at + 4)).Single();
+        for (var group = 0; group < U32(font, subtable + 12); group++)
+        {
+            var at = subtable + 16 + group * 12;
+            if (codePoint >= U32(font, at) && codePoint <= U32(font, at + 4))
+                return (int)(U32(font, at + 8) + (uint)codePoint - U32(font, at));
+        }
+        return 0;
+    }
+
+    // Where a glyph's outline lies in a TrueType file that is not a collection, from its loca table.
+    private static (int Offset, int Length) TrueTypeGlyphRange(byte[] font, int glyph)
+    {
+        var longLoca = System.Buffers.Binary.BinaryPrimitives.ReadInt16BigEndian(font.AsSpan(TrueTypeTableOffset(font, "head") + 50)) != 0;
+        var loca = TrueTypeTableOffset(font, "loca");
+        int Start(int id) => longLoca
+            ? (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(font.AsSpan(loca + id * 4))
+            : System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(font.AsSpan(loca + id * 2)) * 2;
+        return (TrueTypeTableOffset(font, "glyf") + Start(glyph), Start(glyph + 1) - Start(glyph));
     }
 
     private static string ExtractLiteralStrings(string content) =>
