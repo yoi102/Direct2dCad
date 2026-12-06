@@ -10,9 +10,9 @@
       },
       "Microsoft.Extensions.TimeProvider.Testing": {
         "type": "Direct",
-        "requested": "[10.11.0, )",
-        "resolved": "10.11.0",
-        "contentHash": "DTivKZ2Du0dJideTTa6vPj/eXKNRu+RxtjBX7NOOUXHBtHx1ehbE+lM+j3/5M3wU6BqzcZqEEyR4+FnPKs2rTA=="
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "2lLxpcMnu31ZrNwJ3ypqNKlavMvkJ8LhSn9YMgSTxfuyXxJGCvDHdGEyAtlc9NrXVLDA7lcIDqv0T+RnWc4nsg=="
       },
       "Microsoft.NET.Test.Sdk": {
         "type": "Direct",
@@ -158,36 +158,24 @@
         }
       },
       "direct2dcad.changetracking": {
-        "type": "Project",
-        "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )"
-        }
+        "type": "Project"
       },
       "direct2dcad.client.common": {
         "type": "Project",
         "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Rendering": "[0.2.2, )"
         }
       },
       "direct2dcad.commandline": {
         "type": "Project",
         "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Lang": "[0.2.2, )"
         }
       },
       "direct2dcad.commands": {
         "type": "Project",
         "dependencies": {
-          "Direct2dCad.ChangeTracking": "[0.2.2, )",
-          "Direct2dCad.Db": "[0.2.2, )"
-        }
-      },
-      "direct2dcad.db": {
-        "type": "Project",
-        "dependencies": {
-          "StronglyTypedId": "[1.0.0-beta08, )"
+          "Direct2dCad.ChangeTracking": "[0.2.2, )"
         }
       },
       "direct2dcad.editor": {
@@ -195,28 +183,20 @@
         "dependencies": {
           "Direct2dCad.ChangeTracking": "[0.2.2, )",
           "Direct2dCad.Commands": "[0.2.2, )",
-          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.HitTesting": "[0.2.2, )",
           "Direct2dCad.Indexing": "[0.2.2, )",
           "Direct2dCad.Rendering": "[0.2.2, )"
         }
       },
       "direct2dcad.hittesting": {
-        "type": "Project",
-        "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )"
-        }
+        "type": "Project"
       },
       "direct2dcad.indexing": {
-        "type": "Project",
-        "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )"
-        }
+        "type": "Project"
       },
       "direct2dcad.io": {
         "type": "Project",
         "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )",
           "MessagePack": "[3.1.12, )",
           "Riok.Mapperly": "[5.0.0-next.13, )"
         }
@@ -231,22 +211,15 @@
         "type": "Project",
         "dependencies": {
           "Direct2dCad.ChangeTracking": "[0.2.2, )",
-          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Rendering.Handles": "[0.2.2, )",
           "Direct2dCad.Rendering.Transient": "[0.2.2, )"
         }
       },
       "direct2dcad.rendering.handles": {
-        "type": "Project",
-        "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )"
-        }
+        "type": "Project"
       },
       "direct2dcad.rendering.transient": {
-        "type": "Project",
-        "dependencies": {
-          "Direct2dCad.Db": "[0.2.2, )"
-        }
+        "type": "Project"
       },
       "direct2dcad.viewmodels.abstractions": {
         "type": "Project",
@@ -264,7 +237,6 @@
           "Direct2dCad.ChangeTracking": "[0.2.2, )",
           "Direct2dCad.Client.Common": "[0.2.2, )",
           "Direct2dCad.Commands": "[0.2.2, )",
-          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Editor": "[0.2.2, )",
           "Direct2dCad.IO": "[0.2.2, )",
           "Direct2dCad.Rendering": "[0.2.2, )",
@@ -308,12 +280,6 @@
         "requested": "[5.0.0-next.13, )",
         "resolved": "5.0.0-next.13",
         "contentHash": "dq2TArxLeSD30rakasL9/mngnkJM9pQPIY5mRuCGGZ+ySO2uDEc7HNuZTikP1jvOKAZqQjDCTW9XziReWu5lzg=="
-      },
-      "StronglyTypedId": {
-        "type": "CentralTransitive",
-        "requested": "[1.0.0-beta08, )",
-        "resolved": "1.0.0-beta08",
-        "contentHash": "OH6JM8O+zhukeyOhtkh6Ya1Fj/bSvvR4wTCPeP3/R93hlV+oaTAmPn05yvuPCF3RwCRuA6FYAsleNEpQmwB1pw=="
       }
     }
   }
