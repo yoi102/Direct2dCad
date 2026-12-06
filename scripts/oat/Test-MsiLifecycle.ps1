@@ -117,6 +117,13 @@ function Get-Association($Info) {
     return [pscustomobject]@{ ProgId = $progId; Command = $command; Listed = $listed; ProgIdKey = (Test-Path -LiteralPath "HKLM:\SOFTWARE\Classes\$progId") }
 }
 
+# Whether the edition's "Open with" entry is as its package says: listed and opening the installed program when the
+# package registers it, absent when it does not (releases before 0.2.3).
+function Test-ExpectedAssociation($Info, [string]$Executable, $Association) {
+    if ($Info.RegistersAssociation) { return [bool]($Executable -and $Association.Listed -and $Association.Command -eq ('"' + $Executable + '" "%1"')) }
+    return !$Association.Listed
+}
+
 # Checks that the edition is installed at exactly the expected version and returns the installed executable.
 function Assert-Installed([string]$Scenario, [string]$Step, $Info, [int]$ExitCode) {
     $entries = @(Get-InstalledEntries $Info.Name)
@@ -125,9 +132,7 @@ function Assert-Installed([string]$Scenario, [string]$Step, $Info, [int]$ExitCod
     $executable = if ($targets.Count -eq 1) { $targets[0] } else { $null }
     $fileVersion = if ($executable) { Get-FileReleaseVersion $executable } else { $null }
     $association = Get-Association $Info
-    # A package that does not register the association (a release before 0.2.3) must not have it either.
-    $associated = if ($Info.RegistersAssociation) { $executable -and $association.Listed -and $association.Command -eq ('"' + $executable + '" "%1"') }
-        else { !$association.Listed }
+    $associated = Test-ExpectedAssociation $Info $executable $association
     $passed = ($ExitCode -in 0, 3010) -and $entries.Count -eq 1 -and $entries[0].ProductCode -eq $Info.ProductCode -and
         $entries[0].DisplayVersion -eq $Info.ProductVersion -and $shortcuts.Count -eq 2 -and $executable -and $fileVersion -eq $Info.ReleaseVersion -and $associated
     Add-OatResult $Scenario $Step $passed @{ exitCode = $ExitCode; entries = $entries; shortcuts = $shortcuts; executable = $executable; fileVersion = $fileVersion; expected = $Info.ReleaseVersion; association = $association; associationExpected = $Info.RegistersAssociation }
@@ -226,10 +231,10 @@ function Invoke-EditionLifecycle($Current, $Previous, $Other) {
     if ($Other -and $otherExecutable) {
         $otherAssociation = Get-Association $Other
         $otherIntact = @(Get-InstalledEntries $Other.Name).Count -eq 1 -and @(Get-Shortcuts $Other).Count -eq 2 -and (Test-Path -LiteralPath $otherExecutable) -and
-            $otherAssociation.Listed -and $otherAssociation.Command -eq ('"' + $otherExecutable + '" "%1"')
+            (Test-ExpectedAssociation $Other $otherExecutable $otherAssociation)
         $app = Start-OatApp -Executable $otherExecutable
         Stop-OatApp $app
-        Add-OatResult 'side-by-side' "$($Other.Name) still installed and starts after removing $($Current.Name)" $otherIntact @{ seconds = $app.Seconds; server = $app.Server }
+        Add-OatResult 'side-by-side' "$($Other.Name) still installed and starts after removing $($Current.Name)" $otherIntact @{ seconds = $app.Seconds; server = $app.Server; association = $otherAssociation; associationExpected = $Other.RegistersAssociation }
         $profileBefore = Get-ProfileFiles
         $exit = Invoke-Msiexec '/x' $Other.Path 'uninstall-other-edition'
         Assert-Removed 'side-by-side' "uninstall $($Other.Name)" $Other $otherExecutable $exit (Get-ProductKey $Other) $profileBefore $null
