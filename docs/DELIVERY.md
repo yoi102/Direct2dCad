@@ -30,6 +30,13 @@ MSI 内部产品版本由发布版本推导（`scripts/delivery/ReleaseVersion.p
 | 恢复副本 | `%LOCALAPPDATA%\Direct2dCad\Recovery` | `%LOCALAPPDATA%\Direct2dCad\Recovery` |
 
 设了 `DIRECT2DCAD_SETTINGS_DIRECTORY` 时，设置和日志都在该目录（日志在其下的 `logs`）；`DIRECT2DCAD_RECOVERY_DIRECTORY` 指定恢复副本的位置。运行日志记录每次启动与退出、提示给用户的失败操作（含完整异常）、设置文件修复、MCP 与 Direct2D 的问题；保留 14 天，每天最多 8 MB，其中最后八分之一只留给错误；一分钟内重复的同一条消息只写一次并计数，警告和普通消息每分钟最多 60 条。命令行参数不记录（其中可能有 MCP 令牌）。排查问题时请附上对应日期的运行日志和崩溃日志。
+
+## 检查更新
+
+两个版本每天最多一次（启动后在后台）或在"帮助 → 检查更新"时，向 `https://api.github.com/repos/yoi102/Direct2dCad/releases/latest` 发送一个 GET 请求。请求只带 `User-Agent: Direct2dCad/<版本>`、`Accept` 和 `X-GitHub-Api-Version` 三个请求头，不发送用户、图纸或机器信息，也不下载、不安装任何东西；发现新版本时只提供发布页链接（只接受本仓库 releases 下的地址）。上次检查的时间和结果保存在设置目录下的 `update-check.json`。网络走系统代理，超时 10 秒；启动时的失败只写运行日志，不提示。
+
+关闭启动检查：设置 → 常规 → 取消"启动时检查更新"，或在 `set_application_settings` 中把 `general.is_startup_update_check_enabled` 设为 `false`。离线或受管部署可设环境变量 `DIRECT2DCAD_DISABLE_UPDATE_CHECK=1`，同时关闭启动检查和手动检查。自测（`--smoke-test*`、`--gpu-test-offscreen`）、OAT 脚本和 UI 测试都不联网。
+
 ## 版本与工具链
 
 - 产品版本只在 `Directory.Build.props` 的 `Direct2dCadVersion` 定义；`ReleaseVersionConsistencyTests` 检查发布脚本、MSI 工程和工作流中的默认版本与它一致。

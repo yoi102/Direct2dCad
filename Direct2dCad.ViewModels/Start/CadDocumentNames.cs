@@ -14,8 +14,9 @@ public static class CadDocumentNames
     public static string FromFilePath(string filePath) => Path.GetFileNameWithoutExtension(filePath.AsSpan().TrimEnd()).ToString();
 
     /// <summary>
-    /// True when the program chose <paramref name="document"/>'s name. What this session recorded decides; a drawing
-    /// opened from a file has no record, so its name is judged by <see cref="IsAutomatic(string?, string?)"/>.
+    /// True when the program chose <paramref name="document"/>'s name. What was recorded, in this session or in the
+    /// file the drawing was opened from, decides; a drawing without a record (such as one opened from a file written
+    /// before files stored it) has its name judged by <see cref="IsAutomatic(string?, string?)"/>.
     /// </summary>
     /// <param name="previousFilePath">The file the drawing was saved to or opened from before, if any.</param>
     public static bool IsAutomatic(CadDocument document, string? previousFilePath = null)

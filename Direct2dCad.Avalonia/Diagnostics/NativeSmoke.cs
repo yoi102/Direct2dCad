@@ -1,5 +1,4 @@
 using System.Net;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AvalonDock.Core;
@@ -33,6 +32,8 @@ internal sealed class NativeSmokeReport
     public bool NativeAot { get; set; }
     public bool HeadlessWindowing { get; set; }
     public List<string> Passed { get; set; } = [];
+    /// <summary>Checks this kind of run leaves out, each with why, so counts from different kinds of runs compare.</summary>
+    public List<string> Skipped { get; set; } = [];
     public string? Failure { get; set; }
     public int ToolSchemas { get; set; }
     public int PropertyViews { get; set; }
@@ -48,12 +49,14 @@ internal static partial class NativeSmoke
     {
         var report = new NativeSmokeReport
         {
-            NativeAot = !Environment.GetCommandLineArgs().Contains("--allow-managed-smoke") && !RuntimeFeature.IsDynamicCodeSupported,
+            NativeAot = NativeAotRuntime.IsActive,
             HeadlessWindowing = Environment.GetCommandLineArgs().Contains("--smoke-test-headless"),
             TimestampUtc = DateTimeOffset.UtcNow,
             ExecutableSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Environment.ProcessPath!)))
         };
         var run = new SmokeRun(window, services, report, output);
+        if (!report.HeadlessWindowing)
+            report.Skipped.Add("Routed input, ribbon keyboard, menus, modal dialogs, choice controls, locked forms, cursor badge, print preview and window previews: they need --smoke-test-headless");
         try
         {
             await CheckStartupAsync(run);
@@ -177,6 +180,8 @@ internal static partial class NativeSmoke
             "This validation must run from the NativeAOT published executable.");
         if (report.NativeAot)
             report.Passed.Add("NativeAOT runtime has no dynamic code");
+        else
+            report.Skipped.Add("NativeAOT runtime has no dynamic code: a managed run (--allow-managed-smoke)");
         Assert(
             !File.Exists(Path.Combine(Path.GetDirectoryName(Environment.ProcessPath!)!, "Direct2dCad.Ole.Native.dll")),
             "Application output still contains the removed custom C++ bridge.");
@@ -274,6 +279,18 @@ internal static partial class NativeSmoke
         topFile.IsSubMenuOpen = false;
         report.Passed.Add("Compact title menus open through real routed pointer clicks without clipped scrolling headers");
         Assert(topMenu.Items.OfType<MenuItem>().Contains(window.FindControl<MenuItem>("PanelsMenu")!), "View is still nested under File instead of beside it.");
+        var help = window.FindControl<MenuItem>("HelpMenu")!;
+        Assert(
+            topMenu.Items.OfType<MenuItem>().Contains(help)
+                && help.Items.OfType<MenuItem>().Any(item => ReferenceEquals(item.Command, main.CheckForUpdatesCommand))
+                && main.CheckForUpdatesCommand.CanExecute(null),
+            "The title bar has no Help menu that checks for updates.");
+        var updates = run.Services.GetRequiredService<Direct2dCad.ViewModels.Services.Platform.Updates.ICadUpdateCheckService>();
+        Assert(
+            updates.IsDisabled && !main.HasAvailableUpdate
+                && (await updates.CheckNowAsync()).Status == Direct2dCad.ViewModels.Services.Platform.Updates.CadUpdateCheckStatus.Disabled,
+            "A smoke run would ask GitHub for updates.");
+        report.Passed.Add("Help offers Check for updates; a smoke run never asks GitHub");
         Assert(
             window.FindControl<Button>("ApplicationIconButton")?.Content is Image { Source: { } icon } && icon.Size.Width > 0,
             "Original app icon asset did not decode.");

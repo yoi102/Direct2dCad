@@ -1,6 +1,8 @@
 using System.Globalization;
 using Direct2dCad.Db.Cad;
+using Direct2dCad.Editor;
 using Direct2dCad.IO;
+using Direct2dCad.ViewModels.Services.Documents;
 using Direct2dCad.ViewModels.Start;
 
 namespace Direct2dCad.ViewModels.Tests;
@@ -205,6 +207,135 @@ public sealed class EditorTabDocumentNameTests
 
         Assert.Equal("Bracket", tab.Title);
         Assert.Equal(["Bracket", "Bracket"], writer.StoredNames);
+    }
+
+    [Fact]
+    public async Task TypedNameThatMatchesTheFileIsKeptOnSaveAsAfterTheDrawingIsReopened()
+    {
+        // The record that the user typed the name lived only in memory: reopened, "Bracket" in Bracket.d2cad looked
+        // taken from the file, and Save As Bracket-rev2.d2cad renamed the drawing.
+        var folder = Directory.CreateTempSubdirectory("d2cad-names-");
+        try
+        {
+            var storage = new CadDocumentStorage();
+            var bracket = Path.Combine(folder.FullName, "Bracket.d2cad");
+            var revision = Path.Combine(folder.FullName, "Bracket-rev2.d2cad");
+            using (var context = new CadToolboxTestContext())
+            using (var tab = context.CreateEditorTab(new RecordingDialogService(), new RecordingFileDialogs(), storage))
+            {
+                Assert.True(tab.TryRenameDocument("Bracket"));
+                Assert.True(await tab.SaveToFileForWorkspaceToolAsync(bracket, default));
+            }
+
+            using (var context = new CadToolboxTestContext())
+            using (var tab = context.CreateEditorTab(new RecordingDialogService(), new RecordingFileDialogs(), storage))
+            {
+                tab.Load(await storage.LoadAsync(bracket), bracket);
+                Assert.Equal("Bracket", tab.Title);
+
+                Assert.True(await tab.SaveToFileForWorkspaceToolAsync(revision, default));
+
+                Assert.Equal("Bracket", tab.Title);
+                Assert.False(tab.IsModified);
+            }
+            Assert.Equal("Bracket", (await storage.LoadAsync(revision)).Name);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task NameTakenFromAFileStillFollowsTheFileAfterTheDrawingIsReopened()
+    {
+        var folder = Directory.CreateTempSubdirectory("d2cad-names-");
+        try
+        {
+            var storage = new CadDocumentStorage();
+            var plate = Path.Combine(folder.FullName, "Plate.d2cad");
+            using (var context = new CadToolboxTestContext())
+            using (var tab = context.CreateEditorTab(new RecordingDialogService(), new RecordingFileDialogs(), storage))
+            {
+                Assert.True(await tab.SaveToFileForWorkspaceToolAsync(plate, default));
+                // A later plain save keeps saying the program chose the name.
+                tab.CadDocumentViewModel.CadEditor.AddLine(default, new(10, 10));
+                Assert.True(await tab.SaveToFileForWorkspaceToolAsync(plate, default));
+            }
+
+            using (var context = new CadToolboxTestContext())
+            using (var tab = context.CreateEditorTab(new RecordingDialogService(), new RecordingFileDialogs(), storage))
+            {
+                tab.Load(await storage.LoadAsync(plate), plate);
+                Assert.True(await tab.SaveToFileForWorkspaceToolAsync(Path.Combine(folder.FullName, "Plate-rev2.d2cad"), default));
+                Assert.Equal("Plate-rev2", tab.Title);
+            }
+
+            // The file says the program chose its name, so the drawing follows the file even when it was renamed outside.
+            var renamed = Path.Combine(folder.FullName, "Plate-final.d2cad");
+            File.Move(plate, renamed);
+            using (var context = new CadToolboxTestContext())
+            using (var tab = context.CreateEditorTab(new RecordingDialogService(), new RecordingFileDialogs(), storage))
+            {
+                tab.Load(await storage.LoadAsync(renamed), renamed);
+                Assert.Equal("Plate-final", tab.Title);
+                Assert.False(tab.IsModified);
+            }
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task DrawingFromAFileThatDoesNotSayWhoNamedItIsJudgedByItsNameAsBefore()
+    {
+        var folder = Directory.CreateTempSubdirectory("d2cad-names-");
+        try
+        {
+            var storage = new CadDocumentStorage();
+            var bracket = Path.Combine(folder.FullName, "Bracket.d2cad");
+            var plan = Path.Combine(folder.FullName, "plan.d2cad");
+            storage.Save(CadDocument.Create("Bracket"), bracket);
+            storage.Save(CadDocument.Create(CadDocument.DefaultName), plan);
+            using var context = new CadToolboxTestContext();
+            using var tab = context.CreateEditorTab(new RecordingDialogService(), new RecordingFileDialogs(), storage);
+            using var untitledContext = new CadToolboxTestContext();
+            using var untitled = untitledContext.CreateEditorTab(new RecordingDialogService(), new RecordingFileDialogs(), storage);
+
+            tab.Load(await storage.LoadAsync(bracket), bracket);
+            untitled.Load(await storage.LoadAsync(plan), plan);
+
+            Assert.Equal("plan", untitled.Title);
+            Assert.Equal("Bracket", tab.Title);
+            // Taking the file's name on opening is the program's choice, and the next save records it.
+            untitled.CadDocumentViewModel.CadEditor.AddLine(default, new(10, 10));
+            Assert.True(await untitled.SaveToFileForWorkspaceToolAsync(plan, default));
+            var resaved = await storage.LoadAsync(plan);
+            Assert.Equal("plan", resaved.Name);
+            Assert.Equal(CadDocumentNameSource.Program, CadDocumentNameOrigin.Get(resaved));
+            Assert.Equal(CadDocumentNameSource.Unknown, CadDocumentNameOrigin.Get(await storage.LoadAsync(bracket)));
+            Assert.True(await tab.SaveToFileForWorkspaceToolAsync(Path.Combine(folder.FullName, "Bracket-rev2.d2cad"), default));
+            Assert.Equal("Bracket-rev2", tab.Title);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task RecoveryCopyOfANamedDrawingKeepsTheRecordButOpensUnderTheProgramsName()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "RecoveryNames-" + Guid.NewGuid());
+        try
+        {
+            using var store = new CadRecoveryStore(directory);
+            var editor = new CadEditor(CadDocument.Create("Bracket"));
+            CadDocumentNameOrigin.Set(editor.Document, CadDocumentNameSource.User);
+            var entry = await store.SaveAsync(editor, "");
+            Assert.Equal(CadDocumentNameSource.User, CadDocumentNameOrigin.Get(await store.LoadAsync(entry)));
+            using var context = new MainWindowTestContext(store);
+
+            var tab = await context.ViewModel.OpenRecoveryCopyForToolsAsync(entry, default);
+            Assert.Equal(CadDocumentNames.Recovered("Bracket"), tab.Title);
+            Assert.True(await tab.SaveToFileForWorkspaceToolAsync("bracket-restored.d2cad", default));
+
+            Assert.Equal("bracket-restored", tab.Title);
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 
     [Fact]

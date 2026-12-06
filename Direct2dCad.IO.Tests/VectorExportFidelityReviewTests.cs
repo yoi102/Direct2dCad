@@ -104,23 +104,23 @@ public sealed partial class VectorExportFidelityReviewTests
         var pdf = ExportPdf(doc, culture: "en-US");
         var content = pdf.PageContents()[0];
 
-        // Each surrogate pair is one glyph id in an embedded font, between the Helvetica runs.
-        var runs = Regex.Matches(content, @"/(E\d) [\d.]+ Tf <([0-9A-F]{4})> Tj").ToArray();
-        Assert.Equal(2, runs.Length);
+        // Each surrogate pair is drawn from an embedded font, between the Helvetica runs: the emoji as its colour
+        // layers, the ideograph as one CID.
         Assert.Equal("ABC", ExtractLiteralStrings(content));
+        var embedded = Regex.Matches(content, @"/(E\d) [\d.]+ Tf").Select(m => m.Groups[1].Value).ToArray();
+        Assert.Equal(2, embedded.Length);
         var page = Assert.Single(pdf.PageDictionaries());
-        foreach (var (run, character) in runs.Zip([emoji, extensionB]))
+        foreach (var (font, character) in embedded.Zip([emoji, extensionB]))
         {
-            var type0 = pdf.Body(ObjectReference(page, $"/{run.Groups[1].Value}"));
+            var type0 = pdf.Body(ObjectReference(page, $"/{font}"));
             Assert.Contains("/Subtype /Type0", type0, StringComparison.Ordinal);
             Assert.Contains("/Encoding /Identity-H", type0, StringComparison.Ordinal);
-            // Copying and searching give the character back: its glyph maps to the surrogate pair.
-            var cmap = Encoding.ASCII.GetString(pdf.StreamData(ObjectReference(type0, "/ToUnicode")));
-            Assert.Contains($"<{run.Groups[2].Value}> <{(int)character[0]:X4}{(int)character[1]:X4}>", cmap, StringComparison.Ordinal);
-            // The subset program has the glyph's outline, and the font its width.
-            var glyph = int.Parse(run.Groups[2].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            // Copying and searching give the character back: one CID maps to the surrogate pair.
+            var cid = Assert.Single(PdfEmojiTextTests.ToUnicode(pdf, type0), entry => entry.Value == character).Key;
+            // The subset program has the outline of the CID's glyph, and the font its width.
+            var glyph = PdfEmojiTextTests.CidToGid(pdf, type0)[cid];
             var descendant = pdf.Body(int.Parse(Regex.Match(type0, @"/DescendantFonts \[(\d+) 0 R\]").Groups[1].Value, CultureInfo.InvariantCulture));
-            Assert.Matches($@"/CIDToGIDMap /Identity /DW 1000 /W \[{glyph} \[[1-9]\d*\]\]", descendant);
+            Assert.Matches(@"/CIDToGIDMap \d+ 0 R /DW 1000 /W \[1 \[[\d ]*[1-9]\d*[\d ]*\]\]", descendant);
             var programId = ObjectReference(pdf.Body(ObjectReference(descendant, "/FontDescriptor")), "/FontFile2");
             var program = pdf.StreamData(programId);
             Assert.Contains($"/Length1 {program.Length} ", pdf.Body(programId), StringComparison.Ordinal);
@@ -169,7 +169,7 @@ public sealed partial class VectorExportFidelityReviewTests
     }
 
     [Fact]
-    public void PdfDrawsAZeroWidthJoinerSequenceAsItsEmojiAlone()
+    public void PdfDrawsAZeroWidthJoinerSequenceAsTheGlyphsTheFontHasForIt()
     {
         var emoji = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "seguiemj.ttf");
         Assert.SkipUnless(File.Exists(emoji), "Needs the Windows font Segoe UI Emoji.");
@@ -179,9 +179,9 @@ public sealed partial class VectorExportFidelityReviewTests
         var pdf = ExportPdf(doc, "en-US", new CadPdfExportOptions(CompressStreams: false) { FallbackFontFiles = [emoji] });
         var content = pdf.PageContents()[0];
 
-        // The three emoji in one run of the embedded font (shaping them into one glyph is not done), no CJK font gap.
-        Assert.Matches(@"/E1 [\d.]+ Tf <[0-9A-F]{12}> Tj", content);
-        Assert.Single(Regex.Matches(content, " Tj"));
+        // The glyphs the font has for the whole sequence, in one marked-content span giving its text, no CJK font gap.
+        Assert.Matches(@"^[^\n]*Tm /E1 [\d.]+ Tf /Span << /ActualText <FEFFD83DDC68200DD83DDC69200DD83DDC67>>> BDC [^\n]* EMC $", content.Split("BT\n")[1].Split("\nET")[0]);
+        Assert.Single(Regex.Matches(content, "BDC"));
         Assert.DoesNotContain("/C1", content, StringComparison.Ordinal);
     }
 
@@ -246,10 +246,12 @@ public sealed partial class VectorExportFidelityReviewTests
                 var doc = CadDocument.Create("broken glyph");
                 doc.AddText(text, new(0, 0), 5);
 
-                var content = ExportPdf(doc, "en-US", new CadPdfExportOptions(CompressStreams: false) { FallbackFontFiles = [patched] })
-                    .PageContents()[0];
+                var pdf = ExportPdf(doc, "en-US", new CadPdfExportOptions(CompressStreams: false) { FallbackFontFiles = [patched] });
+                var content = pdf.PageContents()[0];
 
-                Assert.Matches($@"/E1 [\d.]+ Tf <{intact:X4}> Tj", content);
+                Assert.Matches(@"/E1 [\d.]+ Tf <0001> Tj", content);
+                var type0 = Assert.Single(pdf.ObjectIds.Select(pdf.Body), b => b.Contains("/Subtype /Type0", StringComparison.Ordinal));
+                Assert.Equal(intact, PdfEmojiTextTests.CidToGid(pdf, type0)[1]);
                 Assert.Contains("(?) Tj", content, StringComparison.Ordinal);
             }
             // The export closed the font file again.

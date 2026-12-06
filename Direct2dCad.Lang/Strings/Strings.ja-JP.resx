@@ -3063,4 +3063,52 @@
   <data name="L10nTerminalPointOutOfRange" xml:space="preserve">
     <value>点がサポートされている座標範囲外です。</value>
   </data>
+  <data name="KeysMenuHelp" xml:space="preserve">
+    <value>ヘルプ(_H)</value>
+  </data>
+  <data name="CheckForUpdates" xml:space="preserve">
+    <value>更新の確認</value>
+  </data>
+  <data name="StartupUpdateCheckEnabled" xml:space="preserve">
+    <value>起動時に更新を確認 (1 日 1 回)</value>
+  </data>
+  <data name="UpdateAvailableMessageFormat" xml:space="preserve">
+    <value>Direct2dCad {0} が公開されています (このコピーは {1})。リリース ページを開いてダウンロードしますか?</value>
+  </data>
+  <data name="UpdateAvailableNoticeFormat" xml:space="preserve">
+    <value>Direct2dCad {0} が公開されています。タイトル バーのバージョンをクリックするとリリース ページが開きます。</value>
+  </data>
+  <data name="UpdateAvailableToolTipFormat" xml:space="preserve">
+    <value>Direct2dCad {0} が公開されています。リリース ページを開く</value>
+  </data>
+  <data name="UpdateUpToDateFormat" xml:space="preserve">
+    <value>Direct2dCad {0} は最新です。</value>
+  </data>
+  <data name="UpdateCheckDisabled" xml:space="preserve">
+    <value>この環境では更新の確認が無効になっています (DIRECT2DCAD_DISABLE_UPDATE_CHECK またはテスト実行)。</value>
+  </data>
+  <data name="UpdateCheckFailedFormat" xml:space="preserve">
+    <value>更新を確認できませんでした。{0}</value>
+  </data>
+  <data name="UpdateCheckNetwork" xml:space="preserve">
+    <value>GitHub に接続できませんでした。ネットワーク接続またはプロキシを確認してください。</value>
+  </data>
+  <data name="UpdateCheckTimeoutFormat" xml:space="preserve">
+    <value>GitHub から {0} 秒以内に応答がありませんでした。</value>
+  </data>
+  <data name="UpdateCheckHttpStatusFormat" xml:space="preserve">
+    <value>GitHub から HTTP {0} が返されました。</value>
+  </data>
+  <data name="UpdateCheckNoRelease" xml:space="preserve">
+    <value>公開されたリリースはまだありません。</value>
+  </data>
+  <data name="UpdateCheckInvalidResponse" xml:space="preserve">
+    <value>GitHub の応答を読み取れませんでした。</value>
+  </data>
+  <data name="UpdateCheckUnrecognizedVersionFormat" xml:space="preserve">
+    <value>"{0}" はリリース バージョン (メジャー.マイナー.パッチ) ではありません。</value>
+  </data>
+  <data name="UpdateReleasePageOpenFailedFormat" xml:space="preserve">
+    <value>ブラウザーを開けませんでした。リリース ページ: {0}</value>
+  </data>
 </root>

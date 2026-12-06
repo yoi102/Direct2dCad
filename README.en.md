@@ -25,6 +25,8 @@ Download the Windows x64 version from [GitHub Releases](https://github.com/yoi10
 
 Neither edition requires a separately installed .NET Runtime: WPF bundles its runtime, while Avalonia uses NativeAOT. Both MSI installers offer an installation directory choice and desktop and Start menu shortcuts. The editions can be installed side by side.
 
+At most once a day, in the background after start, and on Help → Check for updates, the program asks GitHub for the latest release. When a newer one exists, the title bar shows its version and opens the release page; nothing is downloaded or installed. The request carries only the program name and version, no drawings or personal data. Turn the startup check off in Settings → General; setting the environment variable `DIRECT2DCAD_DISABLE_UPDATE_CHECK=1` turns every check off.
+
 ## Quick start
 
 1. Create a drawing or open a `.d2cad` or DXF file.

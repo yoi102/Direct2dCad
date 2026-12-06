@@ -348,7 +348,7 @@ Read all application preferences, the supported radial-menu action names and mcp
 parameters sha256: FF1B2D8857C8E4A2CD87B566A798C5D1CD937FE8A13363E59A51231B4B328939
 ## set_application_settings
 Patch application preferences and persist/apply them through the host settings pipeline. Unspecified values are preserved. reset=true starts from defaults before applying settings. Preferences are outside drawing undo history. Colors use byte channels a/r/g/b. Radial gesture arrays require exactly eight supported action names. MCP preferences start, stop or rebind the loopback HTTP listener after this response completes. After a port change, reconnect at the configured port. Query get_application_settings.mcp_service for the actual listener status and startup error.
-parameters sha256: 5FCB38EDE30BDBFFAD2EB5BC9EDB6E6B8ACE5B8C33BEB5B6BC7B04FB78F59626
+parameters sha256: B93404F916D5A3D4D23625C5E3DD6A25184678AB7AE19F89CC65DF1064B1F649
 ## insert_image_from_clipboard
 Import the current system clipboard image into an undoable CadImage at explicit world bounds. Fails without creating geometry if no image is available.
 parameters sha256: A32BB90C82486B5D643DF60DEDF59F5C4CB9EFBB2080F4AC0FFC26C15508551F

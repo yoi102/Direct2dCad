@@ -94,7 +94,12 @@ public sealed partial class CadDocumentStorage
         try
         {
             var documentSection = CadDocumentMapper.ToDocumentSection(document);
-            if (capture.DocumentName is { } name) documentSection.Name = name;
+            if (capture.DocumentName is { } name)
+            {
+                // A name given for this file is the file's own name, which the program chose.
+                documentSection.Name = name;
+                documentSection.NameSource = CadDocumentNameSource.Program;
+            }
             payloads.Enqueue(Capture(CadSectionKind.Document, documentSection));
             payloads.Enqueue(Capture(CadSectionKind.Settings, CadDocumentMapper.ToSettingsSection(document)));
             await CheckpointAsync();

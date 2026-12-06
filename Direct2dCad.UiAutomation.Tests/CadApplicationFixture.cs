@@ -42,6 +42,8 @@ public sealed class CadApplicationFixture : IDisposable
         };
         startInfo.Environment["DIRECT2DCAD_SETTINGS_DIRECTORY"] = _settingsDirectory;
         startInfo.Environment["DIRECT2DCAD_RECOVERY_DIRECTORY"] = Path.Combine(_settingsDirectory, "Recovery");
+        // UI tests never ask GitHub for updates.
+        startInfo.Environment["DIRECT2DCAD_DISABLE_UPDATE_CHECK"] = "1";
         if (captureBindings)
             startInfo.Environment["DIRECT2DCAD_BINDING_TRACE_PATH"] = BindingTracePath;
         _startInfo = startInfo;

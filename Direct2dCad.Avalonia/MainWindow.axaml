@@ -60,10 +60,14 @@
       <MenuItem x:Name="FileMenuSettings" Header="{local:Loc Settings}" Command="{Binding OpenUserSettingsDialogCommand}" InputGesture="Ctrl+OemComma" />
       </MenuItem>
       <MenuItem x:Name="PanelsMenu" Header="{local:Loc KeysMenuView}" Foreground="{DynamicResource CadTitleBarForegroundBrush}" AutomationProperties.AutomationId="WindowViewMenu" />
+      <MenuItem x:Name="HelpMenu" Header="{local:Loc KeysMenuHelp}" Foreground="{DynamicResource CadTitleBarForegroundBrush}" AutomationProperties.AutomationId="WindowHelpMenu">
+        <MenuItem Header="{local:Loc CheckForUpdates}" Command="{Binding CheckForUpdatesCommand}" AutomationProperties.AutomationId="HelpMenuCheckForUpdatesItem" />
+      </MenuItem>
     </Menu>
     </StackPanel>
     <TextBlock Grid.Column="1" Text="Direct2dCad" Foreground="{DynamicResource CadTitleBarForegroundBrush}" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
     <StackPanel Grid.Column="2" Orientation="Horizontal" Classes="titleActions" chrome:WindowDecorationProperties.ElementRole="User">
+      <Button IsVisible="{Binding HasAvailableUpdate}" Command="{Binding OpenReleasePageCommand}" ToolTip.Tip="{Binding AvailableUpdateToolTip}" AutomationProperties.Name="{Binding AvailableUpdateToolTip}" AutomationProperties.AutomationId="UpdateAvailableButton"><StackPanel Orientation="Horizontal" Spacing="4"><controls:CadIcon Kind="Update" Foreground="{DynamicResource CadTitleBarForegroundBrush}" /><TextBlock Text="{Binding AvailableUpdateVersion}" Foreground="{DynamicResource CadTitleBarForegroundBrush}" VerticalAlignment="Center" /></StackPanel></Button>
       <ToggleButton IsChecked="{Binding Topmost, Mode=TwoWay}" ToolTip.Tip="{local:Loc Topmost}"><controls:CadIcon Kind="PinOff" OnKind="Pin" IsOn="{Binding Topmost}" Foreground="{DynamicResource CadTitleBarForegroundBrush}" /></ToggleButton>
       <ToggleButton IsChecked="{Binding IsDarkTheme, Mode=TwoWay}" ToolTip.Tip="{local:Loc DarkTheme}"><controls:CadIcon Kind="WeatherSunny" OnKind="WeatherNight" IsOn="{Binding IsDarkTheme}" Foreground="{DynamicResource CadTitleBarForegroundBrush}" /></ToggleButton>
     <Menu Classes="titleMenu" Background="Transparent">

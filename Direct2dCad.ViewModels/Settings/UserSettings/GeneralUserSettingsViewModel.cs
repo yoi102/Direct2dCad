@@ -28,6 +28,7 @@ public partial class GeneralUserSettingsViewModel : UserSettingsSectionViewModel
         HistoryBudgetMegabytes = settings.HistoryBudgetMegabytes;
         PrimaryColor = settings.PrimaryColor;
         SecondaryColor = settings.SecondaryColor;
+        IsStartupUpdateCheckEnabled = settings.IsStartupUpdateCheckEnabled;
         SelectedCulture = CultureOptions.FirstOrDefault(x => x.Lcid == settings.CultureLcid) ?? CultureOptions[0];
     }
 
@@ -36,6 +37,7 @@ public partial class GeneralUserSettingsViewModel : UserSettingsSectionViewModel
     [ObservableProperty] public partial bool IsDarkTheme { get; set; }
     [ObservableProperty] public partial bool IsAutoRecoveryEnabled { get; set; }
     [ObservableProperty] public partial int HistoryBudgetMegabytes { get; set; }
+    [ObservableProperty] public partial bool IsStartupUpdateCheckEnabled { get; set; }
 
     [ObservableProperty] public partial CadColor PrimaryColor { get; set; }
 
@@ -55,6 +57,7 @@ public partial class GeneralUserSettingsViewModel : UserSettingsSectionViewModel
         settings.General.CultureLcid = SelectedCulture.Lcid;
         settings.General.PrimaryColor = PrimaryColor;
         settings.General.SecondaryColor = SecondaryColor;
+        settings.General.IsStartupUpdateCheckEnabled = IsStartupUpdateCheckEnabled;
         return true;
     }
 

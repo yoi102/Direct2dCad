@@ -3063,4 +3063,52 @@
   <data name="L10nTerminalPointOutOfRange" xml:space="preserve">
     <value>点超出支持的坐标范围。</value>
   </data>
+  <data name="KeysMenuHelp" xml:space="preserve">
+    <value>帮助(_H)</value>
+  </data>
+  <data name="CheckForUpdates" xml:space="preserve">
+    <value>检查更新</value>
+  </data>
+  <data name="StartupUpdateCheckEnabled" xml:space="preserve">
+    <value>启动时检查更新（每天一次）</value>
+  </data>
+  <data name="UpdateAvailableMessageFormat" xml:space="preserve">
+    <value>Direct2dCad {0} 已发布（当前副本为 {1}）。是否打开发布页面下载？</value>
+  </data>
+  <data name="UpdateAvailableNoticeFormat" xml:space="preserve">
+    <value>Direct2dCad {0} 已发布。单击标题栏中的版本号可打开发布页面。</value>
+  </data>
+  <data name="UpdateAvailableToolTipFormat" xml:space="preserve">
+    <value>Direct2dCad {0} 已发布。打开发布页面</value>
+  </data>
+  <data name="UpdateUpToDateFormat" xml:space="preserve">
+    <value>Direct2dCad {0} 已是最新版本。</value>
+  </data>
+  <data name="UpdateCheckDisabled" xml:space="preserve">
+    <value>此环境已关闭更新检查（DIRECT2DCAD_DISABLE_UPDATE_CHECK 或测试运行）。</value>
+  </data>
+  <data name="UpdateCheckFailedFormat" xml:space="preserve">
+    <value>无法检查更新。{0}</value>
+  </data>
+  <data name="UpdateCheckNetwork" xml:space="preserve">
+    <value>无法连接 GitHub。请检查网络连接或代理。</value>
+  </data>
+  <data name="UpdateCheckTimeoutFormat" xml:space="preserve">
+    <value>GitHub 未在 {0} 秒内响应。</value>
+  </data>
+  <data name="UpdateCheckHttpStatusFormat" xml:space="preserve">
+    <value>GitHub 返回了 HTTP {0}。</value>
+  </data>
+  <data name="UpdateCheckNoRelease" xml:space="preserve">
+    <value>尚未发布任何版本。</value>
+  </data>
+  <data name="UpdateCheckInvalidResponse" xml:space="preserve">
+    <value>无法读取 GitHub 的响应。</value>
+  </data>
+  <data name="UpdateCheckUnrecognizedVersionFormat" xml:space="preserve">
+    <value>“{0}”不是发布版本号（主版本.次版本.修订号）。</value>
+  </data>
+  <data name="UpdateReleasePageOpenFailedFormat" xml:space="preserve">
+    <value>无法打开浏览器。发布页面：{0}</value>
+  </data>
 </root>

@@ -200,7 +200,127 @@ public sealed class FrameFailureBackoffTests
         Assert.Equal(2, reattached.PresentCount);
     }
 
-    private static void StartScene(Direct2DImageRenderHost host, CountingImageSource imageSource)
+    [Fact]
+    [Trait("Category", "WindowsIntegration")]
+    public void APreviewThatKeepsFailingWhileFramesDrawBacksOffInsteadOfRecreatingTheDeviceAtEveryInput()
+    {
+        var failEndDraw = false;
+        var failedEndDraws = 0;
+        using var host = new Direct2DImageRenderHost(context =>
+        {
+            if (!failEndDraw) return context.EndDraw();
+            failedEndDraws++;
+            return Vortice.Direct2D1.ResultCode.RecreateTarget;
+        });
+        var imageSource = new CountingImageSource();
+        var viewport = StartScene(host, imageSource);
+        var deviceGeneration = host.Target.DeviceGeneration;
+        using var trace = new TraceCapture();
+
+        // A pointer move of a pan, as CadDocumentViewModel handles it: the snapshot preview, or a normal frame instead.
+        bool Pan(bool failPreview)
+        {
+            host.BeginViewportInteraction();
+            viewport.SetView(1, new(viewport.Offset.X + 2, viewport.Offset.Y));
+            failEndDraw = failPreview;
+            var previewed = host.RenderViewportInteractionPreview();
+            failEndDraw = false;
+            if (!previewed) host.Render(CadRenderInvalidation.Full);
+            return previewed;
+        }
+
+        // The first failed preview and the next one recreate the device; every frame in between draws.
+        Assert.False(Pan(failPreview: true));
+        Assert.False(Pan(failPreview: true));
+        Assert.Equal(2, failedEndDraws);
+        Assert.Equal(deviceGeneration + 2, host.Target.DeviceGeneration);
+        Assert.Equal(3, imageSource.PresentCount);
+        // Then previews wait, and the pan is drawn with normal frames on the same device.
+        for (var input = 0; input < 3; input++)
+            Assert.False(Pan(failPreview: true));
+        Assert.Equal(2, failedEndDraws);
+        Assert.Equal(deviceGeneration + 2, host.Target.DeviceGeneration);
+        Assert.Equal(6, imageSource.PresentCount);
+        Assert.False(host.IsRenderCachePreparationWaiting);
+
+        // After the wait one preview is tried; failing again, previews wait longer.
+        Thread.Sleep(Direct2DFrameFailureBackoff.InitialDelay + TimeSpan.FromMilliseconds(50));
+        Assert.False(Pan(failPreview: true));
+        Assert.Equal(3, failedEndDraws);
+        Assert.Equal(2 * Direct2DFrameFailureBackoff.InitialDelay, host.PreviewFailureBackoff.Delay);
+
+        // A preview that draws ends the wait.
+        Thread.Sleep(2 * Direct2DFrameFailureBackoff.InitialDelay + TimeSpan.FromMilliseconds(50));
+        Assert.True(Pan(failPreview: false));
+        Assert.Equal(0, host.PreviewFailureBackoff.ConsecutiveFailures);
+        Assert.True(Pan(failPreview: false));
+
+        var lines = trace.Messages.Where(message => message.Contains("Rendering:", StringComparison.Ordinal)).ToArray();
+        Assert.Single(lines, line => line.Contains("previews keep failing", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, line => line.Contains("frames keep failing", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsIntegration")]
+    public void AFailedPreviewCountsAsAFailedFrameSoTheFrameAfterItWaitsWhenItFailsToo()
+    {
+        var failFrames = false;
+        var endDraws = 0;
+        using var host = new Direct2DImageRenderHost(context =>
+        {
+            endDraws++;
+            return failFrames ? Vortice.Direct2D1.ResultCode.RecreateTarget : context.EndDraw();
+        });
+        var viewport = StartScene(host, new CountingImageSource());
+        using var trace = new TraceCapture();
+        Assert.True(host.BeginViewportInteraction());
+        viewport.SetView(1, new(viewport.Offset.X + 2, viewport.Offset.Y));
+        failFrames = true;
+        endDraws = 0;
+
+        Assert.False(host.RenderViewportInteractionPreview());
+        host.Render(CadRenderInvalidation.Full);
+
+        // The preview used up the immediate retry: the frame that fails after it is not retried at once but waits.
+        Assert.Equal(2, endDraws);
+        Assert.True(host.IsRenderCachePreparationWaiting);
+        var lines = trace.Messages.Where(message => message.Contains("Rendering:", StringComparison.Ordinal)).ToArray();
+        Assert.Single(lines, line => line.Contains("graphics device was lost", StringComparison.Ordinal));
+        Assert.Single(lines, line => line.Contains("frames keep failing", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsIntegration")]
+    public void AnotherGraphicsModeStartsTheBackoffsOver()
+    {
+        var failFrames = false;
+        using var host = new Direct2DImageRenderHost(context =>
+            failFrames ? Vortice.Direct2D1.ResultCode.RecreateTarget : context.EndDraw());
+        StartScene(host, new CountingImageSource());
+        failFrames = true;
+        host.Render(CadRenderInvalidation.Full);
+        host.PreviewFailureBackoff.RecordFailure(Start);
+        host.PreviewFailureBackoff.RecordFailure(Start);
+        Assert.Equal(2, host.FrameFailureBackoff.ConsecutiveFailures);
+        Assert.Equal(Direct2DFrameFailureBackoff.InitialDelay, host.FrameFailureBackoff.Delay);
+
+        // The same mode keeps the device, and its failures.
+        host.SetGraphicsDeviceMode(host.GraphicsDeviceMode);
+        Assert.Equal(2, host.FrameFailureBackoff.ConsecutiveFailures);
+        Assert.Equal(2, host.PreviewFailureBackoff.ConsecutiveFailures);
+
+        // Another mode is another device. Creating it fails here, through the test seam, so the test does not depend
+        // on the adapters of the machine (WARP is not available everywhere); the backoffs start over all the same.
+        host.Target.FailDeviceCreationForTesting = () => true;
+        Assert.Throws<InvalidOperationException>(() => host.SetGraphicsDeviceMode(CadGraphicsDeviceMode.Warp));
+        Assert.Equal(CadGraphicsDeviceMode.Warp, host.GraphicsDeviceMode);
+        Assert.Equal(0, host.FrameFailureBackoff.ConsecutiveFailures);
+        Assert.Equal(TimeSpan.Zero, host.FrameFailureBackoff.Delay);
+        Assert.Equal(0, host.PreviewFailureBackoff.ConsecutiveFailures);
+        Assert.Equal(TimeSpan.Zero, host.PreviewFailureBackoff.Delay);
+    }
+
+    private static CadViewport StartScene(Direct2DImageRenderHost host, CountingImageSource imageSource)
     {
         host.AttachImageSource(imageSource);
         host.SetSize(64, 64);
@@ -213,6 +333,7 @@ public sealed class FrameFailureBackoffTests
         host.SetRenderOptions(new CadRenderOptions { DrawGrid = false, DrawOrigin = false, DrawGripHandles = false });
         host.Render(CadRenderInvalidation.Full);
         Assert.Equal(1, imageSource.PresentCount);
+        return viewport;
     }
 
     // CadCanvas.PrepareRenderCacheBatch and the Avalonia canvas's ScheduleCache loop.

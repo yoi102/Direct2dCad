@@ -80,10 +80,12 @@ function Invoke-OatTool([string]$Name, $Arguments = @{}) {
 }
 
 # Starts the app with MCP on the run's port and connects. With no settings or recovery directory the app uses the
-# signed-in user's real folders (the variables are cleared, not inherited from an earlier start).
+# signed-in user's real folders (the variables are cleared, not inherited from an earlier start). The app never asks
+# GitHub for updates during a run (DIRECT2DCAD_DISABLE_UPDATE_CHECK).
 function Start-OatApp([string]$Executable, [string]$SettingsDirectory, [string]$RecoveryDirectory, [string[]]$Files = @()) {
     if ($SettingsDirectory) { $env:DIRECT2DCAD_SETTINGS_DIRECTORY = $SettingsDirectory } else { Remove-Item Env:DIRECT2DCAD_SETTINGS_DIRECTORY -ErrorAction SilentlyContinue }
     if ($RecoveryDirectory) { $env:DIRECT2DCAD_RECOVERY_DIRECTORY = $RecoveryDirectory } else { Remove-Item Env:DIRECT2DCAD_RECOVERY_DIRECTORY -ErrorAction SilentlyContinue }
+    $env:DIRECT2DCAD_DISABLE_UPDATE_CHECK = '1'
     $arguments = @('--mcp-port', "$script:Port", '--mcp-token', $script:Token) + @($Files | ForEach-Object { '"' + $_ + '"' })
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $process = Start-Process -FilePath $Executable -ArgumentList $arguments -WorkingDirectory (Split-Path -Parent $Executable) -PassThru

@@ -18,7 +18,7 @@ public sealed record CadSnapshotCaptureOptions(
     public bool AllowCompatibilityCopy { get; init; }
     public bool UpdateOrigin { get; init; } = true;
     /// <summary>The name the file stores instead of the document's own, so a save that renames the drawing can
-    /// rename it in memory only once the file is written.</summary>
+    /// rename it in memory only once the file is written. The file records it as chosen by the program.</summary>
     public string? DocumentName { get; init; }
 }
 

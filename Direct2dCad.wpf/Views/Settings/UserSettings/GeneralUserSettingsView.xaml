@@ -23,6 +23,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <TextBlock Grid.Row="0"
                    Margin="0,0,16,12"
@@ -77,5 +78,9 @@
             <TextBlock Text="{I18N {x:Static r:LangKeys.HistoryBudget}}"/>
             <mah:NumericUpDown Value="{Binding HistoryBudgetMegabytes}" Minimum="16" Maximum="4096" Interval="16" StringFormat="F0"/>
         </StackPanel>
+        <CheckBox Grid.Row="6" Grid.ColumnSpan="2" Margin="0,12,0,0"
+                  AutomationProperties.AutomationId="StartupUpdateCheckCheckBox"
+                  Content="{I18N {x:Static r:LangKeys.StartupUpdateCheckEnabled}}"
+                  IsChecked="{Binding IsStartupUpdateCheckEnabled}" />
     </Grid>
 </UserControl>

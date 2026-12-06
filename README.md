@@ -25,6 +25,8 @@ Direct2dCad 是面向 Windows 的二维 CAD 编辑器，提供 WPF 和 Avalonia 
 
 两版均无需另外安装 .NET Runtime：WPF 包自带运行时，Avalonia 包采用 NativeAOT。MSI 可选择安装位置，并创建桌面与开始菜单快捷方式；两版可同时安装。
 
+程序每天最多一次在启动后于后台、或在"帮助 → 检查更新"时查询 GitHub 上的最新版本；有新版时标题栏显示新版本号，点击打开发布页，不会自动下载或安装。请求只带程序名和版本，不发送图纸或个人信息。可在"设置 → 常规"关闭启动检查；设置环境变量 `DIRECT2DCAD_DISABLE_UPDATE_CHECK=1` 则关闭全部检查。
+
 ## 快速开始
 
 1. 新建图纸或打开 `.d2cad` / DXF 文件。

@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Direct2dCad.Avalonia.Controls;
@@ -17,7 +16,7 @@ internal sealed class OffscreenGpuReport
     public DateTimeOffset TimestampUtc { get; set; } = DateTimeOffset.UtcNow;
     public string ExecutableSha256 { get; set; } = Convert.ToHexString(
         System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Environment.ProcessPath!)));
-    public bool NativeAot { get; set; } = !RuntimeFeature.IsDynamicCodeSupported;
+    public bool NativeAot { get; set; } = NativeAotRuntime.IsActive;
     public bool ApplicationWindowsCreated { get; set; }
     public int SharedFrames { get; set; }
     public long CpuReadbacks { get; set; }

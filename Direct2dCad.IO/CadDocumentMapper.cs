@@ -40,7 +40,8 @@ internal static class CadDocumentMapper
         return new CadDocumentSection
         {
             Id = document.Id.Value,
-            Name = document.Name
+            Name = document.Name,
+            NameSource = CadDocumentNameOrigin.Get(document)
         };
     }
 
@@ -530,6 +531,9 @@ internal static class CadDocumentMapper
             new DocumentId(documentInfo.Id),
             documentInfo.Name,
             new CadIdGenerator());
+        // A value a later release added is treated as not recorded, so the name is judged as it was before.
+        if (documentInfo.NameSource is CadDocumentNameSource.Program or CadDocumentNameSource.User)
+            CadDocumentNameOrigin.Set(document, documentInfo.NameSource);
 
         var entityCount = checked(
             lines.Lines.Count +

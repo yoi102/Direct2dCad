@@ -3292,4 +3292,52 @@
   <data name="L10nTerminalPointOutOfRange" xml:space="preserve">
     <value>Point is outside the supported coordinate range.</value>
   </data>
+  <data name="KeysMenuHelp" xml:space="preserve">
+    <value>_Help</value>
+  </data>
+  <data name="CheckForUpdates" xml:space="preserve">
+    <value>Check for updates</value>
+  </data>
+  <data name="StartupUpdateCheckEnabled" xml:space="preserve">
+    <value>Check for updates at startup (once a day)</value>
+  </data>
+  <data name="UpdateAvailableMessageFormat" xml:space="preserve">
+    <value>Direct2dCad {0} is available; this copy is {1}. Open the release page to download it?</value>
+  </data>
+  <data name="UpdateAvailableNoticeFormat" xml:space="preserve">
+    <value>Direct2dCad {0} is available. Click the version in the title bar to open its release page.</value>
+  </data>
+  <data name="UpdateAvailableToolTipFormat" xml:space="preserve">
+    <value>Direct2dCad {0} is available. Open the release page</value>
+  </data>
+  <data name="UpdateUpToDateFormat" xml:space="preserve">
+    <value>Direct2dCad {0} is up to date.</value>
+  </data>
+  <data name="UpdateCheckDisabled" xml:space="preserve">
+    <value>Update checks are turned off in this environment (DIRECT2DCAD_DISABLE_UPDATE_CHECK or a test run).</value>
+  </data>
+  <data name="UpdateCheckFailedFormat" xml:space="preserve">
+    <value>Could not check for updates. {0}</value>
+  </data>
+  <data name="UpdateCheckNetwork" xml:space="preserve">
+    <value>GitHub could not be reached. Check the network connection or proxy.</value>
+  </data>
+  <data name="UpdateCheckTimeoutFormat" xml:space="preserve">
+    <value>GitHub did not answer within {0} seconds.</value>
+  </data>
+  <data name="UpdateCheckHttpStatusFormat" xml:space="preserve">
+    <value>GitHub answered with HTTP {0}.</value>
+  </data>
+  <data name="UpdateCheckNoRelease" xml:space="preserve">
+    <value>No release has been published yet.</value>
+  </data>
+  <data name="UpdateCheckInvalidResponse" xml:space="preserve">
+    <value>GitHub's reply could not be read.</value>
+  </data>
+  <data name="UpdateCheckUnrecognizedVersionFormat" xml:space="preserve">
+    <value>"{0}" is not a release version (major.minor.patch).</value>
+  </data>
+  <data name="UpdateReleasePageOpenFailedFormat" xml:space="preserve">
+    <value>No browser could be opened. The release page is {0}</value>
+  </data>
 </root>

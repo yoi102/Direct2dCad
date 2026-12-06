@@ -787,9 +787,9 @@ public sealed partial class CadDxfStorage
             var referenceWidth = r.Number(41) * _factor;
             if (double.IsFinite(referenceWidth) && referenceWidth > 0)
             {
-                var font = MeiryoAdvanceWidths.Value;
+                var fonts = SystemTextWidthFonts.Value;
                 foreach (var paragraph in content.Split('\n'))
-                    WrapParagraph(paragraph, height, referenceWidth, font, lines, _token);
+                    WrapParagraph(paragraph, height, referenceWidth, fonts, lines, _token);
                 content = string.Join('\n', lines);
             }
             else

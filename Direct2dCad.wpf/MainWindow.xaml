@@ -120,6 +120,19 @@
                               Visibility="{Binding IsPrintAvailable, Converter={x:Static cv:DefaultToVisibilityConverter.NotCollapsedInstance}}"
                               Header="{I18N {x:Static r:LangKeys.Print}}" />
                 </MenuItem>
+                <MenuItem Foreground="{DynamicResource MahApps.Brushes.IdealForeground}"
+                          AutomationProperties.AutomationId="WindowHelpMenu"
+                          Header="{I18N {x:Static r:LangKeys.KeysMenuHelp}}">
+                    <MenuItem.Resources>
+                        <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                            <Setter Property="Foreground" Value="{DynamicResource MaterialDesign.Brush.Foreground}" />
+                        </Style>
+                    </MenuItem.Resources>
+                    <MenuItem Command="{Binding CheckForUpdatesCommand}"
+                              Icon="{md:PackIcon Kind=Update}"
+                              AutomationProperties.AutomationId="HelpMenuCheckForUpdatesItem"
+                              Header="{I18N {x:Static r:LangKeys.CheckForUpdates}}" />
+                </MenuItem>
             </Menu>
 
         </mah:WindowCommands>
@@ -128,6 +141,21 @@
         <mah:WindowCommands>
 
             <StackPanel Orientation="Horizontal">
+                <!-- Shown once a check found a newer release; opens its page in the browser (nothing is downloaded). -->
+                <Button Command="{Binding OpenReleasePageCommand}"
+                        Visibility="{Binding HasAvailableUpdate, Converter={x:Static cv:DefaultToVisibilityConverter.NotCollapsedInstance}}"
+                        ToolTip="{Binding AvailableUpdateToolTip}"
+                        AutomationProperties.Name="{Binding AvailableUpdateToolTip}"
+                        AutomationProperties.AutomationId="UpdateAvailableButton"
+                        Style="{StaticResource MaterialDesignFlatButton}"
+                        Foreground="{DynamicResource MahApps.Brushes.IdealForeground}"
+                        Height="25"
+                        Padding="6 0">
+                    <StackPanel Orientation="Horizontal">
+                        <md:PackIcon Kind="Update" VerticalAlignment="Center" />
+                        <TextBlock Margin="4 0 0 0" VerticalAlignment="Center" Text="{Binding AvailableUpdateVersion}" />
+                    </StackPanel>
+                </Button>
                 <ToggleButton Style="{StaticResource MaterialDesignActionSecondaryToggleButton}"
                               Content="{md:PackIcon Kind=PinOff,  Size=20}"
                               IsChecked="{Binding Topmost}"

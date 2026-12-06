@@ -185,7 +185,7 @@ function Invoke-UpgradeScenario($Previous, $Current) {
     Add-OatResult $scenario 'no crash logs' ($crashLogs.Count -eq 0) @{ crashLogs = $crashLogs }
 }
 
-$savedEnvironment = @{ Settings = $env:DIRECT2DCAD_SETTINGS_DIRECTORY; Recovery = $env:DIRECT2DCAD_RECOVERY_DIRECTORY }
+$savedEnvironment = @{ Settings = $env:DIRECT2DCAD_SETTINGS_DIRECTORY; Recovery = $env:DIRECT2DCAD_RECOVERY_DIRECTORY; UpdateCheck = $env:DIRECT2DCAD_DISABLE_UPDATE_CHECK }
 $failed = 1
 try {
     Initialize-OatRun $resultsDirectory $Port
@@ -211,6 +211,7 @@ finally {
     Stop-OatApps
     $env:DIRECT2DCAD_SETTINGS_DIRECTORY = $savedEnvironment.Settings
     $env:DIRECT2DCAD_RECOVERY_DIRECTORY = $savedEnvironment.Recovery
+    $env:DIRECT2DCAD_DISABLE_UPDATE_CHECK = $savedEnvironment.UpdateCheck
     if (Test-Path -LiteralPath $resultsDirectory) {
         $edition = if ($current) { Split-Path -Leaf $current.Executable } else { 'package' }
         $failed = Complete-OatRun $resultsDirectory "Portable acceptance: $edition"

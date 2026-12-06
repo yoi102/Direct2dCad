@@ -27,4 +27,18 @@ public sealed class WpfCompositionTests
         Assert.Equal(Path.Combine(local, "Direct2dCad", "logs"),
             Direct2dCad.wpf.Services.Application.ApplicationSettingsPathResolver.DefaultLogsDirectory);
     }
+
+    [Fact]
+    public void TheRoamingLogsFolderIsPrunedOnlyWhenTheSettingsDirectoryIsNotOverridden()
+    {
+        var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+
+        Assert.Equal(Path.Combine(roaming, "Direct2dCad", "logs"),
+            Direct2dCad.wpf.Services.Application.ApplicationSettingsPathResolver.RetiredLogsDirectoryFor(null));
+        Assert.Equal(Path.Combine(roaming, "Direct2dCad", "logs"),
+            Direct2dCad.wpf.Services.Application.ApplicationSettingsPathResolver.RetiredLogsDirectoryFor(" "));
+        // An isolated run's logs are beside its settings, where they are still written.
+        Assert.Null(Direct2dCad.wpf.Services.Application.ApplicationSettingsPathResolver.RetiredLogsDirectoryFor(
+            Path.Combine(Path.GetTempPath(), "oat-profile", "settings")));
+    }
 }

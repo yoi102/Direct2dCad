@@ -5,9 +5,11 @@ using Microsoft.Win32.SafeHandles;
 namespace Direct2dCad.IO.Pdf;
 
 /// <summary>
-/// A TrueType font file read only as far as drawing characters beyond the Basic Multilingual Plane from it in a PDF
-/// needs: its full-Unicode cmap (format 12), the outlines and advance widths of the glyphs used, and a subset of them
-/// to embed. Outlines are read from the file when needed, so a 20 MB CJK font is not loaded to look up one character;
+/// A TrueType font file read only as far as drawing characters beyond the Basic Multilingual Plane and emoji sequences
+/// from it in a PDF needs: its full-Unicode cmap (format 12), the emoji ligatures and placements of its GSUB and GPOS
+/// tables, the colour layers of its COLR table, the outlines and advance widths of the glyphs used, and a subset of them
+/// to embed. Outlines and those tables are read from the file when needed, so a 20 MB CJK font is not loaded to look up
+/// one character;
 /// the file stays open until the font is disposed, so they come from the file the tables were read from.
 /// </summary>
 internal sealed class PdfTrueTypeFont : IDisposable
@@ -39,14 +41,21 @@ internal sealed class PdfTrueTypeFont : IDisposable
     private readonly Dictionary<int, byte[]> _glyphs = [];
     // Hinting programs and the OS/2 metrics some readers look for go into the subset as they are.
     private readonly Dictionary<string, byte[]> _extraTables;
+    private readonly Dictionary<string, (long Offset, int Length)> _tables;
+    private PdfGlyphSubstitution? _substitution;
+    private PdfGlyphPositioning? _positioning;
+    private PdfColorGlyphs? _colorGlyphs;
+    private bool _layoutRead;
+    private bool _colorGlyphsRead;
 
     private PdfTrueTypeFont(
-        SafeFileHandle file, long length, (long, int) glyf, uint[] groups, uint[] loca, byte[] hmtx, byte[] maxp,
-        byte[] head, byte[] hhea, Dictionary<string, byte[]> extraTables, string postScriptName)
+        SafeFileHandle file, long length, Dictionary<string, (long Offset, int Length)> tables, uint[] groups, uint[] loca,
+        byte[] hmtx, byte[] maxp, byte[] head, byte[] hhea, Dictionary<string, byte[]> extraTables, string postScriptName)
     {
         _file = file;
         _length = length;
-        _glyf = glyf;
+        _tables = tables;
+        _glyf = tables["glyf"];
         _groups = groups;
         _loca = loca;
         _hmtx = hmtx;
@@ -113,7 +122,7 @@ internal sealed class PdfTrueTypeFont : IDisposable
                     extraTables[tag] = ReadTable(file, length, extra);
             }
             var name = tables.TryGetValue("name", out var nameTable) ? ReadPostScriptName(ReadTable(file, length, nameTable)) : null;
-            var font = new PdfTrueTypeFont(file, length, tables["glyf"], metrics.Groups, loca, metrics.Hmtx, metrics.Maxp,
+            var font = new PdfTrueTypeFont(file, length, tables, metrics.Groups, loca, metrics.Hmtx, metrics.Maxp,
                 metrics.Head, metrics.Hhea, extraTables, name ?? SanitizeName(Path.GetFileNameWithoutExtension(path)));
             file = null;
             return font;
@@ -129,8 +138,8 @@ internal sealed class PdfTrueTypeFont : IDisposable
     }
 
     /// <summary>
-    /// The advance widths of the first font of a .ttf or .ttc file, read whole so the file is closed again; null when it
-    /// is missing, unreadable or not TrueType. Measuring is not embedding, so the licence is not asked.
+    /// The advance widths of the first font of a .ttf or .ttc file, with its ligatures, read whole so the file is closed
+    /// again; null when it is missing, unreadable or not TrueType. Measuring is not embedding, so the licence is not asked.
     /// </summary>
     public static TrueTypeAdvanceWidths? TryReadAdvanceWidths(string path)
     {
@@ -143,10 +152,13 @@ internal sealed class PdfTrueTypeFont : IDisposable
             {
                 return null;
             }
+            var substitution = tables.TryGetValue("GSUB", out var gsub) ? PdfGlyphSubstitution.TryRead(ReadTable(file, length, gsub)) : null;
+            var positioning = tables.TryGetValue("GPOS", out var gpos) ? PdfGlyphPositioning.TryRead(ReadTable(file, length, gpos)) : null;
             return new TrueTypeAdvanceWidths(metrics.Groups, metrics.Hmtx,
                 BinaryPrimitives.ReadUInt16BigEndian(metrics.Hhea.AsSpan(34)),
                 BinaryPrimitives.ReadUInt16BigEndian(metrics.Maxp.AsSpan(4)),
-                BinaryPrimitives.ReadUInt16BigEndian(metrics.Head.AsSpan(18)));
+                BinaryPrimitives.ReadUInt16BigEndian(metrics.Head.AsSpan(18)),
+                substitution, positioning);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
         {
@@ -159,8 +171,8 @@ internal sealed class PdfTrueTypeFont : IDisposable
     /// <summary>The glyph drawing <paramref name="codePoint"/>, if the font maps it to one that has an outline.</summary>
     public bool TryGetGlyph(int codePoint, out int glyph)
     {
-        glyph = MapCharacter(_groups, codePoint);
-        if (glyph == 0 || glyph >= GlyphCount || !LoadGlyph(glyph, 0) || _glyphs[glyph].Length == 0)
+        glyph = MapGlyph(codePoint);
+        if (!HasOutline(glyph))
         {
             glyph = 0;
             return false;
@@ -168,8 +180,82 @@ internal sealed class PdfTrueTypeFont : IDisposable
         return true;
     }
 
+    /// <summary>The glyph the cmap maps <paramref name="codePoint"/> to, outline or not; 0 when it maps none.</summary>
+    public int MapGlyph(int codePoint)
+    {
+        var glyph = MapCharacter(_groups, codePoint);
+        return glyph < GlyphCount ? glyph : 0;
+    }
+
+    /// <summary>Whether <paramref name="glyph"/> (not the missing glyph) can be read and draws something.</summary>
+    public bool HasOutline(int glyph) => glyph != 0 && LoadGlyph(glyph, 0) && _glyphs[glyph].Length > 0;
+
     /// <summary>Advance width of a glyph TryGetGlyph returned, in font units.</summary>
     public int Advance(int glyph) => ReadAdvance(_hmtx, _numberOfHMetrics, glyph);
+
+    /// <summary>Whether the font has colour glyphs (COLR and CPAL tables) to try first for an emoji sequence.</summary>
+    public bool HasColorTables => _tables.ContainsKey("COLR") && _tables.ContainsKey("CPAL");
+
+    /// <summary>
+    /// The glyphs drawing a grapheme cluster, substituted and positioned (<see cref="PdfLayoutTable.Shape"/>); null when
+    /// the font lacks one of its characters or a glyph it would draw has no outline.
+    /// </summary>
+    public List<PdfShapedGlyph>? Shape(ReadOnlySpan<char> cluster)
+    {
+        if (!_layoutRead)
+        {
+            _layoutRead = true;
+            _substitution = ReadOptionalTable("GSUB") is { } gsub ? PdfGlyphSubstitution.TryRead(gsub) : null;
+            _positioning = ReadOptionalTable("GPOS") is { } gpos ? PdfGlyphPositioning.TryRead(gpos) : null;
+        }
+        var glyphs = PdfLayoutTable.Shape(cluster, MapGlyph, _substitution, _positioning);
+        return glyphs is null || glyphs.Exists(glyph => !HasOutline(glyph.Glyph)) ? null : glyphs;
+    }
+
+    /// <summary>
+    /// The colour layers of <paramref name="glyph"/> (<see cref="PdfColorGlyphs"/>); null when it has none or one of
+    /// them cannot be read, and it is drawn in black and white.
+    /// </summary>
+    public PdfColorLayer[]? GetColorLayers(int glyph)
+    {
+        if (!_colorGlyphsRead)
+        {
+            _colorGlyphsRead = true;
+            if (HasColorTables)
+                _colorGlyphs = PdfColorGlyphs.TryRead(ReadTablePart(_tables["COLR"]), ReadTablePart(_tables["CPAL"]));
+        }
+        var layers = _colorGlyphs?.GetLayers(glyph);
+        return layers is not null && Array.TrueForAll(layers, layer => layer.Glyph < GlyphCount && LoadGlyph(layer.Glyph, 0)) ? layers : null;
+    }
+
+    // A table only some fonts have, read whole when first needed; null when it is missing or cannot be read.
+    private byte[]? ReadOptionalTable(string tag)
+    {
+        try
+        {
+            return _tables.TryGetValue(tag, out var table) ? ReadTable(_file, _length, table) : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    // Reads part of a table (a 7 MB COLR table holds a few hundred kilobytes of version 0 records); outside the table or
+    // on a read error it throws InvalidDataException.
+    private Func<long, int, byte[]> ReadTablePart((long Offset, int Length) table) => (offset, count) =>
+    {
+        if (offset < 0 || count < 0 || offset + count > table.Length)
+            throw new InvalidDataException("Font data outside the table.");
+        try
+        {
+            return Read(_file, _length, table.Offset + offset, count);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidDataException("Font table unreadable.", e);
+        }
+    };
 
     // The glyph a format 12 cmap maps a character to; 0 (the missing glyph) when it maps none.
     internal static int MapCharacter(uint[] groups, int codePoint)
@@ -499,21 +585,44 @@ internal sealed class PdfTrueTypeFont : IDisposable
 }
 
 /// <summary>
-/// The advance widths of a font's characters (<see cref="PdfTrueTypeFont.TryReadAdvanceWidths"/>), held in memory and
-/// never changed, so one instance can be shared by every thread.
+/// The advance widths of a font's characters and emoji sequences (<see cref="PdfTrueTypeFont.TryReadAdvanceWidths"/>),
+/// held in memory and never changed, so one instance can be shared by every thread.
 /// </summary>
-internal sealed class TrueTypeAdvanceWidths(uint[] groups, byte[] hmtx, int numberOfHMetrics, int glyphCount, int unitsPerEm)
+internal sealed class TrueTypeAdvanceWidths(
+    uint[] groups, byte[] hmtx, int numberOfHMetrics, int glyphCount, int unitsPerEm,
+    PdfGlyphSubstitution? substitution = null, PdfGlyphPositioning? positioning = null)
 {
     /// <summary>The advance of <paramref name="codePoint"/> in em, if the font maps it to a glyph.</summary>
     public bool TryGetAdvance(int codePoint, out double ems)
     {
-        var glyph = PdfTrueTypeFont.MapCharacter(groups, codePoint);
-        if (glyph == 0 || glyph >= glyphCount)
+        var glyph = Map(codePoint);
+        if (glyph == 0)
         {
             ems = 0;
             return false;
         }
         ems = PdfTrueTypeFont.ReadAdvance(hmtx, numberOfHMetrics, glyph) / (double)unitsPerEm;
         return true;
+    }
+
+    /// <summary>
+    /// The advance of a grapheme cluster shaped as the PDF export draws it (<see cref="PdfLayoutTable.Shape"/>): a skin
+    /// tone or a ZWJ sequence the font has a ligature for is one glyph, a family its pieces set over each other. False
+    /// when the font lacks one of its characters.
+    /// </summary>
+    public bool TryMeasureCluster(ReadOnlySpan<char> cluster, out double ems)
+    {
+        ems = 0;
+        if (PdfLayoutTable.Shape(cluster, Map, substitution, positioning) is not { } glyphs)
+            return false;
+        foreach (var glyph in glyphs)
+            ems += (PdfTrueTypeFont.ReadAdvance(hmtx, numberOfHMetrics, glyph.Glyph) + glyph.XAdvance) / (double)unitsPerEm;
+        return true;
+    }
+
+    private int Map(int codePoint)
+    {
+        var glyph = PdfTrueTypeFont.MapCharacter(groups, codePoint);
+        return glyph < glyphCount ? glyph : 0;
     }
 }

@@ -26,9 +26,12 @@ $report = Join-Path $smokeDirectory 'report.json'
 
 $oldSettings = $env:DIRECT2DCAD_SETTINGS_DIRECTORY
 $oldRecovery = $env:DIRECT2DCAD_RECOVERY_DIRECTORY
+$oldUpdateCheck = $env:DIRECT2DCAD_DISABLE_UPDATE_CHECK
 try {
     $env:DIRECT2DCAD_SETTINGS_DIRECTORY = $settingsDirectory
     $env:DIRECT2DCAD_RECOVERY_DIRECTORY = $recoveryDirectory
+    # The smoke switch already keeps the app from asking GitHub for updates; this makes it explicit.
+    $env:DIRECT2DCAD_DISABLE_UPDATE_CHECK = '1'
     $started = [Diagnostics.Stopwatch]::StartNew()
     $process = Start-Process -FilePath $exe -ArgumentList (@('--smoke-test-headless', ('"' + $report + '"')) + $ExtraArguments) -WindowStyle Hidden -PassThru
     if (!$process.WaitForExit($TimeoutSeconds * 1000)) {
@@ -40,6 +43,7 @@ try {
 finally {
     $env:DIRECT2DCAD_SETTINGS_DIRECTORY = $oldSettings
     $env:DIRECT2DCAD_RECOVERY_DIRECTORY = $oldRecovery
+    $env:DIRECT2DCAD_DISABLE_UPDATE_CHECK = $oldUpdateCheck
 }
 
 if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw "The headless smoke exited with $exitCode and wrote no report: $report" }
@@ -52,5 +56,8 @@ $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
 if ($result.ExecutableSha256 -and $result.ExecutableSha256 -ne $hash) {
     throw "The smoke report belongs to another executable ($($result.ExecutableSha256), expected $hash)."
 }
-Write-Output "Headless smoke passed: $(@($result.Passed).Count) checks in $([math]::Round($started.Elapsed.TotalSeconds)) s; NativeAOT $([bool] $result.NativeAot); SHA256 $hash"
+# A managed run (-ExtraArguments --allow-managed-smoke) passes one check fewer than a NativeAOT one: the report says so.
+$skipped = @($result.Skipped | Where-Object { $_ })
+Write-Output "Headless smoke passed: $(@($result.Passed).Count) checks ($($skipped.Count) skipped) in $([math]::Round($started.Elapsed.TotalSeconds)) s; NativeAOT $([bool] $result.NativeAot); SHA256 $hash"
+foreach ($reason in $skipped) { Write-Output "Skipped: $reason" }
 Write-Output "Report: $report"

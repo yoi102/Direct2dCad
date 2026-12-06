@@ -42,7 +42,8 @@ internal sealed class MainWindowTestContext : IDisposable
     public MainWindowTestContext(CadRecoveryStore? recoveryStore = null, IFileLocationService? fileLocationService = null,
         Direct2dCad.Application.Platform.ICadMcpService? mcpService = null,
         int? initialCultureLcid = null,
-        bool applyRealCulture = false)
+        bool applyRealCulture = false,
+        Direct2dCad.ViewModels.Services.Platform.Updates.ICadUpdateCheckService? updateCheck = null)
     {
         if (initialCultureLcid is { } lcid)
             Settings.Initial.General.CultureLcid = lcid;
@@ -65,7 +66,8 @@ internal sealed class MainWindowTestContext : IDisposable
         ];
         Layout = new DockLayoutService(_toolboxes);
         ViewModel = new MainViewModel(Layout, new SideToggleManager(Layout), Appearance, Appearance,
-            Files, p, Dialogs, Settings, p, ActiveEditor, new TestEditorTabFactory(this), _recoveryStore, fileLocationService, mcpService);
+            Files, p, Dialogs, Settings, p, ActiveEditor, new TestEditorTabFactory(this), _recoveryStore, fileLocationService, mcpService,
+            updateCheck: updateCheck);
     }
 
     public (EditorTabViewModel Tab, RecordingDocumentWriter Writer) AddDocument(string name, bool saved = false)

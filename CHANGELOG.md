@@ -24,6 +24,11 @@ Entries before 0.2.1 are summarized from the release commits.
   the day. Several running instances take turns writing to the same file. Crash logs stay separate. Recovery cleanup,
   MCP shutdown, toolbox layout and render budget failures, which used `Debug.WriteLine` and so vanished from release
   builds, now reach it.
+- Help → Check for updates in both editions, and a check at startup at most once a day (Settings → General, on by
+  default; `is_startup_update_check_enabled` in get/set_application_settings). It asks the GitHub API for the latest
+  release with only the program name and version; when a newer one exists, the title bar shows its version and opens
+  the release page. Nothing is downloaded. `DIRECT2DCAD_DISABLE_UPDATE_CHECK=1` turns every check off; smoke, OAT and
+  UI-test runs set it or are recognized, so they never reach the network.
 - Both MSIs list their edition under "Open with" for `.d2cad` files; double-clicking a drawing opens it. The default
   program is left to Windows and the user, so both editions can stay installed side by side.
 - CodeQL analysis of the C# sources and workflows, Dependabot updates for GitHub Actions and NuGet packages, and a
@@ -34,8 +39,9 @@ Entries before 0.2.1 are summarized from the release commits.
 ### Changed
 
 - WPF writes crash logs to `%LOCALAPPDATA%\Direct2dCad\logs`, beside the running log, instead of the roaming
-  `%APPDATA%\Direct2dCad\logs`: they describe one machine and need not travel with the profile. Older crash logs stay
-  where they are. With `DIRECT2DCAD_SETTINGS_DIRECTORY` set, logs stay in its `logs` folder as before.
+  `%APPDATA%\Direct2dCad\logs`: they describe one machine and need not travel with the profile. At start, WPF deletes
+  running and crash logs older than 14 days from the old folder, and the folder once it is empty. With
+  `DIRECT2DCAD_SETTINGS_DIRECTORY` set, logs stay in its `logs` folder as before.
 
 ### Fixed
 
@@ -44,8 +50,11 @@ Entries before 0.2.1 are summarized from the release commits.
   copy, a DXF import, or the file it was last saved to) now takes the name of the file it is saved to or opened from,
   and the file stores that name, so the drawing reopens under it; a save that fails or is cancelled leaves the name as
   it was. A name the user typed (a rename, the assistant's rename or create tools, a named template drawing) is kept,
-  for the rest of the session even when it matches the file name. Sample and recovered names are recognized whatever
-  UI language they were made under. The tab tooltip shows the file's path, in the Avalonia host too.
+  even when it matches the file name: the file records whether its name was typed or chosen, so this holds after the
+  drawing is reopened, and a chosen name also follows a file renamed outside Direct2dCad. 0.2.1 and 0.2.2 open these
+  files as before (they skip the new trailing field); files without the record are judged by their name. Sample and
+  recovered names are recognized whatever UI language they were made under. The tab tooltip shows the file's path, in
+  the Avalonia host too.
 - The weekly mutation-testing job ran out of time (45 minutes) after more Commands tests were added; it now has 90.
 - `Test-LocalPackage.ps1` and `Build-LocalPackage.ps1` needed PowerShell 7 (`pwsh`); they now also run on Windows
   PowerShell 5.1.
@@ -59,22 +68,37 @@ Entries before 0.2.1 are summarized from the release commits.
 - After a graphics device recovered but its frames kept failing, the render host recreated the device in a tight loop.
   From the second consecutive failure it now waits 250 ms, doubling up to 5 s, until a frame draws, and the running log
   records the device loss, the backoff and the recovery. Render cache preparation that keeps failing waits the same
-  way; a resized view, a reattached surface or a newly created device draws without waiting out the backoff.
+  way; a resized view, a reattached surface or a newly created device draws without waiting out the backoff. A view
+  preview that failed on the device recreated it at every pan or zoom step; failed previews now count as failed frames
+  and back off on their own (full frames are drawn meanwhile), and switching between hardware and WARP starts the
+  backoff over.
+- The Avalonia smoke harness reported a managed Debug build as NativeAOT (the SDK writes IsDynamicCodeSupported=false
+  into every build's runtimeconfig because the project publishes NativeAOT), so such a build could pass
+  `-RequireNativeAot`. It now checks for the CoreCLR runtime in the process; a managed run must pass
+  `--allow-managed-smoke`, and the report lists the checks it skipped and why.
 - PDF export drew characters outside the Basic Multilingual Plane (emoji, CJK Extension B and later) as "?". They are
   now drawn with the first installed font that has them (Meiryo, Segoe UI Emoji, Segoe UI Symbol, SimSun-ExtB,
   MingLiU-ExtB, Segoe UI Historic), embedded as a subset with a mapping for copy and search; "?" remains only when no
   font has the character. A font whose licence forbids embedding a subset is skipped, and one unreadable glyph fails
   only its own character. Invisible characters (joiners, variation selectors such as the one after an emoji, the soft
-  hyphen) draw nothing; before, they drew a box or a full-width gap. Characters are not shaped: an emoji sequence
-  (skin tone, flag, family) is drawn as its separate emoji, in one colour.
+  hyphen) draw nothing; before, they drew a box or a full-width gap. Emoji are drawn in colour from the font's colour
+  layers, and ZWJ sequences (families, couples, professions), skin tones and keycaps as the glyphs the font has for
+  them; copying and searching give back the whole sequence. Two characters drawn with the same glyph each copy back
+  as themselves. Country flags stay letters, as on screen: Segoe UI Emoji has no flag glyphs.
 - DXF import placed centred and right-aligned MTEXT and TEXT using a width of 0.6 × height per character, so the text
   drifted off its alignment point. The width is now the one this program draws the text at, from Meiryo's own
-  character widths (an estimate per character where Meiryo is not installed), and MTEXT with a reference width is
-  wrapped to it, after spaces and between CJK characters, before it is placed by its wrapped lines.
+  character widths (an estimate per character where Meiryo is not installed; emoji and symbols Meiryo lacks in Segoe
+  UI Emoji or Segoe UI Symbol, which draw them), and MTEXT with a reference width is wrapped to it, after spaces and
+  between CJK characters, following the basic Japanese and Chinese line-breaking rules (no closing punctuation or
+  small kana at a line start, no opening bracket at a line end), before it is placed by its wrapped lines.
 - Region booleans cut at four times the tolerance but traced contours at one, so a vertex 1-4 tolerances from an edge
   could leave a result that "could not close". Tracing now uses the same tolerance; where two curves end a little apart
   they are trimmed or extended to meet, so the result can be used in the next boolean, and the operation reports an
-  error when they cannot meet.
+  error when they cannot meet. Shapes that touch within tolerance without crossing (circles almost touching, a corner
+  almost on an edge, a hole almost touching its outline) used to give a result the next boolean rejected, or failed
+  with "Distinct boundaries cannot be separated"; touching corners and edges now share an exact point, touching seams
+  are merged away, and a result that still could not be used again (a curved corner almost on a curve) is reported as
+  an error instead of being created.
 - Avalonia: the view-details flyout has the close button (`CloseViewSettingsButton`) the WPF host has.
 ## [0.2.2] - 2026-12-06
 

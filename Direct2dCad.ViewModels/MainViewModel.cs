@@ -12,6 +12,7 @@ using Direct2dCad.ViewModels.Localization;
 using Direct2dCad.ViewModels.Services.Documents;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
+using Direct2dCad.ViewModels.Services.Platform.Updates;
 using Direct2dCad.ViewModels.Settings;
 using Direct2dCad.ViewModels.Settings.UserSettings;
 using Direct2dCad.ViewModels.Toolboxes;
@@ -54,9 +55,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         CadRecoveryStore? recoveryStore = null,
         IFileLocationService? fileLocationService = null,
         ICadMcpService? mcpService = null,
-        IClipboardTextService? clipboardTextService = null
+        IClipboardTextService? clipboardTextService = null,
+        ICadUpdateCheckService? updateCheck = null
         )
     {
+        _updateCheck = updateCheck;
         dockLayoutService.AnchorableStateChanged += OnAnchorableStateChanged;
         _dockLayoutService = dockLayoutService;
         _sideToggleManager = sideToggleManager;
@@ -670,6 +673,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         _cultureSettingService.ChangeCulture(lcid);
         CadUiText.NotifyLanguageChanged();
+        OnPropertyChanged(nameof(AvailableUpdateToolTip));
     }
 
     [RelayCommand]

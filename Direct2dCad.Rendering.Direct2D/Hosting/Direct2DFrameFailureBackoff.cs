@@ -5,8 +5,9 @@ namespace Direct2dCad.Rendering.Direct2D.Hosting;
 /// as a recreated device usually draws. Each further consecutive failure (the device is recreated, but its frames keep
 /// failing) waits <see cref="InitialDelay"/>, doubling up to <see cref="MaximumDelay"/>: the host used to recreate the
 /// device and fail again in a tight loop. A frame that draws ends the wait. Cache preparation that fails on the device
-/// counts as a failed frame. A new device or image surface starts over (<see cref="Reset"/>), and a resized view is
-/// drawn at once (<see cref="EndWait"/>). Times come from the caller's clock.
+/// counts as a failed frame, and so does a view preview, which the host also counts in a second instance for previews
+/// alone. A new device, image surface or graphics mode starts over (<see cref="Reset"/>), and a resized view is drawn
+/// at once (<see cref="EndWait"/>). Times come from the caller's clock.
 /// </summary>
 internal sealed class Direct2DFrameFailureBackoff
 {

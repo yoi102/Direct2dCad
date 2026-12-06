@@ -8,6 +8,7 @@ using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.IO.Dxf;
+using Direct2dCad.IO.Pdf;
 
 namespace Direct2dCad.IO.Tests;
 
@@ -141,6 +142,70 @@ public sealed class DxfTextAndHatchFidelityTests(ITestOutputHelper output)
     public void WithoutMeiryoTheWidthIsEstimatedPerCharacter(string line, double ems)
     {
         Assert.Equal(ems, CadDxfStorage.EstimateTextWidth(line, 1 / CadText.FontSizeScale, font: null), 9);
+    }
+
+    [Fact]
+    public void ImportedEmojiAreMeasuredInTheFontTheRendererFallsBackTo()
+    {
+        // Meiryo has no emoji, so DirectWrite draws them in Segoe UI Emoji, 2812/2048 em wide, where a whole em (or, for
+        // the star, a narrow 0.6) was counted; a skin tone or a couple of two skin tones is one emoji wide, not two.
+        var fonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+        Assert.SkipUnless(File.Exists(Path.Combine(fonts, "meiryo.ttc")) && File.Exists(Path.Combine(fonts, "seguiemj.ttf")),
+            "Needs the Windows fonts Meiryo and Segoe UI Emoji.");
+        const double oneEm = 1 / CadText.FontSizeScale;
+        const double emoji = 2812 / 2048.0;
+
+        Assert.Equal(emoji, CadDxfStorage.EstimateTextWidth("\U0001F600", oneEm), 9);
+        Assert.Equal(emoji, CadDxfStorage.EstimateTextWidth("\U00002B50", oneEm), 9); // A star of the BMP Meiryo lacks.
+        Assert.Equal(emoji, CadDxfStorage.EstimateTextWidth("\U0001F44D\U0001F3FD", oneEm), 9);
+        Assert.Equal(emoji, CadDxfStorage.EstimateTextWidth("\U0001F9D1\U0001F3FB\U0000200D\U0001F91D\U0000200D\U0001F9D1\U0001F3FF", oneEm), 9);
+        Assert.Equal(CadDxfStorage.EstimateTextWidth("AB", oneEm) + 2 * emoji, CadDxfStorage.EstimateTextWidth("A\U0001F600B\U0001F600", oneEm), 9);
+    }
+
+    [Theory]
+    [InlineData("A", 0.5)] // Meiryo has it.
+    [InlineData("\U0001F600", 1.37)] // An emoji: Segoe UI Emoji before Segoe UI Symbol.
+    [InlineData("\U00002B50", 1.37)] // A BMP character drawn as emoji by default, too.
+    [InlineData("\U00002B60", 0.8)] // Another symbol: Segoe UI Symbol first.
+    [InlineData("\U0001F680", 0.9)] // An emoji only the symbol font has.
+    [InlineData("Z", 0.6)] // No font has it: estimated.
+    public void WhatMeiryoLacksIsMeasuredInTheFontDirectWriteFallsBackTo(string text, double ems)
+    {
+        var fonts = new CadDxfStorage.TextWidthFonts(
+            Font(('A', 500)),
+            Font((0x1F600, 1370), (0x2B50, 1370), (0x2B60, 1370)),
+            Font((0x1F600, 1000), (0x2B50, 900), (0x2B60, 800), (0x1F680, 900)));
+
+        Assert.Equal(ems, CadDxfStorage.EstimateTextWidth(text, 1 / CadText.FontSizeScale, fonts), 9);
+    }
+
+    // A font whose glyph i + 1 draws the i-th character with the given advance, at 1000 units per em.
+    private static TrueTypeAdvanceWidths Font(params (int CodePoint, int Advance)[] glyphs)
+    {
+        var groups = glyphs.Select((glyph, i) => (glyph.CodePoint, Glyph: i + 1)).OrderBy(g => g.CodePoint)
+            .SelectMany(g => new[] { (uint)g.CodePoint, (uint)g.CodePoint, (uint)g.Glyph }).ToArray();
+        var hmtx = new byte[(glyphs.Length + 1) * 4];
+        for (var i = 0; i < glyphs.Length; i++)
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(hmtx.AsSpan((i + 1) * 4), (ushort)glyphs[i].Advance);
+        return new TrueTypeAdvanceWidths(groups, hmtx, glyphs.Length + 1, glyphs.Length + 1, 1000);
+    }
+
+    [Theory]
+    [InlineData("漢字漢字。", "漢字漢字", "漢字漢\n字。")] // A full stop does not start a line: the break moves one character back.
+    [InlineData("漢字漢字、漢字", "漢字漢字", "漢字漢\n字、漢字")] // Nor does a comma.
+    [InlineData("漢字「漢字」", "漢字「", "漢字\n「漢\n字」")] // An opening bracket does not end a line, a closing one not start it.
+    [InlineData("キャンプ", "キ", "キャ\nン\nプ")] // A small kana with nothing to move back to hangs past the edge.
+    [InlineData("コーヒー", "コ", "コー\nヒー")] // So does the prolonged sound mark, at the end of the text too.
+    [InlineData("ABCD)", "ABCD", "ABC\nD)")] // Inside a word too.
+    [InlineData("AB(AB", "AB(", "AB\n(AB")]
+    public async Task MTextWrapsByJapaneseLineBreakingRules(string content, string fits, string expected)
+    {
+        // Lines were broken wherever the rectangle was full, so one could start with 。 or a small kana and end with 「.
+        var rectangle = CadDxfStorage.EstimateTextWidth(fits, 2.5) * 1.001;
+
+        var text = await ImportMTextAsync(7, content, $"41\n{rectangle.ToString("R", CultureInfo.InvariantCulture)}\n");
+
+        Assert.Equal(expected, text.Text);
     }
 
     [Theory]

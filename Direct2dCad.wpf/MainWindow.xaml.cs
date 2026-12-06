@@ -101,6 +101,8 @@ public partial class MainWindow
         _isToolboxLayoutPersistenceActive = true;
         _viewModel.ShowRecoveryAtStartup();
         _recoveryCapture.Start();
+        // In the background, at most once a day; it does not hold up the window.
+        _viewModel.CheckForUpdatesAtStartup();
     }
 
     private void OnShortcutsChanged(object? sender, EventArgs e)

@@ -28,9 +28,13 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     // Diagnostics for the Windows integration tests.
     internal ImageSourceDirect2DResource Target => _target;
     internal Direct2DSceneRender Renderer => _renderer;
+    internal Direct2DFrameFailureBackoff FrameFailureBackoff => _frameFailureBackoff;
+    internal Direct2DFrameFailureBackoff PreviewFailureBackoff => _previewFailureBackoff;
     private static readonly TimeSpan DeviceRecoveryRetryInterval = TimeSpan.FromMilliseconds(250);
     private long _lastDeviceRecoveryAttempt;
     private readonly Direct2DFrameFailureBackoff _frameFailureBackoff = new();
+    // Previews' own wait (see RecordPreviewFailure), which a frame that draws does not end.
+    private readonly Direct2DFrameFailureBackoff _previewFailureBackoff = new();
     private readonly Direct2DDirtyRegionPlanner _dirtyRegionPlanner = new();
     private readonly Direct2DFrameRateTracker _frameRateTracker = new();
     private readonly HashSet<EntityId> _pendingTextMeasurementIds = [];
@@ -206,6 +210,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
                 _imageSource = _target.ImageSource;
                 _hasRenderedFrame = false;
                 _frameFailureBackoff.Reset();
+                _previewFailureBackoff.Reset();
                 InvalidateBaseScene(releaseSnapshot: true);
                 EndViewportInteraction();
                 ResetRendererDeviceResources();
@@ -326,12 +331,20 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     public void SetGraphicsDeviceMode(CadGraphicsDeviceMode mode)
     {
         ThrowIfDisposed();
+        var previousMode = _target.GraphicsDeviceMode;
         try
         {
             _target.SetGraphicsDeviceMode(mode);
         }
         finally
         {
+            // Another mode (hardware or WARP) is another device, which the old one's failures say nothing about. Also
+            // when creating it failed: the host then retries the device as after any failed recreation.
+            if (_target.GraphicsDeviceMode != previousMode)
+            {
+                _frameFailureBackoff.Reset();
+                _previewFailureBackoff.Reset();
+            }
             ResetRendererDeviceResources();
         }
     }
@@ -440,6 +453,12 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             return false;
         }
 
+        // While failed frames or previews back off, no preview is tried: one that keeps failing would recreate the
+        // device at every input. False makes the caller draw a normal frame instead, which waits out a frame backoff.
+        var now = Now();
+        if (_frameFailureBackoff.IsWaiting(now) || _previewFailureBackoff.IsWaiting(now))
+            return false;
+
         var scale = _viewport.Zoom / snapshot.Zoom;
         if (!double.IsFinite(scale) || scale <= double.Epsilon)
             return false;
@@ -544,6 +563,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             }
 
             _frameRateTracker.Record(frameStartTimestamp, isFullFrame: false);
+            _previewFailureBackoff.RecordSuccess();
             return true;
         }
         catch (Direct2DDeviceResourcesRecreatedException)
@@ -551,14 +571,31 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             EndViewportInteraction();
             _hasRenderedFrame = false;
             ResetRendererDeviceResources();
+            RecordPreviewFailure();
             return false;
         }
         catch (Exception ex) when (Direct2DDeviceFailureClassifier.IsRecoverable(ex))
         {
             if (!TryRecoverFromDeviceFailure())
                 RenderCacheBuildRequested?.Invoke(this, EventArgs.Empty);
+            RecordPreviewFailure();
             return false;
         }
+    }
+
+    /// <summary>
+    /// Records a preview that failed on a lost device, once the device is back (as for cache preparation): as a failed
+    /// frame, and in the previews' own backoff. A frame that draws ends the frames' wait but not the previews': on a
+    /// device whose previews fail while its frames draw, each preview would otherwise recreate the device again. The
+    /// previews' wait ends when one draws, on a new image surface or in another graphics mode.
+    /// </summary>
+    private void RecordPreviewFailure()
+    {
+        RecordFrameFailure();
+        if (_previewFailureBackoff.RecordFailure(Now()) == Direct2DFrameFailureChange.BackoffStarted)
+            System.Diagnostics.Trace.TraceWarning(
+                "Rendering: view previews keep failing on the graphics device; drawing full frames instead, retrying " +
+                $"previews after {Direct2DFrameFailureBackoff.InitialDelay.TotalMilliseconds:0} ms, backing off up to {Direct2DFrameFailureBackoff.MaximumDelay.TotalSeconds:0} s.");
     }
 
     internal static IReadOnlyList<CadScreenRect>? ResolveSnapshotExposedRects(

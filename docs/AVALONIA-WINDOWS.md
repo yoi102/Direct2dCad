@@ -74,11 +74,11 @@
 dotnet build Direct2dCad.Avalonia/Direct2dCad.Avalonia.csproj -c Debug -p:ContinuousIntegrationBuild=true
 $run = Join-Path $env:TEMP ('d2c-smoke-' + [Guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $run | Out-Null
 $env:DIRECT2DCAD_SETTINGS_DIRECTORY = "$run/settings"; $env:DIRECT2DCAD_RECOVERY_DIRECTORY = "$run/recovery"
-Start-Process -Wait -FilePath Direct2dCad.Avalonia/bin/Debug/net11.0-windows/win-x64/Direct2dCad.Avalonia.exe -ArgumentList '--smoke-test-headless', "`"$run/native-smoke.json`""
+Start-Process -Wait -FilePath Direct2dCad.Avalonia/bin/Debug/net11.0-windows/win-x64/Direct2dCad.Avalonia.exe -ArgumentList '--smoke-test-headless', "`"$run/native-smoke.json`"", '--allow-managed-smoke'
 Get-Content "$run/native-smoke.json" -Raw | ConvertFrom-Json | Select-Object NativeAot, Failure, @{ n = 'Passed'; e = { $_.Passed.Count } }
 ```
 
-结果应为 `NativeAot = False`（托管 Debug 构建）、`Failure` 为空、`Passed` 为 94（如需显式标记托管运行也可附加 `--allow-managed-smoke`）。Release 托管构建需显式开启：`dotnet build Direct2dCad.Avalonia/Direct2dCad.Avalonia.csproj -c Release -p:SmokeTests=true -p:ContinuousIntegrationBuild=true`，EXE 位于 `bin/Release/net11.0-windows/win-x64/`。NativeAOT 自测构建（CI 使用，输出目录须为空；其报告中 `NativeAot = True`）：
+结果应为 `NativeAot = False`（托管 Debug 构建）、`Failure` 为空、`Passed` 为 105，`Skipped` 里列出只在 NativeAOT 下做的检查。托管构建必须附加 `--allow-managed-smoke`：程序按进程里是否加载了 coreclr.dll 判断自己是不是 NativeAOT（项目设了 PublishAot，SDK 会给每个构建的 runtimeconfig 写入 IsDynamicCodeSupported=false，只看这一项会把托管 Debug 构建误报为 NativeAOT），不带这个开关的托管运行会失败。也可以用 `scripts/testing/Invoke-AvaloniaHeadlessSmoke.ps1 -Executable <exe> -OutputDirectory <新空目录> -ExtraArguments --allow-managed-smoke`。Release 托管构建需显式开启：`dotnet build Direct2dCad.Avalonia/Direct2dCad.Avalonia.csproj -c Release -p:SmokeTests=true -p:ContinuousIntegrationBuild=true`，EXE 位于 `bin/Release/net11.0-windows/win-x64/`。NativeAOT 自测构建（CI 使用，输出目录须为空；其报告中 `NativeAot = True`）：
 
 ```powershell
 dotnet publish Direct2dCad.Avalonia/Direct2dCad.Avalonia.csproj -c Release -p:SmokeTests=true -p:ContinuousIntegrationBuild=true -o <空目录>

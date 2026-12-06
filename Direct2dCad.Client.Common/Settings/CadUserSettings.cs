@@ -54,7 +54,8 @@ public sealed class CadUserSettings
             HistoryBudgetMegabytes = source.General.HistoryBudgetMegabytes,
             CultureLcid = source.General.CultureLcid,
             PrimaryColor = source.General.PrimaryColor,
-            SecondaryColor = source.General.SecondaryColor
+            SecondaryColor = source.General.SecondaryColor,
+            IsStartupUpdateCheckEnabled = source.General.IsStartupUpdateCheckEnabled
         };
         Rendering = new CadRenderingUserSettings
         {
@@ -127,6 +128,9 @@ public sealed class CadGeneralUserSettings
     public int CultureLcid { get; set; } = 1033;
     public CadColor PrimaryColor { get; set; } = CadColor.FromRgb(103, 58, 183);
     public CadColor SecondaryColor { get; set; } = CadColor.FromRgb(156, 39, 176);
+
+    /// <summary>Asks GitHub for a newer release at most once a day at startup. Checking from the Help menu always works.</summary>
+    public bool IsStartupUpdateCheckEnabled { get; set; } = true;
 
     internal void Normalize()
     {

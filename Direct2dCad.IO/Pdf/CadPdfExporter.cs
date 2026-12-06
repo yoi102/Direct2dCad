@@ -53,7 +53,8 @@ public sealed record CadPdfExportOptions(
 /// Zero-dependency, NativeAOT-safe vector PDF exporter supporting exact millimeter paper coordinates,
 /// multi-layout sheets, clipped layout viewports, cubic Bezier curves, even-odd fills, hatch patterns,
 /// alpha ExtGState, text (WinAnsi Helvetica plus non-embedded CJK fonts, and embedded subsets of system fonts for
-/// characters beyond the Basic Multilingual Plane), raster images, dimensions, and nested
+/// characters beyond the Basic Multilingual Plane and emoji sequences, in colour where the font has colour layers),
+/// raster images, dimensions, and nested
 /// block references. Page content is streamed: memory stays at about one buffer whatever the drawing's size.
 /// </summary>
 public sealed class CadPdfExporter
@@ -203,13 +204,47 @@ public sealed class CadPdfExporter
 
     private sealed record PdfPendingImage(int ObjectId, int? MaskId, CadImage? Image, CadExportRaster? Raster);
 
-    /// <summary>A fallback font embedded as a subset of the glyphs drawn from it, each with the character it draws.</summary>
+    /// <summary>
+    /// A fallback font embedded as a subset of the glyphs drawn from it. Each CID is one glyph drawn for one text at one
+    /// advance, so a glyph two characters share (or a ligature) gives each its own text back, and a colour layer can
+    /// advance nothing; CID 0 is the missing glyph.
+    /// </summary>
     private sealed class PdfEmbeddedFont(PdfTrueTypeFont font, int id)
     {
+        private readonly Dictionary<(int Glyph, string Text, int Advance), int> _cidOf = [];
+
         public PdfTrueTypeFont Font { get; } = font;
         public int Id { get; } = id;
-        public SortedDictionary<int, int> Glyphs { get; } = [];
+        public List<(int Glyph, string Text, int Advance)> Cids { get; } = [(0, "", 0)];
+
+        /// <summary>The CID drawing <paramref name="glyph"/> for <paramref name="text"/>; -1 once the 65,536 are used up.</summary>
+        public int Cid(int glyph, string text, int advance)
+        {
+            if (_cidOf.TryGetValue((glyph, text, advance), out var cid))
+                return cid;
+            if (Cids.Count > ushort.MaxValue)
+                return -1;
+            cid = Cids.Count;
+            Cids.Add((glyph, text, advance));
+            _cidOf[(glyph, text, advance)] = cid;
+            return cid;
+        }
     }
+
+    /// <summary>A colour layer drawn from an embedded font: its CID and colour, null for the text's.</summary>
+    private readonly record struct PdfLayerCid(int Cid, CadColor? Color);
+
+    /// <summary>
+    /// A glyph of a cluster: its CID, or the CIDs of its colour layers, and how far the pen moves before and after it
+    /// (GPOS placements), in thousandths of an em.
+    /// </summary>
+    private sealed record PdfClusterGlyph(int Cid, PdfLayerCid[]? Layers, double MoveBefore, double MoveAfter);
+
+    /// <summary>
+    /// A grapheme cluster drawn from one embedded font (by index; -1 when it draws nothing), and its text when the
+    /// glyphs are wrapped in marked content giving it: when there are several of them or colour layers.
+    /// </summary>
+    private sealed record PdfFallbackCluster(int Font, PdfClusterGlyph[] Glyphs, string? ActualText);
 
     /// <summary>
     /// Writes objects with exact byte offsets; streams go straight to the output. Disposing it closes the fallback font
@@ -226,11 +261,11 @@ public sealed class CadPdfExporter
         private readonly List<long> _offsets = [0];
         private readonly Dictionary<(int Fill, int Stroke), (string Name, int Id)> _extGStates = [];
         private readonly Dictionary<PdfFont, int> _fonts = [];
-        // Characters beyond the BMP: the fallback files are opened one by one as characters need them, and each one that
-        // gives a glyph becomes an embedded font.
+        // Characters beyond the BMP and emoji sequences: the fallback files are opened one by one as clusters need them,
+        // and each one that draws a cluster becomes an embedded font.
         private readonly List<PdfTrueTypeFont?> _fallbackFonts = [];
         private readonly List<PdfEmbeddedFont> _embeddedFonts = [];
-        private readonly Dictionary<int, (int Font, int Glyph)?> _fallbackGlyphs = [];
+        private readonly Dictionary<(string Cluster, bool EmojiPresentation, bool Color), PdfFallbackCluster?> _fallbackClusters = [];
         private IReadOnlyList<string>? _fallbackFiles;
         private readonly Dictionary<CadGradientFillStyle, (string Name, int Id)> _gradientShadings =
             new(ReferenceEqualityComparer.Instance);
@@ -463,33 +498,94 @@ public sealed class CadPdfExporter
         }
 
         /// <summary>
-        /// The embedded font (by index) and glyph that draw <paramref name="codePoint"/>, from the first fallback font
-        /// that has it; null when none has.
+        /// The embedded font and glyphs that draw a grapheme cluster, shaped as a whole (its ligatures substituted) by the
+        /// first fallback font that has all its characters; null when none has. An emoji presentation sequence is taken
+        /// from a colour font first, as on screen, though an earlier font has its characters in black and white. With
+        /// <paramref name="color"/>, a glyph that has colour layers is drawn as them.
         /// </summary>
-        public (int Font, int Glyph)? FindFallbackGlyph(int codePoint)
+        public PdfFallbackCluster? FindFallbackCluster(string cluster, bool emojiPresentation, bool color)
         {
-            if (_fallbackGlyphs.TryGetValue(codePoint, out var known))
+            if (_fallbackClusters.TryGetValue((cluster, emojiPresentation, color), out var known))
                 return known;
             _fallbackFiles ??= options.FallbackFontFiles ?? DefaultFallbackFontFiles(options.HanFont);
-            (int Font, int Glyph)? found = null;
-            for (var i = 0; i < _fallbackFiles.Count && found is null; i++)
+            PdfFallbackCluster? found = null;
+            for (var pass = emojiPresentation ? 0 : 1; pass < 2 && found is null; pass++)
             {
-                token.ThrowIfCancellationRequested();
-                if (i == _fallbackFonts.Count)
-                    _fallbackFonts.Add(PdfTrueTypeFont.TryOpen(_fallbackFiles[i]));
-                if (_fallbackFonts[i] is not { } font || !font.TryGetGlyph(codePoint, out var glyph))
-                    continue;
-                var index = _embeddedFonts.FindIndex(e => e.Font == font);
-                if (index < 0)
+                for (var i = 0; i < _fallbackFiles.Count && found is null; i++)
                 {
-                    index = _embeddedFonts.Count;
-                    _embeddedFonts.Add(new PdfEmbeddedFont(font, Reserve()));
+                    token.ThrowIfCancellationRequested();
+                    if (i == _fallbackFonts.Count)
+                        _fallbackFonts.Add(PdfTrueTypeFont.TryOpen(_fallbackFiles[i]));
+                    // The first pass tries the colour fonts, the second the others.
+                    if (_fallbackFonts[i] is not { } font || emojiPresentation && font.HasColorTables != (pass == 0) ||
+                        font.Shape(cluster) is not { } glyphs)
+                    {
+                        continue;
+                    }
+                    found = Embed(font, cluster, glyphs, color);
                 }
-                _embeddedFonts[index].Glyphs.TryAdd(glyph, codePoint);
-                found = (index, glyph);
             }
-            _fallbackGlyphs[codePoint] = found;
+            _fallbackClusters[(cluster, emojiPresentation, color)] = found;
             return found;
+        }
+
+        // Gives each glyph of a shaped cluster its CID in the font's subset. The first glyph gives the whole cluster's text
+        // back, once, so pieces set over each other cannot reorder it. A colour glyph is its layers stacked at one
+        // position: each layer but the top one advances nothing, and only the top one gives the text.
+        private PdfFallbackCluster? Embed(PdfTrueTypeFont font, string cluster, List<PdfShapedGlyph> glyphs, bool color)
+        {
+            if (glyphs.Count == 0)
+                return new PdfFallbackCluster(-1, [], null);
+            var index = _embeddedFonts.FindIndex(e => e.Font == font);
+            if (index < 0)
+            {
+                index = _embeddedFonts.Count;
+                _embeddedFonts.Add(new PdfEmbeddedFont(font, Reserve()));
+            }
+            var embedded = _embeddedFonts[index];
+            var clusterText = ToUnicodeText(cluster);
+            var result = new PdfClusterGlyph[glyphs.Count];
+            var layered = false;
+            for (var k = 0; k < glyphs.Count; k++)
+            {
+                var glyph = glyphs[k];
+                var text = k == 0 ? clusterText : "";
+                var advance = font.Advance(glyph.Glyph);
+                var before = glyph.XPlacement * 1000.0 / font.UnitsPerEm;
+                var after = (glyph.XAdvance - glyph.XPlacement) * 1000.0 / font.UnitsPerEm;
+                if (color && font.GetColorLayers(glyph.Glyph) is { } layers)
+                {
+                    var cids = new PdfLayerCid[layers.Length];
+                    for (var l = 0; l < layers.Length; l++)
+                    {
+                        var top = l == layers.Length - 1;
+                        var cid = embedded.Cid(layers[l].Glyph, top ? text : "", top ? advance : 0);
+                        if (cid < 0)
+                            return null;
+                        cids[l] = new PdfLayerCid(cid, layers[l].Color);
+                    }
+                    result[k] = new PdfClusterGlyph(cids[^1].Cid, cids, before, after);
+                    layered = true;
+                }
+                else
+                {
+                    var cid = embedded.Cid(glyph.Glyph, text, advance);
+                    if (cid < 0)
+                        return null;
+                    result[k] = new PdfClusterGlyph(cid, null, before, after);
+                }
+            }
+            return new PdfFallbackCluster(index, result, layered || glyphs.Count > 1 ? clusterText : null);
+        }
+
+        // ToUnicode destination strings may be 512 bytes long: a longer text keeps its first 256 UTF-16 units, a surrogate
+        // pair whole.
+        private static string ToUnicodeText(string text)
+        {
+            const int MaximumUnits = 256;
+            if (text.Length <= MaximumUnits)
+                return text;
+            return text[..(char.IsHighSurrogate(text[MaximumUnits - 1]) ? MaximumUnits - 1 : MaximumUnits)];
         }
 
         public int EmbeddedFontId(int index) => _embeddedFonts[index].Id;
@@ -555,20 +651,23 @@ public sealed class CadPdfExporter
                 WriteEmbeddedFont(embedded);
         }
 
-        // A TrueType subset drawn by glyph id (Identity-H, so the CIDs are the glyph ids); its ToUnicode map gives each
-        // glyph back the character it stands for, as a surrogate pair, so copying and searching find it.
+        // A TrueType subset drawn by CID (Identity-H), each CID mapped to its glyph by a CIDToGIDMap stream and given its
+        // width; the ToUnicode map gives each CID back the text it stands for (a ligature's whole sequence), so copying
+        // and searching find it. The colour layers under the top one have no text: the top one gives it.
         private void WriteEmbeddedFont(PdfEmbeddedFont embedded)
         {
             token.ThrowIfCancellationRequested();
             var font = embedded.Font;
-            var glyphs = embedded.Glyphs;
-            var program = font.Subset(glyphs.Keys);
+            var cids = embedded.Cids;
+            var glyphs = cids.Select(static c => c.Glyph).Distinct().Order().ToArray();
+            var program = font.Subset(glyphs);
             string Units(int value) => F(Math.Round(value * 1000.0 / font.UnitsPerEm));
-            var name = SubsetTag(glyphs.Keys) + "+" + font.PostScriptName;
-            var widths = string.Join(" ", glyphs.Keys.Select(glyph => $"{glyph} [{Units(font.Advance(glyph))}]"));
+            var name = SubsetTag(glyphs) + "+" + font.PostScriptName;
+            var widths = cids.Count > 1 ? $"1 [{string.Join(" ", cids.Skip(1).Select(c => Units(c.Advance)))}]" : "";
             var descendantId = Reserve();
             var descriptorId = Reserve();
             var programId = Reserve();
+            var cidToGidId = Reserve();
             var toUnicodeId = Reserve();
             WriteObject(embedded.Id,
                 $"<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H " +
@@ -576,27 +675,31 @@ public sealed class CadPdfExporter
             WriteObject(descendantId,
                 $"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} " +
                 "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> " +
-                $"/FontDescriptor {descriptorId} 0 R /CIDToGIDMap /Identity /DW 1000 /W [{widths}] >>");
+                $"/FontDescriptor {descriptorId} 0 R /CIDToGIDMap {cidToGidId} 0 R /DW 1000 /W [{widths}] >>");
             WriteObject(descriptorId,
                 $"<< /Type /FontDescriptor /FontName /{name} /Flags 4 " +
                 $"/FontBBox [{Units(font.XMin)} {Units(font.YMin)} {Units(font.XMax)} {Units(font.YMax)}] /ItalicAngle 0 " +
                 $"/Ascent {Units(font.Ascent)} /Descent {Units(font.Descent)} /CapHeight {Units(font.Ascent)} /StemV 80 " +
                 $"/FontFile2 {programId} 0 R >>");
             WriteStream(programId, $"/Length1 {program.Length} ", options.CompressStreams, stream => stream.Write(program));
+            var cidToGid = new byte[cids.Count * 2];
+            for (var cid = 0; cid < cids.Count; cid++)
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(cidToGid.AsSpan(cid * 2), (ushort)cids[cid].Glyph);
+            WriteStream(cidToGidId, "", options.CompressStreams, stream => stream.Write(cidToGid));
 
-            var cmap = new StringBuilder(256 + glyphs.Count * 24);
+            var mapped = Enumerable.Range(0, cids.Count).Where(cid => cids[cid].Text.Length > 0).ToArray();
+            var cmap = new StringBuilder(256 + mapped.Length * 24);
             cmap.Append("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n")
                 .Append("/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n")
                 .Append("/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n")
                 .Append("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
-            foreach (var chunk in glyphs.Chunk(100))
+            foreach (var chunk in mapped.Chunk(100))
             {
                 cmap.Append(chunk.Length).Append(" beginbfchar\n");
-                foreach (var (glyph, codePoint) in chunk)
+                foreach (var cid in chunk)
                 {
-                    var units = char.ConvertFromUtf32(codePoint);
-                    cmap.Append(CultureInfo.InvariantCulture, $"<{glyph:X4}> <");
-                    foreach (var unit in units)
+                    cmap.Append(CultureInfo.InvariantCulture, $"<{cid:X4}> <");
+                    foreach (var unit in cids[cid].Text)
                         cmap.Append(CultureInfo.InvariantCulture, $"{(int)unit:X4}");
                     cmap.Append(">\n");
                 }
@@ -1312,6 +1415,9 @@ public sealed class CadPdfExporter
             };
             var han = ResolveHanFont(text.Text, options.HanFont);
 
+            _textColor = color;
+            _opacity = app.Opacity;
+            _textAlpha = _fillAlpha = AlphaByte(color.A / 255.0 * app.Opacity);
             _w.Op("q "u8);
             AppendFillColor(color);
             AppendAlphaState(color.A / 255.0 * app.Opacity, 1.0);
@@ -1331,10 +1437,42 @@ public sealed class CadPdfExporter
         // The font of a run: a PdfFont, or EmbeddedFont plus the index of an embedded fallback font.
         private const int EmbeddedFont = 0x100;
 
+        // The text being drawn, and the run being written: its font (-1 before the first) and whether its string is open.
+        private CadColor _textColor;
+        private double _opacity;
+        private int _textAlpha;
+        private int _fillAlpha;
+        private double _runFontSize;
+        private int _runFont;
+        private bool _runOpen;
+
         private void EmitTextRuns(string text, double fontSize, PdfFont latin, PdfFont han)
         {
-            Span<byte> hex = stackalloc byte[4];
-            var current = -1;
+            _runFontSize = fontSize;
+            _runFont = -1;
+            _runOpen = false;
+            for (var i = 0; i < text.Length;)
+            {
+                var length = StringInfo.GetNextTextElementLength(text.AsSpan(i));
+                var cluster = text.AsSpan(i, length);
+                // A ZWJ sequence, flag, skin tone or keycap is drawn from one font as the glyph it has for the whole
+                // sequence; a cluster no font has whole is drawn character by character.
+                if (CadTextCharacters.IsFallbackCluster(cluster, out var emojiPresentation, out var color) &&
+                    file.FindFallbackCluster(cluster.ToString(), emojiPresentation, color) is { } found)
+                {
+                    EmitFallbackCluster(found);
+                }
+                else
+                {
+                    EmitCharacters(cluster, latin, han, color);
+                }
+                i += length;
+            }
+            CloseRun(" Tj"u8);
+        }
+
+        private void EmitCharacters(ReadOnlySpan<char> text, PdfFont latin, PdfFont han, bool color)
+        {
             for (var i = 0; i < text.Length; i++)
             {
                 var c = text[i];
@@ -1344,14 +1482,10 @@ public sealed class CadPdfExporter
                 // nothing and advance nothing, as on screen; the CJK fonts drew a box or a full-width gap for them.
                 if (c < 0x20 || CadTextCharacters.IsDefaultIgnorable(c))
                     continue;
-                int font;
-                var code = (int)c;
-                byte latinCode = 0;
                 if (char.IsSurrogate(c))
                 {
-                    // A pair is one character beyond the BMP, which the UCS-2 CMaps cannot reach: it is drawn by glyph id
+                    // A pair is one character beyond the BMP, which the UCS-2 CMaps cannot reach: it is drawn by glyph
                     // from a system font that has it, and is '?' only when none has (or the surrogate is unpaired).
-                    (int Font, int Glyph)? fallback = null;
                     if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
                     {
                         var codePoint = char.ConvertToUtf32(c, text[++i]);
@@ -1359,66 +1493,168 @@ public sealed class CadPdfExporter
                         // the BMP: nothing is drawn for them, rather than a '?' after the character they qualify.
                         if (CadTextCharacters.IsDefaultIgnorable(codePoint))
                             continue;
-                        fallback = file.FindFallbackGlyph(codePoint);
+                        if (file.FindFallbackCluster(char.ConvertFromUtf32(codePoint), emojiPresentation: false, color) is { } found)
+                        {
+                            EmitFallbackCluster(found);
+                            continue;
+                        }
                     }
-                    if (fallback is { } found)
-                    {
-                        font = EmbeddedFont + found.Font;
-                        code = found.Glyph;
-                    }
-                    else
-                    {
-                        font = (int)latin;
-                        latinCode = (byte)'?';
-                    }
+                    EmitCode((int)latin, '?');
                 }
-                else if (TryEncodeWinAnsi(c, out latinCode))
+                else if (TryEncodeWinAnsi(c, out var latinCode))
                 {
-                    font = (int)latin;
+                    EmitCode((int)latin, latinCode);
                 }
                 else
                 {
-                    font = (int)ResolveCjkFont(c, han);
-                }
-
-                if (current != font)
-                {
-                    if (current >= 0)
-                        _w.Op(IsLatin(current) ? ") Tj "u8 : "> Tj "u8);
-                    _w.Byte((byte)'/');
-                    if (font >= EmbeddedFont)
-                    {
-                        EmbeddedFonts.Add(font - EmbeddedFont);
-                        _w.Op(Encoding.ASCII.GetBytes(PdfFileWriter.EmbeddedFontResourceName(font - EmbeddedFont)));
-                    }
-                    else
-                    {
-                        Fonts.Add((PdfFont)font);
-                        file.FontId((PdfFont)font);
-                        _w.Op(FontResourceBytes[font]);
-                    }
-                    _w.Byte((byte)' ');
-                    _w.Num(fontSize);
-                    _w.Op(IsLatin(font) ? "Tf ("u8 : "Tf <"u8);
-                    current = font;
-                }
-
-                if (IsLatin(font))
-                {
-                    if (latinCode is (byte)'(' or (byte)')' or (byte)'\\')
-                        _w.Byte((byte)'\\');
-                    _w.Byte(latinCode);
-                }
-                else
-                {
-                    // A UCS-2 code for the CJK fonts, a glyph id for an embedded one.
-                    code.TryFormat(hex, out _, "X4", CultureInfo.InvariantCulture);
-                    _w.Op(hex);
+                    EmitCode((int)ResolveCjkFont(c, han), c);
                 }
             }
-            if (current >= 0)
-                _w.Op(IsLatin(current) ? ") Tj"u8 : "> Tj"u8);
         }
+
+        // The marked content around a cluster drawn as several glyphs or as colour layers gives readers its text once,
+        // whatever its glyphs say.
+        private void EmitFallbackCluster(PdfFallbackCluster cluster)
+        {
+            var font = EmbeddedFont + cluster.Font;
+            if (cluster.ActualText is { } text)
+            {
+                SelectFont(font);
+                CloseRun(" Tj "u8);
+                _w.Op("/Span << /ActualText <FEFF"u8);
+                foreach (var unit in text)
+                    AppendHex(unit);
+                _w.Op(">>> BDC "u8);
+            }
+            var move = 0.0;
+            var fill = _textColor;
+            foreach (var glyph in cluster.Glyphs)
+            {
+                MovePen(font, move + glyph.MoveBefore);
+                move = glyph.MoveAfter;
+                if (glyph.Layers is not { } layers)
+                {
+                    // In the text's colour, after a colour glyph's layers too.
+                    if (fill != _textColor)
+                        AppendFillColor(fill = _textColor);
+                    SetFillAlpha(_textAlpha);
+                    EmitCode(font, glyph.Cid);
+                    continue;
+                }
+                // A colour glyph: its layers bottom first, each in its palette colour (the text's for the foreground) at
+                // one position, since every layer but the top one advances nothing; each in a run of its own, as colours
+                // cannot change inside one.
+                SelectFont(font);
+                CloseRun(" Tj "u8);
+                foreach (var layer in layers)
+                {
+                    var color = layer.Color ?? _textColor;
+                    if (color != fill)
+                        AppendFillColor(fill = color);
+                    SetFillAlpha(layer.Color is { } c ? AlphaByte(c.A / 255.0 * _opacity) : _textAlpha);
+                    _w.Byte((byte)'<');
+                    AppendHex(layer.Cid);
+                    _w.Op("> Tj "u8);
+                }
+            }
+            MovePen(font, move);
+            if (fill != _textColor)
+                AppendFillColor(_textColor);
+            SetFillAlpha(_textAlpha);
+            if (cluster.ActualText is not null)
+            {
+                CloseRun(" Tj "u8);
+                _w.Op("EMC "u8);
+            }
+        }
+
+        // Moves the pen along the line by a number of thousandths of an em, as a GPOS placement does: a TJ adjustment,
+        // which counts the other way.
+        private void MovePen(int font, double thousandths)
+        {
+            if (thousandths == 0)
+                return;
+            SelectFont(font);
+            CloseRun(" Tj "u8);
+            _w.Byte((byte)'[');
+            _w.Num(-thousandths);
+            _w.Op("] TJ "u8);
+        }
+
+        // A WinAnsi byte for Helvetica, a UCS-2 code for the CJK fonts, a CID for an embedded one.
+        private void EmitCode(int font, int code)
+        {
+            SelectFont(font);
+            if (!_runOpen)
+            {
+                _w.Byte(IsLatin(font) ? (byte)'(' : (byte)'<');
+                _runOpen = true;
+            }
+            if (IsLatin(font))
+            {
+                if (code is '(' or ')' or '\\')
+                    _w.Byte((byte)'\\');
+                _w.Byte((byte)code);
+            }
+            else
+            {
+                AppendHex(code);
+            }
+        }
+
+        private void SelectFont(int font)
+        {
+            if (_runFont == font)
+                return;
+            CloseRun(" Tj "u8);
+            _w.Byte((byte)'/');
+            if (font >= EmbeddedFont)
+            {
+                EmbeddedFonts.Add(font - EmbeddedFont);
+                _w.Op(Encoding.ASCII.GetBytes(PdfFileWriter.EmbeddedFontResourceName(font - EmbeddedFont)));
+            }
+            else
+            {
+                Fonts.Add((PdfFont)font);
+                file.FontId((PdfFont)font);
+                _w.Op(FontResourceBytes[font]);
+            }
+            _w.Byte((byte)' ');
+            _w.Num(_runFontSize);
+            _w.Op("Tf "u8);
+            _runFont = font;
+        }
+
+        private void CloseRun(ReadOnlySpan<byte> show)
+        {
+            if (!_runOpen)
+                return;
+            _w.Byte(IsLatin(_runFont) ? (byte)')' : (byte)'>');
+            _w.Op(show);
+            _runOpen = false;
+        }
+
+        private void AppendHex(int code)
+        {
+            Span<byte> hex = stackalloc byte[4];
+            code.TryFormat(hex, out _, "X4", CultureInfo.InvariantCulture);
+            _w.Op(hex);
+        }
+
+        // Fill opacity inside a text object, where q and Q are not allowed: set only when it changes.
+        private void SetFillAlpha(int alpha)
+        {
+            if (alpha == _fillAlpha)
+                return;
+            var (name, id) = file.GetExtGState(alpha, 255);
+            ExtGStates[name] = id;
+            _w.Byte((byte)'/');
+            _w.Op(Encoding.ASCII.GetBytes(name));
+            _w.Op(" gs "u8);
+            _fillAlpha = alpha;
+        }
+
+        private static int AlphaByte(double alpha) => Math.Clamp((int)Math.Round(alpha * 255), 0, 255);
 
         private static readonly byte[][] FontResourceBytes =
             Enum.GetValues<PdfFont>().Select(static font => Encoding.ASCII.GetBytes(PdfFileWriter.FontResourceName(font))).ToArray();

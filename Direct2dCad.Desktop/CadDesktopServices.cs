@@ -11,6 +11,7 @@ using Direct2dCad.ViewModels;
 using Direct2dCad.ViewModels.Services.Events;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
+using Direct2dCad.ViewModels.Services.Platform.Updates;
 using Direct2dCad.ViewModels.Start;
 using MessagePipe;
 using Microsoft.Extensions.DependencyInjection;
@@ -73,6 +74,8 @@ public static class CadDesktopServices
             _ => new JsonToolboxLayoutSettingsStore(settings.GetPath("toolbox-settings.json"), options.ToolboxSettingsFallbackPath));
         services.AddSingleton<IAiAssistantSettingsStore>(_ => new JsonAiAssistantSettingsStore(options.AiSettingsPath, options.AiSettingsFallbackPath));
         services.AddSingleton<IRecentFilesStore>(_ => new JsonRecentFilesStore(settings.GetPath(JsonRecentFilesStore.FileName)));
+        // The last check's time sits beside the settings, so an isolated run (DIRECT2DCAD_SETTINGS_DIRECTORY) keeps its own.
+        services.AddSingleton<ICadUpdateCheckService>(_ => new CadUpdateCheckService(settings.GetPath(CadUpdateCheckService.StateFileName)));
 
         services.AddSingleton<ICadMessageLog, CadMessageLog>();
         services.AddSingleton<ICadCommandLineService, CadCommandLineService>();

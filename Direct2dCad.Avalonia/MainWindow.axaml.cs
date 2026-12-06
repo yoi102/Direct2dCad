@@ -179,6 +179,8 @@ public partial class MainWindow : Window
         Closing += OnClosing;
         _recoveryCapture = _model.CreateRecoveryCapture(ex => AppCrashLog.Write(ex, "Recovery"));
         _recoveryCapture.Start();
+        // As in the WPF host: in the background once the window is up, at most once a day.
+        Opened += (_, _) => _model.CheckForUpdatesAtStartup();
         Closed += (_, _) =>
         {
             _closed = true;

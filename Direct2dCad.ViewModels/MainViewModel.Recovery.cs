@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using AvalonDock.Core;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Direct2dCad.IO;
 using Direct2dCad.Lang;
 using Direct2dCad.ViewModels.Localization;
 using Direct2dCad.ViewModels.Services.Documents;
@@ -134,6 +135,8 @@ public partial class MainViewModel
                 CadUiText.Get(LangKeys.OpeningDrawing), token => _recoveryStore.LoadAsync(entry, token), cancellationToken);
             document.AssignIndependentIdentity();
             document.Rename(CadDocumentNames.Recovered(entry.Name));
+            // The copy stores who named the drawing it was taken from; this name is the program's.
+            CadDocumentNameOrigin.Set(document, CadDocumentNameSource.Program);
             var tab = _dockLayoutService.OpenOrActivateDocument<EditorTabViewModel>(_ => false, () => _editorTabFactory.Create(result =>
             {
                 result.Load(document, "");

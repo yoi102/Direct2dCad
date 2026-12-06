@@ -111,7 +111,8 @@ var commonIcons = new[]
     "DockRight",
     "DockBottom",
     "LinkVariant",
-    "LinkVariantOff"
+    "LinkVariantOff",
+    "Update"
 };
 Write(
     Path.Combine(client, "CadIconData.cs"),

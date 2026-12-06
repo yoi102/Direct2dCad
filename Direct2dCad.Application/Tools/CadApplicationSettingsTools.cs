@@ -22,7 +22,8 @@ internal static class CadApplicationSettingsTools
                         ["history_budget_megabytes"] = new { type = "integer", minimum = 16, maximum = 4096 },
                         ["is_auto_recovery_enabled"] = Boolean(), ["is_dark_theme"] = Boolean(),
                         ["culture_lcid"] = new { type = "integer", @enum = new[] { 1033, 1041, 2052 } },
-                        ["primary_color"] = Color(), ["secondary_color"] = Color()
+                        ["primary_color"] = Color(), ["secondary_color"] = Color(),
+                        ["is_startup_update_check_enabled"] = Boolean()
                     }),
                     ["rendering"] = ObjectSchema(new()
                     {

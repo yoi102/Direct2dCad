@@ -147,6 +147,36 @@ public sealed class AvaloniaParityReviewTests
     }
 
     [Fact]
+    public void BothHostsCheckForUpdatesAtStartupAndFromTheHelpMenu()
+    {
+        Assert.Contains("_viewModel.CheckForUpdatesAtStartup();", Source("Direct2dCad.wpf", "MainWindow.xaml.cs"));
+        Assert.Contains("Opened += (_, _) => _model.CheckForUpdatesAtStartup();", Source("Direct2dCad.Avalonia", "MainWindow.axaml.cs"));
+
+        // The same menu, item and title-bar button, with the same automation ids, in both title bars.
+        var wpf = XElement.Load(Path.Combine(Root(), "Direct2dCad.wpf", "MainWindow.xaml"));
+        var avalonia = XElement.Load(Path.Combine(Root(), "Direct2dCad.Avalonia", "MainWindow.axaml"));
+        foreach (var window in new[] { wpf, avalonia })
+        {
+            XElement ById(string id) => Assert.Single(window.Descendants(), e => (string?)e.Attribute("AutomationProperties.AutomationId") == id);
+            var help = ById("WindowHelpMenu");
+            Assert.Contains("KeysMenuHelp", (string?)help.Attribute("Header"));
+            var check = ById("HelpMenuCheckForUpdatesItem");
+            Assert.Same(help, check.Parent);
+            Assert.Equal("{Binding CheckForUpdatesCommand}", (string?)check.Attribute("Command"));
+            Assert.Contains("CheckForUpdates}", (string?)check.Attribute("Header"));
+            var update = ById("UpdateAvailableButton");
+            Assert.Equal("{Binding OpenReleasePageCommand}", (string?)update.Attribute("Command"));
+            Assert.Equal("{Binding AvailableUpdateToolTip}", (string?)update.Attribute("AutomationProperties.Name"));
+        }
+        Assert.Equal("{Binding HasAvailableUpdate}", (string?)avalonia.Descendants()
+            .Single(e => (string?)e.Attribute("AutomationProperties.AutomationId") == "UpdateAvailableButton").Attribute("IsVisible"));
+
+        var setting = Assert.Single(GeneratedViews().Single(view => view.Name == "GeneralUserSettingsView").Root.Descendants(),
+            e => e.Name.LocalName == "CheckBox" && (string?)e.Attribute("IsChecked") == "{Binding IsStartupUpdateCheckEnabled, Mode=TwoWay}");
+        Assert.Equal("StartupUpdateCheckCheckBox", (string?)setting.Attribute("AutomationProperties.AutomationId"));
+    }
+
+    [Fact]
     public void DocumentTabsShowTheFilePathLikeWpf()
     {
         // WPF's tab shows EditorTabViewModel.ToolTip (the file's path, or the name of an unsaved drawing); the Avalonia

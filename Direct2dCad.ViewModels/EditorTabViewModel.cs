@@ -1488,6 +1488,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
     {
         // The save already stored this name in the file. Renaming is not an edit: no undo step, still unmodified.
         CadDocumentViewModel.CadEditor.Document.Rename(name);
+        // As the file records, so the next save to the same file keeps saying so.
+        CadDocumentNameOrigin.Set(CadDocumentViewModel.CadEditor.Document, CadDocumentNameSource.Program);
         Title = name;
         OnPropertyChanged(nameof(DocumentName));
         PublishDocumentSummaryChanged();
@@ -1518,7 +1520,10 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         // A drawing saved under the program's default name opens under its file's name. Only the copy in memory is
         // renamed; the file keeps its stored name until the next save, and the drawing stays unmodified.
         if (!string.IsNullOrWhiteSpace(fileName) && CadDocumentNames.IsAutomatic(document))
+        {
             document.Rename(CadDocumentNames.FromFilePath(fileName));
+            CadDocumentNameOrigin.Set(document, CadDocumentNameSource.Program);
+        }
         CurrentFilePath = fileName;
         _saveSession.Reset(CadDocumentViewModel.CadEditor, fileName);
         OnPropertyChanged(nameof(IsCompatibilityReadOnly));
