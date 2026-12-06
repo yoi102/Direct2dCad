@@ -1,0 +1,41 @@
+name: CodeQL
+# Static security analysis of the C# sources and of these workflow files. C# runs without a build (build-mode none),
+# so it needs no Windows SDK or NativeAOT toolchain and runs on Linux. Findings appear under Security > Code scanning.
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  schedule:
+    # Sundays 19:00 UTC, after the weekly extended checks.
+    - cron: '0 19 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [csharp, actions]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      # github/codeql-action v4.39.5
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934
+        with:
+          category: /language:${{ matrix.language }}

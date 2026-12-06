@@ -17,7 +17,8 @@ public sealed class CadMultiPointDrawingPreviewBuilderTests
     {
         var document = CadDocument.Create("Polygon preview");
         var fillStyleId = document.CreateSolidFillStyle("Preview fill", CadColor.FromArgb(64, 0, 255, 0));
-        var builder = CreateBuilder(document, fillStyleId);
+        var builder = CreateBuilder(document, new FillStyleChoice(
+            new FillStyleOption(fillStyleId, "Preview fill", FillStyleOptionKind.Solid), CadColor.FromArgb(64, 0, 255, 0)));
         var points = new[]
         {
             new CadPointD(0, 0),
@@ -93,7 +94,7 @@ public sealed class CadMultiPointDrawingPreviewBuilderTests
         return CreateBuilder(document);
     }
 
-    private static CadMultiPointDrawingPreviewBuilder CreateBuilder(CadDocument document, StyleId? polygonFillStyleId = null)
+    private static CadMultiPointDrawingPreviewBuilder CreateBuilder(CadDocument document, FillStyleChoice? polygonFill = null)
     {
         var viewport = new CadViewport();
         viewport.SetSize(1000, 1000);
@@ -104,7 +105,7 @@ public sealed class CadMultiPointDrawingPreviewBuilderTests
             PolygonStrokeColor = CadColor.Green,
             PolygonUseLayerLineWeight = false,
             PolygonLineWeight = 2.0,
-            PolygonFillStyleId = polygonFillStyleId
+            PolygonFill = polygonFill
         };
         var styles = new CadPreviewStyleService(document, CadUserSettings.CreateDefault());
         var resolver = new CadDrawingStyleResolver(

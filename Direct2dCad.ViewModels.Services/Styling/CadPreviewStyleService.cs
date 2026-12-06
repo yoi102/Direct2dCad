@@ -75,6 +75,27 @@ internal readonly struct CadPreviewStyleService(
             GradientFill: fill.GradientFill);
     }
 
+    /// <summary>
+    /// The preview of an entity about to be drawn with a fill default, whose style may not exist until the entity
+    /// does; nothing is looked up or created for it.
+    /// </summary>
+    public CadTransientStyle CreateDrawingPreviewStyle(
+        CadColor strokeColor,
+        CadLineWeight lineWeight,
+        CadLineWeight layerLineWeight,
+        FillStyleChoice? fill)
+    {
+        var (fillColor, hatchFill, gradientFill) = ToTransientFill(FillStyleCatalog.DescribeFill(document, fill));
+        return new CadTransientStyle(
+            strokeColor,
+            ResolvePreviewStrokeWidth(lineWeight, layerLineWeight),
+            CadTransientLinePattern.Solid,
+            fillColor,
+            KeepStrokeWidthScreenConstant: keepEntityStrokeWidthScreenConstant,
+            HatchFill: hatchFill,
+            GradientFill: gradientFill);
+    }
+
     public CadTransientStyle CreateEntityPreviewStyle(CadEntity entity)
     {
         var layer = document.TryGetLayer(entity.LayerId, out var resolvedLayer) && resolvedLayer is not null
@@ -182,6 +203,21 @@ internal readonly struct CadPreviewStyleService(
         }
 
         return (null, null, null);
+    }
+
+    // What ResolveTransientFill gives for the style the drawn entity will get.
+    private static (CadColor? FillColor, CadTransientHatchFill? HatchFill, CadTransientGradientFill? GradientFill) ToTransientFill(
+        FillStyleAppearance? appearance)
+    {
+        return appearance switch
+        {
+            FillStyleAppearance.Solid solid => (solid.Color.IsTransparent ? null : solid.Color, null, null),
+            FillStyleAppearance.Gradient { Style.Stops.Count: > 0 } gradient =>
+                (null, null, CadTransientGradientFill.From(gradient.Style)),
+            FillStyleAppearance.Hatch hatch =>
+                (null, new CadTransientHatchFill(hatch.Color, hatch.Scale, hatch.Angle, hatch.Origin, hatch.Lines.ToArray()), null),
+            _ => (null, null, null)
+        };
     }
 
     private CadGraphicStyle? ResolveEntityGraphicStyle(CadEntity entity, CadLayer layer)

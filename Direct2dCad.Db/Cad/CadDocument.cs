@@ -30,6 +30,9 @@ public sealed partial class CadDocument : IEquatable<CadDocument>
 
     public DocumentId Id { get; private set; }
     public void AssignIndependentIdentity() => Id = _ids.NewDocumentId();
+    /// <summary>The name of a drawing nobody has named yet.</summary>
+    public const string DefaultName = "Untitled";
+
     public string Name { get; private set; }
     public string? CompatibilityNotice { get; private set; }
     public bool IsReadOnly => CompatibilityNotice is not null;
@@ -108,7 +111,7 @@ public sealed partial class CadDocument : IEquatable<CadDocument>
 
     private static string NormalizeName(string name)
     {
-        return string.IsNullOrWhiteSpace(name) ? "Untitled" : name.Trim();
+        return string.IsNullOrWhiteSpace(name) ? DefaultName : name.Trim();
     }
 
     public void Rename(string name)

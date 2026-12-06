@@ -168,13 +168,16 @@ public static class CadRegionBoolean
                     throw new NotSupportedException("Boolean result exceeds the edge budget.");
             }
         }
+        // Tracing joins edges with the same 4x tolerance the cuts were accepted with: a vertex within 4x of another
+        // edge cuts that edge at its projection, so the two ends of such a junction can be up to 4x apart, and so can
+        // the ends around a dropped sub-tolerance piece. Welded afterwards so contours stay continuous at 1x.
         var contours = new List<CadRegionContour>();
         while (boundary.Count > 0)
         {
             token.ThrowIfCancellationRequested();
             var loop = new List<CadPlanarPrimitive> { boundary[0] };
             boundary.RemoveAt(0);
-            while (loop.Count > 0 && !CadGeometryTolerance.Coincident(loop[^1].End, loop[0].Start))
+            while (loop.Count > 0 && !Joined(loop[^1].End, loop[0].Start))
             {
                 token.ThrowIfCancellationRequested();
                 var last = loop[^1];
@@ -185,7 +188,7 @@ public static class CadRegionBoolean
                 for (var i = 0; i < boundary.Count; i++)
                 {
                     var candidate = boundary[i];
-                    if (!CadGeometryTolerance.Coincident(candidate.Start, last.End))
+                    if (!Joined(candidate.Start, last.End))
                         continue;
                     var outTangent = Tangent(candidate, 0);
                     var angle = LeftTurnAngleFromBack(back, outTangent);
@@ -210,19 +213,44 @@ public static class CadRegionBoolean
                 // outer boundary), peel off the inner simple cycle immediately instead of merging into a figure-8.
                 for (var k = 1; k < loop.Count; k++)
                 {
-                    if (CadGeometryTolerance.Coincident(chosen.End, loop[k].Start))
+                    if (Joined(chosen.End, loop[k].Start))
                     {
                         var cycle = loop.GetRange(k, loop.Count - k);
                         loop.RemoveRange(k, loop.Count - k);
-                        contours.Add(new CadRegionContour(cycle));
+                        contours.Add(new CadRegionContour(Weld(cycle)));
                         break;
                     }
                 }
             }
             if (loop.Count > 0)
-                contours.Add(new CadRegionContour(loop));
+                contours.Add(new CadRegionContour(Weld(loop)));
         }
         return contours.AsReadOnly();
+    }
+
+    private static bool Joined(CadPointD a, CadPointD b) =>
+        a.DistanceTo(b) <= CadGeometryTolerance.For(Math.Max(Math.Max(Math.Abs(a.X), Math.Abs(a.Y)), Math.Max(Math.Abs(b.X), Math.Abs(b.Y)))) * 4;
+
+    /// <summary>Closes junctions that tracing joined beyond 1x; junctions already within 1x are left untouched.</summary>
+    private static List<CadPlanarPrimitive> Weld(List<CadPlanarPrimitive> loop)
+    {
+        var welded = new List<CadPlanarPrimitive>(loop);
+        for (var i = 0; i < welded.Count; i++)
+        {
+            var next = (i + 1) % welded.Count;
+            var end = welded[i].End;
+            var start = welded[next].Start;
+            if (CadGeometryTolerance.Coincident(end, start))
+                continue;
+            // A line can absorb the gap; a curve's ends must stay on the curve, so two curves get a bridging line.
+            if (welded[next].IsLine)
+                welded[next] = welded[next] with { Start = end };
+            else if (welded[i].IsLine)
+                welded[i] = welded[i] with { End = start };
+            else
+                welded.Insert(++i, CadPlanarPrimitive.Line(end, start));
+        }
+        return welded;
     }
 
     private static double LeftTurnAngleFromBack(CadVectorD back, CadVectorD outgoing)

@@ -30,6 +30,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     internal Direct2DSceneRender Renderer => _renderer;
     private static readonly TimeSpan DeviceRecoveryRetryInterval = TimeSpan.FromMilliseconds(250);
     private long _lastDeviceRecoveryAttempt;
+    private readonly Direct2DFrameFailureBackoff _frameFailureBackoff = new();
     private readonly Direct2DDirtyRegionPlanner _dirtyRegionPlanner = new();
     private readonly Direct2DFrameRateTracker _frameRateTracker = new();
     private readonly HashSet<EntityId> _pendingTextMeasurementIds = [];
@@ -734,8 +735,8 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     public bool PrepareRenderCacheStep()
     {
         ThrowIfDisposed();
-        // While the device is being recreated, keep the host polling (IsRenderCachePreparationWaiting).
-        if (_target.NeedsDeviceRecovery && !EnsureDeviceAvailable())
+        // While the device is being recreated or frames back off, keep the host polling (IsRenderCachePreparationWaiting).
+        if (_frameFailureBackoff.IsWaiting(Now()) || (_target.NeedsDeviceRecovery && !EnsureDeviceAvailable()))
             return true;
         try
         {
@@ -762,7 +763,7 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
     internal bool PrepareDeferredOleTiles() => _renderer.PrepareDeferredOleTiles();
 
     public bool IsRenderCachePreparationWaiting =>
-        _target.NeedsDeviceRecovery || _renderer.IsRenderCachePreparationWaiting;
+        _target.NeedsDeviceRecovery || _frameFailureBackoff.IsWaiting(Now()) || _renderer.IsRenderCachePreparationWaiting;
     public bool IsInitialViewReady
     {
         get
@@ -783,9 +784,10 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         ThrowIfDisposed();
         EndViewportInteraction();
 
-        if (_target.NeedsDeviceRecovery && !EnsureDeviceAvailable())
+        // While frames back off after failing on a recreated device, or the device is still lost, ask the host to
+        // keep polling preparation, which waits out the backoff and retries the device until it returns.
+        if (_frameFailureBackoff.IsWaiting(Now()) || (_target.NeedsDeviceRecovery && !EnsureDeviceAvailable()))
         {
-            // Ask the host to keep polling preparation, which retries the device until it returns.
             RenderCacheBuildRequested?.Invoke(this, EventArgs.Empty);
             return;
         }
@@ -1045,6 +1047,8 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
             }
 
             _hasRenderedFrame = true;
+            if (_frameFailureBackoff.RecordSuccess() is > 0 and var failedFrames)
+                System.Diagnostics.Trace.TraceWarning($"Rendering: the graphics device recovered; drawing resumed after {failedFrames} failed frame(s).");
             RenderStatistics = _renderer.RenderStatistics with
             {
                 RenderDurationMilliseconds = Stopwatch
@@ -1058,6 +1062,8 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         }
         catch (Direct2DDeviceResourcesRecreatedException) when (retryAfterDeviceResourceRecreation)
         {
+            // The first failure retries at once; while frames back off, the retry waits as well.
+            RecordFrameFailure();
             ResetRendererDeviceResources();
             RenderCore(
                 CadRenderInvalidation.Full,
@@ -1068,11 +1074,13 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         {
             // A second consecutive recoverable device loss on the retry frame must not leak an internal exception
             // out of public Render(); reset device resources and schedule a follow-up frame instead.
+            RecordFrameFailure();
             ResetRendererDeviceResources();
             RenderCacheBuildRequested?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex) when (Direct2DDeviceFailureClassifier.IsRecoverable(ex))
         {
+            RecordFrameFailure();
             if (TryRecoverFromDeviceFailure() && retryAfterDeviceResourceRecreation)
             {
                 RenderCore(
@@ -1537,6 +1545,25 @@ public sealed class Direct2DImageRenderHost : ICadGeometryResourceManager, ICadR
         _lastDeviceRecoveryAttempt = 0;
         ResetRendererDeviceResources();
         return _target.IsTargetReady;
+    }
+
+    // A monotonic clock for the frame-failure backoff.
+    private static TimeSpan Now() => Stopwatch.GetElapsedTime(0);
+
+    /// <summary>Records a frame that failed on a lost device; logs one line when frames start failing and when they back off.</summary>
+    private void RecordFrameFailure()
+    {
+        switch (_frameFailureBackoff.RecordFailure(Now()))
+        {
+            case Direct2DFrameFailureChange.DeviceLost:
+                System.Diagnostics.Trace.TraceWarning("Rendering: the graphics device was lost; recreating it.");
+                break;
+            case Direct2DFrameFailureChange.BackoffStarted:
+                System.Diagnostics.Trace.TraceWarning(
+                    "Rendering: frames keep failing after the graphics device was recreated; retrying after " +
+                    $"{Direct2DFrameFailureBackoff.InitialDelay.TotalMilliseconds:0} ms, backing off up to {Direct2DFrameFailureBackoff.MaximumDelay.TotalSeconds:0} s.");
+                break;
+        }
     }
 
     private bool TryRecoverFromDeviceFailure()

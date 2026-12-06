@@ -563,8 +563,8 @@ public partial class TransientPolylinePropertyViewModel : EntityPropertyViewMode
         {
             RefreshDrawingLayerOptions(_documentViewModel);
             IsClosed = _documentViewModel.DrawingDefaults.PolylineClosed;
-            RefreshFillStyleOptions(_documentViewModel.DrawingDefaults.PolylineFillStyleId);
-            FillColor = CirclePropertyViewModel.ResolveFillColor(_documentViewModel.CadEditor.Document, _documentViewModel.DrawingDefaults.PolylineFillStyleId);
+            RefreshFillStyleOptions(_documentViewModel.DrawingDefaults.PolylineFill);
+            FillColor = CirclePropertyViewModel.ResolveFillColor(_documentViewModel.DrawingDefaults.PolylineFill);
             StrokeColor = _documentViewModel.DrawingDefaults.PolylineStrokeColor;
             UseByLayerColor = _documentViewModel.DrawingDefaults.PolylineUseLayerColor;
             LineWeight = _documentViewModel.DrawingDefaults.PolylineLineWeight;
@@ -596,8 +596,7 @@ public partial class TransientPolylinePropertyViewModel : EntityPropertyViewMode
         if (_isRefreshing || value is null || !IsClosed)
             return;
 
-        _documentViewModel.DrawingDefaults.PolylineFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(
-            _documentViewModel.CadEditor.Document, value, FillColor);
+        _documentViewModel.DrawingDefaults.PolylineFill = CirclePropertyViewModel.ChooseFill(value, FillColor);
     }
 
     partial void OnFillColorChanged(CadColor value)
@@ -605,10 +604,7 @@ public partial class TransientPolylinePropertyViewModel : EntityPropertyViewMode
         if (_isRefreshing || !FillColorControlsEnabled)
             return;
 
-        _documentViewModel.DrawingDefaults.PolylineFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(
-            _documentViewModel.CadEditor.Document,
-            SelectedFillStyleOption,
-            value);
+        _documentViewModel.DrawingDefaults.PolylineFill = CirclePropertyViewModel.ChooseFill(SelectedFillStyleOption, value);
     }
 
     partial void OnStrokeColorChanged(CadColor value)
@@ -663,11 +659,11 @@ public partial class TransientPolylinePropertyViewModel : EntityPropertyViewMode
         _documentViewModel.DrawingDefaults.PolylineIsVisible = value;
     }
 
-    private void RefreshFillStyleOptions(StyleId? selectedStyleId)
+    private void RefreshFillStyleOptions(FillStyleChoice? fill)
     {
-        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, selectedStyleId);
+        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, fill);
         OnPropertyChanged(nameof(FillStyleOptions));
-        SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, selectedStyleId);
+        SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, fill);
         OnPropertyChanged(nameof(FillColorControlsEnabled));
     }
 

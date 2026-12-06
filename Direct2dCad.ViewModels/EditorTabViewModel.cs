@@ -23,6 +23,7 @@ using Direct2dCad.ViewModels.Services.Platform.Notifications;
 using Direct2dCad.ViewModels.Services.Platform.Printing;
 using Direct2dCad.ViewModels.Settings;
 using MessagePipe;
+using Direct2dCad.ViewModels.Start;
 
 namespace Direct2dCad.ViewModels;
 
@@ -102,7 +103,7 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
             CadCanvasToolMode = CadDocumentViewModel.CadCanvasToolMode;
             ContentId = Id = cadDocumentViewModel.CadEditor.Document.Id.ToString();
             Title = cadDocumentViewModel.CadEditor.Document.Name;
-            ToolTip = $"id: {cadDocumentViewModel.CadEditor.Document.Id}";
+            ToolTip = Title;
             RefreshModifiedState();
             InitializeLocalizedText();
         }
@@ -246,6 +247,7 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
 
     partial void OnCurrentFilePathChanged(string value)
     {
+        RefreshToolTip();
         PublishDocumentSummaryChanged();
     }
 
@@ -773,7 +775,9 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
             {
                 void OnCommitted()
                 {
+                    var previousFilePath = CurrentFilePath;
                     CurrentFilePath = _saveSession.FilePath;
+                    AdoptFileNameIfAutomatic(previousFilePath);
                     SaveWorkspaceSettings();
                     RefreshModifiedState();
                 }
@@ -1013,7 +1017,8 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
             return true;
 
         CadDocumentViewModel.CadEditor.Document.Rename(normalizedName);
-        ToolTip = Title = normalizedName;
+        Title = normalizedName;
+        RefreshToolTip();
         MarkDirectDocumentChanged();
         OnPropertyChanged(nameof(DocumentName));
         PublishDocumentSummaryChanged();
@@ -1460,6 +1465,30 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         RedoCommand.NotifyCanExecuteChanged();
     }
 
+    /// <summary>
+    /// After a save to a new file, a drawing still under a name the program chose takes the file's name, so its tab,
+    /// the document explorer and its recovery copies say which file it is. A name the user typed is kept.
+    /// </summary>
+    private void AdoptFileNameIfAutomatic(string? previousFilePath)
+    {
+        var filePath = CurrentFilePath;
+        if (string.IsNullOrWhiteSpace(filePath)) return;
+        if (!string.IsNullOrWhiteSpace(previousFilePath) &&
+            string.Equals(Path.GetFullPath(previousFilePath), Path.GetFullPath(filePath), StringComparison.OrdinalIgnoreCase)) return;
+        var document = CadDocumentViewModel.CadEditor.Document;
+        if (!CadDocumentNames.IsAutomatic(document.Name, previousFilePath)) return;
+        var name = CadDocumentNames.FromFilePath(filePath);
+        if (string.IsNullOrWhiteSpace(name) || name == document.Name) return;
+        // The file already holds the previous name; the next save stores this one. Renaming is not an edit.
+        document.Rename(name);
+        Title = name;
+        OnPropertyChanged(nameof(DocumentName));
+        PublishDocumentSummaryChanged();
+    }
+
+    // The tab tooltip shows where a saved drawing lives; an unsaved one shows its name.
+    private void RefreshToolTip() => ToolTip = string.IsNullOrWhiteSpace(CurrentFilePath) ? Title : CurrentFilePath;
+
     private void MarkDirectDocumentChanged()
     {
         _saveSession.MarkDirectChange();
@@ -1479,11 +1508,16 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         CadDocumentViewModel.ActivateModelSpace();
         CadDocumentViewModel.FitToWindow();
         LayoutWorkspace.RefreshDocumentStructure();
+        // A drawing saved under the program's default name opens under its file's name. Only the copy in memory is
+        // renamed; the file keeps its stored name until the next save, and the drawing stays unmodified.
+        if (!string.IsNullOrWhiteSpace(fileName) && CadDocumentNames.IsAutomatic(document.Name))
+            document.Rename(CadDocumentNames.FromFilePath(fileName));
         CurrentFilePath = fileName;
         _saveSession.Reset(CadDocumentViewModel.CadEditor, fileName);
         OnPropertyChanged(nameof(IsCompatibilityReadOnly));
         RestoreWorkspaceSettings();
         Title = CadDocumentViewModel.CadEditor.Document.Name;
+        RefreshToolTip();
         RefreshModifiedState();
         OnPropertyChanged(nameof(DocumentName));
         PublishDocumentSummaryChanged();

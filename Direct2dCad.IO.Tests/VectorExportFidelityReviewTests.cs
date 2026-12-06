@@ -90,6 +90,65 @@ public sealed partial class VectorExportFidelityReviewTests
     }
 
     [Fact]
+    public void PdfDrawsCharactersBeyondTheBmpWithGlyphsEmbeddedFromSystemFonts()
+    {
+        // They were '?': the UCS-2 CMaps of the CJK fonts reach only the Basic Multilingual Plane.
+        var fonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+        Assert.SkipUnless(File.Exists(Path.Combine(fonts, "seguiemj.ttf")) && File.Exists(Path.Combine(fonts, "simsunb.ttf")),
+            "Needs the Windows fonts Segoe UI Emoji and SimSun-ExtB.");
+        const string emoji = "\U0001F600";
+        const string extensionB = "\U00020000";
+        var doc = CadDocument.Create("beyond the BMP");
+        doc.AddText($"A{emoji}B{extensionB}C", new(0, 0), 5);
+
+        var pdf = ExportPdf(doc, culture: "en-US");
+        var content = pdf.PageContents()[0];
+
+        // Each surrogate pair is one glyph id in an embedded font, between the Helvetica runs.
+        var runs = Regex.Matches(content, @"/(E\d) [\d.]+ Tf <([0-9A-F]{4})> Tj").ToArray();
+        Assert.Equal(2, runs.Length);
+        Assert.Equal("ABC", ExtractLiteralStrings(content));
+        var page = Assert.Single(pdf.PageDictionaries());
+        foreach (var (run, character) in runs.Zip([emoji, extensionB]))
+        {
+            var type0 = pdf.Body(ObjectReference(page, $"/{run.Groups[1].Value}"));
+            Assert.Contains("/Subtype /Type0", type0, StringComparison.Ordinal);
+            Assert.Contains("/Encoding /Identity-H", type0, StringComparison.Ordinal);
+            // Copying and searching give the character back: its glyph maps to the surrogate pair.
+            var cmap = Encoding.ASCII.GetString(pdf.StreamData(ObjectReference(type0, "/ToUnicode")));
+            Assert.Contains($"<{run.Groups[2].Value}> <{(int)character[0]:X4}{(int)character[1]:X4}>", cmap, StringComparison.Ordinal);
+            // The subset program has the glyph's outline, and the font its width.
+            var glyph = int.Parse(run.Groups[2].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            var descendant = pdf.Body(int.Parse(Regex.Match(type0, @"/DescendantFonts \[(\d+) 0 R\]").Groups[1].Value, CultureInfo.InvariantCulture));
+            Assert.Matches($@"/CIDToGIDMap /Identity /DW 1000 /W \[{glyph} \[[1-9]\d*\]\]", descendant);
+            var programId = ObjectReference(pdf.Body(ObjectReference(descendant, "/FontDescriptor")), "/FontFile2");
+            var program = pdf.StreamData(programId);
+            Assert.Contains($"/Length1 {program.Length} ", pdf.Body(programId), StringComparison.Ordinal);
+            Assert.True(TrueTypeGlyphLength(program, glyph) > 0);
+        }
+    }
+
+    [Fact]
+    public void PdfTakesACharacterBeyondTheBmpFromTheFirstFallbackFontThatHasIt()
+    {
+        var fonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+        var historic = Path.Combine(fonts, "seguihis.ttf");
+        var emoji = Path.Combine(fonts, "seguiemj.ttf");
+        Assert.SkipUnless(File.Exists(historic) && File.Exists(emoji), "Needs the Windows fonts Segoe UI Historic and Segoe UI Emoji.");
+        var doc = CadDocument.Create("fallback order");
+        doc.AddText("\U0001F600", new(0, 0), 5);
+
+        // A missing file and a font without the character are passed over.
+        var pdf = ExportPdf(doc, "en-US", new CadPdfExportOptions(CompressStreams: false)
+        {
+            FallbackFontFiles = [Path.Combine(Path.GetTempPath(), "missing.ttf"), historic, emoji]
+        });
+
+        var type0 = Assert.Single(pdf.ObjectIds.Select(pdf.Body), b => b.Contains("/Subtype /Type0", StringComparison.Ordinal));
+        Assert.Matches(@"/BaseFont /[A-Z]{6}\+SegoeUIEmoji ", type0);
+    }
+
+    [Fact]
     public void PdfWithTextImagesAndManyObjectsKeepsExactXrefOffsetsAndStreamLengths()
     {
         var doc = CreateRichDocument();
@@ -506,6 +565,20 @@ public sealed partial class VectorExportFidelityReviewTests
         Assert.Contains("<5E00> <5EFF> <5E00>", cmap, StringComparison.Ordinal);
         Assert.Contains("<3000> <30FF> <3000>", cmap, StringComparison.Ordinal);
         Assert.DoesNotContain("<D800>", cmap, StringComparison.Ordinal);
+    }
+
+    private static int ObjectReference(string body, string key) =>
+        int.Parse(Regex.Match(body, Regex.Escape(key) + @" (\d+) 0 R").Groups[1].Value, CultureInfo.InvariantCulture);
+
+    // The outline length of a glyph in a TrueType program, from its table directory and long loca table.
+    private static int TrueTypeGlyphLength(byte[] font, int glyph)
+    {
+        static uint U32(byte[] data, int at) => System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(at));
+        Assert.Equal(0x00010000u, U32(font, 0));
+        var tables = Enumerable.Range(0, System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(font.AsSpan(4)))
+            .ToDictionary(i => Encoding.ASCII.GetString(font, 12 + i * 16, 4), i => (int)U32(font, 12 + i * 16 + 8));
+        Assert.Equal(1, System.Buffers.Binary.BinaryPrimitives.ReadInt16BigEndian(font.AsSpan(tables["head"] + 50)));
+        return (int)(U32(font, tables["loca"] + (glyph + 1) * 4) - U32(font, tables["loca"] + glyph * 4));
     }
 
     private static string ExtractLiteralStrings(string content) =>

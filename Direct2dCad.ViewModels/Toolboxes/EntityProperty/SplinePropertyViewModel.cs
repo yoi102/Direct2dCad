@@ -531,8 +531,8 @@ public partial class TransientSplinePropertyViewModel : EntityPropertyViewModel,
             IsClosed = _documentViewModel.DrawingDefaults.SplineClosed;
             OnPropertyChanged(nameof(IsControlDefined));
             OnPropertyChanged(nameof(IsFitDefined));
-            RefreshFillStyleOptions(_documentViewModel.DrawingDefaults.SplineFillStyleId);
-            FillColor = CirclePropertyViewModel.ResolveFillColor(_documentViewModel.CadEditor.Document, _documentViewModel.DrawingDefaults.SplineFillStyleId);
+            RefreshFillStyleOptions(_documentViewModel.DrawingDefaults.SplineFill);
+            FillColor = CirclePropertyViewModel.ResolveFillColor(_documentViewModel.DrawingDefaults.SplineFill);
             StrokeColor = _documentViewModel.DrawingDefaults.SplineStrokeColor;
             UseByLayerColor = _documentViewModel.DrawingDefaults.SplineUseLayerColor;
             LineWeight = _documentViewModel.DrawingDefaults.SplineLineWeight;
@@ -564,8 +564,7 @@ public partial class TransientSplinePropertyViewModel : EntityPropertyViewModel,
         if (_isRefreshing || value is null)
             return;
 
-        _documentViewModel.DrawingDefaults.SplineFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(
-            _documentViewModel.CadEditor.Document, value, FillColor);
+        _documentViewModel.DrawingDefaults.SplineFill = CirclePropertyViewModel.ChooseFill(value, FillColor);
     }
 
     partial void OnFillColorChanged(CadColor value)
@@ -573,10 +572,7 @@ public partial class TransientSplinePropertyViewModel : EntityPropertyViewModel,
         if (_isRefreshing || !CirclePropertyViewModel.SupportsFillColor(SelectedFillStyleOption))
             return;
 
-        _documentViewModel.DrawingDefaults.SplineFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(
-            _documentViewModel.CadEditor.Document,
-            SelectedFillStyleOption,
-            value);
+        _documentViewModel.DrawingDefaults.SplineFill = CirclePropertyViewModel.ChooseFill(SelectedFillStyleOption, value);
     }
 
     partial void OnStrokeColorChanged(CadColor value)
@@ -636,11 +632,11 @@ public partial class TransientSplinePropertyViewModel : EntityPropertyViewModel,
         return value > 0 && !double.IsNaN(value) && !double.IsInfinity(value);
     }
 
-    private void RefreshFillStyleOptions(StyleId? selectedStyleId)
+    private void RefreshFillStyleOptions(FillStyleChoice? fill)
     {
-        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, selectedStyleId);
+        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, fill);
         OnPropertyChanged(nameof(FillStyleOptions));
-        SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, selectedStyleId);
+        SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, fill);
         OnPropertyChanged(nameof(FillControlsEnabled));
         OnPropertyChanged(nameof(FillColorControlsEnabled));
     }

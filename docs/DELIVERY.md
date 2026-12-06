@@ -7,6 +7,8 @@
 
 两个 MSI 都提供安装目录选择页，创建开始菜单与桌面快捷方式，程序、MSI 属性及快捷方式都使用项目图标。
 
+两个 MSI 还会把各自的版本加入 `.d2cad` 文件的“打开方式”，双击图纸即可用它打开；默认程序由 Windows 和用户决定（第一次双击时选择），所以两个版本同时安装、卸载其中一个都不会弄坏另一个的关联。卸载不删除用户的设置、恢复副本和图纸。
+
 ## 下载
 
 GitHub Release 页面：[Direct2dCad 0.2.2](https://github.com/yoi102/Direct2dCad/releases/tag/0.2.2)。
@@ -19,6 +21,15 @@ MSI 内部产品版本由发布版本推导（`scripts/delivery/ReleaseVersion.p
 
 0.2.2 未签名。Windows 可能显示未知发布者；项目目前没有代码签名证书，发布内容不声称已签名。变更记录见 [CHANGELOG.md](../CHANGELOG.md)。
 
+## 用户数据与日志
+
+| 内容 | WPF 版 | Avalonia 版 |
+| --- | --- | --- |
+| 设置 | `%APPDATA%\Direct2dCad` | `%APPDATA%\Direct2dCad\Avalonia` |
+| 运行日志 `app-yyyyMMdd.log` 与崩溃日志 `crash-*.log` | `%APPDATA%\Direct2dCad\logs` | `%LOCALAPPDATA%\Direct2dCad\Avalonia\logs` |
+| 恢复副本 | `%LOCALAPPDATA%\Direct2dCad\Recovery` | `%LOCALAPPDATA%\Direct2dCad\Recovery` |
+
+设了 `DIRECT2DCAD_SETTINGS_DIRECTORY` 时，设置和日志都在该目录（日志在其下的 `logs`）；`DIRECT2DCAD_RECOVERY_DIRECTORY` 指定恢复副本的位置。运行日志记录每次启动与退出、提示给用户的失败操作（含完整异常）、设置文件修复、MCP 与 Direct2D 的问题；保留 14 天，每天最多 8 MB。命令行参数不记录（其中可能有 MCP 令牌）。排查问题时请附上对应日期的运行日志和崩溃日志。
 ## 版本与工具链
 
 - 产品版本只在 `Directory.Build.props` 的 `Direct2dCadVersion` 定义；`ReleaseVersionConsistencyTests` 检查发布脚本、MSI 工程和工作流中的默认版本与它一致。
@@ -50,7 +61,9 @@ PowerShell 从干净仓库根目录运行。每次使用新的输出目录，发
 4. 可选签名（见下节）。
 5. 用固定版本的 Microsoft SBOM 工具（NuGet 包 `Microsoft.Sbom.DotNetTool` 4.1.5）生成 SPDX 2.2 清单 `Direct2dCad-<版本>.spdx.json`；组件来自两个版本发布时还原的依赖（`project.assets.json`）。
 6. 符号单独上传为 `release-symbols` 构件，并作为 `*-symbols.zip` 附加到 Release：WPF 的 portable PDB 与 Avalonia NativeAOT 的原生 PDB。运行程序不需要它们。
-7. 生成发布说明（签名状态、附件说明、`CHANGELOG.md` 中该版本或 `[Unreleased]` 的内容），只有最后一个 job 拥有 `contents: write`，用 `gh release create --draft` 创建**草稿** Release。审阅附件和说明后需手动发布。
+7. 生成发布说明（签名状态、附件说明、`CHANGELOG.md` 中该版本或 `[Unreleased]` 的内容）。
+8. 调用 `acceptance.yml`，在干净的托管 runner 上验收刚构建的附件：两个版本的便携包运行与从上一个已发布版本升级，以及 MSI 的安装、升级、降级拦截、修复、并存和卸载（[运行验收](../scripts/oat/README.md)）。验收失败时不创建草稿。
+9. 只有最后一个 job 拥有 `contents: write`，用 `gh release create --draft` 创建**草稿** Release。审阅附件和说明后需手动发布。
 
 ## 代码签名（可选）
 
@@ -68,6 +81,6 @@ PowerShell 从干净仓库根目录运行。每次使用新的输出目录，发
 
 - 发布脚本自检（版本推导、符号拆分、校验和刷新、发布说明）随 `scripts/testing/Run-Regression.ps1` 与 Release 工作流运行。
 - 0.2.2 的附件由 `release.yml` 在 GitHub 上构建、以草稿创建，审阅后发布。
-- 便携包的运行验收（启动、保存、强杀后恢复、从上一版本升级）见 [本机运行验收](../scripts/oat/README.md)；它不安装 MSI。
-- 未签名，未在干净 Windows 电脑验收 MSI 安装、升级与卸载；真实打印机、外部 OLE Server、DWG 与完整 DXF 兼容保持为单独的验证／开发项。
+- 运行验收见 [运行验收](../scripts/oat/README.md)：便携包的启动、保存、强杀后恢复与从 0.2.1 升级已在本机通过（两个版本）；MSI 的安装、升级与卸载由 `acceptance.yml` 在托管 runner 上验收，尚未在 GitHub 上实际运行。GitHub 上目前只有 0.2.2 一个已发布的 Release（更早的版本只剩标签），所以“从上一版本升级”的检查从 0.2.2 之后的版本开始才有对象；在那之前验收只做安装、修复、并存和卸载。
+- 未签名；真实打印机、外部 OLE Server、DWG 与完整 DXF 兼容保持为单独的验证／开发项。
 - 早期 `0.0.0.2` 的发布清单与验证记录保留在 [2026-10-03 验证](validation/2026-10-03/README.md)。

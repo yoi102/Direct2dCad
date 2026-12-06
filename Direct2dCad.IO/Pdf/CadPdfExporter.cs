@@ -41,12 +41,19 @@ public sealed record CadPdfExportOptions(
 
     /// <summary>Maximum expanded block references per exported PDF page; excess instances are skipped and reported.</summary>
     public long MaximumExpandedBlockInstances { get; init; } = CadExportGeometryHelper.MaximumExpandedBlockInstances;
+
+    /// <summary>
+    /// TrueType files searched in order for characters beyond the Basic Multilingual Plane; null for the Windows fonts
+    /// (<see cref="CadPdfExporter.DefaultFallbackFontFiles"/>).
+    /// </summary>
+    internal IReadOnlyList<string>? FallbackFontFiles { get; init; }
 }
 
 /// <summary>
 /// Zero-dependency, NativeAOT-safe vector PDF exporter supporting exact millimeter paper coordinates,
 /// multi-layout sheets, clipped layout viewports, cubic Bezier curves, even-odd fills, hatch patterns,
-/// alpha ExtGState, text (WinAnsi Helvetica plus non-embedded CJK fonts), raster images, dimensions, and nested
+/// alpha ExtGState, text (WinAnsi Helvetica plus non-embedded CJK fonts, and embedded subsets of system fonts for
+/// characters beyond the Basic Multilingual Plane), raster images, dimensions, and nested
 /// block references. Page content is streamed: memory stays at about one buffer whatever the drawing's size.
 /// </summary>
 public sealed class CadPdfExporter
@@ -75,6 +82,22 @@ public sealed class CadPdfExporter
                 : CadPdfHanFont.SimplifiedChinese;
         }
         return CadPdfHanFont.Japanese;
+    }
+
+    /// <summary>
+    /// Windows fonts that cover characters beyond the Basic Multilingual Plane, in the order they are tried: Meiryo, the
+    /// font text is drawn in on screen (JIS X 0213 ideographs), the emoji and symbol fonts, then the CJK Extension B
+    /// fonts, the one of the Han font's script first.
+    /// </summary>
+    internal static IReadOnlyList<string> DefaultFallbackFontFiles(CadPdfHanFont han)
+    {
+        var folder = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+        if (string.IsNullOrEmpty(folder))
+            return [];
+        string[] extensionB = han == CadPdfHanFont.TraditionalChinese ? ["mingliub.ttc", "simsunb.ttf"] : ["simsunb.ttf", "mingliub.ttc"];
+        return new[] { "meiryo.ttc", "seguiemj.ttf", "seguisym.ttf" }.Concat(extensionB).Append("seguihis.ttf")
+            .Select(name => Path.Combine(folder, name))
+            .ToArray();
     }
 
     public CadExportReport Export(
@@ -180,6 +203,14 @@ public sealed class CadPdfExporter
 
     private sealed record PdfPendingImage(int ObjectId, int? MaskId, CadImage? Image, CadExportRaster? Raster);
 
+    /// <summary>A fallback font embedded as a subset of the glyphs drawn from it, each with the character it draws.</summary>
+    private sealed class PdfEmbeddedFont(PdfTrueTypeFont font, int id)
+    {
+        public PdfTrueTypeFont Font { get; } = font;
+        public int Id { get; } = id;
+        public SortedDictionary<int, int> Glyphs { get; } = [];
+    }
+
     /// <summary>Writes objects with exact byte offsets; streams go straight to the output.</summary>
     private sealed class PdfFileWriter(
         Stream output,
@@ -192,6 +223,12 @@ public sealed class CadPdfExporter
         private readonly List<long> _offsets = [0];
         private readonly Dictionary<(int Fill, int Stroke), (string Name, int Id)> _extGStates = [];
         private readonly Dictionary<PdfFont, int> _fonts = [];
+        // Characters beyond the BMP: the fallback files are opened one by one as characters need them, and each one that
+        // gives a glyph becomes an embedded font.
+        private readonly List<PdfTrueTypeFont?> _fallbackFonts = [];
+        private readonly List<PdfEmbeddedFont> _embeddedFonts = [];
+        private readonly Dictionary<int, (int Font, int Glyph)?> _fallbackGlyphs = [];
+        private IReadOnlyList<string>? _fallbackFiles;
         private readonly Dictionary<CadGradientFillStyle, (string Name, int Id)> _gradientShadings =
             new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<(CadGradientFillStyle Gradient, int Opacity, string Box), (string Name, int Id)> _gradientMasks = [];
@@ -254,11 +291,13 @@ public sealed class CadPdfExporter
             }
 
             var resources = new StringBuilder("<< /ProcSet [/PDF /Text /ImageB /ImageC]");
-            if (builder.Fonts.Count > 0)
+            if (builder.Fonts.Count > 0 || builder.EmbeddedFonts.Count > 0)
             {
                 resources.Append(" /Font <<");
                 foreach (var font in builder.Fonts)
                     resources.Append(" /").Append(FontResourceName(font)).Append(' ').Append(FontId(font)).Append(" 0 R");
+                foreach (var index in builder.EmbeddedFonts)
+                    resources.Append(" /").Append(EmbeddedFontResourceName(index)).Append(' ').Append(EmbeddedFontId(index)).Append(" 0 R");
                 resources.Append(" >>");
             }
             if (builder.ExtGStates.Count > 0)
@@ -413,6 +452,40 @@ public sealed class CadPdfExporter
             return id;
         }
 
+        /// <summary>
+        /// The embedded font (by index) and glyph that draw <paramref name="codePoint"/>, from the first fallback font
+        /// that has it; null when none has.
+        /// </summary>
+        public (int Font, int Glyph)? FindFallbackGlyph(int codePoint)
+        {
+            if (_fallbackGlyphs.TryGetValue(codePoint, out var known))
+                return known;
+            _fallbackFiles ??= options.FallbackFontFiles ?? DefaultFallbackFontFiles(options.HanFont);
+            (int Font, int Glyph)? found = null;
+            for (var i = 0; i < _fallbackFiles.Count && found is null; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (i == _fallbackFonts.Count)
+                    _fallbackFonts.Add(PdfTrueTypeFont.TryOpen(_fallbackFiles[i]));
+                if (_fallbackFonts[i] is not { } font || !font.TryGetGlyph(codePoint, out var glyph))
+                    continue;
+                var index = _embeddedFonts.FindIndex(e => e.Font == font);
+                if (index < 0)
+                {
+                    index = _embeddedFonts.Count;
+                    _embeddedFonts.Add(new PdfEmbeddedFont(font, Reserve()));
+                }
+                _embeddedFonts[index].Glyphs.TryAdd(glyph, codePoint);
+                found = (index, glyph);
+            }
+            _fallbackGlyphs[codePoint] = found;
+            return found;
+        }
+
+        public int EmbeddedFontId(int index) => _embeddedFonts[index].Id;
+
+        public static string EmbeddedFontResourceName(int index) => "E" + (index + 1).ToString(CultureInfo.InvariantCulture);
+
         public PdfPendingImage? FindSharedImage(CadImage image) => _sharedImages.GetValueOrDefault(image);
 
         public PdfPendingImage AddImage(CadImage? image, CadExportRaster? raster, bool hasAlpha)
@@ -468,6 +541,75 @@ public sealed class CadPdfExporter
                         break;
                 }
             }
+            foreach (var embedded in _embeddedFonts)
+                WriteEmbeddedFont(embedded);
+        }
+
+        // A TrueType subset drawn by glyph id (Identity-H, so the CIDs are the glyph ids); its ToUnicode map gives each
+        // glyph back the character it stands for, as a surrogate pair, so copying and searching find it.
+        private void WriteEmbeddedFont(PdfEmbeddedFont embedded)
+        {
+            token.ThrowIfCancellationRequested();
+            var font = embedded.Font;
+            var glyphs = embedded.Glyphs;
+            var program = font.Subset(glyphs.Keys);
+            string Units(int value) => F(Math.Round(value * 1000.0 / font.UnitsPerEm));
+            var name = SubsetTag(glyphs.Keys) + "+" + font.PostScriptName;
+            var widths = string.Join(" ", glyphs.Keys.Select(glyph => $"{glyph} [{Units(font.Advance(glyph))}]"));
+            var descendantId = Reserve();
+            var descriptorId = Reserve();
+            var programId = Reserve();
+            var toUnicodeId = Reserve();
+            WriteObject(embedded.Id,
+                $"<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H " +
+                $"/DescendantFonts [{descendantId} 0 R] /ToUnicode {toUnicodeId} 0 R >>");
+            WriteObject(descendantId,
+                $"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} " +
+                "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> " +
+                $"/FontDescriptor {descriptorId} 0 R /CIDToGIDMap /Identity /DW 1000 /W [{widths}] >>");
+            WriteObject(descriptorId,
+                $"<< /Type /FontDescriptor /FontName /{name} /Flags 4 " +
+                $"/FontBBox [{Units(font.XMin)} {Units(font.YMin)} {Units(font.XMax)} {Units(font.YMax)}] /ItalicAngle 0 " +
+                $"/Ascent {Units(font.Ascent)} /Descent {Units(font.Descent)} /CapHeight {Units(font.Ascent)} /StemV 80 " +
+                $"/FontFile2 {programId} 0 R >>");
+            WriteStream(programId, $"/Length1 {program.Length} ", options.CompressStreams, stream => stream.Write(program));
+
+            var cmap = new StringBuilder(256 + glyphs.Count * 24);
+            cmap.Append("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n")
+                .Append("/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n")
+                .Append("/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n")
+                .Append("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
+            foreach (var chunk in glyphs.Chunk(100))
+            {
+                cmap.Append(chunk.Length).Append(" beginbfchar\n");
+                foreach (var (glyph, codePoint) in chunk)
+                {
+                    var units = char.ConvertFromUtf32(codePoint);
+                    cmap.Append(CultureInfo.InvariantCulture, $"<{glyph:X4}> <");
+                    foreach (var unit in units)
+                        cmap.Append(CultureInfo.InvariantCulture, $"{(int)unit:X4}");
+                    cmap.Append(">\n");
+                }
+                cmap.Append("endbfchar\n");
+            }
+            cmap.Append("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
+            var bytes = Encoding.ASCII.GetBytes(cmap.ToString());
+            WriteStream(toUnicodeId, "", options.CompressStreams, stream => stream.Write(bytes));
+        }
+
+        // Six capitals naming the subset (ISO 32000-1 §9.6.4), from the glyphs it holds.
+        private static string SubsetTag(IEnumerable<int> glyphs)
+        {
+            var hash = 2166136261u;
+            foreach (var glyph in glyphs)
+                hash = unchecked((hash ^ (uint)glyph) * 16777619u);
+            Span<char> tag = stackalloc char[6];
+            for (var i = 0; i < tag.Length; i++)
+            {
+                tag[i] = (char)('A' + hash % 26);
+                hash /= 26;
+            }
+            return new string(tag);
         }
 
         // Non-embedded CID fonts with the predefined Unicode (UCS-2) CMaps every PDF reader with Asian font support
@@ -771,6 +913,7 @@ public sealed class CadPdfExporter
 
         public List<PdfPendingImage> Images { get; } = [];
         public SortedSet<PdfFont> Fonts { get; } = [];
+        public SortedSet<int> EmbeddedFonts { get; } = [];
         public SortedDictionary<string, int> ExtGStates { get; } = new(StringComparer.Ordinal);
         public SortedDictionary<string, int> Shadings { get; } = new(StringComparer.Ordinal);
 
@@ -1175,11 +1318,13 @@ public sealed class CadPdfExporter
             _w.Op("ET Q\n"u8);
         }
 
+        // The font of a run: a PdfFont, or EmbeddedFont plus the index of an embedded fallback font.
+        private const int EmbeddedFont = 0x100;
+
         private void EmitTextRuns(string text, double fontSize, PdfFont latin, PdfFont han)
         {
             Span<byte> hex = stackalloc byte[4];
-            PdfFont? current = null;
-            var open = false;
+            var current = -1;
             for (var i = 0; i < text.Length; i++)
             {
                 var c = text[i];
@@ -1187,38 +1332,63 @@ public sealed class CadPdfExporter
                     c = ' ';
                 if (c < 0x20)
                     continue;
-                PdfFont font;
+                int font;
+                var code = (int)c;
                 byte latinCode = 0;
                 if (char.IsSurrogate(c))
                 {
-                    // UCS-2 CMaps reach only the Basic Multilingual Plane.
+                    // A pair is one character beyond the BMP, which the UCS-2 CMaps cannot reach: it is drawn by glyph id
+                    // from a system font that has it, and is '?' only when none has (or the surrogate is unpaired).
+                    (int Font, int Glyph)? fallback = null;
                     if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
-                        i++;
-                    font = latin;
-                    latinCode = (byte)'?';
+                    {
+                        var codePoint = char.ConvertToUtf32(c, text[++i]);
+                        // Tags and the ideographic variation selectors (U+E0000-U+E0FFF) are default-ignorable: nothing
+                        // is drawn for them, rather than a '?' after the character they qualify.
+                        if (codePoint is >= 0xE0000 and <= 0xE0FFF)
+                            continue;
+                        fallback = file.FindFallbackGlyph(codePoint);
+                    }
+                    if (fallback is { } found)
+                    {
+                        font = EmbeddedFont + found.Font;
+                        code = found.Glyph;
+                    }
+                    else
+                    {
+                        font = (int)latin;
+                        latinCode = (byte)'?';
+                    }
                 }
                 else if (TryEncodeWinAnsi(c, out latinCode))
                 {
-                    font = latin;
+                    font = (int)latin;
                 }
                 else
                 {
-                    font = ResolveCjkFont(c, han);
+                    font = (int)ResolveCjkFont(c, han);
                 }
 
                 if (current != font)
                 {
-                    if (open)
-                        _w.Op(IsLatin(current!.Value) ? ") Tj "u8 : "> Tj "u8);
-                    Fonts.Add(font);
-                    file.FontId(font);
+                    if (current >= 0)
+                        _w.Op(IsLatin(current) ? ") Tj "u8 : "> Tj "u8);
                     _w.Byte((byte)'/');
-                    _w.Op(FontResourceBytes[(int)font]);
+                    if (font >= EmbeddedFont)
+                    {
+                        EmbeddedFonts.Add(font - EmbeddedFont);
+                        _w.Op(Encoding.ASCII.GetBytes(PdfFileWriter.EmbeddedFontResourceName(font - EmbeddedFont)));
+                    }
+                    else
+                    {
+                        Fonts.Add((PdfFont)font);
+                        file.FontId((PdfFont)font);
+                        _w.Op(FontResourceBytes[font]);
+                    }
                     _w.Byte((byte)' ');
                     _w.Num(fontSize);
                     _w.Op(IsLatin(font) ? "Tf ("u8 : "Tf <"u8);
                     current = font;
-                    open = true;
                 }
 
                 if (IsLatin(font))
@@ -1229,18 +1399,19 @@ public sealed class CadPdfExporter
                 }
                 else
                 {
-                    ((int)c).TryFormat(hex, out _, "X4", CultureInfo.InvariantCulture);
+                    // A UCS-2 code for the CJK fonts, a glyph id for an embedded one.
+                    code.TryFormat(hex, out _, "X4", CultureInfo.InvariantCulture);
                     _w.Op(hex);
                 }
             }
-            if (open)
-                _w.Op(IsLatin(current!.Value) ? ") Tj"u8 : "> Tj"u8);
+            if (current >= 0)
+                _w.Op(IsLatin(current) ? ") Tj"u8 : "> Tj"u8);
         }
 
         private static readonly byte[][] FontResourceBytes =
             Enum.GetValues<PdfFont>().Select(static font => Encoding.ASCII.GetBytes(PdfFileWriter.FontResourceName(font))).ToArray();
 
-        private static bool IsLatin(PdfFont font) => font <= PdfFont.HelveticaBoldOblique;
+        private static bool IsLatin(int font) => font <= (int)PdfFont.HelveticaBoldOblique;
 
         /// <summary>Kana mark a text as Japanese and hangul as Korean; otherwise the option decides.</summary>
         private static PdfFont ResolveHanFont(string text, CadPdfHanFont preference)

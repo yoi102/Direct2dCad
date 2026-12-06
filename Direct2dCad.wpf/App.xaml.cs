@@ -32,6 +32,7 @@ public partial class App : System.Windows.Application
     public App()
     {
         WpfCrashLog.Install(Dispatcher);
+        Direct2dCad.ViewModels.Services.Platform.Diagnostics.CadDiagnosticLog.Install(ApplicationSettingsPathResolver.Resolve("logs"), "WPF");
         _bindingDiagnostics = WpfBindingDiagnostics.StartFromEnvironment();
         var culture = new System.Globalization.CultureInfo(System.Globalization.CultureInfo.CurrentCulture.Name);
         Thread.CurrentThread.CurrentCulture = culture;

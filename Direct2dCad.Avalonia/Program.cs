@@ -21,6 +21,7 @@ internal static class Program
 #endif
             // The windowless MCP stdio bridge forwards to the desktop instance; it never starts Avalonia.
             if (Mcp.Stdio.CadMcpStdioBridge.IsRequested(args)) return Mcp.Stdio.CadMcpStdioBridge.Run(args);
+            Services.AppCrashLog.InstallRunningLog();
 #if SMOKE_TESTS
             if (args.Contains("--smoke-test-headless")) return BuildAvaloniaApp(headless: true).StartWithClassicDesktopLifetime(args);
 #endif

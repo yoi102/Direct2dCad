@@ -71,11 +71,59 @@ public sealed class DxfTextAndHatchFidelityTests(ITestOutputHelper output)
         var offset = new CadPointD(100, 200) - text.Position;
         var cos = Math.Cos(text.RotationRadians);
         var sin = Math.Sin(text.RotationRadians);
-        var blockWidth = 4 * height * .6; // The import's width estimate: 0.6 heights a character.
+        var blockWidth = 4 * .6 * CadText.FontSizeScale * height; // The import's width estimate: 0.6 em a Latin letter.
         var blockHeight = 5 * height * LinePitch;
         Assert.Equal(across * blockWidth, offset.X * cos + offset.Y * sin, 9);
         Assert.Equal(up * blockHeight, offset.Y * cos - offset.X * sin, 9);
     }
+
+    [Theory]
+    [InlineData(8, .5, "")]
+    [InlineData(9, 1, "")]
+    [InlineData(8, .5, "41\n100\n")]
+    [InlineData(9, 1, "41\n100\n")]
+    public async Task CentredAndRightAlignedMTextUseTheWidthOfGroup42(int attachment, double across, string rectangle)
+    {
+        // Group 42 is the width the writer laid the text out at. The reference rectangle (41) does not move a line
+        // justified inside it by the attachment point.
+        var text = await ImportMTextAsync(attachment, "ABC", rectangle + "42\n12.5\n");
+
+        Assert.Equal(100 - across * 12.5, text.Position.X, 9);
+        Assert.Equal(200, text.Position.Y, 9);
+    }
+
+    [Theory]
+    [InlineData(8, .5, "")]
+    [InlineData(9, 1, "")]
+    [InlineData(8, .5, "41\n100\n")]
+    [InlineData(9, 1, "41\n100\n")]
+    public async Task CentredAndRightAlignedMTextWithoutGroup42CountWideCharactersAsAWholeEm(int attachment, double across, string rectangle)
+    {
+        // The renderer draws imported text in Meiryo at an em of CadText.FontSizeScale heights: kana and ideographs (one
+        // of them a surrogate pair) advance a whole em, Latin letters about 0.6.
+        const double em = 2.5 * CadText.FontSizeScale;
+        foreach (var (content, ems) in new[] { ("ABCD", 2.4), ("漢字かな", 4.0), ("AB𠮟る", 3.2) })
+        {
+            var text = await ImportMTextAsync(attachment, content, rectangle);
+
+            Assert.Equal(content, text.Text);
+            Assert.Equal(100 - across * ems * em, text.Position.X, 9);
+        }
+    }
+
+    [Fact]
+    public async Task RightAlignedTextCountsWideCharactersAndItsWidthFactor()
+    {
+        var entities = "0\nTEXT\n8\n0\n10\n0\n20\n0\n30\n0\n11\n50\n21\n10\n31\n0\n40\n2.5\n41\n2\n72\n2\n1\n漢字\n";
+
+        var text = Assert.Single((await ImportAsync(Dxf(entities))).Document.Entities.Values.OfType<CadText>());
+
+        Assert.Equal(50 - 2 * 2.5 * CadText.FontSizeScale * 2, text.Position.X, 9);
+    }
+
+    private static async Task<CadText> ImportMTextAsync(int attachment, string content, string groups) =>
+        Assert.Single((await ImportAsync(Dxf($"0\nMTEXT\n8\n0\n10\n100\n20\n200\n30\n0\n40\n2.5\n71\n{attachment}\n{groups}1\n{content}\n")))
+            .Document.Entities.Values.OfType<CadText>());
 
     [Fact]
     public async Task MTextRotationComesFromWhicheverOfAngleAndDirectionIsLast()

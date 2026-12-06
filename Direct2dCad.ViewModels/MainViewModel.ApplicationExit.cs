@@ -27,7 +27,7 @@ public partial class MainViewModel
     {
         // Copies left behind are offered at the next start; failing to delete them must not keep the window open.
         try { await CompleteRecoverySessionAsync(); }
-        catch (Exception exception) { System.Diagnostics.Debug.WriteLine($"Recovery cleanup at exit failed: {exception}"); }
+        catch (Exception exception) { System.Diagnostics.Trace.TraceWarning($"Recovery cleanup at exit failed: {exception}"); }
         await ShutdownServicesAsync();
     }
 

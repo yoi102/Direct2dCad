@@ -124,6 +124,39 @@ public sealed class RegionBooleanTests
         var x = d.AddRectangle(CadRectD.FromLTRB(0, 0, 10, 10)); var y = d.AddRectangle(CadRectD.FromLTRB(10, 10, 20, 20));
         Assert.Equal(2, CadRegionBoolean.Compute([x, y], CadBooleanOperation.Union).Count);
     }
+    [Theory]
+    [InlineData(0d, 1.2, 1d)]
+    [InlineData(0d, 1.5, -1d)]
+    [InlineData(1e6, 1.5, 1d)]
+    [InlineData(1e6, 1.2, -1d)]
+    public void VertexBetweenOneAndFourTolerancesFromAnEdgeClosesEveryResult(double origin, double tolerances, double side)
+    {
+        // The triangle's tip lies 1.2-1.5 tolerances outside (side 1) or inside (side -1) the square's right edge.
+        // Cutting accepts it as a node on that edge at 4x tolerance, so tracing must join it at 4x too.
+        var tip = CadGeometryTolerance.For(origin + 20) * tolerances * side;
+        CadRegionContour Polygon(params (double X, double Y)[] xy)
+        {
+            var points = xy.Select(p => new CadPointD(origin + p.X, origin + p.Y)).ToArray();
+            return new(points.Select((p, i) => CadPlanarPrimitive.Line(p, points[(i + 1) % points.Length])));
+        }
+        var square = Polygon((0, 0), (10, 0), (10, 10), (0, 10));
+        var triangle = Polygon((10 + tip, 5), (20, 0), (5, 8));
+        // The triangle (area 2.5) overlaps the square in the triangle (10,5), (5,8), (10,16/3).
+        var overlap = 5.0 / 6;
+        foreach (var (operation, area) in new[]
+        {
+            (CadBooleanOperation.Union, 100 + 2.5 - overlap),
+            (CadBooleanOperation.Intersection, overlap),
+            (CadBooleanOperation.Difference, 100 - overlap)
+        })
+        {
+            var contours = CadRegionBoolean.Compute([[square], [triangle]], operation);
+            var contour = Assert.Single(contours);
+            Assert.All(contour.Edges.Select((e, i) => (e, next: contour.Edges[(i + 1) % contour.Edges.Count])),
+                pair => Assert.True(CadGeometryTolerance.Coincident(pair.e.End, pair.next.Start)));
+            Assert.Equal(area, contour.SignedArea, 1e-4);
+        }
+    }
     [Fact]
     public void RejectOpenUnsupportedAndSelfIntersectingInputs()
     {

@@ -74,13 +74,22 @@ internal static partial class NativeSmoke
         {
             "StatusViewSettingsPanel", "PolarAngleInput", "SnapToleranceInput", "EndpointSnapToggle", "MidpointSnapToggle", "CenterSnapToggle",
             "IntersectionSnapToggle", "PerpendicularSnapToggle", "TangentSnapToggle", "QuadrantSnapToggle", "NearestSnapToggle",
-            "OriginMarkerSelector", "SnapMarkerSelector", "BackgroundColorPicker"
+            "OriginMarkerSelector", "SnapMarkerSelector", "BackgroundColorPicker", "CloseViewSettingsButton"
         };
         foreach (var id in detailIds)
         {
             var count = CountId(panel.GetLogicalDescendants().Prepend(panel), id);
             Assert(count == 1, $"Status details automation id {id} appears {count} times.");
         }
+        // Its close button closes it, as WPF's popup's does.
+        var flyout = (Flyout)details.Flyout!;
+        flyout.ShowAt(details);
+        await IdleAsync();
+        Assert(flyout.IsOpen, "The status details flyout did not open.");
+        panel.GetLogicalDescendants().OfType<Button>().Single(b => AutomationProperties.GetAutomationId(b) == "CloseViewSettingsButton")
+            .RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await IdleAsync();
+        Assert(!flyout.IsOpen, "The status details close button did not close its flyout.");
         foreach (var id in new[] { "MainStatusBarSurface", "CurrentToolStatusText", "ShowDrawingAssistantButton", "ActiveDrawingLayerSelector" })
         {
             var count = CountId(window.GetVisualDescendants(), id);

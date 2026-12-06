@@ -391,7 +391,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             // Best effort: process exit releases the listener anyway, so a failed stop must not
             // keep the confirmed exit from completing.
-            System.Diagnostics.Debug.WriteLine($"MCP shutdown failed: {exception}");
+            System.Diagnostics.Trace.TraceWarning($"MCP shutdown failed: {exception}");
         }
     }
 

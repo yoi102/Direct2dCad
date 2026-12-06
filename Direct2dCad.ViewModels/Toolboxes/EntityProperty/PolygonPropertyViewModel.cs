@@ -1,5 +1,4 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 
@@ -65,8 +64,8 @@ public partial class TransientPolygonPropertyViewModel : EntityPropertyViewModel
         try
         {
             RefreshDrawingLayerOptions(_documentViewModel);
-            RefreshFillStyleOptions(_documentViewModel.DrawingDefaults.PolygonFillStyleId);
-            FillColor = CirclePropertyViewModel.ResolveFillColor(_documentViewModel.CadEditor.Document, _documentViewModel.DrawingDefaults.PolygonFillStyleId);
+            RefreshFillStyleOptions(_documentViewModel.DrawingDefaults.PolygonFill);
+            FillColor = CirclePropertyViewModel.ResolveFillColor(_documentViewModel.DrawingDefaults.PolygonFill);
             StrokeColor = _documentViewModel.DrawingDefaults.PolygonStrokeColor;
             UseByLayerColor = _documentViewModel.DrawingDefaults.PolygonUseLayerColor;
             LineWeight = _documentViewModel.DrawingDefaults.PolygonLineWeight;
@@ -87,8 +86,7 @@ public partial class TransientPolygonPropertyViewModel : EntityPropertyViewModel
         if (_isRefreshing || value is null)
             return;
 
-        _documentViewModel.DrawingDefaults.PolygonFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(
-            _documentViewModel.CadEditor.Document, value, FillColor);
+        _documentViewModel.DrawingDefaults.PolygonFill = CirclePropertyViewModel.ChooseFill(value, FillColor);
     }
 
     partial void OnFillColorChanged(CadColor value)
@@ -96,10 +94,7 @@ public partial class TransientPolygonPropertyViewModel : EntityPropertyViewModel
         if (_isRefreshing || !CirclePropertyViewModel.SupportsFillColor(SelectedFillStyleOption))
             return;
 
-        _documentViewModel.DrawingDefaults.PolygonFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(
-            _documentViewModel.CadEditor.Document,
-            SelectedFillStyleOption,
-            value);
+        _documentViewModel.DrawingDefaults.PolygonFill = CirclePropertyViewModel.ChooseFill(SelectedFillStyleOption, value);
     }
 
     partial void OnStrokeColorChanged(CadColor value)
@@ -154,11 +149,11 @@ public partial class TransientPolygonPropertyViewModel : EntityPropertyViewModel
         _documentViewModel.DrawingDefaults.PolygonIsVisible = value;
     }
 
-    private void RefreshFillStyleOptions(StyleId? selectedStyleId)
+    private void RefreshFillStyleOptions(FillStyleChoice? fill)
     {
-        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, selectedStyleId);
+        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, fill);
         OnPropertyChanged(nameof(FillStyleOptions));
-        SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, selectedStyleId);
+        SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, fill);
         OnPropertyChanged(nameof(FillColorControlsEnabled));
     }
 

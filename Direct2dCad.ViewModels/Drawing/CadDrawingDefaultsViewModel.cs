@@ -25,14 +25,14 @@ public sealed class CadDrawingDefaultsViewModel : ObservableObject, ICadDrawingD
     private int _polylineZIndex;
     private bool _polylineIsVisible = true;
     private bool _polylineClosed;
-    private StyleId? _polylineFillStyleId;
+    private FillStyleChoice? _polylineFill;
     private CadColor _polygonStrokeColor = CadColor.Green;
     private bool _polygonUseLayerColor = true;
     private double _polygonLineWeight = CadLineWeight.Default.Value;
     private bool _polygonUseLayerLineWeight = true;
     private int _polygonZIndex;
     private bool _polygonIsVisible = true;
-    private StyleId? _polygonFillStyleId;
+    private FillStyleChoice? _polygonFill;
     private CadColor _splineStrokeColor = CadColor.Green;
     private bool _splineUseLayerColor = true;
     private double _splineLineWeight = CadLineWeight.Default.Value;
@@ -40,28 +40,28 @@ public sealed class CadDrawingDefaultsViewModel : ObservableObject, ICadDrawingD
     private int _splineZIndex;
     private bool _splineIsVisible = true;
     private bool _splineClosed;
-    private StyleId? _splineFillStyleId;
+    private FillStyleChoice? _splineFill;
     private CadColor _circleStrokeColor = CadColor.Green;
     private bool _circleUseLayerColor = true;
     private double _circleLineWeight = CadLineWeight.Default.Value;
     private bool _circleUseLayerLineWeight = true;
     private int _circleZIndex;
     private bool _circleIsVisible = true;
-    private StyleId? _circleFillStyleId;
+    private FillStyleChoice? _circleFill;
     private CadColor _ellipseStrokeColor = CadColor.Green;
     private bool _ellipseUseLayerColor = true;
     private double _ellipseLineWeight = CadLineWeight.Default.Value;
     private bool _ellipseUseLayerLineWeight = true;
     private int _ellipseZIndex;
     private bool _ellipseIsVisible = true;
-    private StyleId? _ellipseFillStyleId;
+    private FillStyleChoice? _ellipseFill;
     private CadColor _rectangleStrokeColor = CadColor.Green;
     private bool _rectangleUseLayerColor = true;
     private double _rectangleLineWeight = CadLineWeight.Default.Value;
     private bool _rectangleUseLayerLineWeight = true;
     private int _rectangleZIndex;
     private bool _rectangleIsVisible = true;
-    private StyleId? _rectangleFillStyleId;
+    private FillStyleChoice? _rectangleFill;
     private double _rectangleCornerRadiusX;
     private double _rectangleCornerRadiusY;
     private string _text = "Text";
@@ -232,10 +232,10 @@ public sealed class CadDrawingDefaultsViewModel : ObservableObject, ICadDrawingD
         set => SetDrawingSetting(ref _polylineClosed, value);
     }
 
-    public StyleId? PolylineFillStyleId
+    public FillStyleChoice? PolylineFill
     {
-        get => _polylineFillStyleId;
-        set => SetDrawingSetting(ref _polylineFillStyleId, value);
+        get => _polylineFill;
+        set => SetDrawingSetting(ref _polylineFill, value);
     }
 
     public CadColor PolygonStrokeColor
@@ -274,10 +274,10 @@ public sealed class CadDrawingDefaultsViewModel : ObservableObject, ICadDrawingD
         set => SetDrawingSetting(ref _polygonIsVisible, value);
     }
 
-    public StyleId? PolygonFillStyleId
+    public FillStyleChoice? PolygonFill
     {
-        get => _polygonFillStyleId;
-        set => SetDrawingSetting(ref _polygonFillStyleId, value);
+        get => _polygonFill;
+        set => SetDrawingSetting(ref _polygonFill, value);
     }
 
     public CadColor SplineStrokeColor
@@ -322,10 +322,10 @@ public sealed class CadDrawingDefaultsViewModel : ObservableObject, ICadDrawingD
         set => SetDrawingSetting(ref _splineClosed, value);
     }
 
-    public StyleId? SplineFillStyleId
+    public FillStyleChoice? SplineFill
     {
-        get => _splineFillStyleId;
-        set => SetDrawingSetting(ref _splineFillStyleId, value);
+        get => _splineFill;
+        set => SetDrawingSetting(ref _splineFill, value);
     }
 
     public CadColor CircleStrokeColor
@@ -364,10 +364,10 @@ public sealed class CadDrawingDefaultsViewModel : ObservableObject, ICadDrawingD
         set => SetDrawingSetting(ref _circleIsVisible, value);
     }
 
-    public StyleId? CircleFillStyleId
+    public FillStyleChoice? CircleFill
     {
-        get => _circleFillStyleId;
-        set => SetDrawingSetting(ref _circleFillStyleId, value);
+        get => _circleFill;
+        set => SetDrawingSetting(ref _circleFill, value);
     }
 
     public CadColor EllipseStrokeColor
@@ -406,10 +406,10 @@ public sealed class CadDrawingDefaultsViewModel : ObservableObject, ICadDrawingD
         set => SetDrawingSetting(ref _ellipseIsVisible, value);
     }
 
-    public StyleId? EllipseFillStyleId
+    public FillStyleChoice? EllipseFill
     {
-        get => _ellipseFillStyleId;
-        set => SetDrawingSetting(ref _ellipseFillStyleId, value);
+        get => _ellipseFill;
+        set => SetDrawingSetting(ref _ellipseFill, value);
     }
 
     public CadColor RectangleStrokeColor
@@ -448,10 +448,10 @@ public sealed class CadDrawingDefaultsViewModel : ObservableObject, ICadDrawingD
         set => SetDrawingSetting(ref _rectangleIsVisible, value);
     }
 
-    public StyleId? RectangleFillStyleId
+    public FillStyleChoice? RectangleFill
     {
-        get => _rectangleFillStyleId;
-        set => SetDrawingSetting(ref _rectangleFillStyleId, value);
+        get => _rectangleFill;
+        set => SetDrawingSetting(ref _rectangleFill, value);
     }
 
     public double RectangleCornerRadiusX
@@ -532,12 +532,15 @@ public sealed class CadDrawingDefaultsViewModel : ObservableObject, ICadDrawingD
         set => SetDrawingSetting(ref _textStyleId, value);
     }
 
-    /// <summary>The fill and text styles new entities are drawn with; PURGE keeps them.</summary>
+    /// <summary>
+    /// The text style and the styles the fill choices were made from (a gradient or imported hatch cannot be made
+    /// again from the choice alone) that new entities are drawn with; PURGE keeps them.
+    /// </summary>
     public IEnumerable<StyleId> StyleIds =>
         new[]
         {
-            _polylineFillStyleId, _polygonFillStyleId, _splineFillStyleId, _circleFillStyleId,
-            _ellipseFillStyleId, _rectangleFillStyleId, _textStyleId
+            _polylineFill?.Option.Id, _polygonFill?.Option.Id, _splineFill?.Option.Id, _circleFill?.Option.Id,
+            _ellipseFill?.Option.Id, _rectangleFill?.Option.Id, _textStyleId
         }.Where(id => id.HasValue).Select(id => id!.Value);
 
     public CadColor ArcStrokeColor

@@ -308,9 +308,29 @@ public sealed class CadPrintService : ICadPrintService
                Math.Abs(candidateHeight - expectedHeight) < 0.5;
     }
 
-    private static string FormatPaperSize(PageMediaSize size)
+    /// <summary>
+    /// The paper list the preview shows once the printer driver's own dialog chose <paramref name="chosen"/>, and the
+    /// paper it selects: the printer's matching size, else an entry for the driver's custom size after the printer's
+    /// sizes. The list used to keep showing the previous paper while the custom one printed, and choosing that paper
+    /// again changed nothing; a printer size chosen afterwards now prints that size instead.
+    /// </summary>
+    internal static (IReadOnlyList<CadPaperSizeChoice> Papers, CadPaperSizeChoice Selected) ListDriverPaper(
+        IReadOnlyList<CadPaperSizeChoice> papers, PageMediaSize chosen)
     {
-        var name = size.PageMediaSizeName?.ToString() ?? Strings.CustomPaperSize;
+        if (papers.FirstOrDefault(paper => IsSamePaperSize(paper.MediaSize, chosen)) is { } listed)
+            return (papers, listed);
+
+        var custom = new CadPaperSizeChoice(
+            chosen, FormatPaperSize(chosen, Strings.CustomPaperSize), chosen.Width ?? 0, chosen.Height ?? 0, IsDefault: false)
+        {
+            IsDriverCustom = true
+        };
+        return ([.. papers, custom], custom);
+    }
+
+    private static string FormatPaperSize(PageMediaSize size, string? name = null)
+    {
+        name ??= size.PageMediaSizeName?.ToString() ?? Strings.CustomPaperSize;
         if (size.Width is not { } width || size.Height is not { } height)
             return name;
 

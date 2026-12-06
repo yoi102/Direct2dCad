@@ -29,6 +29,7 @@
       <ComponentGroupRef Id="ApplicationFiles" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="DrawingFileAssociation" />
     </Feature>
 
     <DirectoryRef Id="ApplicationProgramsFolder">
@@ -41,6 +42,19 @@
                   Icon="Direct2dCadIcon" />
         <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
         <RegistryValue Root="HKLM" Key="Software\Direct2dCad" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- .d2cad files list this edition under "Open with", and the program opens a drawing passed as its argument.
+         The extension's default program is left to Windows and the user, so both editions can be installed side by
+         side and removing one leaves the other registered. -->
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="DrawingFileAssociation" Guid="EFDC3623-9D83-4B2B-A433-3BDB25DF5AAB">
+        <RegistryValue Root="HKLM" Key="Software\Classes\Direct2dCad.Drawing.Wpf" Value="Direct2dCad drawing" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Direct2dCad.Drawing.Wpf\DefaultIcon" Value="&quot;[INSTALLFOLDER]Direct2dCad.exe&quot;,0" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Direct2dCad.Drawing.Wpf\shell\open\command" Value="&quot;[INSTALLFOLDER]Direct2dCad.exe&quot; &quot;%1&quot;" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\.d2cad\OpenWithProgids" Name="Direct2dCad.Drawing.Wpf" Value="" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\Direct2dCad.exe\SupportedTypes" Name=".d2cad" Value="" Type="string" />
       </Component>
     </DirectoryRef>
 

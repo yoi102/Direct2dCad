@@ -8,11 +8,53 @@ Entries before 0.2.1 are summarized from the release commits.
 
 ### Added
 
-- Operational acceptance run for portable packages (`scripts/oat/Invoke-LocalOat.ps1`): starts the WPF or Avalonia
-  package from an isolated folder with its own settings and recovery directories, drives it over MCP, kills it with
-  unsaved edits and checks the recovery copy, and with `-PreviousPackage` checks that a drawing, a recovery copy and a
-  preference left by the previous release survive the upgrade. It installs nothing and needs no input.
+- Operational acceptance (`scripts/oat/`, `.github/workflows/acceptance.yml`). `Invoke-LocalOat.ps1` runs the WPF or
+  Avalonia portable package from an isolated folder over MCP: save, kill with unsaved edits and recover, open a drawing
+  passed on the command line, and with `-PreviousPackage` check that a drawing, a recovery copy and a preference left
+  by the previous release survive the upgrade. `Test-MsiLifecycle.ps1` installs the previous release's MSI, upgrades,
+  checks that a downgrade is refused, repairs a deleted file, installs the other edition beside it and uninstalls,
+  checking shortcuts, registry values, the file association and that user settings and drawings stay. The release
+  workflow runs both on a clean runner and creates the draft release only if they pass.
+- A running log, `logs/app-yyyyMMdd.log` beside the settings (WPF `%APPDATA%\Direct2dCad\logs`, Avalonia
+  `%LOCALAPPDATA%\Direct2dCad\Avalonia\logs`): each start and exit, failed operations shown to the user with the full
+  exception, settings repairs, MCP problems and Direct2D failures. Kept 14 days, at most 8 MB a day. Crash logs stay
+  separate. Recovery cleanup and MCP shutdown failures, which used `Debug.WriteLine` and so vanished from release
+  builds, now reach it.
+- Both MSIs list their edition under "Open with" for `.d2cad` files; double-clicking a drawing opens it. The default
+  program is left to Windows and the user, so both editions can stay installed side by side.
+- CodeQL analysis of the C# sources and workflows, Dependabot updates for GitHub Actions and NuGet packages, and a
+  security policy (`SECURITY.md`).
+- Weekly checks: the local package lifecycle (install, upgrade, rollback, tamper rejection, uninstall) and,
+  experimentally and without failing the run, the UI automation suite on a hosted runner.
 
+### Fixed
+
+- A drawing saved from a new document kept the tab title "Untitled" for good, also when opened later; every recovery
+  copy was named "Untitled". A drawing whose name the program chose (a new drawing, a template, the sample, a recovery
+  copy, or the file it was last saved to) now takes the name of the file it is saved to or opened from; a name the user
+  typed is kept. The tab tooltip shows the file's path.
+- The weekly mutation-testing job ran out of time (45 minutes) after more Commands tests were added; it now has 90.
+- `Test-LocalPackage.ps1` and `Build-LocalPackage.ps1` needed PowerShell 7 (`pwsh`); they now also run on Windows
+  PowerShell 5.1.
+- Choosing a fill style or fill colour as the drawing default in the property panel created styles and hatch patterns
+  in the drawing outside undo, so every colour tried stayed in the saved file. The panel now only records the choice;
+  the style is found or created when a shape is drawn, in the same undo step as the shape.
+- WPF print preview: when the printer driver's own dialog chose a paper the printer does not list, the paper list kept
+  showing the previous paper while the custom one printed. The list now shows and selects a "Custom (W × H mm)" entry,
+  and choosing a listed paper afterwards prints that paper.
+- After a graphics device recovered but its frames kept failing, the render host recreated the device in a tight loop.
+  From the second consecutive failure it now waits 250 ms, doubling up to 5 s, until a frame draws, and the running log
+  records the device loss, the backoff and the recovery.
+- PDF export drew characters outside the Basic Multilingual Plane (emoji, CJK Extension B and later) as "?". They are
+  now drawn with the first installed font that has them (Meiryo, Segoe UI Emoji, Segoe UI Symbol, SimSun-ExtB,
+  MingLiU-ExtB, Segoe UI Historic), embedded as a subset with a mapping for copy and search; "?" remains only when no
+  font has the character.
+- DXF import placed centred and right-aligned MTEXT using a width of 0.6 × height per character. It now uses the
+  entity's actual width (group 42) when present, and otherwise estimates per character (full-width characters one em,
+  others about 0.47 em). TEXT alignment uses the same estimate and its width factor.
+- Region booleans cut at four times the tolerance but traced contours at one, so a vertex 1-4 tolerances from an edge
+  could leave a result that "could not close". Tracing now uses the same tolerance and closes the small gaps it bridges.
+- Avalonia: the view-details flyout has the close button (`CloseViewSettingsButton`) the WPF host has.
 ## [0.2.2] - 2026-12-06
 
 Hardening after 0.2.1: a review of rendering, files, editing, the AI assistant, MCP and the tool layer.

@@ -29,6 +29,7 @@
       <ComponentGroupRef Id="ApplicationFiles" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="DrawingFileAssociation" />
     </Feature>
 
     <DirectoryRef Id="ApplicationProgramsFolder">
@@ -41,6 +42,19 @@
                   Icon="Direct2dCadAvaloniaIcon" />
         <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
         <RegistryValue Root="HKLM" Key="Software\Direct2dCad\Avalonia" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- .d2cad files list this edition under "Open with", and the program opens a drawing passed as its argument.
+         The extension's default program is left to Windows and the user, so both editions can be installed side by
+         side and removing one leaves the other registered. -->
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="DrawingFileAssociation" Guid="0ACB1250-9654-4DED-8B86-148AD0F20E80">
+        <RegistryValue Root="HKLM" Key="Software\Classes\Direct2dCad.Drawing.Avalonia" Value="Direct2dCad drawing (Avalonia)" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Direct2dCad.Drawing.Avalonia\DefaultIcon" Value="&quot;[INSTALLFOLDER]Direct2dCad.Avalonia.exe&quot;,0" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Direct2dCad.Drawing.Avalonia\shell\open\command" Value="&quot;[INSTALLFOLDER]Direct2dCad.Avalonia.exe&quot; &quot;%1&quot;" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\.d2cad\OpenWithProgids" Name="Direct2dCad.Drawing.Avalonia" Value="" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\Direct2dCad.Avalonia.exe\SupportedTypes" Name=".d2cad" Value="" Type="string" />
       </Component>
     </DirectoryRef>
 

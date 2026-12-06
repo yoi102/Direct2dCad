@@ -467,9 +467,8 @@ public partial class TransientRectanglePropertyViewModel : EntityPropertyViewMod
         try
         {
             RefreshDrawingLayerOptions(_documentViewModel);
-            RefreshFillStyleOptions(_documentViewModel.DrawingDefaults.RectangleFillStyleId);
-            FillColor = CirclePropertyViewModel.ResolveFillColor(
-                _documentViewModel.CadEditor.Document, _documentViewModel.DrawingDefaults.RectangleFillStyleId);
+            RefreshFillStyleOptions(_documentViewModel.DrawingDefaults.RectangleFill);
+            FillColor = CirclePropertyViewModel.ResolveFillColor(_documentViewModel.DrawingDefaults.RectangleFill);
             StrokeColor = _documentViewModel.DrawingDefaults.RectangleStrokeColor;
             UseByLayerColor = _documentViewModel.DrawingDefaults.RectangleUseLayerColor;
             LineWeight = _documentViewModel.DrawingDefaults.RectangleLineWeight;
@@ -492,8 +491,7 @@ public partial class TransientRectanglePropertyViewModel : EntityPropertyViewMod
         if (_isRefreshing || value is null)
             return;
 
-        _documentViewModel.DrawingDefaults.RectangleFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(
-            _documentViewModel.CadEditor.Document, value, FillColor);
+        _documentViewModel.DrawingDefaults.RectangleFill = CirclePropertyViewModel.ChooseFill(value, FillColor);
     }
 
     partial void OnFillColorChanged(CadColor value)
@@ -501,10 +499,7 @@ public partial class TransientRectanglePropertyViewModel : EntityPropertyViewMod
         if (_isRefreshing || !CirclePropertyViewModel.SupportsFillColor(SelectedFillStyleOption))
             return;
 
-        _documentViewModel.DrawingDefaults.RectangleFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(
-            _documentViewModel.CadEditor.Document,
-            SelectedFillStyleOption,
-            value);
+        _documentViewModel.DrawingDefaults.RectangleFill = CirclePropertyViewModel.ChooseFill(SelectedFillStyleOption, value);
     }
 
     partial void OnStrokeColorChanged(CadColor value)
@@ -579,11 +574,11 @@ public partial class TransientRectanglePropertyViewModel : EntityPropertyViewMod
         _documentViewModel.DrawingDefaults.RectangleIsVisible = value;
     }
 
-    private void RefreshFillStyleOptions(StyleId? selectedStyleId)
+    private void RefreshFillStyleOptions(FillStyleChoice? fill)
     {
-        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, selectedStyleId);
+        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, fill);
         OnPropertyChanged(nameof(FillStyleOptions));
-        SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, selectedStyleId);
+        SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, fill);
         OnPropertyChanged(nameof(FillColorControlsEnabled));
     }
 

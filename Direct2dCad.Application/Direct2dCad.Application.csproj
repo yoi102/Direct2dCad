@@ -11,6 +11,7 @@
     <ProjectReference Include="..\Direct2dCad.Lang\Direct2dCad.Lang.csproj" />
     <PackageReference Include="MessagePipe" />
     <InternalsVisibleTo Include="Direct2dCad.ViewModels" />
+    <InternalsVisibleTo Include="Direct2dCad.ViewModels.Services" />
     <InternalsVisibleTo Include="Direct2dCad.ViewModels.Tests" />
     <InternalsVisibleTo Include="Direct2dCad.Application.Tests" />
   </ItemGroup>

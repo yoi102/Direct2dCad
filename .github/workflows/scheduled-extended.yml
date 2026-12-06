@@ -1,7 +1,7 @@
 name: Scheduled extended checks
 # Weekly coverage of what pull request CI does not run: the NativeAOT Avalonia publish and its headless smoke,
-# mutation testing of Direct2dCad.Commands, the Scale and Perf test categories, the generated-views check and the
-# architecture check.
+# mutation testing of Direct2dCad.Commands, the Scale and Perf test categories, the generated-views check, the
+# architecture check, the local package lifecycle and (experimental) the UI automation suite on a hosted runner.
 on:
   schedule:
     # Saturdays 18:00 UTC (Sundays 03:00 JST).
@@ -51,8 +51,9 @@ jobs:
   mutation-commands:
     name: Mutation testing (Direct2dCad.Commands)
     runs-on: windows-latest
-    # About 2-4 minutes locally at concurrency 12; a hosted runner has 4 cores.
-    timeout-minutes: 45
+    # About 2-4 minutes locally at concurrency 12. A hosted runner has 4 cores: about 25 minutes on 2026-11-28, and the
+    # 2026-12-05 run passed 45 minutes after more Commands tests were added, so the budget is 90.
+    timeout-minutes: 90
     # No ContinuousIntegrationBuild here: it turns warnings into errors, and Stryker would discard every mutant whose
     # mutated code merely warns (unreachable code and the like) as a compile error.
     steps:
@@ -156,3 +157,68 @@ jobs:
         run: |
           ./scripts/testing/Test-Architecture.ps1 -RepositoryRoot .
           ./scripts/testing/Test-ArchitectureGuard.ps1
+
+  local-package-lifecycle:
+    name: Local package install, upgrade, rollback and uninstall
+    runs-on: windows-latest
+    # Two self-contained WPF publishes (a few minutes each) and the lifecycle script, which installs into its own
+    # results folder and never touches Program Files.
+    timeout-minutes: 45
+    env:
+      ContinuousIntegrationBuild: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+      - name: Build two local packages and run the lifecycle
+        shell: pwsh
+        run: |
+          . ./scripts/delivery/ReleaseVersion.ps1
+          $version = [version](Get-RepositoryReleaseVersion (Get-Location).Path)
+          $upgrade = "$($version.Major).$($version.Minor).$($version.Build + 1)"
+          ./scripts/delivery/Build-LocalPackage.ps1 -OutputDirectory TestResults/local-package -Version $version.ToString()
+          ./scripts/delivery/Build-LocalPackage.ps1 -OutputDirectory TestResults/upgrade-package -Version $upgrade
+          ./scripts/delivery/Test-LocalPackage.ps1 -PackageDirectory TestResults/local-package -UpgradePackageDirectory TestResults/upgrade-package -ResultsDirectory TestResults/package-lifecycle
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: local-package-lifecycle
+          path: TestResults/package-lifecycle
+          if-no-files-found: ignore
+
+  ui-automation:
+    name: UI automation on a hosted runner (experimental)
+    runs-on: windows-latest
+    # The suite drives the mouse and keyboard of the runner's own desktop, which is acceptable on a disposable runner
+    # (the clipboard test included). It has only run on a dedicated desktop (windows-desktop.yml) before, and hosted
+    # runners have a small default screen, so until it has passed here for a few weeks it does not fail the workflow.
+    continue-on-error: true
+    timeout-minutes: 60
+    env:
+      ContinuousIntegrationBuild: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+      - name: UI automation tests
+        shell: pwsh
+        run: >-
+          dotnet test Direct2dCad.UiAutomation.Tests/Direct2dCad.UiAutomation.Tests.csproj -c Release --nologo -v minimal
+          --logger trx --results-directory TestResults/ui-automation/Direct2dCad.UiAutomation.Tests
+          --blame-crash --blame-crash-dump-type mini --blame-hang-timeout 10m --blame-hang-dump-type mini
+      - name: Summarize results
+        if: always()
+        shell: pwsh
+        run: ./scripts/testing/Write-TestSummary.ps1 -ResultsDirectory ./TestResults/ui-automation -Title 'UI automation (hosted runner)'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ui-automation-results
+          path: TestResults/ui-automation
+          if-no-files-found: ignore

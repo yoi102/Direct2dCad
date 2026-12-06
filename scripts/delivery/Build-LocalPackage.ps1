@@ -13,7 +13,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-Local.ps1') -Destinatio
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Uninstall-Local.ps1') -Destination $packageRoot
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs/DELIVERY.md') -Destination $packageRoot
 $files=@(Get-ChildItem -LiteralPath $appRoot -File -Recurse | Sort-Object FullName | ForEach-Object {
-    [ordered]@{path=[IO.Path]::GetRelativePath($appRoot,$_.FullName).Replace('\','/');bytes=$_.Length;sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}
+    [ordered]@{path=$_.FullName.Substring($appRoot.Length).TrimStart('\','/').Replace('\','/');bytes=$_.Length;sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}
 })
 $commit=git -C $repoRoot rev-parse HEAD
 $patch=git -C $repoRoot -c core.safecrlf=false diff --binary
@@ -23,7 +23,7 @@ $sourceFiles=@(git -C $repoRoot ls-files --cached --others --exclude-standard | 
     $sourcePath=Join-Path $repoRoot $_
     if(Test-Path -LiteralPath $sourcePath -PathType Leaf){[ordered]@{path=$_;sha256=(Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash}}
 })
-$manifest=[ordered]@{appId='Direct2dCad';version=$Version;createdUtc=[DateTimeOffset]::UtcNow.ToString('O');sourceCommit=$commit;trackedDiffSha256=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($patchBytes));sourceFiles=$sourceFiles;sdk=(& dotnet --version);runtime='win-x64 self-contained';signed=$false;files=$files;dependencies=$deps.libraries}
+$manifest=[ordered]@{appId='Direct2dCad';version=$Version;createdUtc=[DateTimeOffset]::UtcNow.ToString('O');sourceCommit=$commit;trackedDiffSha256=(-join ([Security.Cryptography.SHA256]::Create().ComputeHash($patchBytes) | ForEach-Object { $_.ToString('X2') }));sourceFiles=$sourceFiles;sdk=(& dotnet --version);runtime='win-x64 self-contained';signed=$false;files=$files;dependencies=$deps.libraries}
 $manifest | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $packageRoot 'manifest.json') -Encoding utf8
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zipPath=$packageRoot+'.zip'

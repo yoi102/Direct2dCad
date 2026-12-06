@@ -111,7 +111,8 @@ public sealed class MatchMirrorPurgeToolTests
         Assert.NotNull(vm.PurgeUnused());
         Assert.False(document.Styles.ContainsKey(fill));
         vm.Undo();
-        vm.DrawingDefaults.CircleFillStyleId = fill;
+        vm.DrawingDefaults.CircleFill = new FillStyleChoice(
+            new FillStyleOption(fill, "Later", FillStyleOptionKind.Solid), CadColor.Red);
         vm.Redo();
 
         Assert.True(document.Styles.ContainsKey(fill));

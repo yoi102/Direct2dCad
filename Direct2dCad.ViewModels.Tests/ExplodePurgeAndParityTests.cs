@@ -175,7 +175,8 @@ public sealed class ExplodePurgeAndParityTests
         var circleFill = doc.CreateSolidFillStyle("Next circle", CadColor.Red);
         var textStyle = doc.CreateTextStyle("Next text", "Arial", 2.5);
         var unusedFill = doc.CreateSolidFillStyle("Unused", CadColor.Blue);
-        vm.DrawingDefaults.CircleFillStyleId = circleFill;
+        vm.DrawingDefaults.CircleFill = new FillStyleChoice(
+            new FillStyleOption(circleFill, "Next circle", FillStyleOptionKind.Solid), CadColor.Red);
         vm.DrawingDefaults.TextStyleId = textStyle;
 
         var purge = vm.PurgeUnused();

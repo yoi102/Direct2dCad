@@ -59,8 +59,12 @@ internal static class CadErrorMessages
             : sentence + Environment.NewLine + Environment.NewLine + CadUiText.Format(LangKeys.L10nErrorDetailFormat, detail);
     }
 
-    public static Task ShowAsync(IDialogService dialogs, CadFailedOperation operation, Exception exception) =>
-        dialogs.ShowOrReplaceMessageDialogAsync(Describe(operation, exception), Title(operation));
+    public static Task ShowAsync(IDialogService dialogs, CadFailedOperation operation, Exception exception)
+    {
+        // The running log (CadDiagnosticLog) keeps what the dialog only shows once, with the full exception.
+        System.Diagnostics.Trace.TraceError($"{operation} failed: {exception}");
+        return dialogs.ShowOrReplaceMessageDialogAsync(Describe(operation, exception), Title(operation));
+    }
 
     private static bool Reads(CadFailedOperation operation) =>
         operation is CadFailedOperation.OpenDrawing or CadFailedOperation.ImportDxf or CadFailedOperation.InsertImage or CadFailedOperation.PasteImage;
@@ -131,7 +135,7 @@ internal static class CadTaskObserver
             try { ((Action<Exception>)state!)(exception); }
             catch (Exception reportFailure)
             {
-                System.Diagnostics.Debug.WriteLine($"Reporting a background failure failed: {reportFailure}{Environment.NewLine}Original failure: {exception}");
+                System.Diagnostics.Trace.TraceError($"Reporting a background failure failed: {reportFailure}{Environment.NewLine}Original failure: {exception}");
             }
         }, report, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, scheduler);
     }

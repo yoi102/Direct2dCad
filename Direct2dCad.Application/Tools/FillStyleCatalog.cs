@@ -24,6 +24,32 @@ public sealed record FillStyleOption(StyleId? Id, string Name, FillStyleOptionKi
     public override string ToString() => Name;
 }
 
+/// <summary>
+/// A fill picked in the panel but not looked up or created in the document: the option and its colour. The drawing
+/// defaults keep one, so choosing them leaves the document alone; the style is found or created when an entity is
+/// drawn with it, in that entity's undo step. Null stands for No Fill.
+/// </summary>
+public sealed record FillStyleChoice(FillStyleOption Option, CadColor Color);
+
+/// <summary>How a <see cref="FillStyleChoice"/> looks, worked out without finding or creating any style.</summary>
+internal abstract record FillStyleAppearance
+{
+    private FillStyleAppearance()
+    {
+    }
+
+    public sealed record Solid(CadColor Color) : FillStyleAppearance;
+
+    public sealed record Gradient(CadGradientFillStyle Style) : FillStyleAppearance;
+
+    public sealed record Hatch(
+        CadColor Color,
+        double Scale,
+        double Angle,
+        CadPointD Origin,
+        IReadOnlyList<CadHatchLineDefinition> Lines) : FillStyleAppearance;
+}
+
 internal static class FillStyleCatalog
 {
     private const string NoFillName = "No Fill";
@@ -136,17 +162,80 @@ internal static class FillStyleCatalog
         };
     }
 
-    public static StyleId? ResolveFillStyleId(CadDocument document, FillStyleOption? option)
-        => ResolveFillStyleId(document, option, ResolveFillColor(document, option?.Id, DefaultFillColor));
-
-    /// <summary>
-    /// Resolves the fill style an option stands for, creating a missing shared style or hatch pattern
-    /// directly in the document (outside the command history). Entity edits use <see cref="ApplyFillStyle"/>.
-    /// </summary>
-    public static StyleId? ResolveFillStyleId(CadDocument document, FillStyleOption? option, CadColor fillColor)
+    /// <summary>The option a fill choice was made from, among options built afresh for the document.</summary>
+    public static FillStyleOption? FindFillStyleOption(
+        CadDocument document,
+        IReadOnlyList<FillStyleOption> options,
+        FillStyleChoice? fill)
     {
         ArgumentNullException.ThrowIfNull(document);
-        return ResolveFillStyleId(document, option, fillColor, new DocumentFillStyleFactory(document));
+
+        if (fill is null || fill.Option.Kind == FillStyleOptionKind.None)
+            return FindFillStyleOption(document, options, (StyleId?)null);
+
+        if (fill.Option.Id is { } styleId && document.Styles.ContainsKey(styleId))
+            return FindFillStyleOption(document, options, styleId);
+
+        // Made before its style existed (or after it was undone): the option of the same kind and pattern.
+        return options.FirstOrDefault(option =>
+                   option.Kind == fill.Option.Kind &&
+                   string.Equals(option.StyleName, fill.Option.StyleName, StringComparison.OrdinalIgnoreCase)) ??
+               FindFillStyleOption(document, options, (StyleId?)null);
+    }
+
+    /// <summary>The fill an option and colour stand for; null for No Fill.</summary>
+    public static FillStyleChoice? Choose(FillStyleOption? option, CadColor fillColor) =>
+        option is null || option.Kind == FillStyleOptionKind.None ? null : new FillStyleChoice(option, fillColor);
+
+    /// <summary>
+    /// Finds the style a fill choice stands for, or creates it (and its hatch pattern) by commands in
+    /// <paramref name="batchId"/>, the batch that adds the entity drawn with it, so one undo removes both and redo
+    /// restores both. An equal style is reused.
+    /// </summary>
+    public static StyleId? FindOrCreateFillStyle(CadEditor editor, Guid batchId, FillStyleChoice? fill)
+    {
+        ArgumentNullException.ThrowIfNull(editor);
+        return fill is null
+            ? null
+            : ResolveFillStyleId(editor.Document, fill.Option, fill.Color, new CommandFillStyleFactory(editor, batchId));
+    }
+
+    /// <summary>
+    /// What <see cref="FindOrCreateFillStyle"/> would give, as a look rather than a style, so a drawing preview shows
+    /// the fill without anything being created.
+    /// </summary>
+    public static FillStyleAppearance? DescribeFill(CadDocument document, FillStyleChoice? fill)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (fill is null || fill.Option.Kind == FillStyleOptionKind.None)
+            return null;
+
+        if (fill.Option.Id is { } styleId &&
+            document.Styles.TryGetValue(styleId, out var existingStyle) &&
+            existingStyle is CadFillStyle existingFillStyle)
+        {
+            return existingFillStyle switch
+            {
+                CadGradientFillStyle { IsSolid: true } => new FillStyleAppearance.Solid(fill.Color),
+                CadGradientFillStyle gradient => new FillStyleAppearance.Gradient(gradient),
+                CadHatchFillStyle hatch when document.HatchPatterns.TryGetValue(hatch.PatternId, out var pattern) =>
+                    new FillStyleAppearance.Hatch(fill.Color, hatch.HatchScale, hatch.HatchAngle, hatch.HatchOrigin, pattern.Lines),
+                _ => null
+            };
+        }
+
+        if (fill.Option.Kind == FillStyleOptionKind.Solid)
+            return new FillStyleAppearance.Solid(fill.Color);
+
+        if (fill.Option.Kind == FillStyleOptionKind.Hatch && FindDefaultHatch(fill.Option) is { } definition)
+        {
+            var lines = FindHatchPattern(document, definition.Name) is { } patternId
+                ? document.HatchPatterns[patternId].Lines
+                : definition.CreateLines();
+            return new FillStyleAppearance.Hatch(fill.Color, 1.0, 0.0, CadPointD.Origin, lines);
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -336,10 +425,7 @@ internal static class FillStyleCatalog
 
         if (option.Kind == FillStyleOptionKind.Hatch)
         {
-            var styleName = string.IsNullOrWhiteSpace(option.StyleName)
-                ? option.Name
-                : option.StyleName;
-            var hatch = DefaultHatches.FirstOrDefault(x => string.Equals(x.Name, styleName, StringComparison.OrdinalIgnoreCase));
+            var hatch = FindDefaultHatch(option);
             if (hatch is null)
                 return null;
 
@@ -368,6 +454,14 @@ internal static class FillStyleCatalog
             return null;
 
         return (definition.Name, definition.CreateLines(), definition.Description);
+    }
+
+    private static DefaultHatchDefinition? FindDefaultHatch(FillStyleOption option)
+    {
+        var styleName = string.IsNullOrWhiteSpace(option.StyleName)
+            ? option.Name
+            : option.StyleName;
+        return DefaultHatches.FirstOrDefault(x => string.Equals(x.Name, styleName, StringComparison.OrdinalIgnoreCase));
     }
 
     public static CadColor ResolveFillColor(CadDocument document, StyleId? styleId, CadColor fallback)
@@ -544,18 +638,6 @@ internal static class FillStyleCatalog
             double hatchAngle = 0.0,
             CadPointD? hatchOrigin = null,
             bool isAnnotative = false);
-    }
-
-    private sealed class DocumentFillStyleFactory(CadDocument document) : IFillStyleFactory
-    {
-        public StyleId CreateSolidFillStyle(string name, CadColor color) => document.CreateSolidFillStyle(name, color);
-
-        public HatchPatternId CreateHatchPattern(string name, IReadOnlyList<CadHatchLineDefinition> lines, string description) =>
-            document.CreateHatchPattern(name, lines, description);
-
-        public StyleId CreateHatchFillStyle(string name, HatchPatternId patternId, CadColor foregroundColor,
-            double hatchScale = 1.0, double hatchAngle = 0.0, CadPointD? hatchOrigin = null, bool isAnnotative = false) =>
-            document.CreateHatchFillStyle(name, patternId, foregroundColor, hatchScale, hatchAngle, hatchOrigin, isAnnotative);
     }
 
     /// <summary>

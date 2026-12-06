@@ -1,0 +1,23 @@
+# Weekly update pull requests for the pinned GitHub Actions and the NuGet packages in Directory.Packages.props.
+# Each project keeps a packages.lock.json and CI restores in locked mode, so a NuGet update pull request whose lock
+# files were not regenerated fails CI: run `dotnet restore --force-evaluate` on its branch and commit the lock files.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      github-actions:
+        patterns: ['*']
+
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      nuget-minor-and-patch:
+        update-types: [minor, patch]

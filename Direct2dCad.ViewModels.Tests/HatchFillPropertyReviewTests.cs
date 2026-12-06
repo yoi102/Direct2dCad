@@ -211,7 +211,8 @@ public sealed class HatchFillPropertyReviewTests
         panel.SelectedFillStyleOption = panel.FillStyleOptions.Single(option => option.StyleName == "Grid");
         context.Publish();
         var grid = circle.FillStyleId!.Value;
-        vm.DrawingDefaults.CircleFillStyleId = grid;
+        vm.DrawingDefaults.CircleFill = new FillStyleChoice(
+            new FillStyleOption(grid, "Grid", FillStyleOptionKind.Hatch, "Grid"), FillOf(context, circle).ForegroundColor);
 
         panel.HatchScale = 2;
         context.Publish();

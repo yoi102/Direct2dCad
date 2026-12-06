@@ -2,7 +2,6 @@ using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles;
-using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Rendering.Transient;
 using Direct2dCad.ViewModels.Services.Styling;
@@ -51,7 +50,7 @@ internal readonly struct CadDrawingStyleResolver(
         return CreatePreviewStyle(
             ResolvePolylineStrokeColor(),
             ResolvePolylineLineWeight(),
-            includeFill ? ResolvePolylineFillStyleId() : null,
+            includeFill ? ResolvePolylineFill() : null,
             defaults.PolylineStrokeStyle);
     }
 
@@ -60,9 +59,11 @@ internal readonly struct CadDrawingStyleResolver(
         return ResolveGraphicStyle("Polyline", defaults.PolylineStrokeColor, defaults.PolylineUseLayerColor);
     }
 
-    public StyleId? ResolvePolylineFillStyleId()
+    // The fill defaults are only described, like the graphic styles: the entity creator finds or creates the style in
+    // the entity's own undo step, and previews never do.
+    public FillStyleChoice? ResolvePolylineFill()
     {
-        return ResolveFillStyleId(defaults.PolylineFillStyleId);
+        return defaults.PolylineFill;
     }
 
     public CadLineWeight ResolvePolylineLineWeight()
@@ -80,7 +81,7 @@ internal readonly struct CadDrawingStyleResolver(
         return CreatePreviewStyle(
             ResolvePolygonStrokeColor(),
             ResolvePolygonLineWeight(),
-            includeFill ? ResolvePolygonFillStyleId() : null,
+            includeFill ? ResolvePolygonFill() : null,
             defaults.PolygonStrokeStyle);
     }
 
@@ -100,9 +101,9 @@ internal readonly struct CadDrawingStyleResolver(
         return ResolveGraphicStyle("Polygon", defaults.PolygonStrokeColor, defaults.PolygonUseLayerColor);
     }
 
-    public StyleId? ResolvePolygonFillStyleId()
+    public FillStyleChoice? ResolvePolygonFill()
     {
-        return ResolveFillStyleId(defaults.PolygonFillStyleId);
+        return defaults.PolygonFill;
     }
 
     public CadLineWeight ResolvePolygonLineWeight()
@@ -115,7 +116,7 @@ internal readonly struct CadDrawingStyleResolver(
         return CreatePreviewStyle(
             ResolveSplineStrokeColor(),
             ResolveSplineLineWeight(),
-            includeFill ? ResolveSplineFillStyleId() : null,
+            includeFill ? ResolveSplineFill() : null,
             defaults.SplineStrokeStyle);
     }
 
@@ -129,9 +130,9 @@ internal readonly struct CadDrawingStyleResolver(
         return ResolveGraphicStyle("Spline", defaults.SplineStrokeColor, defaults.SplineUseLayerColor);
     }
 
-    public StyleId? ResolveSplineFillStyleId()
+    public FillStyleChoice? ResolveSplineFill()
     {
-        return ResolveFillStyleId(defaults.SplineFillStyleId);
+        return defaults.SplineFill;
     }
 
     public CadLineWeight ResolveSplineLineWeight()
@@ -164,7 +165,7 @@ internal readonly struct CadDrawingStyleResolver(
         return CreatePreviewStyle(
             ResolveCircleStrokeColor(),
             ResolveCircleLineWeight(),
-            ResolveCircleFillStyleId(),
+            ResolveCircleFill(),
             defaults.CircleStrokeStyle);
     }
 
@@ -173,9 +174,9 @@ internal readonly struct CadDrawingStyleResolver(
         return ResolveGraphicStyle("Circle", defaults.CircleStrokeColor, defaults.CircleUseLayerColor);
     }
 
-    public StyleId? ResolveCircleFillStyleId()
+    public FillStyleChoice? ResolveCircleFill()
     {
-        return ResolveFillStyleId(defaults.CircleFillStyleId);
+        return defaults.CircleFill;
     }
 
     public CadLineWeight ResolveCircleLineWeight()
@@ -188,7 +189,7 @@ internal readonly struct CadDrawingStyleResolver(
         return CreatePreviewStyle(
             ResolveEllipseStrokeColor(),
             ResolveEllipseLineWeight(),
-            ResolveEllipseFillStyleId(),
+            ResolveEllipseFill(),
             defaults.EllipseStrokeStyle);
     }
 
@@ -197,9 +198,9 @@ internal readonly struct CadDrawingStyleResolver(
         return ResolveGraphicStyle("Ellipse", defaults.EllipseStrokeColor, defaults.EllipseUseLayerColor);
     }
 
-    public StyleId? ResolveEllipseFillStyleId()
+    public FillStyleChoice? ResolveEllipseFill()
     {
-        return ResolveFillStyleId(defaults.EllipseFillStyleId);
+        return defaults.EllipseFill;
     }
 
     public CadLineWeight ResolveEllipseLineWeight()
@@ -212,7 +213,7 @@ internal readonly struct CadDrawingStyleResolver(
         return CreatePreviewStyle(
             ResolveRectangleStrokeColor(),
             ResolveRectangleLineWeight(),
-            ResolveRectangleFillStyleId(),
+            ResolveRectangleFill(),
             defaults.RectangleStrokeStyle);
     }
 
@@ -221,9 +222,9 @@ internal readonly struct CadDrawingStyleResolver(
         return ResolveGraphicStyle("Rectangle", defaults.RectangleStrokeColor, defaults.RectangleUseLayerColor);
     }
 
-    public StyleId? ResolveRectangleFillStyleId()
+    public FillStyleChoice? ResolveRectangleFill()
     {
-        return ResolveFillStyleId(defaults.RectangleFillStyleId);
+        return defaults.RectangleFill;
     }
 
     public CadLineWeight ResolveRectangleLineWeight()
@@ -291,14 +292,14 @@ internal readonly struct CadDrawingStyleResolver(
     private CadTransientStyle CreatePreviewStyle(
         CadColor strokeColor,
         CadLineWeight lineWeight,
-        StyleId? fillStyleId = null,
+        FillStyleChoice? fill = null,
         CadStrokeStyle? strokeStyle = null)
     {
-        return previewStyleService.CreateEntityPreviewStyle(
+        return previewStyleService.CreateDrawingPreviewStyle(
             strokeColor,
             lineWeight,
             layer.LineWeight,
-            fillStyleId) with
+            fill) with
         { StrokeStyle = strokeStyle };
     }
 
@@ -336,15 +337,6 @@ internal readonly struct CadDrawingStyleResolver(
         return new CadDrawingGraphicStyle(
             $"{label} stroke {strokeColor.A:X2}{strokeColor.R:X2}{strokeColor.G:X2}{strokeColor.B:X2}",
             strokeColor);
-    }
-
-    private StyleId? ResolveFillStyleId(StyleId? fillStyleId)
-    {
-        return fillStyleId is { } styleId &&
-               document.TryGetStyle(styleId, out var style) &&
-               style is CadFillStyle
-            ? styleId
-            : null;
     }
 
     private static double ResolveRectangleCornerRadius(double radius, double size)

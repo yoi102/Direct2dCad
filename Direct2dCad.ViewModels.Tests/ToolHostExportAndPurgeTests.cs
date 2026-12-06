@@ -63,7 +63,8 @@ public sealed class ToolHostExportAndPurgeTests
         var unusedFill = doc.CreateSolidFillStyle("Unused", CadColor.Blue);
         var drawingLayer = doc.CreateLayer("Drawing", CadColor.Green, new CadLineWeight(1));
         var unusedLayer = doc.CreateLayer("Unused", CadColor.Green, new CadLineWeight(1));
-        vm.DrawingDefaults.CircleFillStyleId = circleFill;
+        vm.DrawingDefaults.CircleFill = new FillStyleChoice(
+            new FillStyleOption(circleFill, "Next circle", FillStyleOptionKind.Solid), CadColor.Red);
         vm.DrawingDefaults.TextStyleId = textStyle;
         vm.DrawingLayerId = drawingLayer;
 

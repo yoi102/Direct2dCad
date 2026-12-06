@@ -111,12 +111,17 @@ public sealed class ExportPathCoverageTests
     }
 
     [Fact]
-    public void PdfReplacesCharactersOutsideTheBasicMultilingualPlane()
+    public void PdfReplacesCharactersBeyondTheBasicMultilingualPlaneThatNoFontHasAndUnpairedSurrogates()
     {
+        // A variation selector (U+E0100) is default-ignorable: it draws nothing, not a '?'.
         var doc = CadDocument.Create("emoji");
-        doc.AddText("A\U0001F600B", new(0, 0), 5);
+        doc.AddText("A\U0001F600B\uD800C\U000E0100D", new(0, 0), 5);
 
-        Assert.Contains("(A?B) Tj", VectorExportFidelityReviewTests.ExportPdf(doc, "en-US").PageContents()[0], StringComparison.Ordinal);
+        var pdf = VectorExportFidelityReviewTests.ExportPdf(
+            doc, "en-US", new CadPdfExportOptions(CompressStreams: false) { FallbackFontFiles = [Path.Combine(Path.GetTempPath(), "missing.ttf")] });
+
+        Assert.Contains("(A?B?CD) Tj", pdf.PageContents()[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("/Type0", pdf.Text, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -279,12 +279,12 @@ public sealed class AvaloniaParityReviewTests
             .SelectMany(file => Regex.Matches(Source(file.Split('/')), @"AutomationProperties\.AutomationId=""(\w+)""|SetAutomationId\([^,]+,\s*""(\w+)""\)"))
             .Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value)
             .ToHashSet(StringComparer.Ordinal);
-        // The WPF details popup stays open until its close button; the Avalonia flyout closes on an outside click.
-        string[] noAvaloniaCounterpart = ["CloseViewSettingsButton"];
 
+        // CloseViewSettingsButton included: the Avalonia details flyout has the close button of WPF's popup as well.
         var wpfStatus = Ids("Direct2dCad.wpf/Views/MainStatusBarView.xaml");
         Assert.True(wpfStatus.Count > 25, $"Only {wpfStatus.Count} WPF status bar ids were found.");
-        var statusMissing = wpfStatus.Except(noAvaloniaCounterpart)
+        Assert.Contains("CloseViewSettingsButton", wpfStatus);
+        var statusMissing = wpfStatus
             .Except(Ids(
                 "Direct2dCad.Avalonia/MainWindow.axaml", "Direct2dCad.Avalonia/Views/StatusControls.axaml",
                 "Direct2dCad.Avalonia/Views/StatusDetails.axaml"))

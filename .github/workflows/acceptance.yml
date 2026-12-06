@@ -1,0 +1,134 @@
+name: Acceptance
+# Operational acceptance of the release packages on a clean GitHub-hosted Windows runner:
+# - scripts/oat/Invoke-LocalOat.ps1 runs each edition's portable ZIP: save, kill with unsaved edits, recover, open a
+#   drawing passed on the command line, and the upgrade from the previous release's ZIP (drawing, recovery copy and a
+#   preference left by it);
+# - scripts/oat/Test-MsiLifecycle.ps1 installs the previous release's MSI, upgrades to the new one, checks that a
+#   downgrade is refused, repairs a deleted file, installs the other edition beside it and uninstalls both.
+# release.yml calls this before it creates the draft release. Run it by hand to accept an already published release.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Release version under test (major.minor.patch)
+        type: string
+        required: true
+      artifact:
+        description: Artifact of the calling run that holds the release MSIs and ZIPs; empty downloads the published release
+        type: string
+        required: false
+        default: ''
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published release to accept (its tag)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    runs-on: windows-latest
+    # Each portable run waits for two recovery captures (about 5 minutes per edition); the MSI runs take a few minutes.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: inputs.artifact != ''
+        with:
+          name: ${{ inputs.artifact }}
+          path: TestResults/acceptance/current
+      - name: Find the packages under test and the previous release
+        id: packages
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          ARTIFACT: ${{ inputs.artifact }}
+        run: |
+          $version = $env:VERSION.Trim() -replace '^v', ''
+          $current = 'TestResults/acceptance/current'
+          $releases = @(gh release list --repo $env:GITHUB_REPOSITORY --exclude-drafts --exclude-pre-releases --limit 100 --json tagName |
+            ConvertFrom-Json | ForEach-Object { $_.tagName })
+          if (!$env:ARTIFACT) {
+            $tag = $releases | Where-Object { ($_ -replace '^v', '') -eq $version } | Select-Object -First 1
+            if (!$tag) { throw "No published release $version." }
+            gh release download $tag --repo $env:GITHUB_REPOSITORY --dir $current --pattern '*-win-x64.msi' --pattern '*-win-x64.zip'
+            if ($LASTEXITCODE -ne 0) { throw "Downloading release $tag failed." }
+          }
+          # The newest published release older than the version under test.
+          $previousTag = $releases | Where-Object { ($_ -replace '^v', '') -match '^\d+\.\d+\.\d+$' -and [version]($_ -replace '^v', '') -lt [version]$version } |
+            Sort-Object { [version]($_ -replace '^v', '') } -Descending | Select-Object -First 1
+          $previous = 'TestResults/acceptance/previous'
+          if ($previousTag) {
+            gh release download $previousTag --repo $env:GITHUB_REPOSITORY --dir $previous --pattern '*-win-x64.msi' --pattern '*-win-x64.zip'
+            if ($LASTEXITCODE -ne 0) { throw "Downloading the previous release $previousTag failed." }
+          }
+          function Find-Package([string]$Folder, [string]$Pattern) {
+            if (!(Test-Path -LiteralPath $Folder)) { return '' }
+            $found = @(Get-ChildItem -LiteralPath $Folder -Recurse -File -Filter $Pattern)
+            if ($found.Count -gt 1) { throw "More than one $Pattern in $Folder." }
+            if ($found.Count -eq 1) { $found[0].FullName } else { '' }
+          }
+          $outputs = [ordered]@{
+            wpf_zip = Find-Package $current 'Direct2dCad-Wpf-*-win-x64.zip'
+            wpf_msi = Find-Package $current 'Direct2dCad-Wpf-*-win-x64.msi'
+            avalonia_zip = Find-Package $current 'Direct2dCad-Avalonia-*-win-x64.zip'
+            avalonia_msi = Find-Package $current 'Direct2dCad-Avalonia-*-win-x64.msi'
+            previous_wpf_zip = Find-Package $previous 'Direct2dCad-Wpf-*-win-x64.zip'
+            previous_wpf_msi = Find-Package $previous 'Direct2dCad-Wpf-*-win-x64.msi'
+            previous_avalonia_zip = Find-Package $previous 'Direct2dCad-Avalonia-*-win-x64.zip'
+            previous_avalonia_msi = Find-Package $previous 'Direct2dCad-Avalonia-*-win-x64.msi'
+          }
+          if (!$outputs.wpf_zip -or !$outputs.wpf_msi) { throw "The WPF MSI and ZIP of $version were not found." }
+          foreach ($name in $outputs.Keys) { "$name=$($outputs[$name])" >> $env:GITHUB_OUTPUT }
+          "previous_tag=$previousTag" >> $env:GITHUB_OUTPUT
+          "Under test: $version; previous release: $(if ($previousTag) { $previousTag } else { 'none' })" >> $env:GITHUB_STEP_SUMMARY
+          $outputs | Format-Table -AutoSize | Out-String | Write-Output
+      - name: Portable WPF package
+        shell: pwsh
+        env:
+          PACKAGE: ${{ steps.packages.outputs.wpf_zip }}
+          PREVIOUS: ${{ steps.packages.outputs.previous_wpf_zip }}
+        run: |
+          $previous = if ($env:PREVIOUS) { @{ PreviousPackage = $env:PREVIOUS } } else { @{} }
+          ./scripts/oat/Invoke-LocalOat.ps1 -Package $env:PACKAGE @previous -OutputDirectory TestResults/acceptance/portable-wpf
+      - name: Portable Avalonia package
+        if: ${{ !cancelled() && steps.packages.outputs.avalonia_zip != '' }}
+        shell: pwsh
+        env:
+          PACKAGE: ${{ steps.packages.outputs.avalonia_zip }}
+          PREVIOUS: ${{ steps.packages.outputs.previous_avalonia_zip }}
+        run: |
+          $previous = if ($env:PREVIOUS) { @{ PreviousPackage = $env:PREVIOUS } } else { @{} }
+          ./scripts/oat/Invoke-LocalOat.ps1 -Package $env:PACKAGE @previous -OutputDirectory TestResults/acceptance/portable-avalonia
+      - name: WPF MSI lifecycle, with the Avalonia edition beside it
+        if: ${{ !cancelled() && steps.packages.outputs.wpf_msi != '' }}
+        shell: pwsh
+        env:
+          MSI: ${{ steps.packages.outputs.wpf_msi }}
+          PREVIOUS: ${{ steps.packages.outputs.previous_wpf_msi }}
+          OTHER: ${{ steps.packages.outputs.avalonia_msi }}
+        run: |
+          $optional = @{}
+          if ($env:PREVIOUS) { $optional.PreviousMsi = $env:PREVIOUS }
+          if ($env:OTHER) { $optional.OtherEditionMsi = $env:OTHER }
+          ./scripts/oat/Test-MsiLifecycle.ps1 -Msi $env:MSI @optional -AllowMachineChanges -OutputDirectory TestResults/acceptance/msi-wpf
+      - name: Avalonia MSI lifecycle
+        if: ${{ !cancelled() && steps.packages.outputs.avalonia_msi != '' }}
+        shell: pwsh
+        env:
+          MSI: ${{ steps.packages.outputs.avalonia_msi }}
+          PREVIOUS: ${{ steps.packages.outputs.previous_avalonia_msi }}
+        run: |
+          $optional = @{}
+          if ($env:PREVIOUS) { $optional.PreviousMsi = $env:PREVIOUS }
+          ./scripts/oat/Test-MsiLifecycle.ps1 -Msi $env:MSI @optional -AllowMachineChanges -OutputDirectory TestResults/acceptance/msi-avalonia
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: acceptance-results
+          path: |
+            TestResults/acceptance/*/results
+          if-no-files-found: ignore

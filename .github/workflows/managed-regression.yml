@@ -51,8 +51,9 @@ jobs:
     # Render Driver (WARP), which the render host also falls back to. The WPF tests show their own windows in
     # the runner's session and need no user input. A separate job without coverage collection, so the regression
     # job's coverage floors keep measuring what they always measured; Rendering.Direct2D has no floor on purpose
-    # (scripts/testing/COVERAGE.md). The UI automation tests and their clipboard test need a dedicated
-    # interactive desktop and run only in windows-desktop.yml. dotnet test builds only this project and its
+    # (scripts/testing/COVERAGE.md). The UI automation tests and their clipboard test drive the desktop's
+    # mouse and keyboard: they run in windows-desktop.yml on a dedicated machine and, experimentally, each week on a
+    # hosted runner (scheduled-extended.yml). dotnet test builds only this project and its
     # references, not the whole solution.
     runs-on: windows-latest
     timeout-minutes: 30

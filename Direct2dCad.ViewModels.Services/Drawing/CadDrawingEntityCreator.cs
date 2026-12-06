@@ -36,13 +36,13 @@ internal sealed class CadDrawingEntityCreator(
         if (!IsValidRectangleBounds(bounds))
             return;
 
-        AddEntity(styleResolver.ResolveRectangleGraphicStyle(), graphicStyleId => new AddRectangleCommand(
+        AddEntity(styleResolver.ResolveRectangleGraphicStyle(), styleResolver.ResolveRectangleFill(), (graphicStyleId, fillStyleId) => new AddRectangleCommand(
             bounds,
             layerId: layerId,
             cornerRadiusX: styleResolver.ResolveRectangleCornerRadiusX(bounds),
             cornerRadiusY: styleResolver.ResolveRectangleCornerRadiusY(bounds),
             graphicStyleId: graphicStyleId,
-            fillStyleId: styleResolver.ResolveRectangleFillStyleId(),
+            fillStyleId: fillStyleId,
             name: defaults.EntityName,
             lineWeight: styleResolver.ResolveRectangleLineWeight(),
             zIndex: defaults.RectangleZIndex,
@@ -55,12 +55,12 @@ internal sealed class CadDrawingEntityCreator(
         if (!IsValidCircleGeometry(radius))
             return;
 
-        AddEntity(styleResolver.ResolveCircleGraphicStyle(), graphicStyleId => new AddCircleCommand(
+        AddEntity(styleResolver.ResolveCircleGraphicStyle(), styleResolver.ResolveCircleFill(), (graphicStyleId, fillStyleId) => new AddCircleCommand(
             center,
             radius,
             layerId: layerId,
             graphicStyleId: graphicStyleId,
-            fillStyleId: styleResolver.ResolveCircleFillStyleId(),
+            fillStyleId: fillStyleId,
             name: defaults.EntityName,
             lineWeight: styleResolver.ResolveCircleLineWeight(),
             zIndex: defaults.CircleZIndex,
@@ -92,13 +92,13 @@ internal sealed class CadDrawingEntityCreator(
         if (!IsValidEllipseGeometry(radiusX, radiusY))
             return;
 
-        AddEntity(styleResolver.ResolveEllipseGraphicStyle(), graphicStyleId => new AddEllipseCommand(
+        AddEntity(styleResolver.ResolveEllipseGraphicStyle(), styleResolver.ResolveEllipseFill(), (graphicStyleId, fillStyleId) => new AddEllipseCommand(
             center,
             radiusX,
             radiusY,
             layerId: layerId,
             graphicStyleId: graphicStyleId,
-            fillStyleId: styleResolver.ResolveEllipseFillStyleId(),
+            fillStyleId: fillStyleId,
             name: defaults.EntityName,
             lineWeight: styleResolver.ResolveEllipseLineWeight(),
             zIndex: defaults.EllipseZIndex,
@@ -137,12 +137,12 @@ internal sealed class CadDrawingEntityCreator(
             return;
 
         var closed = styleResolver.ResolvePolylineClosed(points.Count);
-        AddEntity(styleResolver.ResolvePolylineGraphicStyle(), graphicStyleId => new AddPolylineCommand(
+        AddEntity(styleResolver.ResolvePolylineGraphicStyle(), closed ? styleResolver.ResolvePolylineFill() : null, (graphicStyleId, fillStyleId) => new AddPolylineCommand(
             points,
             closed,
             layerId: layerId,
             graphicStyleId: graphicStyleId,
-            fillStyleId: closed ? styleResolver.ResolvePolylineFillStyleId() : null,
+            fillStyleId: fillStyleId,
             name: defaults.EntityName,
             lineWeight: styleResolver.ResolvePolylineLineWeight(),
             zIndex: defaults.PolylineZIndex,
@@ -156,11 +156,11 @@ internal sealed class CadDrawingEntityCreator(
             return;
 
         var closed = styleResolver.ResolveSplineClosed(fitPoints.Count);
-        AddEntity(styleResolver.ResolveSplineGraphicStyle(), graphicStyleId => new AddSplineCommand(
+        AddEntity(styleResolver.ResolveSplineGraphicStyle(), closed ? styleResolver.ResolveSplineFill() : null, (graphicStyleId, fillStyleId) => new AddSplineCommand(
             styleResolver.CreateSplineGeometry(fitPoints, useControlPoints),
             layerId: layerId,
             graphicStyleId: graphicStyleId,
-            fillStyleId: closed ? styleResolver.ResolveSplineFillStyleId() : null,
+            fillStyleId: fillStyleId,
             name: defaults.EntityName,
             lineWeight: styleResolver.ResolveSplineLineWeight(),
             zIndex: defaults.SplineZIndex,
@@ -173,11 +173,11 @@ internal sealed class CadDrawingEntityCreator(
         if (points.Count < 3)
             return;
 
-        AddEntity(styleResolver.ResolvePolygonGraphicStyle(), graphicStyleId => new AddPolygonCommand(
+        AddEntity(styleResolver.ResolvePolygonGraphicStyle(), styleResolver.ResolvePolygonFill(), (graphicStyleId, fillStyleId) => new AddPolygonCommand(
             points,
             layerId: layerId,
             graphicStyleId: graphicStyleId,
-            fillStyleId: styleResolver.ResolvePolygonFillStyleId(),
+            fillStyleId: fillStyleId,
             name: defaults.EntityName,
             lineWeight: styleResolver.ResolvePolygonLineWeight(),
             zIndex: defaults.PolygonZIndex,
@@ -224,34 +224,43 @@ internal sealed class CadDrawingEntityCreator(
                !double.IsInfinity(bounds.Height);
     }
 
+    private void AddEntity(CadDrawingGraphicStyle? graphicStyle, Func<StyleId?, ICadCommand> createEntity) =>
+        AddEntity(graphicStyle, null, (graphicStyleId, _) => createEntity(graphicStyleId));
+
     /// <summary>
     /// Adds the entity in the active owner the way <see cref="CadEditor.AddLine"/> does. A drawing colour needs a
-    /// graphic style: an equal one is reused, otherwise a command creates it in the entity's undo batch, so undo
-    /// removes the style with the entity and redo restores the same id (as <c>TextPropertyViewModel</c> does
-    /// for a missing font style).
+    /// graphic style and a fill default a fill style (and perhaps its hatch pattern): an equal one is reused,
+    /// otherwise commands create it in the entity's undo batch, so undo removes the style with the entity and redo
+    /// restores the same id (as <c>TextPropertyViewModel</c> does for a missing font style).
     /// </summary>
-    private void AddEntity(CadDrawingGraphicStyle? graphicStyle, Func<StyleId?, ICadCommand> createEntity)
+    private void AddEntity(
+        CadDrawingGraphicStyle? graphicStyle,
+        FillStyleChoice? fill,
+        Func<StyleId?, StyleId?, ICadCommand> createEntity)
     {
-        if (graphicStyle is not { } style)
+        var existingGraphicStyleId = graphicStyle is { } wanted ? styleResolver.FindGraphicStyleId(wanted) : null;
+        if (fill is null && (graphicStyle is null || existingGraphicStyleId is not null))
         {
-            ExecuteCreation(createEntity(null));
-        }
-        else if (styleResolver.FindGraphicStyleId(style) is { } existingStyleId)
-        {
-            ExecuteCreation(createEntity(existingStyleId));
+            ExecuteCreation(createEntity(existingGraphicStyleId, null));
         }
         else
         {
             var batchId = Guid.NewGuid();
             editor.DocumentCommands.ExecuteAtomicBatch(batchId, () =>
             {
-                var createStyle = new CreateGraphicStyleCommand(
-                    style.Name,
-                    style.StrokeColor,
-                    CadLineWeight.ByLayer,
-                    LineTypeId.Continuous);
-                editor.ExecuteInBatch(createStyle, batchId);
-                return editor.ExecuteCreationInBatch(createEntity(createStyle.CreatedStyleId), batchId);
+                var graphicStyleId = existingGraphicStyleId;
+                if (graphicStyle is { } style && graphicStyleId is null)
+                {
+                    var createStyle = new CreateGraphicStyleCommand(
+                        style.Name,
+                        style.StrokeColor,
+                        CadLineWeight.ByLayer,
+                        LineTypeId.Continuous);
+                    editor.ExecuteInBatch(createStyle, batchId);
+                    graphicStyleId = createStyle.CreatedStyleId;
+                }
+                var fillStyleId = FillStyleCatalog.FindOrCreateFillStyle(editor, batchId, fill);
+                return editor.ExecuteCreationInBatch(createEntity(graphicStyleId, fillStyleId), batchId);
             });
         }
 

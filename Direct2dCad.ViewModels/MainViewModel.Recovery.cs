@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Direct2dCad.Lang;
 using Direct2dCad.ViewModels.Localization;
 using Direct2dCad.ViewModels.Services.Documents;
+using Direct2dCad.ViewModels.Start;
 
 namespace Direct2dCad.ViewModels;
 
@@ -132,7 +133,7 @@ public partial class MainViewModel
             var document = await OpenOperation.RunAsync(
                 CadUiText.Get(LangKeys.OpeningDrawing), token => _recoveryStore.LoadAsync(entry, token), cancellationToken);
             document.AssignIndependentIdentity();
-            document.Rename($"{entry.Name} · {CadUiText.Get(LangKeys.RecoveredSuffix)}");
+            document.Rename(CadDocumentNames.Recovered(entry.Name));
             var tab = _dockLayoutService.OpenOrActivateDocument<EditorTabViewModel>(_ => false, () => _editorTabFactory.Create(result =>
             {
                 result.Load(document, "");

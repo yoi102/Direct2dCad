@@ -276,6 +276,31 @@ public sealed class WpfPrintJobTests
         Assert.True(validated.PageWidth > validated.PageHeight);
     }
 
+    // A custom paper chosen in the driver's dialog printed, but the paper list kept showing the previous paper, and
+    // choosing that paper again changed nothing. The list now shows and selects the custom size as its own entry, the
+    // only one that keeps the driver's size (the dialog's PreserveDriverMediaSize): a printer paper chosen afterwards
+    // prints that paper.
+    [Fact]
+    public void ACustomDriverPaperIsListedAndSelectedAsItsOwnEntry()
+    {
+        var a4 = new CadPaperSizeChoice(new PageMediaSize(PageMediaSizeName.ISOA4, 793.7, 1122.5), "A4", 793.7, 1122.5, IsDefault: true);
+        var letter = new CadPaperSizeChoice(new PageMediaSize(PageMediaSizeName.NorthAmericaLetter, 816, 1056), "Letter", 816, 1056, IsDefault: false);
+        CadPaperSizeChoice[] papers = [a4, letter];
+        var banner = new PageMediaSize(480, 1920);
+
+        var (listed, selected) = CadPrintService.ListDriverPaper(papers, banner);
+
+        Assert.Equal(new[] { a4, letter, selected }, listed);
+        Assert.Same(selected, Assert.Single(listed, paper => paper.IsDriverCustom));
+        Assert.Same(banner, selected.MediaSize);
+        Assert.Equal($"{Direct2dCad.Lang.Strings.Strings.CustomPaperSize}  ({127.0:0.#} × {508.0:0.#} mm)", selected.DisplayName);
+
+        // A size the printer lists selects that paper and adds nothing.
+        var (same, matched) = CadPrintService.ListDriverPaper(papers, new PageMediaSize(PageMediaSizeName.NorthAmericaLetter));
+        Assert.Same(papers, same);
+        Assert.Same(letter, matched);
+    }
+
     [Theory]
     [InlineData(600, 600, 300, 600)]
     [InlineData(300, 600, 1200, 600)]

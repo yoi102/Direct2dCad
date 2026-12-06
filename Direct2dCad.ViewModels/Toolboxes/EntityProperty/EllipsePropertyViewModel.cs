@@ -342,8 +342,8 @@ public partial class TransientEllipsePropertyViewModel : EntityPropertyViewModel
         try
         {
             RefreshDrawingLayerOptions(_documentViewModel);
-            RefreshFillStyleOptions(_documentViewModel.DrawingDefaults.EllipseFillStyleId);
-            FillColor = CirclePropertyViewModel.ResolveFillColor(_documentViewModel.CadEditor.Document, _documentViewModel.DrawingDefaults.EllipseFillStyleId);
+            RefreshFillStyleOptions(_documentViewModel.DrawingDefaults.EllipseFill);
+            FillColor = CirclePropertyViewModel.ResolveFillColor(_documentViewModel.DrawingDefaults.EllipseFill);
             StrokeColor = _documentViewModel.DrawingDefaults.EllipseStrokeColor;
             UseByLayerColor = _documentViewModel.DrawingDefaults.EllipseUseLayerColor;
             LineWeight = _documentViewModel.DrawingDefaults.EllipseLineWeight;
@@ -364,8 +364,7 @@ public partial class TransientEllipsePropertyViewModel : EntityPropertyViewModel
         if (_isRefreshing || value is null)
             return;
 
-        _documentViewModel.DrawingDefaults.EllipseFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(
-            _documentViewModel.CadEditor.Document, value, FillColor);
+        _documentViewModel.DrawingDefaults.EllipseFill = CirclePropertyViewModel.ChooseFill(value, FillColor);
     }
 
     partial void OnFillColorChanged(CadColor value)
@@ -373,10 +372,7 @@ public partial class TransientEllipsePropertyViewModel : EntityPropertyViewModel
         if (_isRefreshing || !CirclePropertyViewModel.SupportsFillColor(SelectedFillStyleOption))
             return;
 
-        _documentViewModel.DrawingDefaults.EllipseFillStyleId = CirclePropertyViewModel.ResolveFillStyleId(
-            _documentViewModel.CadEditor.Document,
-            SelectedFillStyleOption,
-            value);
+        _documentViewModel.DrawingDefaults.EllipseFill = CirclePropertyViewModel.ChooseFill(SelectedFillStyleOption, value);
     }
 
     partial void OnStrokeColorChanged(CadColor value)
@@ -431,11 +427,11 @@ public partial class TransientEllipsePropertyViewModel : EntityPropertyViewModel
         _documentViewModel.DrawingDefaults.EllipseIsVisible = value;
     }
 
-    private void RefreshFillStyleOptions(StyleId? selectedStyleId)
+    private void RefreshFillStyleOptions(FillStyleChoice? fill)
     {
-        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, selectedStyleId);
+        FillStyleOptions = CirclePropertyViewModel.BuildFillStyleOptions(_documentViewModel.CadEditor.Document, fill);
         OnPropertyChanged(nameof(FillStyleOptions));
-        SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, selectedStyleId);
+        SelectedFillStyleOption = CirclePropertyViewModel.FindFillStyleOption(_documentViewModel.CadEditor.Document, FillStyleOptions, fill);
         OnPropertyChanged(nameof(FillColorControlsEnabled));
     }
 

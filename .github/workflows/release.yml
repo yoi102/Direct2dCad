@@ -1,7 +1,9 @@
 name: Release
 # Builds both editions from a version tag (the repository's tags are bare versions such as 0.2.1; v0.2.1 also works)
 # or on demand, and uploads them as a draft GitHub release: MSIs, portable ZIPs, checksums, an SPDX SBOM and
-# separate symbol ZIPs. Nothing is published until someone reviews the draft and publishes it.
+# separate symbol ZIPs. Nothing is published until someone reviews the draft and publishes it. The draft is created
+# only after acceptance.yml has run the packages on a clean runner (portable runs, upgrade from the previous release,
+# MSI install, upgrade, repair and uninstall).
 #
 # Optional code signing (docs/DELIVERY.md): set the repository secrets SIGNING_CERTIFICATE_BASE64 (a base64-encoded
 # PFX) and SIGNING_CERTIFICATE_PASSWORD, and optionally the variable SIGNING_TIMESTAMP_URL. Without them the signing
@@ -198,8 +200,15 @@ jobs:
             TestResults/release/avalonia/avalonia-native-smoke-publish.log
           if-no-files-found: ignore
 
-  draft-release:
+  acceptance:
     needs: build
+    uses: ./.github/workflows/acceptance.yml
+    with:
+      version: ${{ needs.build.outputs.version }}
+      artifact: release-assets
+
+  draft-release:
+    needs: [build, acceptance]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # The only job that can write: it creates the draft release and uploads the built files to it.

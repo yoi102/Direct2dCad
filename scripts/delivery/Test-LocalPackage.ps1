@@ -9,8 +9,10 @@ $desktop=Join-Path $testRoot 'desktop';New-Item -ItemType Directory -Path $deskt
 $settings=Join-Path $testRoot 'user-settings.json';$recovery=Join-Path $testRoot 'recovery.d2cad'
 [IO.File]::WriteAllText($settings,'settings-marker');[IO.File]::WriteAllText($recovery,'recovery-marker')
 $rows=[Collections.Generic.List[object]]::new()
+# Run the lifecycle scripts in the shell running this one (Windows PowerShell 5.1 or PowerShell 7); pwsh need not be on PATH.
+$shellPath=(Get-Process -Id $PID).Path
 function Invoke-Checked($scriptPath,$arguments){
-    & (Get-Command pwsh).Source -NoProfile -File $scriptPath @arguments
+    & $shellPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath @arguments
     if($LASTEXITCODE -ne 0){throw "Lifecycle script failed: $scriptPath"}
 }
 Invoke-Checked (Join-Path $PSScriptRoot 'Install-Local.ps1') @('-PackageDirectory',[IO.Path]::GetFullPath($PackageDirectory),'-InstallRoot',$installRoot,'-CreateShortcut','-ShortcutDirectory',$desktop)
@@ -28,8 +30,13 @@ $tampered=Join-Path $testRoot 'tampered-package';New-Item -ItemType Directory -P
 Copy-Item -LiteralPath (Join-Path $PackageDirectory 'app') -Destination (Join-Path $tampered 'app') -Recurse
 $manifest=Get-Content -LiteralPath (Join-Path $PackageDirectory 'manifest.json') -Raw | ConvertFrom-Json
 $manifest.files[0].sha256='0'*64;$manifest | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $tampered 'manifest.json') -Encoding utf8
-& (Get-Command pwsh).Source -NoProfile -File (Join-Path $PSScriptRoot 'Install-Local.ps1') -PackageDirectory $tampered -InstallRoot $installRoot 2>&1 | Out-File -LiteralPath (Join-Path $testRoot 'tamper-rejection.txt')
-if($LASTEXITCODE -eq 0){throw 'Tampered package was accepted.'}
+# The rejection is expected. Windows PowerShell 5.1 turns redirected stderr of a native command into an error record,
+# which under Stop would end this script, so the call runs under Continue and is judged by its exit code.
+$ErrorActionPreference='Continue'
+& $shellPath -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Install-Local.ps1') -PackageDirectory $tampered -InstallRoot $installRoot 2>&1 | Out-File -LiteralPath (Join-Path $testRoot 'tamper-rejection.txt')
+$tamperExit=$LASTEXITCODE
+$ErrorActionPreference='Stop'
+if($tamperExit -eq 0){throw 'Tampered package was accepted.'}
 if((Get-Content -LiteralPath (Join-Path $installRoot 'current.json') -Raw | ConvertFrom-Json).appDirectory -ne $first.appDirectory){throw 'Failed installation changed the active version.'}
 $rows.Add(@{step='tamper rejection';passed=$true})
 Invoke-Checked (Join-Path $PSScriptRoot 'Uninstall-Local.ps1') @('-InstallRoot',$installRoot,'-ShortcutDirectory',$desktop)

@@ -703,8 +703,8 @@ public sealed partial class CadDxfStorage
                 else if (hasAlignPoint)
                 {
                     var alignPoint = Point(r, 11);
-                    var approxWidth = content.Length * height * 0.6;
-                    var dx = hAlign switch { 1 or 4 => -approxWidth * 0.5, 2 => -approxWidth, _ => 0.0 };
+                    var width = EstimateTextWidth(content, height) * widthFactor;
+                    var dx = hAlign switch { 1 or 4 => -width * 0.5, 2 => -width, _ => 0.0 };
                     var dy = (hAlign == 4 || vAlign == 2) ? -height * 0.5 : (vAlign == 3 ? -height : 0.0);
                     position = OffsetRotated(alignPoint, dx, dy, rotation);
                 }
@@ -779,15 +779,21 @@ public sealed partial class CadDxfStorage
             // Attachment 1-9 runs from top left to bottom right; any other value is read as the default, top left.
             var attachment = r.Integer(71, 1) is var a and >= 1 and <= 9 ? a : 1;
             var lines = content.Split('\n');
-            var longestLine = lines.Max(static line => line.Length);
-            var approxWidth = longestLine * height * 0.6;
+            // Group 42 is the width the writing application laid the text out at; without it the width is estimated as
+            // the renderer will draw it. Group 41, the reference rectangle, moves nothing: each line is justified inside
+            // it by the attachment point, so a centred line is centred on the insertion point and a right-aligned one
+            // ends there, however wide the rectangle.
+            var measuredWidth = r.Number(42) * _factor;
+            var blockWidth = double.IsFinite(measuredWidth) && measuredWidth > 0
+                ? measuredWidth
+                : lines.Max(line => EstimateTextWidth(line, height));
             // The model anchors text at the bottom left of the whole block and stacks its lines upwards (CadText.TextBounds),
             // so the attachment point is moved to that corner: a top row sits the whole block above it, a middle row half.
             var blockHeight = height * TextLinePitch * lines.Length;
             var dx = ((attachment - 1) % 3) switch
             {
-                1 => -approxWidth * 0.5,
-                2 => -approxWidth,
+                1 => -blockWidth * 0.5,
+                2 => -blockWidth,
                 _ => 0.0
             };
             var dy = ((attachment - 1) / 3) switch
@@ -1340,6 +1346,48 @@ public sealed partial class CadDxfStorage
             entity.SetStrokeStyle(entity.StrokeStyle with { DashStyle = lineType.DashStyle });
         }
     }
+
+    // Meiryo's average advance over printable ASCII, in em; its East Asian wide characters advance a whole em.
+    private const double NarrowAdvanceEm = 0.6;
+
+    /// <summary>
+    /// The width one line of imported text will be drawn at, which the import cannot measure: it has no text style, so
+    /// the renderer uses Meiryo at an em of <see cref="CadText.FontSizeScale"/> heights. A surrogate pair is one character
+    /// and combining marks and format characters take no room.
+    /// </summary>
+    internal static double EstimateTextWidth(string line, double height)
+    {
+        var ems = 0.0;
+        foreach (var rune in line.EnumerateRunes())
+        {
+            ems += Rune.GetUnicodeCategory(rune) switch
+            {
+                UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format => 0.0,
+                _ => IsEastAsianWide(rune.Value) ? 1.0 : NarrowAdvanceEm
+            };
+        }
+        return ems * height * CadText.FontSizeScale;
+    }
+
+    // East Asian Width W and F (UAX #11) for the blocks CAD text uses: hangul, CJK punctuation and ideographs (with
+    // the supplementary planes), kana, fullwidth forms and the emoji blocks. Halfwidth katakana stays narrow.
+    private static bool IsEastAsianWide(int c) => c is
+        >= 0x1100 and <= 0x115F or
+        >= 0x2E80 and <= 0x303E or
+        >= 0x3041 and <= 0x33FF or
+        >= 0x3400 and <= 0x4DBF or
+        >= 0x4E00 and <= 0x9FFF or
+        >= 0xA000 and <= 0xA4CF or
+        >= 0xA960 and <= 0xA97F or
+        >= 0xAC00 and <= 0xD7A3 or
+        >= 0xF900 and <= 0xFAFF or
+        >= 0xFE10 and <= 0xFE19 or
+        >= 0xFE30 and <= 0xFE6F or
+        >= 0xFF00 and <= 0xFF60 or
+        >= 0xFFE0 and <= 0xFFE6 or
+        >= 0x1F300 and <= 0x1F64F or
+        >= 0x1F900 and <= 0x1F9FF or
+        >= 0x20000 and <= 0x3FFFD;
 
     internal static string StripMTextFormatting(string input, CancellationToken token = default)
     {

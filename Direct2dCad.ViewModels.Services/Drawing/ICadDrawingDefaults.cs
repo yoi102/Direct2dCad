@@ -28,14 +28,14 @@ public interface ICadDrawingDefaults
     int PolylineZIndex { get; }
     bool PolylineIsVisible { get; }
     bool PolylineClosed { get; }
-    StyleId? PolylineFillStyleId { get; }
+    FillStyleChoice? PolylineFill { get; }
     CadColor PolygonStrokeColor { get; }
     bool PolygonUseLayerColor { get; }
     double PolygonLineWeight { get; }
     bool PolygonUseLayerLineWeight { get; }
     int PolygonZIndex { get; }
     bool PolygonIsVisible { get; }
-    StyleId? PolygonFillStyleId { get; }
+    FillStyleChoice? PolygonFill { get; }
     CadColor SplineStrokeColor { get; }
     bool SplineUseLayerColor { get; }
     double SplineLineWeight { get; }
@@ -43,28 +43,28 @@ public interface ICadDrawingDefaults
     int SplineZIndex { get; }
     bool SplineIsVisible { get; }
     bool SplineClosed { get; }
-    StyleId? SplineFillStyleId { get; }
+    FillStyleChoice? SplineFill { get; }
     CadColor CircleStrokeColor { get; }
     bool CircleUseLayerColor { get; }
     double CircleLineWeight { get; }
     bool CircleUseLayerLineWeight { get; }
     int CircleZIndex { get; }
     bool CircleIsVisible { get; }
-    StyleId? CircleFillStyleId { get; }
+    FillStyleChoice? CircleFill { get; }
     CadColor EllipseStrokeColor { get; }
     bool EllipseUseLayerColor { get; }
     double EllipseLineWeight { get; }
     bool EllipseUseLayerLineWeight { get; }
     int EllipseZIndex { get; }
     bool EllipseIsVisible { get; }
-    StyleId? EllipseFillStyleId { get; }
+    FillStyleChoice? EllipseFill { get; }
     CadColor RectangleStrokeColor { get; }
     bool RectangleUseLayerColor { get; }
     double RectangleLineWeight { get; }
     bool RectangleUseLayerLineWeight { get; }
     int RectangleZIndex { get; }
     bool RectangleIsVisible { get; }
-    StyleId? RectangleFillStyleId { get; }
+    FillStyleChoice? RectangleFill { get; }
     double RectangleCornerRadiusX { get; }
     double RectangleCornerRadiusY { get; }
     string Text { get; }

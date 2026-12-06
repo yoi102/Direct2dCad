@@ -3,6 +3,7 @@ using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles;
+using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.Editor;
 using Direct2dCad.Rendering;
@@ -14,8 +15,9 @@ using Direct2dCad.ViewModels.Services.Text;
 namespace Direct2dCad.ViewModels.Services.Tests;
 
 /// <summary>
-/// Drawing with an explicit colour needs a graphic style. It belongs to the entity's undo step: undo removes it,
-/// redo brings back the same id, and drawing never leaves styles behind in the document or a saved file.
+/// Drawing with an explicit colour needs a graphic style, and drawing with a fill default a fill style and perhaps a
+/// hatch pattern. They belong to the entity's undo step: undo removes them, redo brings back the same ids, and
+/// drawing never leaves styles behind in the document or a saved file.
 /// </summary>
 public sealed class DrawingStyleUndoTests
 {
@@ -121,6 +123,128 @@ public sealed class DrawingStyleUndoTests
         Assert.Null(Assert.Single(editor.Document.Entities.Values).GetGraphicStyleId());
     }
 
+    public static TheoryData<string> FillTools => ["Rectangle", "Circle", "Ellipse", "Polyline", "Spline", "Polygon"];
+
+    private static readonly FillStyleChoice RedSolid =
+        new(new FillStyleOption(null, "Solid Fill", FillStyleOptionKind.Solid, "Solid Fill"), Red);
+
+    private static readonly FillStyleChoice RedGrid =
+        new(new FillStyleOption(null, "Grid", FillStyleOptionKind.Hatch, "Grid"), Red);
+
+    [Theory]
+    [MemberData(nameof(FillTools))]
+    public void UndoRemovesTheFillStyleAndPatternWithTheEntityAndRedoRestoresThem(string tool)
+    {
+        // The fill default is only a description; the style and its hatch pattern belong to the entity's undo step.
+        var (editor, creator, _) = Create(new TestDrawingDefaults { Fill = RedGrid, Closed = true });
+        var document = editor.Document;
+        var stylesBefore = document.Styles.Keys.ToHashSet();
+        var patternsBefore = document.HatchPatterns.Keys.ToHashSet();
+
+        Draw(creator, tool);
+
+        var entity = Assert.Single(document.Entities.Values);
+        var styleId = Assert.NotNull(entity.GetFillStyleId());
+        var style = Assert.IsType<CadHatchFillStyle>(document.Styles[styleId]);
+        var pattern = document.HatchPatterns[style.PatternId];
+        Assert.Equal(Red, style.ForegroundColor);
+        Assert.Equal("Grid", pattern.Name);
+        Assert.DoesNotContain(styleId, stylesBefore);
+        Assert.DoesNotContain(pattern.Id, patternsBefore);
+        Assert.StartsWith("Add ", editor.DocumentCommands.NextUndoName);
+
+        editor.Undo();
+        Assert.True(entity.IsErased);
+        Assert.True(stylesBefore.SetEquals(document.Styles.Keys));
+        Assert.True(patternsBefore.SetEquals(document.HatchPatterns.Keys));
+        Assert.False(editor.DocumentCommands.CanUndo);
+
+        editor.Redo();
+        Assert.False(entity.IsErased);
+        Assert.Equal(styleId, entity.GetFillStyleId());
+        Assert.Same(style, document.Styles[styleId]);
+        Assert.Same(pattern, document.HatchPatterns[pattern.Id]);
+    }
+
+    [Fact]
+    public void DrawingAgainWithTheSameFillReusesTheStyle()
+    {
+        var (editor, creator, _) = Create(new TestDrawingDefaults { Fill = RedSolid });
+        var document = editor.Document;
+        var stylesBefore = document.Styles.Count;
+
+        creator.AddCircleIfValid(new(0, 0), 5);
+        creator.AddCircleIfValid(new(20, 0), 5);
+        var styleIds = document.Entities.Values.Select(entity => entity.GetFillStyleId()).Distinct().ToArray();
+        var styleId = Assert.NotNull(Assert.Single(styleIds));
+        Assert.Equal(stylesBefore + 1, document.Styles.Count);
+
+        editor.Undo();
+        Assert.True(document.Styles.ContainsKey(styleId));
+        editor.Undo();
+        Assert.Equal(stylesBefore, document.Styles.Count);
+        editor.Redo();
+        editor.Redo();
+        Assert.All(document.Entities.Values, entity => Assert.Equal(styleId, entity.GetFillStyleId()));
+    }
+
+    [Fact]
+    public void AnEqualFillStyleAlreadyInTheDocumentIsReused()
+    {
+        var (editor, creator, _) = Create(new TestDrawingDefaults { Fill = RedSolid });
+        var document = editor.Document;
+        var existing = document.CreateSolidFillStyle("Site red", Red);
+        var stylesBefore = document.Styles.Count;
+
+        creator.AddRectangleIfValid(CadRectD.FromLTRB(0, 0, 10, 10));
+
+        Assert.Equal(existing, Assert.Single(document.Entities.Values).GetFillStyleId());
+        Assert.Equal(stylesBefore, document.Styles.Count);
+    }
+
+    [Theory]
+    [InlineData("Solid")]
+    [InlineData("Hatch")]
+    [InlineData("Gradient")]
+    public void FillPreviewsCreateNothingAndShowTheFillTheDrawnEntityGets(string kind)
+    {
+        var document = CadDocument.Create("Fill preview");
+        var fill = kind switch
+        {
+            "Solid" => RedSolid,
+            "Hatch" => RedGrid,
+            _ => new FillStyleChoice(
+                new FillStyleOption(
+                    document.CreateGradientFillStyle("Sky", CadGradientKind.Linear, [new(0, Red), new(1, CadColor.Blue)]),
+                    "Sky",
+                    FillStyleOptionKind.Gradient),
+                Red)
+        };
+        var (editor, creator, resolver) = Create(new TestDrawingDefaults { Fill = fill, Closed = true }, document);
+        var stylesBefore = document.Styles.Count;
+        var patternsBefore = document.HatchPatterns.Count;
+
+        var preview = resolver.CreateCircleTransientStyle();
+        _ = resolver.CreatePolygonTransientStyle();
+        _ = resolver.CreatePolylineTransientStyle(includeFill: true);
+        Assert.Equal(stylesBefore, document.Styles.Count);
+        Assert.Equal(patternsBefore, document.HatchPatterns.Count);
+        Assert.False(editor.DocumentCommands.CanUndo);
+
+        creator.AddCircleIfValid(new(0, 0), 5);
+        var drawn = new CadPreviewStyleService(document, CadUserSettings.CreateDefault())
+            .CreateEntityPreviewStyle(Assert.Single(document.Entities.Values));
+        Assert.True(drawn.FillColor is not null || drawn.HatchFill is not null || drawn.GradientFill is not null);
+        Assert.Equal(drawn.FillColor, preview.FillColor);
+        Assert.Equal(drawn.HatchFill?.ForegroundColor, preview.HatchFill?.ForegroundColor);
+        Assert.Equal(drawn.HatchFill?.HatchScale, preview.HatchFill?.HatchScale);
+        Assert.Equal(drawn.HatchFill?.HatchAngle, preview.HatchFill?.HatchAngle);
+        Assert.Equal(drawn.HatchFill?.HatchOrigin, preview.HatchFill?.HatchOrigin);
+        Assert.Equal(drawn.HatchFill?.Lines ?? [], preview.HatchFill?.Lines ?? []);
+        Assert.Equal(drawn.GradientFill?.Kind, preview.GradientFill?.Kind);
+        Assert.Equal(drawn.GradientFill?.Stops ?? [], preview.GradientFill?.Stops ?? []);
+    }
+
     private static void Draw(CadDrawingEntityCreator creator, string tool)
     {
         CadPointD[] points = [new(0, 0), new(10, 0), new(10, 10), new(0, 10)];
@@ -140,9 +264,10 @@ public sealed class DrawingStyleUndoTests
         }
     }
 
-    private static (CadEditor Editor, CadDrawingEntityCreator Creator, CadDrawingStyleResolver Resolver) Create(TestDrawingDefaults defaults)
+    private static (CadEditor Editor, CadDrawingEntityCreator Creator, CadDrawingStyleResolver Resolver) Create(
+        TestDrawingDefaults defaults, CadDocument? drawing = null)
     {
-        var editor = new CadEditor(CadDocument.Create("Drawing styles"));
+        var editor = new CadEditor(drawing ?? CadDocument.Create("Drawing styles"));
         var document = editor.Document;
         var resolver = new CadDrawingStyleResolver(
             document,
@@ -171,11 +296,13 @@ public sealed class DrawingStyleUndoTests
         }
     }
 
-    /// <summary>Every tool draws with the same colour settings and otherwise plain defaults.</summary>
+    /// <summary>Every tool draws with the same colour and fill settings and otherwise plain defaults.</summary>
     private sealed class TestDrawingDefaults : ICadDrawingDefaults
     {
         public CadColor StrokeColor { get; init; } = CadColor.White;
         public bool UseLayerColor { get; init; } = true;
+        public FillStyleChoice? Fill { get; init; }
+        public bool Closed { get; init; }
 
         public CadStrokeStyle LineStrokeStyle => CadStrokeStyle.Default;
         public CadStrokeStyle PolylineStrokeStyle => CadStrokeStyle.Default;
@@ -198,44 +325,44 @@ public sealed class DrawingStyleUndoTests
         public bool PolylineUseLayerLineWeight => true;
         public int PolylineZIndex => 0;
         public bool PolylineIsVisible => true;
-        public bool PolylineClosed => false;
-        public StyleId? PolylineFillStyleId => null;
+        public bool PolylineClosed => Closed;
+        public FillStyleChoice? PolylineFill => Fill;
         public CadColor PolygonStrokeColor => StrokeColor;
         public bool PolygonUseLayerColor => UseLayerColor;
         public double PolygonLineWeight => 0.25;
         public bool PolygonUseLayerLineWeight => true;
         public int PolygonZIndex => 0;
         public bool PolygonIsVisible => true;
-        public StyleId? PolygonFillStyleId => null;
+        public FillStyleChoice? PolygonFill => Fill;
         public CadColor SplineStrokeColor => StrokeColor;
         public bool SplineUseLayerColor => UseLayerColor;
         public double SplineLineWeight => 0.25;
         public bool SplineUseLayerLineWeight => true;
         public int SplineZIndex => 0;
         public bool SplineIsVisible => true;
-        public bool SplineClosed => false;
-        public StyleId? SplineFillStyleId => null;
+        public bool SplineClosed => Closed;
+        public FillStyleChoice? SplineFill => Fill;
         public CadColor CircleStrokeColor => StrokeColor;
         public bool CircleUseLayerColor => UseLayerColor;
         public double CircleLineWeight => 0.25;
         public bool CircleUseLayerLineWeight => true;
         public int CircleZIndex => 0;
         public bool CircleIsVisible => true;
-        public StyleId? CircleFillStyleId => null;
+        public FillStyleChoice? CircleFill => Fill;
         public CadColor EllipseStrokeColor => StrokeColor;
         public bool EllipseUseLayerColor => UseLayerColor;
         public double EllipseLineWeight => 0.25;
         public bool EllipseUseLayerLineWeight => true;
         public int EllipseZIndex => 0;
         public bool EllipseIsVisible => true;
-        public StyleId? EllipseFillStyleId => null;
+        public FillStyleChoice? EllipseFill => Fill;
         public CadColor RectangleStrokeColor => StrokeColor;
         public bool RectangleUseLayerColor => UseLayerColor;
         public double RectangleLineWeight => 0.25;
         public bool RectangleUseLayerLineWeight => true;
         public int RectangleZIndex => 0;
         public bool RectangleIsVisible => true;
-        public StyleId? RectangleFillStyleId => null;
+        public FillStyleChoice? RectangleFill => Fill;
         public double RectangleCornerRadiusX => 0;
         public double RectangleCornerRadiusY => 0;
         public string Text => "Note";
