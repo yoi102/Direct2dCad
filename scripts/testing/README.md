@@ -144,6 +144,9 @@ scripts/delivery/Test-LocalPackage.ps1 -PackageDirectory TestResults/local-packa
 
 ## 仍需验收
 
+发布包的运行验收（便携包启动、保存、强杀后恢复、从上一版本升级）由 [本机运行验收](../oat/README.md) 的 `Invoke-LocalOat.ps1` 覆盖，不随回归脚本运行。以下仍需人工或真实环境：
+
+- MSI 在干净机器上的安装、升级、修复与卸载；代码签名与 SmartScreen。
 - 真实 Word/Excel 等外部 OLE Server 的编辑、`IAdviseSink` 回调及服务端异常。
 - 真实打印机、PDF 驱动、DPI 和可选择文字；多 GPU 驱动、设备移除、多屏与混合 DPI。
 - 完整 UI 的焦点、布局、拖放和各实体专属属性组合。

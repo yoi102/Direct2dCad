@@ -1,6 +1,6 @@
 # 分发与 GitHub Release
 
-当前版本 `0.2.1`（2026-11-17 发布），仅提供 Windows x64。WPF 版与 Avalonia 版各有独立的 MSI 安装器和便携 ZIP，两者使用不同的安装身份（UpgradeCode），可以同时安装：
+当前版本 `0.2.2`（2026-12-06 发布），仅提供 Windows x64。WPF 版与 Avalonia 版各有独立的 MSI 安装器和便携 ZIP，两者使用不同的安装身份（UpgradeCode），可以同时安装：
 
 - **WPF 版**：.NET 11 自包含发布，程序目录随包包含 .NET 与 Windows Desktop 运行时，不要求目标电脑预先安装 .NET Desktop Runtime。
 - **Avalonia 版**：NativeAOT 发布，不引用 WPF，也不需要 .NET 运行时。
@@ -9,15 +9,15 @@
 
 ## 下载
 
-GitHub Release 页面：[Direct2dCad 0.2.1](https://github.com/yoi102/Direct2dCad/releases/tag/0.2.1)。
+GitHub Release 页面：[Direct2dCad 0.2.2](https://github.com/yoi102/Direct2dCad/releases/tag/0.2.2)。
 
-- [Direct2dCad-Wpf-0.2.1-win-x64.msi](https://github.com/yoi102/Direct2dCad/releases/download/0.2.1/Direct2dCad-Wpf-0.2.1-win-x64.msi) / [ZIP](https://github.com/yoi102/Direct2dCad/releases/download/0.2.1/Direct2dCad-Wpf-0.2.1-win-x64.zip) — WPF 版；ZIP 解压后运行 `Direct2dCad.exe`。
-- [Direct2dCad-Avalonia-0.2.1-win-x64.msi](https://github.com/yoi102/Direct2dCad/releases/download/0.2.1/Direct2dCad-Avalonia-0.2.1-win-x64.msi) / [ZIP](https://github.com/yoi102/Direct2dCad/releases/download/0.2.1/Direct2dCad-Avalonia-0.2.1-win-x64.zip) — Avalonia 版；ZIP 解压后运行 `Direct2dCad.Avalonia.exe`，原生 DLL 与 EXE 保持同目录。
-- [SHA256SUMS.txt](https://github.com/yoi102/Direct2dCad/releases/download/0.2.1/SHA256SUMS.txt) — 校验发布文件。
+- [Direct2dCad-Wpf-0.2.2-win-x64.msi](https://github.com/yoi102/Direct2dCad/releases/download/0.2.2/Direct2dCad-Wpf-0.2.2-win-x64.msi) / [ZIP](https://github.com/yoi102/Direct2dCad/releases/download/0.2.2/Direct2dCad-Wpf-0.2.2-win-x64.zip) — WPF 版；ZIP 解压后运行 `Direct2dCad.exe`。
+- [Direct2dCad-Avalonia-0.2.2-win-x64.msi](https://github.com/yoi102/Direct2dCad/releases/download/0.2.2/Direct2dCad-Avalonia-0.2.2-win-x64.msi) / [ZIP](https://github.com/yoi102/Direct2dCad/releases/download/0.2.2/Direct2dCad-Avalonia-0.2.2-win-x64.zip) — Avalonia 版；ZIP 解压后运行 `Direct2dCad.Avalonia.exe`，原生 DLL 与 EXE 保持同目录。
+- [SHA256SUMS.txt](https://github.com/yoi102/Direct2dCad/releases/download/0.2.2/SHA256SUMS.txt) — 校验发布文件。
 
-MSI 内部产品版本由发布版本推导（`scripts/delivery/ReleaseVersion.ps1`）：`0.minor.patch` 对应 `1.(minor-1).patch`，因此 `0.2.1` 的 ProductVersion 是 `1.1.1`，并高于此前所有 MSI，MajorUpgrade 会替换旧安装。`ARPVERSION`、程序文件版本和 GitHub 标签保留 `0.2.1`。
+MSI 内部产品版本由发布版本推导（`scripts/delivery/ReleaseVersion.ps1`）：`0.minor.patch` 对应 `1.(minor-1).patch`，因此 `0.2.2` 的 ProductVersion 是 `1.1.2`，并高于此前所有 MSI，MajorUpgrade 会替换旧安装。`ARPVERSION`、程序文件版本和 GitHub 标签保留 `0.2.2`。
 
-0.2.1 未签名。Windows 可能显示未知发布者；项目目前没有代码签名证书，发布内容不声称已签名。变更记录见 [CHANGELOG.md](../CHANGELOG.md)。
+0.2.2 未签名。Windows 可能显示未知发布者；项目目前没有代码签名证书，发布内容不声称已签名。变更记录见 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 版本与工具链
 
@@ -67,6 +67,7 @@ PowerShell 从干净仓库根目录运行。每次使用新的输出目录，发
 ## 验证状态
 
 - 发布脚本自检（版本推导、符号拆分、校验和刷新、发布说明）随 `scripts/testing/Run-Regression.ps1` 与 Release 工作流运行。
-- `release.yml` 未在 GitHub 上实际运行过；YAML 结构与其中的 PowerShell 已在本机解析检查。
-- 未签名，未在干净 Windows 电脑验收安装、升级与卸载；真实打印机、外部 OLE Server、DWG 与完整 DXF 兼容保持为单独的验证／开发项。
+- 0.2.2 的附件由 `release.yml` 在 GitHub 上构建、以草稿创建，审阅后发布。
+- 便携包的运行验收（启动、保存、强杀后恢复、从上一版本升级）见 [本机运行验收](../scripts/oat/README.md)；它不安装 MSI。
+- 未签名，未在干净 Windows 电脑验收 MSI 安装、升级与卸载；真实打印机、外部 OLE Server、DWG 与完整 DXF 兼容保持为单独的验证／开发项。
 - 早期 `0.0.0.2` 的发布清单与验证记录保留在 [2026-10-03 验证](validation/2026-10-03/README.md)。

@@ -6,6 +6,13 @@ Entries before 0.2.1 are summarized from the release commits.
 
 ## [Unreleased]
 
+### Added
+
+- Operational acceptance run for portable packages (`scripts/oat/Invoke-LocalOat.ps1`): starts the WPF or Avalonia
+  package from an isolated folder with its own settings and recovery directories, drives it over MCP, kills it with
+  unsaved edits and checks the recovery copy, and with `-PreviousPackage` checks that a drawing, a recovery copy and a
+  preference left by the previous release survive the upgrade. It installs nothing and needs no input.
+
 ## [0.2.2] - 2026-12-06
 
 Hardening after 0.2.1: a review of rendering, files, editing, the AI assistant, MCP and the tool layer.
