@@ -227,24 +227,36 @@
         }
       },
       "direct2dcad.changetracking": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Direct2dCad.Db": "[0.2.2, )"
+        }
       },
       "direct2dcad.client.common": {
         "type": "Project",
         "dependencies": {
+          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Rendering": "[0.2.2, )"
         }
       },
       "direct2dcad.commandline": {
         "type": "Project",
         "dependencies": {
+          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Lang": "[0.2.2, )"
         }
       },
       "direct2dcad.commands": {
         "type": "Project",
         "dependencies": {
-          "Direct2dCad.ChangeTracking": "[0.2.2, )"
+          "Direct2dCad.ChangeTracking": "[0.2.2, )",
+          "Direct2dCad.Db": "[0.2.2, )"
+        }
+      },
+      "direct2dcad.db": {
+        "type": "Project",
+        "dependencies": {
+          "StronglyTypedId": "[1.0.0-beta08, )"
         }
       },
       "direct2dcad.desktop": {
@@ -263,20 +275,28 @@
         "dependencies": {
           "Direct2dCad.ChangeTracking": "[0.2.2, )",
           "Direct2dCad.Commands": "[0.2.2, )",
+          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.HitTesting": "[0.2.2, )",
           "Direct2dCad.Indexing": "[0.2.2, )",
           "Direct2dCad.Rendering": "[0.2.2, )"
         }
       },
       "direct2dcad.hittesting": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Direct2dCad.Db": "[0.2.2, )"
+        }
       },
       "direct2dcad.indexing": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Direct2dCad.Db": "[0.2.2, )"
+        }
       },
       "direct2dcad.io": {
         "type": "Project",
         "dependencies": {
+          "Direct2dCad.Db": "[0.2.2, )",
           "MessagePack": "[3.1.12, )",
           "Riok.Mapperly": "[5.0.0-next.14, )"
         }
@@ -298,6 +318,7 @@
         "type": "Project",
         "dependencies": {
           "Direct2dCad.ChangeTracking": "[0.2.2, )",
+          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Rendering.Handles": "[0.2.2, )",
           "Direct2dCad.Rendering.Transient": "[0.2.2, )"
         }
@@ -306,6 +327,7 @@
         "type": "Project",
         "dependencies": {
           "Direct2dCad.ChangeTracking": "[0.2.2, )",
+          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Rendering": "[0.2.2, )",
           "Direct2dCad.Rendering.Handles": "[0.2.2, )",
           "Direct2dCad.Rendering.Transient": "[0.2.2, )",
@@ -315,10 +337,16 @@
         }
       },
       "direct2dcad.rendering.handles": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Direct2dCad.Db": "[0.2.2, )"
+        }
       },
       "direct2dcad.rendering.transient": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Direct2dCad.Db": "[0.2.2, )"
+        }
       },
       "direct2dcad.viewmodels": {
         "type": "Project",
@@ -361,6 +389,7 @@
           "Direct2dCad.ChangeTracking": "[0.2.2, )",
           "Direct2dCad.Client.Common": "[0.2.2, )",
           "Direct2dCad.Commands": "[0.2.2, )",
+          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Editor": "[0.2.2, )",
           "Direct2dCad.IO": "[0.2.2, )",
           "Direct2dCad.Rendering": "[0.2.2, )",
@@ -432,6 +461,12 @@
         "requested": "[5.0.0-next.14, )",
         "resolved": "5.0.0-next.14",
         "contentHash": "/kvueU8m7psV53M+nhdPbOs5yDWLxr+/VQLhHPLNSpSCoH7mIy0+F77ZaOCpwry1sFqINSlsQangTOvVY/+DKQ=="
+      },
+      "StronglyTypedId": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.0-beta08, )",
+        "resolved": "1.0.0-beta08",
+        "contentHash": "OH6JM8O+zhukeyOhtkh6Ya1Fj/bSvvR4wTCPeP3/R93hlV+oaTAmPn05yvuPCF3RwCRuA6FYAsleNEpQmwB1pw=="
       },
       "Vortice.Direct2D1": {
         "type": "CentralTransitive",

@@ -123,13 +123,29 @@
         }
       },
       "direct2dcad.changetracking": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Direct2dCad.Db": "[0.2.2, )"
+        }
       },
       "direct2dcad.commands": {
         "type": "Project",
         "dependencies": {
-          "Direct2dCad.ChangeTracking": "[0.2.2, )"
+          "Direct2dCad.ChangeTracking": "[0.2.2, )",
+          "Direct2dCad.Db": "[0.2.2, )"
         }
+      },
+      "direct2dcad.db": {
+        "type": "Project",
+        "dependencies": {
+          "StronglyTypedId": "[1.0.0-beta08, )"
+        }
+      },
+      "StronglyTypedId": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.0-beta08, )",
+        "resolved": "1.0.0-beta08",
+        "contentHash": "OH6JM8O+zhukeyOhtkh6Ya1Fj/bSvvR4wTCPeP3/R93hlV+oaTAmPn05yvuPCF3RwCRuA6FYAsleNEpQmwB1pw=="
       }
     }
   }

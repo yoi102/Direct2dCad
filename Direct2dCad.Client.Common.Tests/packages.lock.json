@@ -123,12 +123,22 @@
         }
       },
       "direct2dcad.changetracking": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Direct2dCad.Db": "[0.2.2, )"
+        }
       },
       "direct2dcad.client.common": {
         "type": "Project",
         "dependencies": {
+          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Rendering": "[0.2.2, )"
+        }
+      },
+      "direct2dcad.db": {
+        "type": "Project",
+        "dependencies": {
+          "StronglyTypedId": "[1.0.0-beta08, )"
         }
       },
       "direct2dcad.lang": {
@@ -141,21 +151,34 @@
         "type": "Project",
         "dependencies": {
           "Direct2dCad.ChangeTracking": "[0.2.2, )",
+          "Direct2dCad.Db": "[0.2.2, )",
           "Direct2dCad.Rendering.Handles": "[0.2.2, )",
           "Direct2dCad.Rendering.Transient": "[0.2.2, )"
         }
       },
       "direct2dcad.rendering.handles": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Direct2dCad.Db": "[0.2.2, )"
+        }
       },
       "direct2dcad.rendering.transient": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Direct2dCad.Db": "[0.2.2, )"
+        }
       },
       "Antelcat.I18N.SourceGenerators": {
         "type": "CentralTransitive",
         "requested": "[2.0.0-preview-2, )",
         "resolved": "2.0.0-preview-2",
         "contentHash": "xZo+iwketCNIjnDkPM1v1erAPBSMLMYn7ztr1VBjWLFGNdVTd3fYJ7rpuF5i5d0eYHr1ZOrIOay+qfkJrCKYPQ=="
+      },
+      "StronglyTypedId": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.0-beta08, )",
+        "resolved": "1.0.0-beta08",
+        "contentHash": "OH6JM8O+zhukeyOhtkh6Ya1Fj/bSvvR4wTCPeP3/R93hlV+oaTAmPn05yvuPCF3RwCRuA6FYAsleNEpQmwB1pw=="
       }
     }
   }
