@@ -125,7 +125,8 @@ internal static partial class NativeSmoke
 
         // Keep the smoke process alive after its real main-window Close, so it can
         // verify the saved data and serialize its report before explicit shutdown.
-        var lifetime = (IClassicDesktopStyleApplicationLifetime)global::Avalonia.Application.Current!.ApplicationLifetime!;
+        if (global::Avalonia.Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime lifetime)
+            throw new InvalidOperationException("The exit smoke check needs the classic desktop application lifetime.");
         lifetime.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         var closed = false;
         window.Closed += (_, _) => closed = true;
