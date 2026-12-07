@@ -33,8 +33,8 @@ jobs:
     # Each portable run waits for two recovery captures (about 5 minutes per edition); the MSI runs take a few minutes.
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: inputs.artifact != ''
         with:
           name: ${{ inputs.artifact }}
@@ -127,7 +127,7 @@ jobs:
           $optional = @{}
           if ($env:PREVIOUS) { $optional.PreviousMsi = $env:PREVIOUS }
           ./scripts/oat/Test-MsiLifecycle.ps1 -Msi $env:MSI @optional -AllowMachineChanges -OutputDirectory TestResults/acceptance/msi-avalonia
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: acceptance-results

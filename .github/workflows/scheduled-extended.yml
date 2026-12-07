@@ -22,8 +22,8 @@ jobs:
     env:
       ContinuousIntegrationBuild: true
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
           cache: true
@@ -41,7 +41,7 @@ jobs:
           ./scripts/testing/Invoke-AvaloniaHeadlessSmoke.ps1
           -Executable TestResults/avalonia-aot/publish/Direct2dCad.Avalonia.exe
           -OutputDirectory TestResults/avalonia-aot/smoke-run -RequireNativeAot
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: avalonia-aot-smoke
@@ -57,8 +57,8 @@ jobs:
     # No ContinuousIntegrationBuild here: it turns warnings into errors, and Stryker would discard every mutant whose
     # mutated code merely warns (unreachable code and the like) as a compile error.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
           cache: true
@@ -91,7 +91,7 @@ jobs:
             '| ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
             "| $score% | $(& $count @('Killed')) | $(& $count @('Timeout')) | $(& $count @('Survived')) | $(& $count @('NoCoverage')) | $(& $count @('CompileError')) | $(& $count @('Ignored')) |"
           ) -join "`n" >> $env:GITHUB_STEP_SUMMARY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: mutation-commands
@@ -107,8 +107,8 @@ jobs:
     env:
       ContinuousIntegrationBuild: true
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
           cache: true
@@ -122,7 +122,7 @@ jobs:
         if: always()
         shell: pwsh
         run: ./scripts/testing/Write-TestSummary.ps1 -ResultsDirectory ./TestResults/scale-perf -Title 'Scale and Perf tests'
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: scale-perf-results
@@ -136,8 +136,8 @@ jobs:
     env:
       ContinuousIntegrationBuild: true
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
           cache: true
@@ -167,8 +167,8 @@ jobs:
     env:
       ContinuousIntegrationBuild: true
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
           cache: true
@@ -182,7 +182,7 @@ jobs:
           ./scripts/delivery/Build-LocalPackage.ps1 -OutputDirectory TestResults/local-package -Version $version.ToString()
           ./scripts/delivery/Build-LocalPackage.ps1 -OutputDirectory TestResults/upgrade-package -Version $upgrade
           ./scripts/delivery/Test-LocalPackage.ps1 -PackageDirectory TestResults/local-package -UpgradePackageDirectory TestResults/upgrade-package -ResultsDirectory TestResults/package-lifecycle
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: local-package-lifecycle
@@ -200,8 +200,8 @@ jobs:
     env:
       ContinuousIntegrationBuild: true
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
           cache: true
@@ -216,7 +216,7 @@ jobs:
         if: always()
         shell: pwsh
         run: ./scripts/testing/Write-TestSummary.ps1 -ResultsDirectory ./TestResults/ui-automation -Title 'UI automation (hosted runner)'
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: ui-automation-results
