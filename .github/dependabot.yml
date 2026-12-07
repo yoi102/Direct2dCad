@@ -1,6 +1,9 @@
 # Weekly update pull requests for the pinned GitHub Actions and the NuGet packages in Directory.Packages.props.
-# Each project keeps a packages.lock.json and CI restores in locked mode, so a NuGet update pull request whose lock
-# files were not regenerated fails CI: run `dotnet restore --force-evaluate` on its branch and commit the lock files.
+# Each project keeps a packages.lock.json and CI restores in locked mode. Dependabot may leave some lock files stale
+# (the mutation projects are outside the solution), and the pull request then fails CI or the weekly mutation run with
+# NU1004: run scripts/delivery/Update-LockFiles.ps1 on its branch and commit the lock files. The NuGet updates come in at most
+# two pull requests a week, one for minor and patch versions and one for major versions, so the lock files are
+# regenerated once per pull request rather than once per package.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -21,3 +24,12 @@ updates:
     groups:
       nuget-minor-and-patch:
         update-types: [minor, patch]
+      nuget-major:
+        update-types: [major]
+    ignore:
+      # MessagePack 4 is a source-breaking rewrite of the serializer behind the .d2cad format (resolvers, custom
+      # formatters, LZ4 in a separate package with native libraries, nil checks against nullable annotations, a 64 MB
+      # decompression cap). Moving to it is a planned migration with file-format tests, not a weekly update; the
+      # maintainers keep publishing security fixes for v3, which minor and patch updates still bring in.
+      - dependency-name: MessagePack
+        update-types: [version-update:semver-major]

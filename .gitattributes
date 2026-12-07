@@ -7,6 +7,10 @@
 *.sh text eol=lf
 *.cmd text eol=crlf
 *.bat text eol=crlf
+# Dependabot commits the files it updates as its own clone checked them out, so with CRLF here its github-actions
+# pull requests turned every line of the LF workflow files into CRLF. GitHub reads these files only from the
+# repository, so they stay LF in the working tree as well.
+.github/** text eol=lf
 
 # Images are binary: never converted, never diffed as text.
 *.png binary

@@ -140,7 +140,7 @@ Remove-Item Env:DIRECT2DCAD_ELLIPSE_DXF_EVIDENCE
 scripts/delivery/Test-LocalPackage.ps1 -PackageDirectory TestResults/local-package -UpgradePackageDirectory TestResults/upgrade-package
 ```
 
-依赖锁还原使用 `dotnet restore Direct2dCad.slnx --locked-mode`。托管 CI 与手动交互桌面回归/未签名包工作流分开；配置存在不等于线上已经运行。
+依赖锁还原使用 `dotnet restore Direct2dCad.slnx --locked-mode`。改了 `Directory.Packages.props` 里的版本（含 Dependabot 的 NuGet PR）后，运行 `scripts/delivery/Update-LockFiles.ps1` 重建全部锁文件（解决方案之外的 mutation 与安装包项目也有锁文件），`-Check` 只做锁定模式校验。托管 CI 与手动交互桌面回归/未签名包工作流分开；配置存在不等于线上已经运行。
 
 ## 仍需验收
 

@@ -186,6 +186,9 @@ indent_size = 2
 end_of_line = lf
 [*.{cmd,bat}]
 end_of_line = crlf
+# Workflows and dependabot.yml (see .gitattributes)
+[.github/**]
+end_of_line = lf
 
 # Rules enforced in the build (EnforceCodeStyleInBuild in Directory.Build.props). CI builds treat warnings as errors.
 [*.cs]
