@@ -21,9 +21,10 @@ Entries before 0.2.1 are summarized from the release commits.
   failed operations shown to the user with the full exception, settings repairs, MCP problems and Direct2D failures.
   Kept 14 days, at most 8 MB a day, the last eighth for errors only. A message repeated within a minute is written
   once and counted, and at most 60 warnings and messages a minute are written, so a flood cannot silence the rest of
-  the day. Several running instances take turns writing to the same file. Crash logs stay separate. Recovery cleanup,
-  MCP shutdown, toolbox layout and render budget failures, which used `Debug.WriteLine` and so vanished from release
-  builds, now reach it.
+  the day. Several running instances take turns writing to the same file; the file is opened for appending only, so an
+  instance that gives up waiting for its turn still adds whole entries and cannot overwrite another's. Crash logs stay
+  separate. Recovery cleanup, MCP shutdown, toolbox layout and render budget failures, which used `Debug.WriteLine`
+  and so vanished from release builds, now reach it.
 - Help → Check for updates in both editions, and a check at startup at most once a day (Settings → General, on by
   default; `is_startup_update_check_enabled` in get/set_application_settings). It asks the GitHub API for the latest
   release with only the program name and version; when a newer one exists, the title bar shows its version and opens

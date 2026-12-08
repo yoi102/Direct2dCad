@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -266,7 +267,8 @@ public sealed class CadDiagnosticLog : TraceListener
     /// <summary>
     /// Appends an entry to the day's file if the share of the day's budget its level may use has room; returns whether
     /// it was written. Another instance may append to the same file: the file lock makes the writes take turns, and the
-    /// size comes from the file's current end, so no separate check of the file is needed.
+    /// size comes from the file's current end, so no separate check of the file is needed. Without the lock (it timed
+    /// out) the entry is still appended whole; only the size check may then be off by the other instance's entry.
     /// </summary>
     private bool Append(DateTimeOffset now, TraceEventType level, string text)
     {
@@ -311,8 +313,15 @@ public sealed class CadDiagnosticLog : TraceListener
             return Open(path);
         }
 
-        static FileStream Open(string path) =>
-            new(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, bufferSize: 0);
+        // On Windows the file is opened for appending only (FILE_APPEND_DATA without FILE_WRITE_DATA): the system then
+        // writes each entry at the file's current end in one piece, whatever position the stream writes at, so an
+        // instance that went on without the file lock cannot overwrite another's entry. Reading the attributes lets the
+        // stream find the file's length; FileMode.Append would refuse them, and it is not needed.
+        static FileStream Open(string path) => OperatingSystem.IsWindows()
+            ? new FileInfo(path).Create(FileMode.OpenOrCreate,
+                FileSystemRights.AppendData | FileSystemRights.ReadAttributes | FileSystemRights.Synchronize,
+                FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.None, fileSecurity: null)
+            : new(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, bufferSize: 0);
     }
 
     private bool EnterFileLock()
@@ -338,9 +347,7 @@ public sealed class CadDiagnosticLog : TraceListener
     {
         try
         {
-            var path = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
-            return new Mutex(initiallyOwned: false, @"Local\Direct2dCad.Log." + hash);
+            return new Mutex(initiallyOwned: false, FileLockName(directory));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
                                               WaitHandleCannotBeOpenedException or ArgumentException or NotSupportedException)
@@ -348,6 +355,12 @@ public sealed class CadDiagnosticLog : TraceListener
             // Without the lock, entries are still appended at the file's end, just not in turns.
             return null;
         }
+    }
+
+    internal static string FileLockName(string directory)
+    {
+        var path = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return @"Local\Direct2dCad.Log." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
     }
 
     private static string Format(DateTimeOffset now, TraceEventType level, string text) =>

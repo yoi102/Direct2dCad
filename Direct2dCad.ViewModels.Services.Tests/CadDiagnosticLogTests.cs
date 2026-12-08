@@ -233,7 +233,26 @@ public sealed class CadDiagnosticLogTests : IDisposable
     }
 
     [Fact]
-    public void InstancesSharingAFileTakeTurnsSoNoEntryOverwritesAnother()
+    public void InstancesSharingAFileTakeTurnsSoNoEntryOverwritesAnother() => AssertConcurrentWritersKeepEveryEntry();
+
+    [Fact]
+    public void InstancesThatCannotGetTheFileLockStillDoNotOverwriteEachOther()
+    {
+        // While another instance holds the lock, both writers time out and append without it, as they do when the lock
+        // is slow to come (a busy machine). Each entry must still land whole at the file's end.
+        using var held = new Mutex(initiallyOwned: true, CadDiagnosticLog.FileLockName(_directory), out var created);
+        Assert.True(created);
+        try
+        {
+            AssertConcurrentWritersKeepEveryEntry();
+        }
+        finally
+        {
+            held.ReleaseMutex();
+        }
+    }
+
+    private void AssertConcurrentWritersKeepEveryEntry()
     {
         const int entriesPerWriter = 1500;
         var writers = new[] { "first", "second" }.Select(name => (Name: name, Log: new CadDiagnosticLog(_directory, () => Day))).ToArray();
