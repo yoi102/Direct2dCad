@@ -4,9 +4,9 @@
     "net11.0-windows7.0": {
       "coverlet.collector": {
         "type": "Direct",
-        "requested": "[10.1.0, )",
-        "resolved": "10.1.0",
-        "contentHash": "SlYCIHnBYxINSUpR75SiM5JEmnx11pqT+Ac/C/fUqTTA0dLPl9eYzmFXKKuxmQhL3ZdTQl4PBD3YdAxAauaKLQ=="
+        "requested": "[10.1.1, )",
+        "resolved": "10.1.1",
+        "contentHash": "iRWGpNzKG6/pA0VzAt+WDzFAPMHvs/E4ZxeSYiEaAa7MzFhAcWcIWd7RDNLhCBenpSNdJCwm42UcQP4nGUbwJQ=="
       },
       "Microsoft.NET.Test.Sdk": {
         "type": "Direct",
@@ -20,19 +20,19 @@
       },
       "xunit.runner.visualstudio": {
         "type": "Direct",
-        "requested": "[4.0.1, )",
-        "resolved": "4.0.1",
-        "contentHash": "8CoAaZkniVekR1ycJyxn+hOz+6ZQCDPcoIsIs6ujd4WyFcBMlxGNU15Qb8Uxd4iO4UmOuETb0M6vzBbwX/mfLA=="
+        "requested": "[4.0.2, )",
+        "resolved": "4.0.2",
+        "contentHash": "zRaPcOvd5MTEJlYqRVf4J3zgr2yNL/QDUV13hNJAumjHOwEXvAnSBqSoWTkILdFXbWyQ+VJki7eTWoLJwv5AhQ=="
       },
       "xunit.v3.mtp-off": {
         "type": "Direct",
-        "requested": "[4.0.2, )",
-        "resolved": "4.0.2",
-        "contentHash": "AD40mPViEyfFKfYH2JKFnqIkwjvqdey+ZeBH/gV91Sq2MRF4UwQMGdymD8m7JLw6Pz4J4yJ3zn+QI+Ja8gNlyg==",
+        "requested": "[4.0.4, )",
+        "resolved": "4.0.4",
+        "contentHash": "jFKwI4998p4jfmpIQPrdV1yQBgqsyynX0lJA96yFbcTzVS5ilZKiPLc9Sho2KOBJEWhAgsgx8YdgLg5CBg2k7w==",
         "dependencies": {
-          "xunit.analyzers": "2.2.0",
-          "xunit.v3.assert": "[4.0.2]",
-          "xunit.v3.core.mtp-off": "[4.0.2]"
+          "xunit.analyzers": "2.4.0",
+          "xunit.v3.assert": "[4.0.4]",
+          "xunit.v3.core.mtp-off": "[4.0.4]"
         }
       },
       "ControlzEx": {
@@ -112,16 +112,16 @@
       },
       "ModelContextProtocol": {
         "type": "Transitive",
-        "resolved": "2.4.0",
-        "contentHash": "3oMhK5W0G3H8+1SbMosV7meE6sKQfmzLKSNtjQ3dGZ+IJU5RomKTs/bKWHFyOJQNMWk//+iClQJfcMpHnwCFsg==",
+        "resolved": "2.4.1",
+        "contentHash": "12asNu6jYqePI7hYq6JaH4NkUhaX4PCYRPEzCTI7wb70NR85wTSlsVqyJVZ1meXgRyrliricRro9p4+QN9srMQ==",
         "dependencies": {
-          "ModelContextProtocol.Core": "[2.4.0]"
+          "ModelContextProtocol.Core": "[2.4.1]"
         }
       },
       "ModelContextProtocol.Core": {
         "type": "Transitive",
-        "resolved": "2.4.0",
-        "contentHash": "q98pZMlcxhsh0LpGXcT2ow7sGNveCPhDlJT3zJ7Cz5nNyPmPkm8P57dUIUpzv1w6qWbdSZcR/Z+RbZtNYjEmXQ==",
+        "resolved": "2.4.1",
+        "contentHash": "wo7SzY5Ro6+YEPFpONnODZVz5rQQ/mKw0NziJr0iM6fvMpmbUAvlVBdK8DlXDeQS93YS3EmYCt4UueCxPSYzBg==",
         "dependencies": {
           "Microsoft.Extensions.AI.Abstractions": "10.11.0"
         }
@@ -170,56 +170,56 @@
       },
       "xunit.analyzers": {
         "type": "Transitive",
-        "resolved": "2.2.0",
-        "contentHash": "dXMIIztipcAyL3a19gtUrih/RLrE33/4VJdICoinYqIXXo1KLtsMPsaQ9dO2pE8xajDguwE2kqVbBqE5/EoJ0Q=="
+        "resolved": "2.4.0",
+        "contentHash": "fJIX+GT2UvWVSQZao3edfm39+zRfOHbXVJoU/c0OON2C3fuyO2UWXqvwd/GfDeKbsmNAkHyS34VWtQv0wnydJw=="
       },
       "xunit.v3.assert": {
         "type": "Transitive",
-        "resolved": "4.0.2",
-        "contentHash": "5PKRexYlvufWFdXenRcRGKqvaJBBZFJZpqUGlUs9p13eKEgVdOrLpkPknjzUvLY5kEUicK9871DIUDcCPA6AXA=="
+        "resolved": "4.0.4",
+        "contentHash": "DDFUAIz/vzEEcEmsjBJ3+CrGWQu/GTmOzVSr11+onWucsA6JKY/k25yQG9dGCOzF27DV/g+yhWeI1k7YWmYhAg=="
       },
       "xunit.v3.common": {
         "type": "Transitive",
-        "resolved": "4.0.2",
-        "contentHash": "++CtT8daIf6qfieQev/8V88U3zViIDWou5cj+oWps1/Hf73UoaY/L0hKyi3v7Zlt3BmbU0pUc73zCB1GiB4nYA==",
+        "resolved": "4.0.4",
+        "contentHash": "Uj5Tbb1KY7qIeGarnFx8layGNKq5iqPI6optDxtrQyzEfaZCbDPmdsb9OQbh6bfUDyjgfSrAtvWz1I90DAXocQ==",
         "dependencies": {
           "Microsoft.Bcl.AsyncInterfaces": "6.0.0"
         }
       },
       "xunit.v3.core.mtp-off": {
         "type": "Transitive",
-        "resolved": "4.0.2",
-        "contentHash": "QqkEU6CYkwCH4pDTtaROkugIZlcxNPcWvDf2jKu13JnaopIgneiltOWsd49QzZj1f/ncAYdSpqCEhi8UrdJO6w==",
+        "resolved": "4.0.4",
+        "contentHash": "MF/Gyzn8HgwyRj36EXxFenvJ4QgrzBdMrkWGTXyP+IMR0YuTV8rxlV73N1Q/ufSgEI3al6oY+2pMV+2SL66sLg==",
         "dependencies": {
-          "xunit.v3.extensibility.core": "[4.0.2]",
-          "xunit.v3.runner.inproc.console": "[4.0.2]"
+          "xunit.v3.extensibility.core": "[4.0.4]",
+          "xunit.v3.runner.inproc.console": "[4.0.4]"
         }
       },
       "xunit.v3.extensibility.core": {
         "type": "Transitive",
-        "resolved": "4.0.2",
-        "contentHash": "ARTt+pGyd86mdtiFBkKpyBQvRC3u0rr8oidBlII2GsAg7D6TfOsDFCsoQtFij83V5pE57m3whUIqT4xjiARXbQ==",
+        "resolved": "4.0.4",
+        "contentHash": "HridVtNMjkbvFrsC6N5FVWs6q2PyxD6RtlCSFGTpgwnc8diFCRTnPCBgeeEzf1fOGhyPZMAXX68UPCuWWa+0yA==",
         "dependencies": {
-          "xunit.v3.common": "[4.0.2]"
+          "xunit.v3.common": "[4.0.4]"
         }
       },
       "xunit.v3.runner.common": {
         "type": "Transitive",
-        "resolved": "4.0.2",
-        "contentHash": "YlYKVhTJVcwEgJ6rm59Pjf71lQqKwKxEHqVRxWUuwrwm/nxB/mNFP/lP4vlntDO3GclNnLT9BjYOpJH9gViGQg==",
+        "resolved": "4.0.4",
+        "contentHash": "LgPQuxFYlpxHBGedTSmaenCUB7SiOUSWwxMu3chlQF25iKS3v0NQM3v9WiF+GN+5uYyK1FaTxbFc99LGBGVXMQ==",
         "dependencies": {
           "Microsoft.Win32.Registry": "[5.0.0]",
           "System.Security.AccessControl": "[6.0.1]",
-          "xunit.v3.common": "[4.0.2]"
+          "xunit.v3.common": "[4.0.4]"
         }
       },
       "xunit.v3.runner.inproc.console": {
         "type": "Transitive",
-        "resolved": "4.0.2",
-        "contentHash": "cg4XNpCN4Ry9nswutknpreN3ckSUBwtjMRmEQSNK/sIKPo6KN5tDGGGCaHDm5HGA4yFVVtTJX65tLCsZArUNfQ==",
+        "resolved": "4.0.4",
+        "contentHash": "BIP1NpHwCJ9uM3m2Mddk1FBiiw5Pg24Aqjjk31b5Cvk9PXpl+JVCtLXmfAkQDvuxswNagwis1vG4uA1YX0qo6Q==",
         "dependencies": {
-          "xunit.v3.extensibility.core": "[4.0.2]",
-          "xunit.v3.runner.common": "[4.0.2]"
+          "xunit.v3.extensibility.core": "[4.0.4]",
+          "xunit.v3.runner.common": "[4.0.4]"
         }
       },
       "Direct2dCad": {
@@ -239,10 +239,10 @@
           "Direct2dCad.ViewModels.Services": "[0.2.2, )",
           "Direct2dCad.Windows.Interop": "[0.2.2, )",
           "Direct2dCad.wpf.Controls": "[0.2.2, )",
-          "Dirkster.AvalonDock": "[5.0.2, )",
-          "Dirkster.AvalonDock.DependencyInjection": "[5.0.2, )",
-          "Dirkster.AvalonDock.Serializer.Json": "[5.0.2, )",
-          "Dirkster.AvalonDock.Themes.Arc": "[5.0.2, )",
+          "Dirkster.AvalonDock": "[5.1.0, )",
+          "Dirkster.AvalonDock.DependencyInjection": "[5.1.0, )",
+          "Dirkster.AvalonDock.Serializer.Json": "[5.1.0, )",
+          "Dirkster.AvalonDock.Themes.Arc": "[5.1.0, )",
           "MahApps.Metro": "[3.0.0-rc0529, )",
           "MaterialDesignThemes.MahApps": "[5.4.0, )",
           "MessagePipe": "[1.8.2, )",
@@ -355,7 +355,7 @@
         "dependencies": {
           "Direct2dCad.Db": "[0.2.2, )",
           "MessagePack": "[3.1.12, )",
-          "Riok.Mapperly": "[5.0.0-next.13, )"
+          "Riok.Mapperly": "[5.0.0-next.14, )"
         }
       },
       "direct2dcad.lang": {
@@ -368,7 +368,7 @@
         "type": "Project",
         "dependencies": {
           "Direct2dCad.Application": "[0.2.2, )",
-          "ModelContextProtocol.AspNetCore": "[2.4.0, )"
+          "ModelContextProtocol.AspNetCore": "[2.4.1, )"
         }
       },
       "direct2dcad.rendering": {
@@ -424,9 +424,9 @@
           "Direct2dCad.Rendering.Transient": "[0.2.2, )",
           "Direct2dCad.ViewModels.Abstractions": "[0.2.2, )",
           "Direct2dCad.ViewModels.Services": "[0.2.2, )",
-          "Dirkster.AvalonDock.Core": "[5.0.2, )",
-          "Dirkster.AvalonDock.Mvvm": "[5.0.2, )",
-          "Dirkster.AvalonDock.Mvvm.CommunityToolkit": "[5.0.2, )",
+          "Dirkster.AvalonDock.Core": "[5.1.0, )",
+          "Dirkster.AvalonDock.Mvvm": "[5.1.0, )",
+          "Dirkster.AvalonDock.Mvvm.CommunityToolkit": "[5.1.0, )",
           "MessagePipe": "[1.8.2, )"
         }
       },
@@ -485,64 +485,64 @@
       },
       "Dirkster.AvalonDock": {
         "type": "CentralTransitive",
-        "requested": "[5.0.2, )",
-        "resolved": "5.0.2",
-        "contentHash": "WfLzuhDilMqm+OJgA5QW9icEn7eKh/yngVFljh7IPCOCA2Xyz9eznZ0MYWkkdSvHJLNaFI2/Z09z3DNp9W+Apg==",
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "5czGy5K2Wl2oeqxeSeHCfDl7/FUGxckK4LsbwOkF/TdLcOFEe0dnIC/GYLfbNttWZESW//f+Th1OpGCBxR7Q+Q==",
         "dependencies": {
-          "Dirkster.AvalonDock.Core": "5.0.2"
+          "Dirkster.AvalonDock.Core": "5.1.0"
         }
       },
       "Dirkster.AvalonDock.Core": {
         "type": "CentralTransitive",
-        "requested": "[5.0.2, )",
-        "resolved": "5.0.2",
-        "contentHash": "viL+5loMFdTIsnKW7833OK1y0FdlX5o7Kacl76ArRD9DYUD8BcmpV1IeLffrTX7vXv/cNLvGx6OHSKaYfDVe6g=="
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "/pdmfABnyEJcS8I7sFp9XEnzqG0+skEVYn3OlEaAT6OCGUX+VjOCbWkfwVVB8zjbFkuAfPEsT0PDU44xoasoLQ=="
       },
       "Dirkster.AvalonDock.DependencyInjection": {
         "type": "CentralTransitive",
-        "requested": "[5.0.2, )",
-        "resolved": "5.0.2",
-        "contentHash": "y4GwuAy/id5NMH+hshOptP56Ze89kRbfO92lWw87rCjBCfUfQSiE+Llnp5KNpaddIWfSakvbDH7H8uPdsmacyA==",
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "T5YsnmLo3Ljf4/ho1AhnJVl+5FmUdVOHQmS18Rc4u63e7HZIC3v3zJ4sNM5UfIx1CX1A07hHiu1dXJNBnDJOxg==",
         "dependencies": {
-          "Dirkster.AvalonDock.Core": "5.0.2",
-          "Dirkster.AvalonDock.Mvvm": "5.0.2"
+          "Dirkster.AvalonDock.Core": "5.1.0",
+          "Dirkster.AvalonDock.Mvvm": "5.1.0"
         }
       },
       "Dirkster.AvalonDock.Mvvm": {
         "type": "CentralTransitive",
-        "requested": "[5.0.2, )",
-        "resolved": "5.0.2",
-        "contentHash": "Ajxq5K92ykQWqU68qkUI6gmW1Gq51l1UGNbVOU9CgG0xFZPXW+ZY66cZitccWkF3zBJUeLVAgC2N7JFRQsrgnQ==",
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "2Nhj3zE3gHDZorr3HFvh0vfr4JZbu4IlNaZmcp5YFuZwfKpYApwwucrpxJf/vEnawBU+TJLcJYXN66I7J0oWcw==",
         "dependencies": {
-          "Dirkster.AvalonDock.Core": "5.0.2"
+          "Dirkster.AvalonDock.Core": "5.1.0"
         }
       },
       "Dirkster.AvalonDock.Mvvm.CommunityToolkit": {
         "type": "CentralTransitive",
-        "requested": "[5.0.2, )",
-        "resolved": "5.0.2",
-        "contentHash": "dC0ZG2IB5ipcCu0Ls/RFhhEsvwjTsA/q6UGImyvh9sSBvJDHlFJxe+Qn2ziNKFRzr0d/zCG/iGldcC6hqxImvw==",
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "RUZkxyW8EZXG/WayBW35ljUp0SCPDxYEhh1urPxpxBh/zghMzClyIN+nu7pDtF0csD29PupzQE795aN+OryE9A==",
         "dependencies": {
           "CommunityToolkit.Mvvm": "8.4.0",
-          "Dirkster.AvalonDock.Core": "5.0.2"
+          "Dirkster.AvalonDock.Core": "5.1.0"
         }
       },
       "Dirkster.AvalonDock.Serializer.Json": {
         "type": "CentralTransitive",
-        "requested": "[5.0.2, )",
-        "resolved": "5.0.2",
-        "contentHash": "Of8+zqZ8RaFvlW5GFgH+sDZKMicTW2GSjP/rd8kExKedmkeZbEdz/0/zRDr0Mif+NVSVqeOSWA1fpE9s11WH3Q==",
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "sRqj5xkcVgmVZta3cUIDbv/6QSJShLmuuTpffEh0+8ryLgM3bFZCLlQilIDvmEjnpvA0xVOpIrxjYJmWsnLJDw==",
         "dependencies": {
-          "Dirkster.AvalonDock.Core": "5.0.2"
+          "Dirkster.AvalonDock.Core": "5.1.0"
         }
       },
       "Dirkster.AvalonDock.Themes.Arc": {
         "type": "CentralTransitive",
-        "requested": "[5.0.2, )",
-        "resolved": "5.0.2",
-        "contentHash": "ljPPzq4TFNggrfHJbDILaE2s/aVuvXGZdzsO9ZS/VFqqfFwtMZkd7Wm4nAiHkERqzHEjAkm6l0O78s9ADqkZKw==",
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "F1Xc2Iyuwwi7gA90hTlRxJrnXwdiwSsChZQ150eXrC1IHHTJMioKzYHmCJLBxXc8yTEH4zaXKiLixPUXtKNk9A==",
         "dependencies": {
-          "Dirkster.AvalonDock": "5.0.2"
+          "Dirkster.AvalonDock": "5.1.0"
         }
       },
       "gong-wpf-dragdrop": {
@@ -597,18 +597,18 @@
       },
       "ModelContextProtocol.AspNetCore": {
         "type": "CentralTransitive",
-        "requested": "[2.4.0, )",
-        "resolved": "2.4.0",
-        "contentHash": "qo04FrgNKc5obyjzqd8CTu1vofrxcbKnOFVzxQ1+b3G9SBluwRMT31NZTztegJ1QDri4Z/3jUe8UqaIc+2xmCw==",
+        "requested": "[2.4.1, )",
+        "resolved": "2.4.1",
+        "contentHash": "SS20clzKgS4bmKQi7J7dsYdZiVRjTSDafTR1Y8Fdlg4AQjcr5chCC6fNNMVsk/hdvoBsgTfZTvepMB1MjrydTA==",
         "dependencies": {
-          "ModelContextProtocol": "[2.4.0]"
+          "ModelContextProtocol": "[2.4.1]"
         }
       },
       "Riok.Mapperly": {
         "type": "CentralTransitive",
-        "requested": "[5.0.0-next.13, )",
-        "resolved": "5.0.0-next.13",
-        "contentHash": "dq2TArxLeSD30rakasL9/mngnkJM9pQPIY5mRuCGGZ+ySO2uDEc7HNuZTikP1jvOKAZqQjDCTW9XziReWu5lzg=="
+        "requested": "[5.0.0-next.14, )",
+        "resolved": "5.0.0-next.14",
+        "contentHash": "/kvueU8m7psV53M+nhdPbOs5yDWLxr+/VQLhHPLNSpSCoH7mIy0+F77ZaOCpwry1sFqINSlsQangTOvVY/+DKQ=="
       },
       "StronglyTypedId": {
         "type": "CentralTransitive",
