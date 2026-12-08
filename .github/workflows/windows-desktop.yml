@@ -6,6 +6,8 @@ permissions:
 
 jobs:
   desktop:
+    # The pinned actions run on Node 24, which needs runner 2.327.1 or later. Runners update themselves unless they
+    # were configured with --disableupdate; such a runner must be kept current by hand.
     runs-on: [self-hosted, Windows, X64, interactive-desktop]
     # Build, managed and Windows integration tests take about 15 minutes and the UI automation suite another
     # 20-25 minutes on the dedicated desktop; Run-IsolatedUi.ps1 itself gives up after an hour.
