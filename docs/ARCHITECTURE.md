@@ -413,5 +413,5 @@ WPF 应用层。
 | `Direct2dCad.Db` | `StronglyTypedId` 1.0.0-beta08 |
 | `Direct2dCad.Rendering.Direct2D` | `Vortice.Direct2D1` 3.8.3, `Vortice.Direct3D11` 3.8.3, `Vortice.Direct3D9` 3.8.3 |
 | `Direct2dCad.Editor` | `Microsoft.Extensions.DependencyInjection.Abstractions` 11.0.0-preview.6.26359.118 |
-| `Direct2dCad.IO` | `MessagePack` 3.1.8, `Riok.Mapperly` 5.0.0-next.10 |
+| `Direct2dCad.IO` | `MessagePack` 3.1.8 |
 | `Direct2dCad.Windows.Interop` | `Microsoft.Windows.CsWin32` 0.3.371 |

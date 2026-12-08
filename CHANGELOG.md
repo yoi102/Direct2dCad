@@ -42,6 +42,9 @@ Entries before 0.2.1 are summarized from the release commits.
   `%APPDATA%\Direct2dCad\logs`: they describe one machine and need not travel with the profile. At start, WPF deletes
   running and crash logs older than 14 days from the old folder, and the folder once it is empty. With
   `DIRECT2DCAD_SETTINGS_DIRECTORY` set, logs stay in its `logs` folder as before.
+- Updated components: Avalonia 12.2.1 (Dock 12.2.0, Material.Avalonia 3.22.1), AvalonDock 5.1.0 and smaller package
+  updates. The `Riok.Mapperly` prerelease, referenced since the first commit but never used, is removed, so
+  `Riok.Mapperly.Abstractions.dll` no longer ships with either edition.
 
 ### Fixed
 

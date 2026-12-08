@@ -215,8 +215,7 @@
         "type": "Project",
         "dependencies": {
           "Direct2dCad.Db": "[0.2.2, )",
-          "MessagePack": "[3.1.12, )",
-          "Riok.Mapperly": "[5.0.0-next.14, )"
+          "MessagePack": "[3.1.12, )"
         }
       },
       "direct2dcad.rendering": {
@@ -269,12 +268,6 @@
         "requested": "[11.0.0, )",
         "resolved": "6.0.0",
         "contentHash": "k6PWQMuoBDGGHOQTtyois2u4AwyVcIwL2LaSLlTZQm2CYcJ1pxbt6jfAnpWmzENA/wfrYRI/X9DTLoUkE4AsLw=="
-      },
-      "Riok.Mapperly": {
-        "type": "CentralTransitive",
-        "requested": "[5.0.0-next.14, )",
-        "resolved": "5.0.0-next.14",
-        "contentHash": "/kvueU8m7psV53M+nhdPbOs5yDWLxr+/VQLhHPLNSpSCoH7mIy0+F77ZaOCpwry1sFqINSlsQangTOvVY/+DKQ=="
       },
       "StronglyTypedId": {
         "type": "CentralTransitive",
