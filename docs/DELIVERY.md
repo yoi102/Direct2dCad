@@ -82,7 +82,11 @@ PowerShell 从干净仓库根目录运行。每次使用新的输出目录，发
 | `SIGNING_CERTIFICATE_PASSWORD` | secret | PFX 密码 |
 | `SIGNING_TIMESTAMP_URL` | variable（可选） | RFC 3161 时间戳服务，默认 `http://timestamp.digicert.com` |
 
-签名使用 Windows SDK 的 `signtool`（SHA-256 摘要与时间戳）只签两个 MSI，并用 `signtool verify /pa` 验证；证书只在运行期间写入 runner 临时目录，结束后删除。签名改变 MSI 字节，随后重新计算 `SHA256SUMS.txt`。MSI 内的程序文件和便携 ZIP 在签名步骤之前已经打包，仍未签名，发布说明会说明这一点；要签程序文件，需要在 `Build-GitHubRelease.ps1` 与 `publish-windows.ps1` 打包前增加签名步骤。没有证书，签名路径尚未实际运行过。
+签名使用 Windows SDK 的 `signtool`（SHA-256 摘要与时间戳）只签两个 MSI，并用 `signtool verify /pa` 验证；证书只在运行期间写入 runner 临时目录，结束后删除。签名改变 MSI 字节，随后重新计算 `SHA256SUMS.txt`。MSI 内的程序文件和便携 ZIP 在签名步骤之前已经打包，仍未签名，发布说明会说明这一点；要签程序文件，需要在 `Build-GitHubRelease.ps1` 与 `publish-windows.ps1` 打包前增加签名步骤。
+
+2026-12-08 在本机用自签名测试证书按该步骤的脚本重放过一次（Windows PowerShell 5.1、`Build-GitHubRelease.ps1` 生成的 WPF MSI，另以其副本代替 Avalonia MSI）：从 Base64 还原 PFX、两个 MSI 的签名与 DigiCert 时间戳、`SHA256SUMS.txt` 的重算（MSI 两行更新、ZIP 不变）和临时证书的删除都正常，签名后的 MSI 能被 Windows Installer 打开。`signtool verify /pa` 对自签名证书按设计失败（根证书不受信任），所以 CI 里只能用链到受信任根的证书。在 GitHub 上还没有跑过。
+
+注意：公开签发的代码签名证书自 2023 年起私钥都放在硬件令牌或云端 HSM 中，不再以 PFX 文件交付，因此上面这条 PFX 路径只适用于还能导出私钥的证书。采用 SignPath、Azure Trusted Signing 或证书商的云签名服务时，需要把该步骤换成对应服务的签名方式。
 
 ## 验证状态
 
