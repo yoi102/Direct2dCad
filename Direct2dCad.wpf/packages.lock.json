@@ -62,11 +62,11 @@
       },
       "MahApps.Metro": {
         "type": "Direct",
-        "requested": "[3.0.0-rc0529, )",
-        "resolved": "3.0.0-rc0529",
-        "contentHash": "3k5YxcSiBEuUJ//8I0nwHTBPAgiaZ3Jb78wdpsSVc+uXPSU4Xvv/D2uqXB6XOszO1X5XFubFNCzFniwbdE4TNg==",
+        "requested": "[3.0.0, )",
+        "resolved": "3.0.0",
+        "contentHash": "3cpifTkO3JNUxmOMmvy3ds3psxpHcS4NyAdwGMNBTNzSRkUawDFetUZj4v++yAYYaYy8HGiw04LDNX7msxPr1A==",
         "dependencies": {
-          "ControlzEx": "7.0.2"
+          "ControlzEx": "7.0.4"
         }
       },
       "MaterialDesignThemes.MahApps": {
@@ -89,14 +89,14 @@
       },
       "Microsoft.Extensions.DependencyInjection": {
         "type": "Direct",
-        "requested": "[11.0.0, )",
-        "resolved": "11.0.0",
-        "contentHash": "KygQMITBDDPXw7+AAgdwQvVAaTXuDsc1iCAuvhO73ERxKX+d92cdbgZmpoYF7DIUq2hfs/yO2KD87uIreRy3MA=="
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "jP60yZEsYAVbGHSGHF8oi/QBdDo+X1D0iH21/19Wv5BcUxhCILwjNS3qMAn+IDLiAceN9wXCvBx1VWUaT6Z4YQ=="
       },
       "ControlzEx": {
         "type": "Transitive",
-        "resolved": "7.0.2",
-        "contentHash": "PqQ/K4AnVjn64r52lvMrKDaJxdlF2AJJlRZCuF2NvXe6S420CDIFu7h3eHOzi2CeKsNU/qpI5qwut4WZ4RSrAg==",
+        "resolved": "7.0.4",
+        "contentHash": "IDSQItUCLC8hhI6VXaAHA8WWKmlRBYC/f+fG2YKGUyIMYi477Enr6IROc48MikyONDrbjr4MtWT5Zhk+N+1dEg==",
         "dependencies": {
           "Microsoft.Xaml.Behaviors.Wpf": "1.1.135"
         }
@@ -267,7 +267,7 @@
           "Direct2dCad.Mcp": "[0.2.2, )",
           "Direct2dCad.Rendering.Direct2D": "[0.2.2, )",
           "Direct2dCad.ViewModels": "[0.2.2, )",
-          "Microsoft.Extensions.DependencyInjection": "[11.0.0, )"
+          "Microsoft.Extensions.DependencyInjection": "[11.0.1, )"
         }
       },
       "direct2dcad.editor": {
