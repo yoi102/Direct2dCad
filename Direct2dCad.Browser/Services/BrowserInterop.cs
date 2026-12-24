@@ -30,6 +30,9 @@ internal static partial class BrowserInterop
     [JSImport("getCjkFontBytes", "cad-interop.js")]
     public static partial byte[]? GetCjkFontBytes();
 
+    [JSImport("awaitCjkFontReady", "cad-interop.js")]
+    public static partial Task<bool> AwaitCjkFontReadyAsync();
+
     [JSImport("clearCjkFontBytes", "cad-interop.js")]
     public static partial void ClearCjkFontBytes();
 }

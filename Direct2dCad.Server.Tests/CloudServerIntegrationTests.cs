@@ -340,4 +340,62 @@ public sealed class CloudServerIntegrationTests
                 Directory.Delete(webRoot, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task StaticWebRootNegotiatesBrotliAndGzipWithImmutableCacheHeaders()
+    {
+        var webRoot = Path.Combine(Path.GetTempPath(), "d2dcad-br-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(webRoot, "_framework"));
+        Directory.CreateDirectory(Path.Combine(webRoot, "fonts"));
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(webRoot, "index.html"), "<!doctype html><title>Web</title>");
+            await File.WriteAllBytesAsync(Path.Combine(webRoot, "_framework", "app.wasm"), [0x00, 0x61, 0x73, 0x6D]);
+            await File.WriteAllBytesAsync(Path.Combine(webRoot, "_framework", "app.wasm.br"), [0xDE, 0xAD, 0xBE, 0xEF]);
+            await File.WriteAllBytesAsync(Path.Combine(webRoot, "_framework", "app.wasm.gz"), [0x1F, 0x8B, 0x08, 0x00]);
+            await File.WriteAllBytesAsync(Path.Combine(webRoot, "fonts", "NotoSansCJK-Regular.otf"), [0x4F, 0x54, 0x54, 0x4F]);
+            await File.WriteAllBytesAsync(Path.Combine(webRoot, "fonts", "NotoSansCJK-Regular.otf.br"), [0xCA, 0xFE]);
+
+            using var server = new CloudTestServer(webRoot);
+            using var http = server.CreateRawHttpClient();
+
+            // 1. Brotli preferred over Gzip, preserving application/wasm Content-Type and immutable Cache-Control.
+            using var brReq = new HttpRequestMessage(HttpMethod.Get, "/_framework/app.wasm");
+            brReq.Headers.AcceptEncoding.ParseAdd("gzip, deflate, br");
+            using var brResp = await http.SendAsync(brReq);
+            Assert.Equal(HttpStatusCode.OK, brResp.StatusCode);
+            Assert.Equal("application/wasm", brResp.Content.Headers.ContentType?.MediaType);
+            Assert.Contains("br", brResp.Content.Headers.ContentEncoding);
+            Assert.Contains("immutable", brResp.Headers.CacheControl?.ToString() ?? string.Empty);
+            Assert.Equal(new byte[] { 0xDE, 0xAD, 0xBE, 0xEF }, await brResp.Content.ReadAsByteArrayAsync());
+
+            // 2. Gzip fallback when client does not advertise Brotli.
+            using var gzReq = new HttpRequestMessage(HttpMethod.Get, "/_framework/app.wasm");
+            gzReq.Headers.AcceptEncoding.ParseAdd("gzip");
+            using var gzResp = await http.SendAsync(gzReq);
+            Assert.Equal(HttpStatusCode.OK, gzResp.StatusCode);
+            Assert.Equal("application/wasm", gzResp.Content.Headers.ContentType?.MediaType);
+            Assert.Contains("gzip", gzResp.Content.Headers.ContentEncoding);
+            Assert.Equal(new byte[] { 0x1F, 0x8B, 0x08, 0x00 }, await gzResp.Content.ReadAsByteArrayAsync());
+
+            // 3. Font served with Brotli, font/otf MIME type, and immutable caching.
+            using var fontReq = new HttpRequestMessage(HttpMethod.Get, "/fonts/NotoSansCJK-Regular.otf");
+            fontReq.Headers.AcceptEncoding.ParseAdd("br");
+            using var fontResp = await http.SendAsync(fontReq);
+            Assert.Equal(HttpStatusCode.OK, fontResp.StatusCode);
+            Assert.Equal("font/otf", fontResp.Content.Headers.ContentType?.MediaType);
+            Assert.Contains("br", fontResp.Content.Headers.ContentEncoding);
+            Assert.Contains("immutable", fontResp.Headers.CacheControl?.ToString() ?? string.Empty);
+
+            // 4. index.html gets no-cache so deployments take effect immediately.
+            using var idxResp = await http.GetAsync("/index.html");
+            Assert.Equal(HttpStatusCode.OK, idxResp.StatusCode);
+            Assert.True(idxResp.Headers.CacheControl?.NoCache == true);
+        }
+        finally
+        {
+            if (Directory.Exists(webRoot))
+                Directory.Delete(webRoot, recursive: true);
+        }
+    }
 }

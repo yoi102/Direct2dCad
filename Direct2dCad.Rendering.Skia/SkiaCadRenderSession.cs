@@ -18,15 +18,29 @@ namespace Direct2dCad.Rendering.Skia;
 /// </summary>
 public sealed class SkiaCadRenderSession : ICadRenderSession, ICadGeometryResourceManager
 {
+    private static readonly SKSamplingOptions NearestSampling = new(SKFilterMode.Nearest, SKMipmapMode.None);
+    private static readonly SKSamplingOptions LinearSampling = new(SKFilterMode.Linear, SKMipmapMode.None);
+
     private readonly CadRenderResourceBudget _resourceBudget;
     private readonly CadRenderResourceBudget.DocumentLease _resourceDocument;
     private readonly SkiaSceneRenderer _renderer = new();
     private readonly HashSet<EntityId> _pendingTextMeasurementIds = [];
+    private readonly HashSet<EntityId> _draggedEntityIds = [];
+    private readonly SKPaint _previewBgPaint = new() { Style = SKPaintStyle.Fill };
     private CadDocument? _document;
     private CadViewport? _viewport;
     private CadTransientScene? _transientScene;
     private CadHandleScene? _handleScene;
     private CadRenderOptions _renderOptions = new();
+    private SKSurface? _baseSurface;
+    private SKImage? _baseSnapshot;
+    private GRRecordingContext? _baseSurfaceContext;
+    private int _baseSurfaceWidth;
+    private int _baseSurfaceHeight;
+    private BaseCacheKey _cachedBaseKey;
+    private bool _hasCachedBaseKey;
+    private bool _baseDirty = true;
+    private long _documentChangeGeneration;
     private double _logicalWidth = 1;
     private double _logicalHeight = 1;
     private double _pixelScale = 1.0;
@@ -79,6 +93,7 @@ public sealed class SkiaCadRenderSession : ICadRenderSession, ICadGeometryResour
             _pendingTextMeasurementIds.Clear();
             TrackPendingTexts(document);
             _renderer.RebuildAll(document);
+            InvalidateBaseScene(bumpGeneration: true);
         }
         _viewport = viewport;
     }
@@ -113,8 +128,14 @@ public sealed class SkiaCadRenderSession : ICadRenderSession, ICadGeometryResour
         _logicalWidth = Math.Max(1, width);
         _logicalHeight = Math.Max(1, height);
         _pixelScale = 1.0;
-        _targetWidth = Math.Max(1, width);
-        _targetHeight = Math.Max(1, height);
+        var nextW = Math.Max(1, width);
+        var nextH = Math.Max(1, height);
+        if (nextW != _targetWidth || nextH != _targetHeight)
+        {
+            _targetWidth = nextW;
+            _targetHeight = nextH;
+            InvalidateBaseScene(bumpGeneration: false);
+        }
     }
 
     public void SetSize(double width, double height, double pixelScale)
@@ -123,8 +144,14 @@ public sealed class SkiaCadRenderSession : ICadRenderSession, ICadGeometryResour
         _logicalWidth = Math.Max(1.0, double.IsFinite(width) ? width : 1.0);
         _logicalHeight = Math.Max(1.0, double.IsFinite(height) ? height : 1.0);
         _pixelScale = double.IsFinite(pixelScale) && pixelScale > 0 ? pixelScale : 1.0;
-        _targetWidth = Math.Max(1, (int)Math.Round(_logicalWidth * _pixelScale));
-        _targetHeight = Math.Max(1, (int)Math.Round(_logicalHeight * _pixelScale));
+        var nextW = Math.Max(1, (int)Math.Round(_logicalWidth * _pixelScale));
+        var nextH = Math.Max(1, (int)Math.Round(_logicalHeight * _pixelScale));
+        if (nextW != _targetWidth || nextH != _targetHeight)
+        {
+            _targetWidth = nextW;
+            _targetHeight = nextH;
+            InvalidateBaseScene(bumpGeneration: false);
+        }
     }
 
     public bool BeginViewportInteraction()
@@ -147,12 +174,15 @@ public sealed class SkiaCadRenderSession : ICadRenderSession, ICadGeometryResour
     {
         ThrowIfDisposed();
         _isViewportInteractionActive = false;
+        _baseDirty = true;
         FrameInvalidated?.Invoke();
     }
 
     public void Render(CadRenderInvalidation? invalidation = null, bool baseSceneChanged = true)
     {
         ThrowIfDisposed();
+        if (baseSceneChanged)
+            _baseDirty = true;
         _hasPresentedScene = true;
         FrameInvalidated?.Invoke();
     }
@@ -184,27 +214,128 @@ public sealed class SkiaCadRenderSession : ICadRenderSession, ICadGeometryResour
     {
         ThrowIfDisposed();
         _renderer.InvalidateOleBitmap(entityId);
+        InvalidateBaseScene(bumpGeneration: true);
     }
 
     /// <summary>
     /// Renders the current CAD scene directly onto an Avalonia-leased <see cref="SKCanvas"/> (GPU-accelerated WebGL2
     /// in browser, GL/Metal/Vulkan on desktop) with zero CPU readback. Preserves the host canvas's base transform
-    /// (control origin translation and DPI scaling).
+    /// (control origin translation and DPI scaling), reuses a GPU/raster offscreen base-scene snapshot for O(1)
+    /// hover/transient frames, and transforms that snapshot for O(1) interactive pan/zoom previews.
     /// </summary>
     public void RenderToCanvas(
         SKCanvas canvas,
         int pixelWidth,
         int pixelHeight,
         double coordinateScale,
-        double? resolutionScale = null)
+        double? resolutionScale = null,
+        GRRecordingContext? grContext = null)
     {
         if (_disposed || _document is null || _viewport is null || pixelWidth <= 0 || pixelHeight <= 0)
             return;
 
         var started = Stopwatch.GetTimestamp();
-        _renderer.Render(canvas, _document, _viewport, _transientScene, _handleScene, _renderOptions, coordinateScale, resolutionScale);
+        var coordScale = double.IsFinite(coordinateScale) && coordinateScale > 0 ? coordinateScale : 1.0;
+        var resScale = resolutionScale is { } rs && double.IsFinite(rs) && rs > 0 ? rs : coordScale;
+        var localScale = resScale / coordScale;
+        var localWidth = (float)(pixelWidth / localScale);
+        var localHeight = (float)(pixelHeight / localScale);
+        var destRect = SKRect.Create(0f, 0f, localWidth, localHeight);
+
+        CollectDraggedSelectionIds();
+        var currentKey = BuildBaseCacheKey(pixelWidth, pixelHeight, coordScale, resScale);
+
+        var isFullFrame = false;
+        var usedBaseSnapshot = false;
+
+        // 1. O(1) Interactive Pan/Zoom Preview: transform the cached static scene image in screen space.
+        if (_isViewportInteractionActive &&
+            _baseSnapshot is not null &&
+            _hasCachedBaseKey &&
+            ReferenceEquals(_baseSurfaceContext, grContext) &&
+            CanReuseForViewportPreview(_cachedBaseKey, currentKey))
+        {
+            var zoomRatio = _viewport.Zoom / _cachedBaseKey.Zoom;
+            if (double.IsFinite(zoomRatio) && zoomRatio is >= 0.125 and <= 8.0)
+            {
+                var scale = (float)zoomRatio;
+                var dx = (float)((_viewport.Offset.X - _cachedBaseKey.Offset.X * zoomRatio) * coordScale);
+                var dy = (float)((_viewport.Offset.Y - _cachedBaseKey.Offset.Y * zoomRatio) * coordScale);
+                var background = _renderOptions.BackgroundColorOverride ?? _document.ViewSettings.BackgroundColor;
+
+                canvas.Save();
+                try
+                {
+                    canvas.ClipRect(destRect);
+                    _previewBgPaint.Color = SkiaStyleResolver.ToSKColor(background);
+                    canvas.DrawRect(destRect, _previewBgPaint);
+                    canvas.Translate(dx, dy);
+                    canvas.Scale(scale, scale);
+                    canvas.DrawImage(_baseSnapshot, destRect, LinearSampling);
+                }
+                finally
+                {
+                    canvas.Restore();
+                }
+
+                _renderer.RenderOverlay(canvas, _document, _viewport, _transientScene, _handleScene, _renderOptions, coordScale, resScale, resetCounters: true);
+                usedBaseSnapshot = true;
+            }
+        }
+
+        // 2. O(1) Static Base-Scene Cache Hit: blit snapshot 1:1 + draw only interactive overlay/transients.
+        if (!usedBaseSnapshot &&
+            !_baseDirty &&
+            _baseSnapshot is not null &&
+            _hasCachedBaseKey &&
+            ReferenceEquals(_baseSurfaceContext, grContext) &&
+            _cachedBaseKey.Equals(currentKey))
+        {
+            BlitBaseSnapshotAligned(canvas, _baseSnapshot, destRect, localScale);
+            _renderer.RenderOverlay(canvas, _document, _viewport, _transientScene, _handleScene, _renderOptions, coordScale, resScale, resetCounters: true);
+            usedBaseSnapshot = true;
+        }
+
+        // 3. Full Base-Scene Rebuild: render static scene into reusable offscreen surface, snapshot, blit, and overlay.
+        if (!usedBaseSnapshot)
+        {
+            isFullFrame = true;
+            var surface = EnsureBaseSurface(pixelWidth, pixelHeight, grContext);
+            if (surface is not null)
+            {
+                // Release old snapshot BEFORE redrawing so Skia does not trigger copy-on-write texture duplication.
+                _baseSnapshot?.Dispose();
+                _baseSnapshot = null;
+
+                var offscreenCanvas = surface.Canvas;
+                offscreenCanvas.ResetMatrix();
+                offscreenCanvas.SetMatrix(SKMatrix.CreateScale((float)localScale, (float)localScale));
+                _renderer.RenderBaseScene(
+                    offscreenCanvas,
+                    _document,
+                    _viewport,
+                    _renderOptions,
+                    coordScale,
+                    resScale,
+                    _draggedEntityIds.Count > 0 ? _draggedEntityIds : null);
+
+                _baseSnapshot = surface.Snapshot();
+                _cachedBaseKey = currentKey;
+                _hasCachedBaseKey = true;
+                _baseDirty = false;
+
+                BlitBaseSnapshotAligned(canvas, _baseSnapshot, destRect, localScale);
+                _renderer.RenderOverlay(canvas, _document, _viewport, _transientScene, _handleScene, _renderOptions, coordScale, resScale, resetCounters: false);
+            }
+            else
+            {
+                // Fallback direct render if offscreen surface allocation failed.
+                _renderer.Render(canvas, _document, _viewport, _transientScene, _handleScene, _renderOptions, coordScale, resScale);
+            }
+        }
+
         var elapsedMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        RecordFrameTiming(started, elapsedMs);
+        RecordFrameTiming(started, elapsedMs, isFullFrame);
         _hasPresentedScene = true;
     }
 
@@ -291,6 +422,7 @@ public sealed class SkiaCadRenderSession : ICadRenderSession, ICadGeometryResour
         _pendingTextMeasurementIds.Clear();
         TrackPendingTexts(document);
         _renderer.RebuildAll(document);
+        InvalidateBaseScene(bumpGeneration: true);
     }
 
     public void ApplyChanges(CadDocument document, CadDocumentChangeSet changes)
@@ -312,6 +444,7 @@ public sealed class SkiaCadRenderSession : ICadRenderSession, ICadGeometryResour
             }
         }
         _renderer.ApplyChanges(document, changes);
+        InvalidateBaseScene(bumpGeneration: true);
     }
 
     public void RebuildEntity(CadDocument document, EntityId entityId)
@@ -324,6 +457,7 @@ public sealed class SkiaCadRenderSession : ICadRenderSession, ICadGeometryResour
             _pendingTextMeasurementIds.Add(entity.Id);
         }
         _renderer.RebuildEntity(document, entityId);
+        InvalidateBaseScene(bumpGeneration: true);
     }
 
     public void RemoveEntity(EntityId entityId)
@@ -331,6 +465,7 @@ public sealed class SkiaCadRenderSession : ICadRenderSession, ICadGeometryResour
         ThrowIfDisposed();
         _pendingTextMeasurementIds.Remove(entityId);
         _renderer.RemoveEntity(entityId);
+        InvalidateBaseScene(bumpGeneration: true);
     }
 
     private void TrackPendingTexts(CadDocument document)
@@ -342,7 +477,171 @@ public sealed class SkiaCadRenderSession : ICadRenderSession, ICadGeometryResour
         }
     }
 
-    private void RecordFrameTiming(long now, double renderMs)
+    private static void BlitBaseSnapshotAligned(SKCanvas canvas, SKImage snapshot, SKRect destRect, double localScale)
+    {
+        var m = canvas.TotalMatrix;
+        var expected = (float)localScale;
+        if (MathF.Abs(m.SkewX) < 1e-4f &&
+            MathF.Abs(m.SkewY) < 1e-4f &&
+            MathF.Abs(m.Persp0) < 1e-4f &&
+            MathF.Abs(m.Persp1) < 1e-4f &&
+            MathF.Abs(m.ScaleX - expected) < 1e-3f &&
+            MathF.Abs(m.ScaleY - expected) < 1e-3f)
+        {
+            // Fast 1:1 physical-pixel copy avoiding resampler shader overhead at fractional DPI (e.g., 1.5x).
+            canvas.Save();
+            canvas.SetMatrix(SKMatrix.CreateTranslation(MathF.Round(m.TransX), MathF.Round(m.TransY)));
+            canvas.DrawImage(snapshot, 0f, 0f);
+            canvas.Restore();
+            return;
+        }
+
+        canvas.DrawImage(snapshot, destRect, NearestSampling);
+    }
+
+    private void InvalidateBaseScene(bool bumpGeneration)
+    {
+        _baseDirty = true;
+        if (bumpGeneration)
+            unchecked { _documentChangeGeneration++; }
+    }
+
+    private void CollectDraggedSelectionIds()
+    {
+        _draggedEntityIds.Clear();
+        if (_handleScene is not { SelectionReferenceCount: > 0 })
+            return;
+        foreach (var sel in _handleScene.SelectionReferences)
+        {
+            if (sel.Offset != CadVectorD.Zero)
+                _draggedEntityIds.Add(sel.EntityId);
+        }
+    }
+
+    private SKSurface? EnsureBaseSurface(int pixelWidth, int pixelHeight, GRRecordingContext? grContext)
+    {
+        if (_baseSurface is not null &&
+            _baseSurfaceWidth == pixelWidth &&
+            _baseSurfaceHeight == pixelHeight &&
+            ReferenceEquals(_baseSurfaceContext, grContext))
+        {
+            return _baseSurface;
+        }
+
+        DisposeBaseSurface();
+
+        SKSurface? created = null;
+        if (grContext is not null)
+        {
+            var platformInfo = new SKImageInfo(pixelWidth, pixelHeight, SKImageInfo.PlatformColorType, SKAlphaType.Premul);
+            created = SKSurface.Create(grContext, budgeted: true, platformInfo);
+            if (created is null && SKImageInfo.PlatformColorType != SKColorType.Rgba8888)
+            {
+                var rgbaInfo = new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Premul);
+                created = SKSurface.Create(grContext, budgeted: true, rgbaInfo);
+            }
+        }
+
+        if (created is null)
+        {
+            var rasterInfo = new SKImageInfo(pixelWidth, pixelHeight, SKImageInfo.PlatformColorType, SKAlphaType.Premul);
+            created = SKSurface.Create(rasterInfo);
+        }
+
+        if (created is not null)
+        {
+            _baseSurface = created;
+            _baseSurfaceWidth = pixelWidth;
+            _baseSurfaceHeight = pixelHeight;
+            _baseSurfaceContext = grContext;
+        }
+        return created;
+    }
+
+    private void DisposeBaseSurface()
+    {
+        _baseSnapshot?.Dispose();
+        _baseSnapshot = null;
+        _baseSurface?.Dispose();
+        _baseSurface = null;
+        _baseSurfaceContext = null;
+        _baseSurfaceWidth = 0;
+        _baseSurfaceHeight = 0;
+        _hasCachedBaseKey = false;
+    }
+
+    private BaseCacheKey BuildBaseCacheKey(int pixelWidth, int pixelHeight, double coordScale, double resScale)
+    {
+        var doc = _document!;
+        var vp = _viewport!;
+        var opts = _renderOptions;
+        var vs = doc.ViewSettings;
+
+        var viewSig = HashCode.Combine(
+            vs.BackgroundColor,
+            vs.Grid.Type,
+            vs.Grid.SpacingX,
+            vs.Grid.SpacingY,
+            vs.Grid.MinorLineColor,
+            vs.Grid.MajorLineColor,
+            vs.Origin.DisplayType,
+            vs.Origin.Color);
+        viewSig = HashCode.Combine(viewSig, vs.Origin.Position, vs.Origin.MarkerType, vs.Origin.StrokeWidth, doc.Entities.Count, doc.Layers.Count);
+
+        var hiddenHash = 0;
+        foreach (var id in opts.HiddenEntityIds)
+            hiddenHash ^= id.GetHashCode();
+        foreach (var id in _draggedEntityIds)
+            hiddenHash ^= HashCode.Combine(id, 0x51A7);
+
+        return new BaseCacheKey(
+            doc,
+            _documentChangeGeneration,
+            pixelWidth,
+            pixelHeight,
+            coordScale,
+            resScale,
+            vp.Zoom,
+            vp.Offset,
+            opts.ActiveOwnerBlockId,
+            opts.ActiveLayoutId,
+            opts.ActiveLayoutViewportId,
+            opts.DrawGrid,
+            opts.DrawOrigin,
+            opts.DrawLayoutGuides,
+            opts.IsAntialiasingEnabled,
+            opts.IsTextAntialiasingEnabled,
+            opts.IsLevelOfDetailEnabled,
+            opts.KeepStrokeWidthScreenConstant,
+            opts.MinimumScreenStrokeWidth,
+            opts.EntityLineWeightWorldScale,
+            opts.BackgroundColorOverride,
+            opts.DirtyWorldBounds,
+            viewSig,
+            opts.HiddenEntityIds.Count + _draggedEntityIds.Count,
+            hiddenHash);
+    }
+
+    private static bool CanReuseForViewportPreview(in BaseCacheKey cached, in BaseCacheKey current) =>
+        ReferenceEquals(cached.Document, current.Document) &&
+        cached.DocumentChangeGeneration == current.DocumentChangeGeneration &&
+        cached.PixelWidth == current.PixelWidth &&
+        cached.PixelHeight == current.PixelHeight &&
+        cached.CoordinateScale.Equals(current.CoordinateScale) &&
+        cached.ResolutionScale.Equals(current.ResolutionScale) &&
+        cached.ActiveOwnerBlockId == current.ActiveOwnerBlockId &&
+        cached.ActiveLayoutId == current.ActiveLayoutId &&
+        cached.ActiveLayoutViewportId == current.ActiveLayoutViewportId &&
+        cached.DrawGrid == current.DrawGrid &&
+        cached.DrawOrigin == current.DrawOrigin &&
+        cached.DrawLayoutGuides == current.DrawLayoutGuides &&
+        cached.BackgroundOverride == current.BackgroundOverride &&
+        cached.ViewSettingsSignature == current.ViewSettingsSignature &&
+        cached.HiddenCount == current.HiddenCount &&
+        cached.HiddenHash == current.HiddenHash &&
+        cached.Zoom > double.Epsilon;
+
+    private void RecordFrameTiming(long now, double renderMs, bool isFullFrame)
     {
         _averageFrameMs = _averageFrameMs <= 0 ? renderMs : (_averageFrameMs * 0.8 + renderMs * 0.2);
         if (_lastFrameTimestamp > 0)
@@ -356,14 +655,15 @@ public sealed class SkiaCadRenderSession : ICadRenderSession, ICadGeometryResour
         }
         _lastFrameTimestamp = now;
 
+        var surfaceBytes = _baseSurface is not null ? (long)_baseSurfaceWidth * _baseSurfaceHeight * 4L : 0L;
         RenderStatistics = CadRenderStatistics.Empty with
         {
-            IsFullFrame = true,
-            ScenePassCount = 1,
+            IsFullFrame = isFullFrame,
+            ScenePassCount = isFullFrame ? 1 : 0,
             VisibleEntityCount = _renderer.LastVisibleEntityCount,
             EntitySubmissionCount = _renderer.LastEntitySubmissionCount,
             BlockReferenceCount = _renderer.LastBlockReferenceCount,
-            GpuCacheBytes = _renderer.EstimatedCacheBytes,
+            GpuCacheBytes = _renderer.EstimatedCacheBytes + surfaceBytes,
             RenderDurationMilliseconds = renderMs
         };
     }
@@ -376,11 +676,40 @@ public sealed class SkiaCadRenderSession : ICadRenderSession, ICadGeometryResour
             return;
         _disposed = true;
         _resourceDocument.BudgetChanged -= OnResourceBudgetChanged;
+        DisposeBaseSurface();
+        _previewBgPaint.Dispose();
         _renderer.Dispose();
         _resourceDocument.Dispose();
         RenderCacheBuildRequested = null;
         FrameInvalidated = null;
     }
+
+    private readonly record struct BaseCacheKey(
+        CadDocument Document,
+        long DocumentChangeGeneration,
+        int PixelWidth,
+        int PixelHeight,
+        double CoordinateScale,
+        double ResolutionScale,
+        double Zoom,
+        CadPointD Offset,
+        BlockId ActiveOwnerBlockId,
+        LayoutId? ActiveLayoutId,
+        LayoutViewportId? ActiveLayoutViewportId,
+        bool DrawGrid,
+        bool DrawOrigin,
+        bool DrawLayoutGuides,
+        bool Antialias,
+        bool TextAntialias,
+        bool LevelOfDetail,
+        bool KeepStrokeWidthScreenConstant,
+        double MinimumScreenStrokeWidth,
+        double EntityLineWeightWorldScale,
+        CadColor? BackgroundOverride,
+        CadRectD? DirtyWorldBounds,
+        int ViewSettingsSignature,
+        int HiddenCount,
+        int HiddenHash);
 }
 
 public sealed class SkiaCadRenderSessionFactory(CadRenderResourceBudget? resourceBudget = null) : ICadRenderSessionFactory

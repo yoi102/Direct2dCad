@@ -120,11 +120,19 @@ internal static class BrowserFontBootstrap
 
         if (BrowserInterop.GetCjkFontBytes() is { Length: > 0 } cjkBytes)
         {
-            SkiaFontResolver.RegisterFont(
-                cjkBytes,
-                ["Noto Sans CJK", "Noto Sans CJK SC", "Noto Sans CJK JP", "Meiryo", "Microsoft YaHei", "Microsoft YaHei UI", "SimSun", "Yu Gothic"],
-                setAsDefaultFallback: false);
+            RegisterCjkFontBytes(cjkBytes);
             BrowserInterop.ClearCjkFontBytes();
         }
+    }
+
+    public static void RegisterCjkFontBytes(byte[] cjkBytes)
+    {
+        if (cjkBytes is not { Length: > 0 })
+            return;
+
+        SkiaFontResolver.RegisterFont(
+            cjkBytes,
+            ["Noto Sans CJK", "Noto Sans CJK SC", "Noto Sans CJK JP", "Meiryo", "Microsoft YaHei", "Microsoft YaHei UI", "SimSun", "Yu Gothic"],
+            setAsDefaultFallback: false);
     }
 }

@@ -1,15 +1,36 @@
 let cjkFontBytes = null;
+let cjkFontPromise = null;
 
 export function setCjkFontBytes(bytes) {
   cjkFontBytes = bytes instanceof Uint8Array && bytes.byteLength > 0 ? bytes : null;
+}
+
+export function setCjkFontPromise(promise) {
+  cjkFontPromise = promise || null;
 }
 
 export function getCjkFontBytes() {
   return cjkFontBytes;
 }
 
+export async function awaitCjkFontReady() {
+  if (cjkFontBytes) return true;
+  if (!cjkFontPromise) return false;
+  try {
+    const bytes = await cjkFontPromise;
+    if (bytes instanceof Uint8Array && bytes.byteLength > 0) {
+      cjkFontBytes = bytes;
+      return true;
+    }
+  } catch {
+    // Optional font fallback.
+  }
+  return false;
+}
+
 export function clearCjkFontBytes() {
   cjkFontBytes = null;
+  cjkFontPromise = null;
 }
 
 export function installBrowserInputGuards() {

@@ -149,11 +149,86 @@ static void ConfigureStaticWebClient(WebApplication app)
 
     var fileProvider = new PhysicalFileProvider(staticRoot);
     app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = fileProvider });
+
+    // Serve pre-compressed Brotli (.br) and Gzip (.gz) static assets produced by dotnet publish
+    // with zero runtime CPU compression cost while preserving the original asset MIME type.
+    const string originalContentTypeKey = "CadStaticOriginalContentType";
+    const string contentEncodingKey = "CadStaticContentEncoding";
+    const string originalPathKey = "CadStaticOriginalPath";
+
+    app.Use(async (context, next) =>
+    {
+        if (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+        {
+            var reqPath = context.Request.Path.Value;
+            if (!string.IsNullOrEmpty(reqPath) &&
+                !reqPath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) &&
+                !reqPath.StartsWith("/hubs/", StringComparison.OrdinalIgnoreCase) &&
+                !reqPath.EndsWith(".br", StringComparison.OrdinalIgnoreCase) &&
+                !reqPath.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+            {
+                var acceptEncoding = context.Request.Headers.AcceptEncoding.ToString();
+                string? chosenExt = null;
+                string? chosenEncoding = null;
+
+                if (acceptEncoding.Contains("br", StringComparison.OrdinalIgnoreCase) &&
+                    fileProvider.GetFileInfo(reqPath + ".br").Exists)
+                {
+                    chosenExt = ".br";
+                    chosenEncoding = "br";
+                }
+                else if (acceptEncoding.Contains("gzip", StringComparison.OrdinalIgnoreCase) &&
+                         fileProvider.GetFileInfo(reqPath + ".gz").Exists)
+                {
+                    chosenExt = ".gz";
+                    chosenEncoding = "gzip";
+                }
+
+                if (chosenExt is not null && chosenEncoding is not null)
+                {
+                    context.Items[originalPathKey] = reqPath;
+                    context.Items[contentEncodingKey] = chosenEncoding;
+                    if (contentTypes.TryGetContentType(reqPath, out var originalMime))
+                        context.Items[originalContentTypeKey] = originalMime;
+                    context.Request.Path = reqPath + chosenExt;
+                }
+            }
+        }
+        await next();
+    });
+
     app.UseStaticFiles(new StaticFileOptions
     {
         FileProvider = fileProvider,
         ContentTypeProvider = contentTypes,
-        ServeUnknownFileTypes = true
+        ServeUnknownFileTypes = true,
+        OnPrepareResponse = ctx =>
+        {
+            var http = ctx.Context;
+            if (http.Items.TryGetValue(contentEncodingKey, out var encObj) && encObj is string enc)
+            {
+                http.Response.Headers.ContentEncoding = enc;
+                http.Response.Headers.Append("Vary", "Accept-Encoding");
+                if (http.Items.TryGetValue(originalContentTypeKey, out var mimeObj) && mimeObj is string mime)
+                    http.Response.ContentType = mime;
+            }
+
+            var effectivePath = http.Items.TryGetValue(originalPathKey, out var origObj) && origObj is string orig
+                ? orig
+                : http.Request.Path.Value ?? string.Empty;
+
+            if (effectivePath.StartsWith("/_framework/", StringComparison.OrdinalIgnoreCase) ||
+                effectivePath.StartsWith("/fonts/", StringComparison.OrdinalIgnoreCase))
+            {
+                http.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+            }
+            else if (effectivePath.EndsWith("index.html", StringComparison.OrdinalIgnoreCase) ||
+                     effectivePath.EndsWith("main.js", StringComparison.OrdinalIgnoreCase) ||
+                     effectivePath.EndsWith("cad-interop.js", StringComparison.OrdinalIgnoreCase))
+            {
+                http.Response.Headers.CacheControl = "no-cache";
+            }
+        }
     });
 
     app.MapFallback(async context =>

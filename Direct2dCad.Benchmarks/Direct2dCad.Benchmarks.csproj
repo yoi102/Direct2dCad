@@ -21,6 +21,7 @@
     <ProjectReference Include="..\Direct2dCad.IO\Direct2dCad.IO.csproj" />
     <ProjectReference Include="..\Direct2dCad.Rendering\Direct2dCad.Rendering.csproj" />
     <ProjectReference Include="..\Direct2dCad.Rendering.Direct2D\Direct2dCad.Rendering.Direct2D.csproj" />
+    <ProjectReference Include="..\Direct2dCad.Rendering.Skia\Direct2dCad.Rendering.Skia.csproj" />
     <ProjectReference Include="..\Direct2dCad.Rendering.Handles\Direct2dCad.Rendering.Handles.csproj" />
   </ItemGroup>
 

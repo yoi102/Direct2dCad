@@ -12,30 +12,29 @@ internal static class Program
     private static Task Main(string[] args)
     {
         var cjkBytes = BrowserInterop.GetCjkFontBytes();
-        var builder = BuildAvaloniaApp().WithInterFont();
+        var cjkFamilyName = cjkBytes is { Length: > 0 }
+            ? BrowserCjkFontCollection.DetectFamilyName(cjkBytes)
+            : BrowserCjkFontCollection.DefaultFamilyName;
 
-        if (cjkBytes is { Length: > 0 })
-        {
-            var cjkFamilyName = BrowserCjkFontCollection.DetectFamilyName(cjkBytes);
-            builder = builder
-                .ConfigureFonts(fontManager =>
-                {
-                    var cjkCollection = new BrowserCjkFontCollection(cjkBytes);
-                    cjkCollection.Load();
-                    fontManager.AddFontCollection(cjkCollection);
-                })
-                .With(new FontManagerOptions
-                {
-                    DefaultFamilyName = "fonts:Inter#Inter",
-                    FontFallbacks =
-                    [
-                        new FontFallback
-                        {
-                            FontFamily = new FontFamily($"{BrowserCjkFontCollection.CollectionKey.AbsoluteUri}#{cjkFamilyName}")
-                        }
-                    ]
-                });
-        }
+        var builder = BuildAvaloniaApp()
+            .WithInterFont()
+            .ConfigureFonts(fontManager =>
+            {
+                var cjkCollection = new BrowserCjkFontCollection(cjkBytes);
+                cjkCollection.Load();
+                fontManager.AddFontCollection(cjkCollection);
+            })
+            .With(new FontManagerOptions
+            {
+                DefaultFamilyName = "fonts:Inter#Inter",
+                FontFallbacks =
+                [
+                    new FontFallback
+                    {
+                        FontFamily = new FontFamily($"{BrowserCjkFontCollection.CollectionKey.AbsoluteUri}#{cjkFamilyName}")
+                    }
+                ]
+            });
 
         return builder.StartBrowserAppAsync("out", new BrowserPlatformOptions
         {

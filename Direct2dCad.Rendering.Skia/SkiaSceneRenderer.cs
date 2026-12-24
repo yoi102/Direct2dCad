@@ -19,13 +19,36 @@ internal sealed class SkiaSceneRenderer : IDisposable
     private const int MaxExpandedBlockInstances = 1_000_000;
     private const byte SelectionFillMaxAlpha = 64;
 
+    private const int MaxCachedDashEffects = 512;
+    private const int LineBatchCapacity = 1024; // 512 line segments per DrawPoints call
+    private const double MinVisibleTextPixelHeight = 1.5;
+
     private readonly Dictionary<EntityId, CachedEntityGeometry> _geometryCache = [];
     private readonly Dictionary<EntityId, CachedImageBitmap> _imageCache = [];
     private readonly Dictionary<CadOleRenderKey, CachedOleBitmap> _oleCache = [];
     private readonly Dictionary<BlockId, CadEntity[]> _orderedEntitiesCache = [];
+    private readonly Dictionary<DashCacheKey, SKPathEffect> _dashEffectCache = [];
     private readonly List<EntityId> _queryBuffer = new(256);
     private readonly HashSet<EntityId> _querySet = [];
     private readonly HashSet<BlockId> _visitedBlocks = [];
+    private readonly SKPoint[] _lineBatch = new SKPoint[LineBatchCapacity];
+    private int _lineBatchCount;
+    private readonly SKPaint _bgPaint = new() { Style = SKPaintStyle.Fill };
+    private readonly SKPaint _fillPaint = new() { Style = SKPaintStyle.Fill };
+    private readonly SKPaint _strokePaint = new() { Style = SKPaintStyle.Stroke, StrokeMiter = 10f };
+    private readonly SKPaint _textPaint = new() { Style = SKPaintStyle.Fill };
+    private readonly SKFont _textFont = new() { Subpixel = true };
+    private SKTypeface? _lastTextTypeface;
+    private float _lastTextFontSize;
+    private SKFontEdging _lastTextEdging;
+    private SKFontMetrics _lastTextMetrics;
+    private bool _strokePaintInitialized;
+    private SKColor _lastStrokeColor;
+    private float _lastStrokeWidth;
+    private SKStrokeCap _lastStrokeCap;
+    private SKStrokeJoin _lastStrokeJoin;
+    private bool _lastStrokeAA;
+    private SKPathEffect? _lastStrokePathEffect;
     private CadDocument? _cachedDocument;
     private CadOleRenderCallback? _oleDrawCallback;
     private CadOleReleaseCallback? _oleReleaseCallback;
@@ -114,6 +137,36 @@ internal sealed class SkiaSceneRenderer : IDisposable
         double coordinateScale,
         double? resolutionScale = null)
     {
+        HashSet<EntityId>? excluded = null;
+        if (handleScene is { SelectionReferenceCount: > 0 })
+        {
+            foreach (var sel in handleScene.SelectionReferences)
+            {
+                if (sel.Offset != CadVectorD.Zero)
+                {
+                    excluded ??= [];
+                    excluded.Add(sel.EntityId);
+                }
+            }
+        }
+
+        RenderBaseScene(canvas, document, viewport, options, coordinateScale, resolutionScale, excluded);
+        RenderOverlay(canvas, document, viewport, transientScene, handleScene, options, coordinateScale, resolutionScale, resetCounters: false);
+    }
+
+    /// <summary>
+    /// Renders only the static base scene (background, grid, origin, and document entities) without transient previews
+    /// or handle overlays. Suitable for caching into an offscreen GPU/raster surface.
+    /// </summary>
+    public void RenderBaseScene(
+        SKCanvas canvas,
+        CadDocument document,
+        CadViewport viewport,
+        CadRenderOptions options,
+        double coordinateScale,
+        double? resolutionScale = null,
+        HashSet<EntityId>? excludedEntityIds = null)
+    {
         if (!ReferenceEquals(_cachedDocument, document))
             RebuildAll(document);
 
@@ -126,12 +179,10 @@ internal sealed class SkiaSceneRenderer : IDisposable
         var baseMatrix = canvas.TotalMatrix;
 
         var background = options.BackgroundColorOverride ?? document.ViewSettings.BackgroundColor;
-        using (var bgPaint = new SKPaint { Color = SkiaStyleResolver.ToSKColor(background), Style = SKPaintStyle.Fill })
-        {
-            var bgWidth = (float)Math.Max(viewport.ViewWidth * coordScale, 1.0);
-            var bgHeight = (float)Math.Max(viewport.ViewHeight * coordScale, 1.0);
-            canvas.DrawRect(new SKRect(0, 0, bgWidth, bgHeight), bgPaint);
-        }
+        _bgPaint.Color = SkiaStyleResolver.ToSKColor(background);
+        var bgWidth = (float)Math.Max(viewport.ViewWidth * coordScale, 1.0);
+        var bgHeight = (float)Math.Max(viewport.ViewHeight * coordScale, 1.0);
+        canvas.DrawRect(new SKRect(0, 0, bgWidth, bgHeight), _bgPaint);
 
         var activeLayout = options.ActiveLayoutId is { } layoutId &&
                            document.TryGetLayout(layoutId, out var resolvedLayout)
@@ -145,7 +196,7 @@ internal sealed class SkiaSceneRenderer : IDisposable
         {
             if (activeLayout is not null)
             {
-                RenderLayout(canvas, baseMatrix, document, viewport, activeLayout, transientScene, handleScene, options, coordScale, resScale);
+                RenderLayoutBaseScene(canvas, baseMatrix, document, viewport, activeLayout, options, coordScale, resScale, excludedEntityIds);
             }
             else
             {
@@ -154,9 +205,7 @@ internal sealed class SkiaSceneRenderer : IDisposable
                 if (options.DrawOrigin)
                     SkiaBackgroundRenderer.DrawOrigin(canvas, baseMatrix, document, viewport, options, coordScale);
 
-                DrawOwnerEntities(canvas, document, viewport, options, handleScene, blockStyle: null, blockStrokeScale: 1.0, resScale);
-                DrawTransients(canvas, document, viewport, transientScene, options);
-                DrawHandleOverlay(canvas, viewport, handleScene, options);
+                DrawOwnerEntities(canvas, document, viewport, options, blockStyle: null, blockStrokeScale: 1.0, resScale, excludedEntityIds);
             }
         }
         finally
@@ -165,38 +214,95 @@ internal sealed class SkiaSceneRenderer : IDisposable
         }
     }
 
-    private void RenderLayout(
+    /// <summary>
+    /// Renders only the interactive overlay layer (selection highlights/drag ghosts, transient previews, and grip handles)
+    /// on top of an already-drawn or cached base scene.
+    /// </summary>
+    public void RenderOverlay(
+        SKCanvas canvas,
+        CadDocument document,
+        CadViewport viewport,
+        CadTransientScene? transientScene,
+        CadHandleScene? handleScene,
+        CadRenderOptions options,
+        double coordinateScale,
+        double? resolutionScale = null,
+        bool resetCounters = true)
+    {
+        if (resetCounters)
+        {
+            LastVisibleEntityCount = 0;
+            LastEntitySubmissionCount = 0;
+            LastBlockReferenceCount = 0;
+        }
+
+        var hasSelections = handleScene is { SelectionReferenceCount: > 0 };
+        var hasTransients = transientScene is { IsEmpty: false };
+        var hasHandles = handleScene is { IsEmpty: false };
+        if (!hasSelections && !hasTransients && !hasHandles)
+            return;
+
+        if (!ReferenceEquals(_cachedDocument, document))
+            RebuildAll(document);
+
+        var coordScale = double.IsFinite(coordinateScale) && coordinateScale > 0 ? coordinateScale : 1.0;
+        var resScale = resolutionScale is { } rs && double.IsFinite(rs) && rs > 0 ? rs : coordScale;
+        var baseMatrix = canvas.TotalMatrix;
+
+        var activeLayout = options.ActiveLayoutId is { } layoutId &&
+                           document.TryGetLayout(layoutId, out var resolvedLayout)
+            ? resolvedLayout
+            : null;
+
+        canvas.Save();
+        var worldMatrix = SkiaStyleResolver.ToSKMatrix(SkiaStyleResolver.ViewportTransform(viewport, coordScale));
+        canvas.SetMatrix(baseMatrix.PreConcat(worldMatrix));
+        try
+        {
+            if (activeLayout is not null)
+            {
+                RenderLayoutOverlay(canvas, baseMatrix, document, viewport, activeLayout, transientScene, handleScene, options, coordScale, resScale);
+            }
+            else
+            {
+                if (hasSelections)
+                    DrawSelectionOverlayEntities(canvas, document, viewport, options, handleScene!, resScale);
+                if (hasTransients)
+                    DrawTransients(canvas, document, viewport, transientScene, options);
+                if (hasHandles)
+                    DrawHandleOverlay(canvas, viewport, handleScene, options);
+            }
+        }
+        finally
+        {
+            canvas.Restore();
+        }
+    }
+
+    private void RenderLayoutBaseScene(
         SKCanvas canvas,
         SKMatrix baseMatrix,
         CadDocument document,
         CadViewport paperViewport,
         CadLayout layout,
-        CadTransientScene? transientScene,
-        CadHandleScene? handleScene,
         CadRenderOptions options,
         double coordinateScale,
-        double resolutionScale)
+        double resolutionScale,
+        HashSet<EntityId>? excludedEntityIds)
     {
         // Draw paper background and optional page/margin guides.
         var paperRect = ToSKRect(layout.PaperBounds);
-        using (var paperPaint = new SKPaint { Color = SkiaStyleResolver.ToSKColor(layout.PaperColor), Style = SKPaintStyle.Fill })
-            canvas.DrawRect(paperRect, paperPaint);
+        _bgPaint.Color = SkiaStyleResolver.ToSKColor(layout.PaperColor);
+        canvas.DrawRect(paperRect, _bgPaint);
 
         if (options.DrawLayoutGuides)
         {
             var invZoom = 1f / Math.Max((float)paperViewport.Zoom, 1e-6f);
-            using var edgePaint = new SKPaint
-            {
-                Color = new SKColor(64, 64, 64, 255),
-                Style = SKPaintStyle.Stroke,
-                StrokeWidth = invZoom,
-                IsAntialias = options.IsAntialiasingEnabled
-            };
-            canvas.DrawRect(paperRect, edgePaint);
+            ConfigureStrokePaintRaw(new SKColor(64, 64, 64, 255), invZoom, SKStrokeCap.Butt, SKStrokeJoin.Miter, options.IsAntialiasingEnabled, null);
+            canvas.DrawRect(paperRect, _strokePaint);
 
-            edgePaint.Color = new SKColor(115, 115, 115, 217);
-            edgePaint.StrokeWidth = 0.75f * invZoom;
-            canvas.DrawRect(ToSKRect(layout.PrintableBounds), edgePaint);
+            ConfigureStrokePaintRaw(new SKColor(115, 115, 115, 217), 0.75f * invZoom, SKStrokeCap.Butt, SKStrokeJoin.Miter, options.IsAntialiasingEnabled, null);
+            canvas.DrawRect(ToSKRect(layout.PrintableBounds), _strokePaint);
         }
 
         // Draw model viewports inside paper space.
@@ -222,16 +328,10 @@ internal sealed class SkiaSceneRenderer : IDisposable
                     document,
                     modelViewport,
                     modelOptions,
-                    isActiveViewport ? handleScene : null,
                     blockStyle: null,
                     blockStrokeScale: 1.0,
-                    resolutionScale);
-
-                if (isActiveViewport)
-                {
-                    DrawTransients(canvas, document, modelViewport, transientScene, modelOptions);
-                    DrawHandleOverlay(canvas, modelViewport, handleScene, modelOptions);
-                }
+                    resolutionScale,
+                    isActiveViewport ? excludedEntityIds : null);
             }
             finally
             {
@@ -240,33 +340,114 @@ internal sealed class SkiaSceneRenderer : IDisposable
 
             if (options.DrawLayoutGuides)
             {
-                using var borderPaint = new SKPaint
-                {
-                    Color = new SKColor(51, 115, 204, 230),
-                    Style = SKPaintStyle.Stroke,
-                    StrokeWidth = (isActiveViewport ? 2f : 1f) / Math.Max((float)paperViewport.Zoom, 1e-6f),
-                    IsAntialias = options.IsAntialiasingEnabled
-                };
-                canvas.DrawRect(vpRect, borderPaint);
+                ConfigureStrokePaintRaw(
+                    new SKColor(51, 115, 204, 230),
+                    (isActiveViewport ? 2f : 1f) / Math.Max((float)paperViewport.Zoom, 1e-6f),
+                    SKStrokeCap.Butt,
+                    SKStrokeJoin.Miter,
+                    options.IsAntialiasingEnabled,
+                    null);
+                canvas.DrawRect(vpRect, _strokePaint);
             }
         }
 
-        // Draw paper-space entities and overlays when paper space is active.
+        // Draw paper-space entities.
         var paperOptions = CreatePaperSpaceOptions(layout, options);
         DrawOwnerEntities(
             canvas,
             document,
             paperViewport,
             paperOptions,
-            options.ActiveLayoutViewportId is null ? handleScene : null,
             blockStyle: null,
             blockStrokeScale: 1.0,
-            resolutionScale);
+            resolutionScale,
+            options.ActiveLayoutViewportId is null ? excludedEntityIds : null);
+    }
 
-        if (options.ActiveLayoutViewportId is null)
+    private void RenderLayoutOverlay(
+        SKCanvas canvas,
+        SKMatrix baseMatrix,
+        CadDocument document,
+        CadViewport paperViewport,
+        CadLayout layout,
+        CadTransientScene? transientScene,
+        CadHandleScene? handleScene,
+        CadRenderOptions options,
+        double coordinateScale,
+        double resolutionScale)
+    {
+        if (options.ActiveLayoutViewportId is { } activeVpId)
         {
-            DrawTransients(canvas, document, paperViewport, transientScene, paperOptions);
-            DrawHandleOverlay(canvas, paperViewport, handleScene, paperOptions);
+            foreach (var lv in layout.Viewports)
+            {
+                if (!lv.IsVisible || lv.Id != activeVpId)
+                    continue;
+
+                var vpRect = ToSKRect(lv.Bounds);
+                var modelToPaper = CreateModelToPaperTransform(lv);
+                var modelViewport = CreateModelViewport(paperViewport, lv);
+                var modelOptions = CreateModelViewportOptions(options, lv);
+
+                canvas.Save();
+                canvas.ClipRect(vpRect, SKClipOperation.Intersect, options.IsAntialiasingEnabled);
+                try
+                {
+                    var concat = SkiaStyleResolver.ViewportTransform(paperViewport, coordinateScale);
+                    canvas.SetMatrix(baseMatrix.PreConcat(SkiaStyleResolver.ToSKMatrix(modelToPaper * concat)));
+                    if (handleScene is { SelectionReferenceCount: > 0 })
+                        DrawSelectionOverlayEntities(canvas, document, modelViewport, modelOptions, handleScene, resolutionScale);
+                    DrawTransients(canvas, document, modelViewport, transientScene, modelOptions);
+                    DrawHandleOverlay(canvas, modelViewport, handleScene, modelOptions);
+                }
+                finally
+                {
+                    canvas.Restore();
+                }
+                break;
+            }
+            return;
+        }
+
+        var paperOptions = CreatePaperSpaceOptions(layout, options);
+        if (handleScene is { SelectionReferenceCount: > 0 })
+            DrawSelectionOverlayEntities(canvas, document, paperViewport, paperOptions, handleScene, resolutionScale);
+        DrawTransients(canvas, document, paperViewport, transientScene, paperOptions);
+        DrawHandleOverlay(canvas, paperViewport, handleScene, paperOptions);
+    }
+
+    private void DrawSelectionOverlayEntities(
+        SKCanvas canvas,
+        CadDocument document,
+        CadViewport viewport,
+        CadRenderOptions options,
+        CadHandleScene handleScene,
+        double pixelScale)
+    {
+        var hasHidden = options.HiddenEntityIds.Count > 0;
+        var cullBounds = options.DirtyWorldBounds is { IsEmpty: false } dirty
+            ? dirty
+            : viewport.VisibleWorldBounds;
+        var pad = 16.0 / Math.Max(viewport.Zoom, double.Epsilon);
+        var paddedCull = cullBounds.IsEmpty ? CadRectD.Empty : cullBounds.Inflate(pad);
+
+        _visitedBlocks.Clear();
+        _remainingBlockExpansions = MaxExpandedBlockInstances;
+
+        foreach (var selection in handleScene.SelectionReferences)
+        {
+            if (!document.TryGetEntity(selection.EntityId, out var entity) || entity is null)
+                continue;
+            if (entity.IsErased || !entity.IsVisible || (hasHidden && options.HiddenEntityIds.Contains(entity.Id)))
+                continue;
+
+            var entityBounds = selection.Offset != CadVectorD.Zero
+                ? entity.Bounds.Translate(selection.Offset)
+                : entity.Bounds;
+            if (!paddedCull.IsEmpty && !entityBounds.IsEmpty && !entityBounds.Intersects(paddedCull))
+                continue;
+
+            LastVisibleEntityCount++;
+            DrawEntityWithSelection(canvas, document, entity, viewport, options, selection, blockStyle: null, blockStrokeScale: 1.0, pixelScale);
         }
     }
 
@@ -275,10 +456,10 @@ internal sealed class SkiaSceneRenderer : IDisposable
         CadDocument document,
         CadViewport viewport,
         CadRenderOptions options,
-        CadHandleScene? handleScene,
         SkiaBlockStyle? blockStyle,
         double blockStrokeScale,
-        double pixelScale)
+        double pixelScale,
+        HashSet<EntityId>? excludedEntityIds)
     {
         var ordered = GetOrderedEntities(document, options.ActiveOwnerBlockId);
         if (ordered.Length == 0)
@@ -302,11 +483,6 @@ internal sealed class SkiaSceneRenderer : IDisposable
                     _querySet.Clear();
                     foreach (var id in _queryBuffer)
                         _querySet.Add(id);
-                    if (handleScene is { SelectionReferenceCount: > 0 })
-                    {
-                        foreach (var sel in handleScene.SelectionReferences)
-                            _querySet.Add(sel.EntityId);
-                    }
                     spatialCandidates = _querySet;
                 }
             }
@@ -318,11 +494,6 @@ internal sealed class SkiaSceneRenderer : IDisposable
                     _querySet.Clear();
                     foreach (var id in ids)
                         _querySet.Add(id);
-                    if (handleScene is { SelectionReferenceCount: > 0 })
-                    {
-                        foreach (var sel in handleScene.SelectionReferences)
-                            _querySet.Add(sel.EntityId);
-                    }
                     spatialCandidates = _querySet;
                 }
             }
@@ -330,34 +501,33 @@ internal sealed class SkiaSceneRenderer : IDisposable
 
         _visitedBlocks.Clear();
         _remainingBlockExpansions = MaxExpandedBlockInstances;
+        _lineBatchCount = 0;
 
-        foreach (var entity in ordered)
+        var hasHidden = options.HiddenEntityIds.Count > 0;
+        var hasExcluded = excludedEntityIds is { Count: > 0 };
+        var hasCull = !paddedCull.IsEmpty;
+
+        for (var i = 0; i < ordered.Length; i++)
         {
-            if (entity.IsErased || !entity.IsVisible || options.HiddenEntityIds.Contains(entity.Id))
+            var entity = ordered[i];
+            if (entity.IsErased || !entity.IsVisible)
                 continue;
-
+            if (hasHidden && options.HiddenEntityIds.Contains(entity.Id))
+                continue;
+            if (hasExcluded && excludedEntityIds!.Contains(entity.Id))
+                continue;
             if (spatialCandidates is not null && !spatialCandidates.Contains(entity.Id))
                 continue;
 
-            CadSelectionEntityReference? selection = null;
-            handleScene?.TryGetSelectionReference(entity.Id, out selection);
-
-            var entityBounds = selection is not null
-                ? entity.Bounds.Translate(selection.Offset)
-                : entity.Bounds;
-            if (!paddedCull.IsEmpty && !entityBounds.IsEmpty && !entityBounds.Intersects(paddedCull))
+            var entityBounds = entity.Bounds;
+            if (hasCull && !entityBounds.IsEmpty && !entityBounds.Intersects(paddedCull))
                 continue;
 
             LastVisibleEntityCount++;
-            if (selection is not null)
-            {
-                DrawEntityWithSelection(canvas, document, entity, viewport, options, selection, blockStyle, blockStrokeScale, pixelScale);
-            }
-            else
-            {
-                DrawEntity(canvas, document, entity, viewport, options, blockStyle, blockStrokeScale, strokeColorOverride: null, strokeWidthOverride: null, selectionFillColor: null, pixelScale);
-            }
+            DrawEntity(canvas, document, entity, viewport, options, blockStyle, blockStrokeScale, strokeColorOverride: null, strokeWidthOverride: null, selectionFillColor: null, pixelScale);
         }
+
+        FlushLineBatch(canvas);
     }
 
     private void DrawEntityWithSelection(
@@ -431,6 +601,7 @@ internal sealed class SkiaSceneRenderer : IDisposable
 
         if (entity is CadBlockReference blockRef)
         {
+            FlushLineBatch(canvas);
             DrawBlockReference(
                 canvas,
                 document,
@@ -454,6 +625,41 @@ internal sealed class SkiaSceneRenderer : IDisposable
         if (strokeWidthOverride is { } overrideWidth)
             resolvedStrokeWidth = Math.Max(resolvedStrokeWidth, overrideWidth);
 
+        // Fast path 1: CadLine — batch consecutive matching-style lines into SKPointMode.Lines for minimal P/Invoke overhead.
+        if (entity is CadLine line)
+        {
+            if (Math.Abs(line.Start.X) > LocalOriginLimit || Math.Abs(line.Start.Y) > LocalOriginLimit)
+            {
+                FlushLineBatch(canvas);
+                var paint = ConfigureStrokePaint(strokeColor, resolvedStrokeWidth, entity.StrokeStyle, appearance.LineType, options.IsAntialiasingEnabled);
+                var ox = line.Start.X;
+                var oy = line.Start.Y;
+                canvas.Save();
+                canvas.Translate((float)ox, (float)oy);
+                canvas.DrawLine(0f, 0f, (float)(line.End.X - ox), (float)(line.End.Y - oy), paint);
+                canvas.Restore();
+            }
+            else
+            {
+                var skColor = SkiaStyleResolver.ToSKColor(strokeColor);
+                var cap = SkiaStyleResolver.ToStrokeCap(entity.StrokeStyle.StartCap);
+                var join = SkiaStyleResolver.ToStrokeJoin(entity.StrokeStyle.LineJoin);
+                var dash = GetOrCreateDashEffect(entity.StrokeStyle, appearance.LineType, resolvedStrokeWidth);
+                if (_lineBatchCount > 0 && !MatchesCurrentStrokePaint(skColor, resolvedStrokeWidth, cap, join, options.IsAntialiasingEnabled, dash))
+                    FlushLineBatch(canvas);
+                if (_lineBatchCount == 0)
+                    ConfigureStrokePaintRaw(skColor, resolvedStrokeWidth, cap, join, options.IsAntialiasingEnabled, dash);
+
+                _lineBatch[_lineBatchCount++] = new SKPoint((float)line.Start.X, (float)line.Start.Y);
+                _lineBatch[_lineBatchCount++] = new SKPoint((float)line.End.X, (float)line.End.Y);
+                if (_lineBatchCount >= LineBatchCapacity)
+                    FlushLineBatch(canvas);
+            }
+            return;
+        }
+
+        FlushLineBatch(canvas);
+
         if (entity is CadImage image)
         {
             DrawImage(canvas, image, strokeColorOverride, resolvedStrokeWidth, options.IsAntialiasingEnabled);
@@ -468,6 +674,12 @@ internal sealed class SkiaSceneRenderer : IDisposable
 
         if (entity is CadText text)
         {
+            if (options.IsLevelOfDetailEnabled &&
+                !text.IsInverted &&
+                text.Height * viewport.Zoom * pixelScale < MinVisibleTextPixelHeight)
+            {
+                return;
+            }
             DrawText(canvas, document, text, strokeColor, options);
             return;
         }
@@ -484,45 +696,87 @@ internal sealed class SkiaSceneRenderer : IDisposable
             return;
         }
 
-        // Handle local origin rebasing & entity rotation (for ellipses, ellipse arcs, rectangles).
+        // Fast path 2: Unrotated sharp-corner CadRectangle without gradient/hatch fill — uses direct DrawRect.
+        if (entity is CadRectangle rect &&
+            Math.Abs(rect.RotationRadians) <= 1e-12 &&
+            rect.CornerRadiusX <= 0 &&
+            rect.CornerRadiusY <= 0 &&
+            appearance.GradientFill is null &&
+            appearance.HatchFill is null)
+        {
+            var fb = rect.FrameBounds;
+            if (!fb.IsEmpty)
+            {
+                var c = fb.Center;
+                var needsOrigin = Math.Abs(c.X) > LocalOriginLimit || Math.Abs(c.Y) > LocalOriginLimit;
+                SKRect skRect;
+                if (needsOrigin)
+                {
+                    canvas.Save();
+                    canvas.Translate((float)c.X, (float)c.Y);
+                    skRect = new SKRect((float)(fb.MinX - c.X), (float)(fb.MinY - c.Y), (float)(fb.MaxX - c.X), (float)(fb.MaxY - c.Y));
+                }
+                else
+                {
+                    skRect = new SKRect((float)fb.MinX, (float)fb.MinY, (float)fb.MaxX, (float)fb.MaxY);
+                }
+
+                if (appearance.SolidFillColor is { } solid)
+                {
+                    _fillPaint.Color = SkiaStyleResolver.ToSKColor(solid);
+                    _fillPaint.IsAntialias = options.IsAntialiasingEnabled;
+                    canvas.DrawRect(skRect, _fillPaint);
+                }
+                if (selectionFillColor is { } selFill)
+                {
+                    _fillPaint.Color = SkiaStyleResolver.ToSKColor(selFill);
+                    _fillPaint.IsAntialias = options.IsAntialiasingEnabled;
+                    canvas.DrawRect(skRect, _fillPaint);
+                }
+
+                var strokePaint = ConfigureStrokePaint(strokeColor, resolvedStrokeWidth, entity.StrokeStyle, appearance.LineType, options.IsAntialiasingEnabled);
+                canvas.DrawRect(skRect, strokePaint);
+
+                if (needsOrigin)
+                    canvas.Restore();
+            }
+            return;
+        }
+
+        // General cached-path entities (Arc, Ellipse, Polyline, Spline, CompositePath, Region, rotated/rounded Rect, hatched/gradient Circle).
         var cached = GetOrBuildEntityGeometry(entity);
         var hasRotation = TryGetEntityRotation(entity, out var rotRad, out var rotCenter);
+        var hasLocalOrigin = cached.LocalOrigin != default;
+        var needsSave = hasRotation || hasLocalOrigin;
 
-        canvas.Save();
-        try
+        if (needsSave)
         {
+            canvas.Save();
             if (hasRotation)
                 canvas.RotateRadians((float)rotRad, (float)rotCenter.X, (float)rotCenter.Y);
-            if (cached.LocalOrigin != default)
+            if (hasLocalOrigin)
                 canvas.Translate((float)cached.LocalOrigin.X, (float)cached.LocalOrigin.Y);
-
+        }
+        try
+        {
             // 1. Fill
-            if (cached.Path is not null)
+            if (cached.Path is not null && (appearance.SolidFillColor.HasValue || appearance.GradientFill is not null || appearance.HatchFill is not null || selectionFillColor.HasValue))
             {
                 var frameBounds = CadGradientFillLayout.GetFrameBounds(entity);
                 DrawEntityFill(canvas, cached.Path, frameBounds, appearance, selectionFillColor, viewport, options, cached.LocalOrigin);
             }
 
             // 2. Stroke
-            if (entity is CadLine line)
+            if (cached.Path is not null)
             {
-                using var paint = CreateStrokePaint(strokeColor, resolvedStrokeWidth, entity.StrokeStyle, appearance.LineType, options.IsAntialiasingEnabled);
-                canvas.DrawLine(
-                    (float)(line.Start.X - cached.LocalOrigin.X),
-                    (float)(line.Start.Y - cached.LocalOrigin.Y),
-                    (float)(line.End.X - cached.LocalOrigin.X),
-                    (float)(line.End.Y - cached.LocalOrigin.Y),
-                    paint);
-            }
-            else if (cached.Path is not null)
-            {
-                using var paint = CreateStrokePaint(strokeColor, resolvedStrokeWidth, entity.StrokeStyle, appearance.LineType, options.IsAntialiasingEnabled);
+                var paint = ConfigureStrokePaint(strokeColor, resolvedStrokeWidth, entity.StrokeStyle, appearance.LineType, options.IsAntialiasingEnabled);
                 canvas.DrawPath(cached.Path, paint);
             }
         }
         finally
         {
-            canvas.Restore();
+            if (needsSave)
+                canvas.Restore();
         }
     }
 
@@ -612,6 +866,7 @@ internal sealed class SkiaSceneRenderer : IDisposable
                         pixelScale);
                 }
             }
+            FlushLineBatch(canvas);
         }
         finally
         {
@@ -632,13 +887,9 @@ internal sealed class SkiaSceneRenderer : IDisposable
     {
         if (appearance.SolidFillColor is { } solid)
         {
-            using var paint = new SKPaint
-            {
-                Color = SkiaStyleResolver.ToSKColor(solid),
-                Style = SKPaintStyle.Fill,
-                IsAntialias = options.IsAntialiasingEnabled
-            };
-            canvas.DrawPath(path, paint);
+            _fillPaint.Color = SkiaStyleResolver.ToSKColor(solid);
+            _fillPaint.IsAntialias = options.IsAntialiasingEnabled;
+            canvas.DrawPath(path, _fillPaint);
         }
         else if (appearance.GradientFill is { } gradient)
         {
@@ -680,13 +931,9 @@ internal sealed class SkiaSceneRenderer : IDisposable
 
         if (selectionFillColor is { } selFill)
         {
-            using var paint = new SKPaint
-            {
-                Color = SkiaStyleResolver.ToSKColor(selFill),
-                Style = SKPaintStyle.Fill,
-                IsAntialias = options.IsAntialiasingEnabled
-            };
-            canvas.DrawPath(path, paint);
+            _fillPaint.Color = SkiaStyleResolver.ToSKColor(selFill);
+            _fillPaint.IsAntialias = options.IsAntialiasingEnabled;
+            canvas.DrawPath(path, _fillPaint);
         }
     }
 
@@ -717,7 +964,7 @@ internal sealed class SkiaSceneRenderer : IDisposable
             options);
     }
 
-    private static void DrawTextCore(
+    private void DrawTextCore(
         SKCanvas canvas,
         CadDocument document,
         string content,
@@ -735,7 +982,7 @@ internal sealed class SkiaSceneRenderer : IDisposable
         CadColor color,
         CadRenderOptions options)
     {
-        if (!(height > 0) || !double.IsFinite(height))
+        if (string.IsNullOrEmpty(content) || !(height > 0) || !double.IsFinite(height))
             return;
 
         var typeface = SkiaFontResolver.ResolveTypeface(fontFamily, isBold, isItalic);
@@ -752,13 +999,9 @@ internal sealed class SkiaSceneRenderer : IDisposable
             var drawColor = color;
             if (isInverted && !invertedBounds.IsEmpty)
             {
-                using var bgPaint = new SKPaint
-                {
-                    Color = SkiaStyleResolver.ToSKColor(color),
-                    Style = SKPaintStyle.Fill,
-                    IsAntialias = options.IsAntialiasingEnabled
-                };
-                canvas.DrawRect(ToSKRect(invertedBounds), bgPaint);
+                _fillPaint.Color = SkiaStyleResolver.ToSKColor(color);
+                _fillPaint.IsAntialias = options.IsAntialiasingEnabled;
+                canvas.DrawRect(ToSKRect(invertedBounds), _fillPaint);
                 drawColor = options.BackgroundColorOverride ?? document.ViewSettings.BackgroundColor;
             }
 
@@ -777,36 +1020,55 @@ internal sealed class SkiaSceneRenderer : IDisposable
                 canvas.Translate(-px, -py);
             }
 
-            using var font = new SKFont(typeface, fontSize)
+            if (!ReferenceEquals(_lastTextTypeface, typeface) ||
+                _lastTextFontSize != fontSize ||
+                _lastTextEdging != (options.IsTextAntialiasingEnabled ? SKFontEdging.Antialias : SKFontEdging.Alias))
             {
-                Subpixel = true,
-                Edging = options.IsTextAntialiasingEnabled ? SKFontEdging.Antialias : SKFontEdging.Alias
-            };
-            using var paint = new SKPaint
-            {
-                Color = SkiaStyleResolver.ToSKColor(drawColor),
-                Style = SKPaintStyle.Fill,
-                IsAntialias = options.IsTextAntialiasingEnabled
-            };
+                _lastTextTypeface = typeface;
+                _lastTextFontSize = fontSize;
+                _lastTextEdging = options.IsTextAntialiasingEnabled ? SKFontEdging.Antialias : SKFontEdging.Alias;
+                _textFont.Typeface = typeface;
+                _textFont.Size = fontSize;
+                _textFont.Edging = _lastTextEdging;
+                _lastTextMetrics = _textFont.Metrics;
+            }
+            _textPaint.Color = SkiaStyleResolver.ToSKColor(drawColor);
+            _textPaint.IsAntialias = options.IsTextAntialiasingEnabled;
 
-            var metrics = font.Metrics;
-            var lineHeight = (float)Math.Max(metrics.Descent - metrics.Ascent + metrics.Leading, height);
+            var metrics = _lastTextMetrics;
             var baselineOffset = -metrics.Ascent;
-            var lines = SkiaFontResolver.SplitLines(content);
-
-            for (var lineIndex = 0; lineIndex < lines.Length; lineIndex++)
+            if (content.IndexOfAny(['\n', '\r']) < 0)
             {
-                var line = lines[lineIndex];
-                if (string.IsNullOrEmpty(line))
-                    continue;
-                var y = (float)position.Y + baselineOffset + lineIndex * lineHeight;
-                DrawTextLineWithFallback(canvas, line, (float)position.X, y, font, typeface, paint);
+                DrawTextLineWithFallback(canvas, content, (float)position.X, (float)position.Y + baselineOffset, _textFont, typeface, _textPaint);
+            }
+            else
+            {
+                var lineHeight = (float)Math.Max(metrics.Descent - metrics.Ascent + metrics.Leading, height);
+                var lines = SkiaFontResolver.SplitLines(content);
+                for (var lineIndex = 0; lineIndex < lines.Length; lineIndex++)
+                {
+                    var line = lines[lineIndex];
+                    if (string.IsNullOrEmpty(line))
+                        continue;
+                    var y = (float)position.Y + baselineOffset + lineIndex * lineHeight;
+                    DrawTextLineWithFallback(canvas, line, (float)position.X, y, _textFont, typeface, _textPaint);
+                }
             }
         }
         finally
         {
             canvas.Restore();
         }
+    }
+
+    private static bool IsPrintableAscii(string s)
+    {
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (s[i] is < ' ' or > '~')
+                return false;
+        }
+        return true;
     }
 
     private static void DrawTextLineWithFallback(
@@ -818,7 +1080,7 @@ internal sealed class SkiaSceneRenderer : IDisposable
         SKTypeface primaryTypeface,
         SKPaint paint)
     {
-        if (SkiaFontResolver.HasAllGlyphs(primaryTypeface, line))
+        if (IsPrintableAscii(line) || SkiaFontResolver.HasAllGlyphs(primaryTypeface, line))
         {
             canvas.DrawText(line, x, y, primaryFont, paint);
             return;
@@ -1573,22 +1835,111 @@ internal sealed class SkiaSceneRenderer : IDisposable
         return result;
     }
 
-    private static SKPaint CreateStrokePaint(
+    private void FlushLineBatch(SKCanvas canvas)
+    {
+        var count = _lineBatchCount;
+        if (count <= 0)
+            return;
+        _lineBatchCount = 0;
+
+        if (count == LineBatchCapacity)
+        {
+            canvas.DrawPoints(SKPointMode.Lines, _lineBatch, _strokePaint);
+            return;
+        }
+
+        for (var i = 0; i < count; i += 2)
+            canvas.DrawLine(_lineBatch[i], _lineBatch[i + 1], _strokePaint);
+    }
+
+    private bool MatchesCurrentStrokePaint(
+        SKColor color,
+        float strokeWidth,
+        SKStrokeCap cap,
+        SKStrokeJoin join,
+        bool antialias,
+        SKPathEffect? pathEffect) =>
+        _strokePaintInitialized &&
+        _lastStrokeColor == color &&
+        _lastStrokeWidth == strokeWidth &&
+        _lastStrokeCap == cap &&
+        _lastStrokeJoin == join &&
+        _lastStrokeAA == antialias &&
+        ReferenceEquals(_lastStrokePathEffect, pathEffect);
+
+    private SKPaint ConfigureStrokePaint(
         CadColor color,
         float strokeWidth,
         CadStrokeStyle strokeStyle,
         CadLineTypeDefinition? lineType,
-        bool antialias) => new()
+        bool antialias) =>
+        ConfigureStrokePaintRaw(
+            SkiaStyleResolver.ToSKColor(color),
+            strokeWidth,
+            SkiaStyleResolver.ToStrokeCap(strokeStyle.StartCap),
+            SkiaStyleResolver.ToStrokeJoin(strokeStyle.LineJoin),
+            antialias,
+            GetOrCreateDashEffect(strokeStyle, lineType, strokeWidth));
+
+    private SKPaint ConfigureStrokePaintRaw(
+        SKColor color,
+        float strokeWidth,
+        SKStrokeCap cap,
+        SKStrokeJoin join,
+        bool antialias,
+        SKPathEffect? pathEffect)
+    {
+        if (!_strokePaintInitialized)
         {
-            Color = SkiaStyleResolver.ToSKColor(color),
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = strokeWidth,
-            StrokeCap = SkiaStyleResolver.ToStrokeCap(strokeStyle.StartCap),
-            StrokeJoin = SkiaStyleResolver.ToStrokeJoin(strokeStyle.LineJoin),
-            StrokeMiter = 10f,
-            PathEffect = SkiaStyleResolver.CreateDashEffect(strokeStyle, lineType, strokeWidth),
-            IsAntialias = antialias
-        };
+            _strokePaint.Color = _lastStrokeColor = color;
+            _strokePaint.StrokeWidth = _lastStrokeWidth = strokeWidth;
+            _strokePaint.StrokeCap = _lastStrokeCap = cap;
+            _strokePaint.StrokeJoin = _lastStrokeJoin = join;
+            _strokePaint.IsAntialias = _lastStrokeAA = antialias;
+            _strokePaint.PathEffect = _lastStrokePathEffect = pathEffect;
+            _strokePaintInitialized = true;
+            return _strokePaint;
+        }
+
+        if (_lastStrokeColor != color) _strokePaint.Color = _lastStrokeColor = color;
+        if (_lastStrokeWidth != strokeWidth) _strokePaint.StrokeWidth = _lastStrokeWidth = strokeWidth;
+        if (_lastStrokeCap != cap) _strokePaint.StrokeCap = _lastStrokeCap = cap;
+        if (_lastStrokeJoin != join) _strokePaint.StrokeJoin = _lastStrokeJoin = join;
+        if (_lastStrokeAA != antialias) _strokePaint.IsAntialias = _lastStrokeAA = antialias;
+        if (!ReferenceEquals(_lastStrokePathEffect, pathEffect)) _strokePaint.PathEffect = _lastStrokePathEffect = pathEffect;
+        return _strokePaint;
+    }
+
+    private SKPathEffect? GetOrCreateDashEffect(CadStrokeStyle strokeStyle, CadLineTypeDefinition? lineType, float strokeWidth)
+    {
+        var hasCustom = lineType is { IsContinuous: false, DashPattern.Count: > 0 };
+        if (!hasCustom && strokeStyle.DashStyle == CadStrokeDashStyle.Solid)
+            return null;
+
+        var quantizedWidth = (int)MathF.Round(Math.Clamp(strokeWidth, 1e-4f, 1e5f) * 256f);
+        var key = new DashCacheKey(
+            hasCustom ? lineType!.Id : default,
+            hasCustom ? CadStrokeDashStyle.Solid : strokeStyle.DashStyle,
+            quantizedWidth);
+
+        if (_dashEffectCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var created = SkiaStyleResolver.CreateDashEffect(strokeStyle, lineType, strokeWidth);
+        if (created is null)
+            return null;
+
+        if (_dashEffectCache.Count >= MaxCachedDashEffects)
+        {
+            _strokePaint.PathEffect = null;
+            _lastStrokePathEffect = null;
+            foreach (var fx in _dashEffectCache.Values)
+                fx.Dispose();
+            _dashEffectCache.Clear();
+        }
+        _dashEffectCache[key] = created;
+        return created;
+    }
 
     private static SKPaint CreateTransientStrokePaint(CadTransientStyle style, float strokeWidth, bool antialias)
     {
@@ -1737,6 +2088,12 @@ internal sealed class SkiaSceneRenderer : IDisposable
         }
         _oleCache.Clear();
         _orderedEntitiesCache.Clear();
+        _strokePaint.PathEffect = null;
+        _lastStrokePathEffect = null;
+        _strokePaintInitialized = false;
+        foreach (var fx in _dashEffectCache.Values)
+            fx.Dispose();
+        _dashEffectCache.Clear();
         EstimatedCacheBytes = 0;
     }
 
@@ -1746,9 +2103,15 @@ internal sealed class SkiaSceneRenderer : IDisposable
             return;
         _disposed = true;
         ClearCaches();
+        _bgPaint.Dispose();
+        _fillPaint.Dispose();
+        _strokePaint.Dispose();
+        _textPaint.Dispose();
+        _textFont.Dispose();
         _cachedDocument = null;
     }
 
+    private readonly record struct DashCacheKey(LineTypeId LineTypeId, CadStrokeDashStyle DashStyle, int QuantizedWidth);
     private sealed record CachedEntityGeometry(SKPath? Path, CadPointD LocalOrigin);
     private sealed record CachedImageBitmap(SKBitmap Bitmap, int Width, int Height);
     private sealed record CachedOleBitmap(SKBitmap Bitmap);

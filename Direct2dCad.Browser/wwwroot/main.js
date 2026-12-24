@@ -24,21 +24,27 @@ try {
 
   cadInterop.installBrowserInputGuards();
 
-  // Boot the .NET WebAssembly runtime and fetch the Pan-CJK fallback font in parallel.
+  // Start fetching the Pan-CJK fallback font in parallel with the .NET WebAssembly runtime.
+  // Never block first paint on a slow WAN font download: if the font resolves from browser cache
+  // or fast LAN before runtime boot finishes, it is ready on frame 0; otherwise it finishes loading
+  // asynchronously in the background and upgrades Avalonia/Skia live without stalling startup.
+  const cjkPromise = fetchCjkFallbackFont().then((bytes) => {
+    if (bytes) cadInterop.setCjkFontBytes(bytes);
+    return bytes;
+  });
+  cadInterop.setCjkFontPromise(cjkPromise);
+
   // loadAllSatelliteResources ensures zh-CN and ja-JP localized resources are always available
   // for dynamic language switching regardless of the browser's initial locale.
-  const [runtime, cjkBytes] = await Promise.all([
-    dotnet
-      .withDiagnosticTracing(false)
-      .withConfig({ loadAllSatelliteResources: true })
-      .withApplicationArgumentsFromQuery()
-      .create(),
-    fetchCjkFallbackFont()
-  ]);
+  const runtime = await dotnet
+    .withDiagnosticTracing(false)
+    .withConfig({ loadAllSatelliteResources: true })
+    .withApplicationArgumentsFromQuery()
+    .create();
 
-  if (cjkBytes) {
-    cadInterop.setCjkFontBytes(cjkBytes);
-  }
+  // Give browser-cached / LAN font fetches a brief 120 ms window so frame 0 renders with CJK ready
+  // without ever stalling slow connections.
+  await Promise.race([cjkPromise, new Promise((resolve) => setTimeout(resolve, 120))]);
 
   const { setModuleImports, runMain, getConfig } = runtime;
   setModuleImports('cad-interop.js', cadInterop);

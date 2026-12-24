@@ -314,6 +314,150 @@ public sealed class SkiaRenderSessionTests
         Assert.True(litPixels > 300, $"Expected crisp rendered CJK text pixels, found {litPixels}.");
     }
 
+    [Fact]
+    public void BaseSceneCacheReusesSnapshotOnTransientUpdatesAndInvalidatesOnChanges()
+    {
+        var doc = CadDocument.Create("skia-base-cache");
+        doc.ViewSettings.BackgroundColor = CadColor.FromRgb(16, 20, 28);
+        doc.ViewSettings.Grid.Type = CadGridType.None;
+        doc.ViewSettings.Origin.DisplayType = CadOriginDisplayType.None;
+
+        var redLayer = doc.CreateLayer("Red", CadColor.FromRgb(255, 0, 0), CadLineWeight.Default);
+        var redFill = doc.CreateSolidFillStyle("SolidRed", CadColor.FromRgb(255, 0, 0));
+        doc.AddRectangle(CadRectD.FromLTRB(-12, -12, 12, 12), layerId: redLayer, fillStyleId: redFill);
+
+        var viewport = new CadViewport();
+        viewport.SetSize(320, 240);
+        viewport.SetView(2.0, new(160, 120));
+
+        var transient = new CadTransientScene();
+        using var session = new SkiaCadRenderSession();
+        session.SetSize(320, 240, 1.5);
+        session.SetScene(doc, viewport);
+        session.SetTransientScene(transient);
+        session.SetRenderOptions(new CadRenderOptions { DrawGrid = false, DrawOrigin = false });
+
+        using var surface = SKSurface.Create(new SKImageInfo(800, 600, SKColorType.Bgra8888, SKAlphaType.Premul));
+        Assert.NotNull(surface);
+        var canvas = surface!.Canvas;
+
+        void RenderWithHostOffset()
+        {
+            canvas.Clear(new SKColor(10, 10, 10, 255));
+            canvas.Save();
+            canvas.Translate(240f, 120f);
+            canvas.Scale(1.5f, 1.5f);
+            canvas.ClipRect(new SKRect(0, 0, 320, 240));
+            session.RenderToCanvas(canvas, 480, 360, coordinateScale: 1.0, resolutionScale: 1.5);
+            canvas.Restore();
+        }
+
+        // Frame 1: builds base snapshot.
+        session.Render(baseSceneChanged: true);
+        RenderWithHostOffset();
+        Assert.True(session.RenderStatistics.IsFullFrame);
+        Assert.Equal(1, session.RenderStatistics.EntitySubmissionCount);
+
+        // Frame 2: transient lime circle added on right side -> must reuse cached base snapshot (0 entity submissions!).
+        var limeStyle = new CadTransientStyle(CadColor.FromRgb(0, 255, 0), 2.0, CadTransientLinePattern.Solid, CadColor.FromRgb(0, 255, 0), true, 1.0);
+        transient.Replace([new CadTransientCircle(new CadPointD(40, 0), 10, limeStyle)]);
+        session.Render(baseSceneChanged: false);
+        RenderWithHostOffset();
+        Assert.False(session.RenderStatistics.IsFullFrame);
+        Assert.Equal(0, session.RenderStatistics.EntitySubmissionCount);
+
+        using (var snap = surface.Snapshot())
+        using (var bmp = SKBitmap.FromImage(snap))
+        {
+            // Cached red rectangle still aligned at physical (240 + 160*1.5, 120 + 120*1.5) = (480, 300).
+            var redPx = bmp.GetPixel(480, 300);
+            Assert.True(redPx.Red > 220 && redPx.Green < 30, $"Expected cached red square at (480,300), got {redPx}.");
+
+            // Transient lime circle at world (40, 0) -> local DIP (240, 120) -> physical (240 + 360, 300) = (600, 300).
+            var limePx = bmp.GetPixel(600, 300);
+            Assert.True(limePx.Green > 220 && limePx.Red < 30, $"Expected transient lime circle at (600,300), got {limePx}.");
+        }
+
+        // Frame 3: document changes -> cache must invalidate and re-render all entities.
+        doc.AddCircle(new CadPointD(-40, 0), 10, layerId: redLayer, fillStyleId: redFill);
+        session.RebuildAll(doc);
+        RenderWithHostOffset();
+        Assert.True(session.RenderStatistics.IsFullFrame);
+        Assert.Equal(2, session.RenderStatistics.EntitySubmissionCount);
+    }
+
+    [Fact]
+    public void ViewportInteractionPreviewTransformsCachedBaseSnapshotAndRestoresOnEnd()
+    {
+        var doc = CadDocument.Create("skia-pan-preview");
+        doc.ViewSettings.BackgroundColor = CadColor.FromRgb(16, 20, 28);
+        doc.ViewSettings.Grid.Type = CadGridType.None;
+        doc.ViewSettings.Origin.DisplayType = CadOriginDisplayType.None;
+
+        var redLayer = doc.CreateLayer("Red", CadColor.FromRgb(255, 0, 0), CadLineWeight.Default);
+        var redFill = doc.CreateSolidFillStyle("SolidRed", CadColor.FromRgb(255, 0, 0));
+        doc.AddRectangle(CadRectD.FromLTRB(-12, -12, 12, 12), layerId: redLayer, fillStyleId: redFill);
+
+        var viewport = new CadViewport();
+        viewport.SetSize(320, 240);
+        viewport.SetView(2.0, new(160, 120));
+
+        using var session = new SkiaCadRenderSession();
+        session.SetSize(320, 240, 1.5);
+        session.SetScene(doc, viewport);
+        session.SetRenderOptions(new CadRenderOptions { DrawGrid = false, DrawOrigin = false });
+
+        using var surface = SKSurface.Create(new SKImageInfo(800, 600, SKColorType.Bgra8888, SKAlphaType.Premul));
+        Assert.NotNull(surface);
+        var canvas = surface!.Canvas;
+
+        void RenderWithHostOffset()
+        {
+            canvas.Clear(new SKColor(10, 10, 10, 255));
+            canvas.Save();
+            canvas.Translate(240f, 120f);
+            canvas.Scale(1.5f, 1.5f);
+            canvas.ClipRect(new SKRect(0, 0, 320, 240));
+            session.RenderToCanvas(canvas, 480, 360, coordinateScale: 1.0, resolutionScale: 1.5);
+            canvas.Restore();
+        }
+
+        // Initial full frame populates base cache.
+        session.Render(baseSceneChanged: true);
+        RenderWithHostOffset();
+        Assert.True(session.RenderStatistics.IsFullFrame);
+
+        // Pan by +40 DIPs in X (+60 physical px at 1.5x DPI) during viewport interaction -> O(1) snapshot transform!
+        Assert.True(session.BeginViewportInteraction());
+        viewport.SetView(2.0, new(200, 120));
+        Assert.True(session.RenderViewportInteractionPreview());
+        RenderWithHostOffset();
+        Assert.False(session.RenderStatistics.IsFullFrame);
+        Assert.Equal(0, session.RenderStatistics.EntitySubmissionCount);
+
+        using (var snap = surface.Snapshot())
+        using (var bmp = SKBitmap.FromImage(snap))
+        {
+            // Shifted red square must now land at physical (480 + 60, 300) = (540, 300), and old center (480, 300) is background!
+            var shiftedPx = bmp.GetPixel(540, 300);
+            var oldCenterPx = bmp.GetPixel(480, 300);
+            Assert.True(shiftedPx.Red > 200 && shiftedPx.Green < 30, $"Expected panned red preview at (540,300), got {shiftedPx}.");
+            Assert.True(oldCenterPx.Red < 40, $"Expected background at old center (480,300), got {oldCenterPx}.");
+        }
+
+        // EndViewportInteraction must trigger a sharp full vector redraw at the new pan offset.
+        session.EndViewportInteraction();
+        RenderWithHostOffset();
+        Assert.True(session.RenderStatistics.IsFullFrame);
+        Assert.Equal(1, session.RenderStatistics.EntitySubmissionCount);
+        using (var snap = surface.Snapshot())
+        using (var bmp = SKBitmap.FromImage(snap))
+        {
+            var finalPx = bmp.GetPixel(540, 300);
+            Assert.True(finalPx.Red > 220 && finalPx.Green < 30, $"Expected sharp red entity at (540,300) after EndViewportInteraction, got {finalPx}.");
+        }
+    }
+
     private static int CountNonColorPixels(SkiaOffscreenFrame frame, byte r, byte g, byte b)
     {
         var count = 0;

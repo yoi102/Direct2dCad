@@ -52,8 +52,8 @@ internal static class SkiaStyleResolver
         if (!document.TryGetLayer(entity.LayerId, out var rawLayer) || rawLayer is null)
             return false;
 
-        var isLayerZero = string.Equals(rawLayer.Name, "0", StringComparison.OrdinalIgnoreCase);
-        var effectiveLayer = blockStyle is { } bs && isLayerZero ? bs.EffectiveLayer : rawLayer;
+        var isLayerZero = blockStyle.HasValue && string.Equals(rawLayer.Name, "0", StringComparison.OrdinalIgnoreCase);
+        var effectiveLayer = isLayerZero ? blockStyle!.Value.EffectiveLayer : rawLayer;
         if (!effectiveLayer.IsVisible || effectiveLayer.IsFrozen)
             return false;
 

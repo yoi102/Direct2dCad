@@ -140,6 +140,16 @@
           "SharpGen.Runtime": "2.4.2-beta"
         }
       },
+      "SkiaSharp.NativeAssets.macOS": {
+        "type": "Transitive",
+        "resolved": "3.119.4",
+        "contentHash": "fgBOWEqbY012x7gMfJU4ezgz6dfhJb30Z6YdW35h85Zoe39+a8YNbAAwL29ihPfWoppg5AjvyKNzD1oCvlqWwA=="
+      },
+      "SkiaSharp.NativeAssets.Win32": {
+        "type": "Transitive",
+        "resolved": "3.119.4",
+        "contentHash": "XOpbx/4CReO2wYsq2s6rbvdauc6dntG4Zv499sHGTJ87bwZaFXszFkwql3+FIZMc8kUPeaj3Mx2ezIJmo8a1Kg=="
+      },
       "System.Management": {
         "type": "Transitive",
         "resolved": "9.0.5",
@@ -246,6 +256,17 @@
           "Direct2dCad.Db": "[0.2.2, )"
         }
       },
+      "direct2dcad.rendering.skia": {
+        "type": "Project",
+        "dependencies": {
+          "Direct2dCad.ChangeTracking": "[0.2.2, )",
+          "Direct2dCad.Db": "[0.2.2, )",
+          "Direct2dCad.Rendering": "[0.2.2, )",
+          "Direct2dCad.Rendering.Handles": "[0.2.2, )",
+          "Direct2dCad.Rendering.Transient": "[0.2.2, )",
+          "SkiaSharp": "[3.119.4, )"
+        }
+      },
       "direct2dcad.rendering.transient": {
         "type": "Project",
         "dependencies": {
@@ -268,6 +289,16 @@
         "requested": "[11.0.1, )",
         "resolved": "6.0.0",
         "contentHash": "k6PWQMuoBDGGHOQTtyois2u4AwyVcIwL2LaSLlTZQm2CYcJ1pxbt6jfAnpWmzENA/wfrYRI/X9DTLoUkE4AsLw=="
+      },
+      "SkiaSharp": {
+        "type": "CentralTransitive",
+        "requested": "[3.119.4, )",
+        "resolved": "3.119.4",
+        "contentHash": "53NOSUZ1Us+91Sm0uCkIivh/k7jOowRErZT2sIWwPFN9mLUvdxnE6rS4sWo4255+Rd2MWUSF+j0NMZHD6Cke+Q==",
+        "dependencies": {
+          "SkiaSharp.NativeAssets.Win32": "3.119.4",
+          "SkiaSharp.NativeAssets.macOS": "3.119.4"
+        }
       },
       "StronglyTypedId": {
         "type": "CentralTransitive",

@@ -170,7 +170,7 @@ internal sealed class SkiaCanvasPresenter(SkiaCadRenderSession session) : ICadCa
                 // Avalonia's leased SKCanvas already carries the control origin translation and RenderScaling
                 // (DIPs -> physical pixels). Keeping coordinateScale = 1.0 preserves exact 1:1 alignment with
                 // Avalonia pointer events, overlays, and dynamic input HUD at every DPI / browser zoom level.
-                session.RenderToCanvas(canvas, pxWidth, pxHeight, coordinateScale: 1.0, resolutionScale: pixelScale);
+                session.RenderToCanvas(canvas, pxWidth, pxHeight, coordinateScale: 1.0, resolutionScale: pixelScale, grContext: lease.GrContext);
                 owner.RecordGpuFrame();
             }
             catch (Exception ex)

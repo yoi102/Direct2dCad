@@ -117,10 +117,44 @@ public partial class App : global::Avalonia.Application
             singleView.MainView = mainView;
             mainView.OnHostOpened();
             BrowserInterop.HideSplash();
+            _ = CompleteDeferredCjkFontLoadAsync(mainView);
             _ = cloud.TryRestoreSessionAsync();
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private static async Task CompleteDeferredCjkFontLoadAsync(MainView mainView)
+    {
+        try
+        {
+            var collection = BrowserCjkFontCollection.Current;
+            if (collection is null || collection.IsLoaded)
+                return;
+
+            if (!await BrowserInterop.AwaitCjkFontReadyAsync())
+                return;
+
+            var bytes = BrowserInterop.GetCjkFontBytes();
+            if (bytes is not { Length: > 0 })
+                return;
+
+            collection.LoadBytes(bytes);
+            BrowserFontBootstrap.RegisterCjkFontBytes(bytes);
+            BrowserInterop.ClearCjkFontBytes();
+
+            global::Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                Loc.Refresh();
+                mainView.RefreshLocalizedPanels();
+                mainView.InvalidateMeasure();
+                mainView.InvalidateVisual();
+            });
+        }
+        catch
+        {
+            // Optional deferred font fallback.
+        }
     }
 
     private sealed class ToolboxRegistrar(IServiceCollection services) : ICadToolboxRegistrar

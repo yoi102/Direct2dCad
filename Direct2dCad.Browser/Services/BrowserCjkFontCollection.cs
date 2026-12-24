@@ -12,32 +12,48 @@ namespace Direct2dCad.Browser.Services;
 internal sealed class BrowserCjkFontCollection : FontCollectionBase
 {
     public static readonly Uri CollectionKey = new("fonts:CadCjk", UriKind.Absolute);
+    public const string DefaultFamilyName = "Noto Sans CJK JP";
 
-    private byte[]? _fontBytes;
+    public static BrowserCjkFontCollection? Current { get; private set; }
 
-    public BrowserCjkFontCollection(byte[] fontBytes)
+    private byte[]? _pendingBytes;
+    private bool _loaded;
+
+    public BrowserCjkFontCollection(byte[]? fontBytes)
     {
-        _fontBytes = fontBytes;
-        FamilyName = DetectFamilyName(fontBytes) ?? "Noto Sans CJK JP";
+        _pendingBytes = fontBytes;
+        FamilyName = fontBytes is { Length: > 0 } ? DetectFamilyName(fontBytes) : DefaultFamilyName;
+        Current = this;
     }
 
     public override Uri Key => CollectionKey;
 
     public string FamilyName { get; private set; }
 
+    public bool IsLoaded => _loaded;
+
     public void Load()
     {
-        var bytes = _fontBytes;
-        _fontBytes = null;
-        if (bytes is null || bytes.Length == 0)
-            return;
+        var bytes = _pendingBytes;
+        _pendingBytes = null;
+        if (bytes is { Length: > 0 })
+            LoadBytes(bytes);
+    }
+
+    public bool LoadBytes(byte[] bytes)
+    {
+        if (_loaded || bytes is null || bytes.Length == 0)
+            return false;
 
         using var stream = new MemoryStream(bytes, writable: false);
-        if (TryAddGlyphTypeface(stream, out var glyphTypeface) && glyphTypeface is not null &&
-            !string.IsNullOrWhiteSpace(glyphTypeface.FamilyName))
+        if (TryAddGlyphTypeface(stream, out var glyphTypeface) && glyphTypeface is not null)
         {
-            FamilyName = glyphTypeface.FamilyName;
+            if (!string.IsNullOrWhiteSpace(glyphTypeface.FamilyName))
+                FamilyName = glyphTypeface.FamilyName;
+            _loaded = true;
+            return true;
         }
+        return false;
     }
 
     public static string DetectFamilyName(byte[] bytes)

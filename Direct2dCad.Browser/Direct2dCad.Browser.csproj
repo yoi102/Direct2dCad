@@ -7,7 +7,8 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <!-- Load full ICU data so runtime en-US / ja-JP / zh-CN switching works regardless of browser locale. -->
     <BlazorWebAssemblyLoadAllGlobalizationData>true</BlazorWebAssemblyLoadAllGlobalizationData>
-    <!-- Fast interpreter loop in Debug; full high-performance Mono AOT in Release publish. -->
+    <!-- Fast interpreter loop in Debug; full high-performance Mono AOT + WASM SIMD in Release publish. -->
+    <WasmEnableSIMD>true</WasmEnableSIMD>
     <RunAOTCompilation Condition="'$(Configuration)' == 'Release'">true</RunAOTCompilation>
     <WasmBuildNative Condition="'$(Configuration)' == 'Release'">true</WasmBuildNative>
   </PropertyGroup>

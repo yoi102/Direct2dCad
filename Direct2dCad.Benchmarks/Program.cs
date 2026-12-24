@@ -12,6 +12,11 @@ public static class Program
         Environment.ExitCode = 1;
         return;
 #else
+        if (args.Length >= 1 && args[0] == "--skia-bench")
+        {
+            SkiaRenderingBenchRunner.Run(args.Length >= 2 ? args[1] : null);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--line-compare")
         { LineStrokeComparisonRunner.Run(args[1]); return; }
         if (args.Length == 2 && args[0] == "--d2d-line-probe")
