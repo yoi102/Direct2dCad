@@ -2,17 +2,18 @@
 
 [中文](README.md) | [日本語](README.ja.md) | [English](README.en.md)
 
-Direct2dCad は、Direct2D と DirectWrite を使用した Windows 向けの 2D CAD エディターで、WPF 版と Avalonia 版を提供します。作図、数値入力、図形編集、寸法記入、図面管理を一つのデスクトップ環境にまとめ、コマンドラインと AI による操作も提供します。
+Direct2dCad は、**Windows デスクトップ版（WPF / Avalonia）** と **WebAssembly ブラウザー版（Avalonia + Skia / WebGL2）** を提供する 2D CAD エディターで、オプションの**クラウドワークスペース・共同編集バックエンド（ASP.NET Core + SignalR + Skia ヘッドレス描画）**も備えています。デスクトップ版は既定で Direct2D と DirectWrite を使用し（Avalonia デスクトップ版では `--renderer=skia` による Skia 描画も選択可能）、全プラットフォームで共通の幾何エンジン・数値入力・図形編集・寸法・図面管理を提供し、デスクトップ版ではコマンドライン、AI、MCP 連携も利用できます。
 
 ## 主な機能
 
-- **2D 作図**：直線、ポリライン、多角形、矩形、円、円弧、楕円、楕円弧、スプライン、NURBS 曲線に加え、文字、画像、OLE オブジェクト。
+- **2D 作図**：直線、ポリライン、多角形、矩形、円、円弧、楕円、楕円弧、スプライン、NURBS 曲線に加え、文字、画像、OLE オブジェクト（Web 版では OLE の生バイト列を保持し読み取り専用プレースホルダーで表示）。
 - **精密な入力**：座標、長さ、半径、直径、角度、楕円の半軸をキャンバス上で直接入力。オブジェクトスナップ、グリッドスナップ、直交拘束、極トラッキングに対応。
 - **図形編集**：クリック選択、窓選択、交差選択、選択フィルター、グリップ編集、移動、複写、回転、鏡像、拡大縮小。対応する曲線ではオフセット、トリム、延長、フィレット、面取り、結合、分割、配列を利用でき、分解、未使用項目の削除、プロパティコピー、計測、オブジェクトのロックにも対応。閉じた輪郭ではブール和・積・差を実行できます。
 - **外観と寸法**：色、線幅、破線、端部、接合部、塗りつぶし、パターン。水平・垂直・平行・半径・直径・角度寸法と引出線に対応し、フォントや矢印も変更できます。
 - **図面の整理**：複数ドキュメント、レイヤー、ブロック、入れ子のブロック参照、ブロック編集、レイアウト、モデルビューポート。元に戻す・やり直す操作と図面間のコピーに対応。
-- **ファイルと出力**：独自形式の `.d2cad`、一般的な 2D エンティティの DXF 入出力（ハッチングパターンを含む）、SVG / ベクター PDF / PNG 出力、自動復元、印刷プレビュー、尺度を指定した印刷。
-- **コマンドラインと AI**：Terminal のヘルプ、補完、コマンド履歴。LM Studio または Codex に接続し、図面の検索、図形の作成、元に戻せる編集を実行できます。
+- **ファイルと出力**：独自形式の `.d2cad`（ファイルおよびストリーム読み書き）、一般的な 2D エンティティの DXF 入出力（ハッチングパターンを含む）、SVG / ベクター PDF / PNG 出力、自動復元、印刷プレビュー、尺度を指定した印刷。**WPF・Avalonia デスクトップ・Web の各版で `.d2cad` / `.dxf` ファイルをウィンドウへドラッグ＆ドロップして開けます。**
+- **Web ブラウザーとクラウド連携**：WebAssembly + WebGL2/Skia によりブラウザー上で直接動作し、Inter / Noto Sans CJK フォント、ファイル選択・ドラッグ＆ドロップ読み込み、Blob ダウンロードに対応。`Direct2dCad.Server` に接続すると、Web 版と Avalonia デスクトップ版の間でクラウド図面、履歴復元、チェックアウトロック、SignalR リアルタイム連携、サーバー側サムネイル・各種エクスポートを利用できます。
+- **コマンドラインと AI**：Terminal のヘルプ、補完、コマンド履歴。LM Studio（または OpenAI 互換 HTTP エンドポイント）やローカル Codex に接続し、図面の検索、図形の作成、元に戻せる編集を実行できます。
 
 UI は中国語、日本語、英語に対応し、ライト・ダークテーマ、ドッキング可能なツールボックス、設定可能なラジアルメニューを備えています。
 
@@ -29,7 +30,7 @@ WPF 版はランタイムを同梱し、Avalonia 版は NativeAOT を使用す�
 
 ## はじめに
 
-1. 図面を新規作成するか、`.d2cad` または DXF ファイルを開きます。
+1. 図面を新規作成するか、メニューまたは**ウィンドウへのドラッグ＆ドロップで `.d2cad` / `.dxf` ファイルを開きます**（WPF・Avalonia デスクトップ・Web 版のすべてに対応）。
 2. 作図タブでツールを選び、マウスで点を指定するか、キャンバス上の小さな入力欄に数値を入力します。
 3. 図形を選択し、プロパティパネルでレイヤーや外観を変更します。修正タブで図形を編集し、寸法タブで寸法を追加できます。
 4. `.d2cad` として保存するほか、DXF に書き出したり、レイアウトと印刷プレビューから図面を印刷したりできます。
@@ -92,22 +93,46 @@ MCP は既存の CAD ツール定義、編集、ファイル操作、画面キ�
 
 `get_application_settings` と `set_application_settings` は一般、描画、操作、ラジアルメニューの全設定に対応します。クリップボード画像、ブロック基点、グリッドプリセットの値と順序も各ツールで編集できます。
 
+## Web 版とクラウド連携
+
+Windows デスクトップ版に加え、WebAssembly ブラウザー版とセルフホスト可能なクラウドバックエンドも同梱しています。
+
+- **WebAssembly ブラウザー版**（[Direct2dCad.Browser/README.md](Direct2dCad.Browser/README.md)）：`Avalonia.Browser`、`Direct2dCad.Avalonia.UI`、`Direct2dCad.Rendering.Skia`（WebGL2 / Skia）で構成。Inter と Noto Sans CJK フォントを内蔵し、実行時の英語・日本語・中国語切り替え、ファイル選択やドラッグ＆ドロップでの `.d2cad`/`.dxf` 読み込み、Blob ダウンロード出力に対応します。
+- **クラウドバックエンド**（[Direct2dCad.Server/README.md](Direct2dCad.Server/README.md)）：初期構成は SQLite + ローカルコンテンツアドレス保存で設定不要、PostgreSQL への切り替えにも対応。JWT 認証、ロール権限（`Owner`/`Editor`/`Viewer`）、版管理と楽観ロック・復元、編集ロック、SignalR リアルタイム連携、サーバー側 Skia サムネイル・PDF/SVG/DXF/PNG 書き出しを提供します。Web 版または Avalonia デスクトップ版のタイトルバー右上の **Cloud** から接続でき、クラウド図面を `Ctrl+S` で保存すると新しいリビジョンが自動同期されます。
+
+Docker による単一オリジン一括デプロイ（WebAssembly UI と Cloud API を同時配信）：
+
+```bash
+docker compose up --build -d
+# http://localhost:5290 を開く
+```
+
 ## ソースから実行
 
-Windows x64 と .NET 11 SDK が必要です。リポジトリの `global.json` は SDK 11.0.100 を指定し、同じ機能バンド内のパッチ更新を許可しています。
+.NET 11 SDK が必要です（Windows デスクトップ版は Windows x64、`Direct2dCad.Browser` のビルドには事前に `dotnet workload install wasm-tools` が必要）。リポジトリの `global.json` は SDK 11.0.100 を指定し、同じ機能バンド内のパッチ更新を許可しています。
 
 リポジトリのルートで実行します。
 
 ```powershell
+# ソリューション全体をビルド
 dotnet build .\Direct2dCad.slnx -c Release
+
+# Windows デスクトップ版を起動（Avalonia は -- --renderer=skia で Skia 描画に切替可能）
 dotnet run -c Release --project .\Direct2dCad.wpf\Direct2dCad.wpf.csproj
+dotnet run -c Release --project .\Direct2dCad.Avalonia\Direct2dCad.Avalonia.csproj
+
+# クラウド API（既定 http://127.0.0.1:5290）と WebAssembly クライアント（既定 http://127.0.0.1:5280）を起動
+dotnet run --project .\Direct2dCad.Server\Direct2dCad.Server.csproj
+dotnet run --project .\Direct2dCad.Browser\Direct2dCad.Browser.csproj
 ```
 
-ランタイムを含む発行用フォルダーを作成するには、次のコマンドを実行します。
+ランタイムを含む WPF 発行用フォルダーを作成するには、次のコマンドを実行します。
 
 ```powershell
 dotnet publish .\Direct2dCad.wpf\Direct2dCad.wpf.csproj -c Release -r win-x64 --self-contained true
 ```
+
+アーキテクチャとプロジェクト構成の詳細は[アーキテクチャとプロジェクト責務](docs/ARCHITECTURE.md)（中国語）を参照してください。
 
 ## デモとデザイン
 

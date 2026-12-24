@@ -2,17 +2,18 @@
 
 [中文](README.md) | [日本語](README.ja.md) | [English](README.en.md)
 
-Direct2dCad is a 2D CAD editor for Windows, with WPF and Avalonia desktop clients using Direct2D and DirectWrite. It brings drawing, precise numeric input, editing, dimensions, and drawing management into one desktop workspace, with a command line and AI assistance.
+Direct2dCad is a 2D CAD editor available as **Windows desktop clients (WPF and Avalonia)** and a **WebAssembly browser client (Avalonia + Skia / WebGL2)**, accompanied by an optional **cloud workspace and collaboration backend (ASP.NET Core + SignalR + headless Skia rendering)**. The desktop clients default to Direct2D and DirectWrite (Avalonia desktop also supports `--renderer=skia`), sharing the same CAD geometry engine, precise numeric input, editing, dimensions, and drawing management across platforms, with command-line, AI, and MCP integration on desktop.
 
 ## Features
 
-- **2D drawing**: Lines, polylines, polygons, rectangles, circles, arcs, ellipses, ellipse arcs, splines, and NURBS curves, plus text, images, and OLE objects.
+- **2D drawing**: Lines, polylines, polygons, rectangles, circles, arcs, ellipses, ellipse arcs, splines, and NURBS curves, plus text, images, and OLE objects (Web preserves raw OLE bytes with a read-only placeholder frame).
 - **Precise input**: Enter coordinates, lengths, radii, diameters, angles, and ellipse semiaxes directly on the canvas. Use object snaps, grid snaps, orthogonal constraints, and polar tracking.
 - **Editing**: Click, window, and crossing selection, selection filters, and grips; move, copy, rotate, mirror, and scale. Compatible curves support offset, trim, extend, fillet, chamfer, join, break, and arrays. Explode, purge unused items, match properties, measure, and lock objects. Closed contours support Boolean union, intersection, and difference.
 - **Appearance and dimensions**: Colors, line weights, dashes, caps, joins, fills, and patterns; horizontal, vertical, aligned, radius, diameter, and angular dimensions, plus leaders with configurable fonts and arrows.
 - **Drawing organization**: Multiple documents, layers, blocks, nested block references, block editing, layouts, and model-space viewports, with undo/redo and copying between drawings.
-- **Files and output**: Native `.d2cad` files, DXF import/export for common 2D entities (including hatch patterns), SVG / vector PDF / PNG export, automatic recovery, print preview, and printing to scale.
-- **Command line and AI**: Terminal provides help, completion, and command history. Connect LM Studio or Codex to query drawings, create geometry, and perform undoable edits.
+- **Files and output**: Native `.d2cad` files (file and stream storage), DXF import/export for common 2D entities (including hatch patterns), SVG / vector PDF / PNG export, automatic recovery, print preview, and printing to scale. **Drag and drop `.d2cad` or `.dxf` files onto the window to open them on WPF, Avalonia desktop, and Web.**
+- **Web browser & cloud collaboration**: Run the full CAD engine in modern browsers via WebAssembly + WebGL2/Skia with bundled Inter and Pan-CJK fallback fonts, file picker / drag-and-drop open, and Blob downloads. Connect to `Direct2dCad.Server` from Web or Avalonia desktop for versioned cloud workspaces, checkout locks, real-time SignalR collaboration, and server-side thumbnails and multi-format exports.
+- **Command line and AI**: Terminal provides help, completion, and command history. Connect LM Studio (or OpenAI-compatible HTTP endpoints) or local Codex to query drawings, create geometry, and perform undoable edits.
 
 The interface supports Chinese, Japanese, and English, with light and dark themes, dockable toolboxes, and configurable radial menus.
 
@@ -29,7 +30,7 @@ At most once a day, in the background after start, and on Help → Check for upd
 
 ## Quick start
 
-1. Create a drawing or open a `.d2cad` or DXF file.
+1. Create a drawing, open one from the menu, or **drag and drop `.d2cad` / `.dxf` files directly onto the window** (supported on WPF, Avalonia desktop, and Web).
 2. Choose a tool on the Draw tab. Place points with the mouse or enter parameters in the compact fields on the canvas.
 3. Select geometry to adjust its layer and appearance in the Properties panel, edit it from the Modify tab, or add dimensions from the Dimensions tab.
 4. Save as `.d2cad`, export DXF, or use layouts and print preview to print the drawing.
@@ -92,22 +93,46 @@ For unattended saves, pass `interactive=false` and a `file_path` for new drawing
 
 `get_application_settings` and `set_application_settings` cover all general, rendering, interaction and radial-menu preferences. `insert_image_from_clipboard`, `set_block_base_point` and the update/reorder operations of `manage_grid_presets` expose the corresponding editing features with drawing undo.
 
+## Web edition and cloud workspace
+
+Alongside the Windows desktop editions, the repository includes a WebAssembly browser client and a self-hostable cloud collaboration backend:
+
+- **WebAssembly browser client** ([Direct2dCad.Browser/README.md](Direct2dCad.Browser/README.md)): Built on `Avalonia.Browser`, `Direct2dCad.Avalonia.UI`, and `Direct2dCad.Rendering.Skia` (WebGL2 / Skia). Ships Inter + Noto Sans CJK fallback fonts with runtime English / Japanese / Chinese switching, HTML5 file picker and drag-and-drop `.d2cad`/`.dxf` open, Blob downloads, and browser PDF print/export.
+- **Cloud workspace backend** ([Direct2dCad.Server/README.md](Direct2dCad.Server/README.md)): Zero-config SQLite + local content-addressed blob storage out of the box, with PostgreSQL support for multi-tenant SaaS. Provides JWT auth, workspace roles (`Owner`/`Editor`/`Viewer`), versioned revisions with optimistic concurrency and one-click restore, checkout locks, SignalR collaboration, and headless Skia thumbnail & PDF/SVG/DXF/PNG export. Click **Cloud** in the top-right title bar (Web or Avalonia desktop) to sign in; `Ctrl+S` on a cloud-opened drawing automatically syncs a new revision.
+
+All-in-one single-origin deployment (Docker hosts both WebAssembly UI and Cloud API):
+
+```bash
+docker compose up --build -d
+# Open http://localhost:5290
+```
+
 ## Run from source
 
-Requires Windows x64 and the .NET 11 SDK. The repository's `global.json` specifies SDK 11.0.100 and permits patch updates within the same feature band.
+Requires the .NET 11 SDK (Windows x64 for desktop builds; install `dotnet workload install wasm-tools` before building `Direct2dCad.Browser`). The repository's `global.json` specifies SDK 11.0.100 and permits patch updates within the same feature band.
 
 Run from the repository root:
 
 ```powershell
+# Build the solution
 dotnet build .\Direct2dCad.slnx -c Release
+
+# Run a Windows desktop client (WPF or Avalonia; pass -- --renderer=skia for Skia on Avalonia)
 dotnet run -c Release --project .\Direct2dCad.wpf\Direct2dCad.wpf.csproj
+dotnet run -c Release --project .\Direct2dCad.Avalonia\Direct2dCad.Avalonia.csproj
+
+# Run the Cloud API server (http://127.0.0.1:5290) and WebAssembly client (http://127.0.0.1:5280)
+dotnet run --project .\Direct2dCad.Server\Direct2dCad.Server.csproj
+dotnet run --project .\Direct2dCad.Browser\Direct2dCad.Browser.csproj
 ```
 
-Create a publish directory that includes the runtime:
+Create a publish directory for WPF that includes the runtime:
 
 ```powershell
 dotnet publish .\Direct2dCad.wpf\Direct2dCad.wpf.csproj -c Release -r win-x64 --self-contained true
 ```
+
+See [Architecture](docs/ARCHITECTURE.md) (in Chinese) for project boundaries and dependencies.
 
 ## Demos and design
 

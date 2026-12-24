@@ -2,9 +2,9 @@
 
 [返回首页](../README.md) · [CAD 能力与不足](CAD-READINESS.md) · [性能与渲染](PERFORMANCE.md)
 
-当前实现以 `CadDocument` 为图纸数据源，以文档命令管理修改和历史，由 Editor 分发变更，再更新空间查询与 Direct2D 资源。下面先列分层和职责，再列实际项目依赖。
+当前实现以 `CadDocument` 为图纸数据源，以文档命令管理修改和历史，由 Editor 分发变更，再更新空间查询与渲染资源（Windows 桌面端默认使用 Direct2D，跨平台/WebAssembly/云端无头渲染使用 Skia）。下面先列分层和职责，再列实际项目依赖。
 
-模型、命令、文件格式、命令行协议和 CAD 工具应用层具有独立边界。ViewModel 与交互服务通过 `ICadRenderSession` / `ICadTextMetrics` 使用渲染能力；WPF 启动入口装配 Direct2D 后端。每张图纸由 `IEditorTabFactory` 建立独立 DI scope，关闭标签时释放。
+模型、命令、文件格式、命令行协议和 CAD 工具应用层具有独立边界。ViewModel 与交互服务通过 `ICadRenderSession` / `ICadTextMetrics` 使用渲染能力；各客户端宿主按平台装配 Direct2D 或 Skia 后端（WPF 与 Avalonia 桌面端默认 Direct2D，Avalonia 桌面端支持 `--renderer=skia`，WebAssembly 浏览器端与云端后端使用 Skia）。每张图纸由 `IEditorTabFactory` 建立独立 DI scope，关闭标签时释放。
 
 2026-10-06 的问题、实现范围和实际验证见[架构优化实施与验收](ARCHITECTURE-OPTIMIZATION.md)。
 
@@ -24,16 +24,18 @@
 |---|---|
 | 核心编辑 | `Direct2dCad.Db`, `Direct2dCad.ChangeTracking`, `Direct2dCad.Commands`, `Direct2dCad.CommandLine`, `Direct2dCad.Editor` |
 | CAD 应用用例 | `Direct2dCad.Application` |
-| AI 与 Agent | `Direct2dCad.AI.Contracts`, `Direct2dCad.AI.LmStudio`, `Direct2dCad.Agent`, `Direct2dCad.Agent.Codex` |
+| AI、Agent 与 MCP | `Direct2dCad.AI.Contracts`, `Direct2dCad.AI.LmStudio`, `Direct2dCad.Agent`, `Direct2dCad.Agent.Codex`, `Direct2dCad.Mcp` |
 | 查询与存储 | `Direct2dCad.HitTesting`, `Direct2dCad.Indexing`, `Direct2dCad.IO` |
-| 渲染 | `Direct2dCad.Rendering`, `Direct2dCad.Rendering.Transient`, `Direct2dCad.Rendering.Handles`, `Direct2dCad.Rendering.Direct2D` |
+| 渲染 | `Direct2dCad.Rendering`, `Direct2dCad.Rendering.Transient`, `Direct2dCad.Rendering.Handles`, `Direct2dCad.Rendering.Direct2D`, `Direct2dCad.Rendering.Skia` |
+| 平台互操作 | `Direct2dCad.Windows.Interop` |
 | 客户端公共能力 | `Direct2dCad.Client.Common`, `Direct2dCad.Lang` |
 | ViewModel | `Direct2dCad.ViewModels.Abstractions`, `Direct2dCad.ViewModels.Services`, `Direct2dCad.ViewModels` |
 | 桌面宿主共享装配 | `Direct2dCad.Desktop` |
-| WPF | `Direct2dCad.wpf.Controls`, `Direct2dCad.wpf` |
-| Avalonia | `Direct2dCad.Avalonia` |
+| WPF 客户端 | `Direct2dCad.wpf.Controls`, `Direct2dCad.wpf` |
+| Avalonia 与 Web 客户端 | `Direct2dCad.Avalonia.UI`, `Direct2dCad.Avalonia`, `Direct2dCad.Browser` |
+| 云端工作区与协作 | `Direct2dCad.Cloud.Contracts`, `Direct2dCad.Server` |
 
-`Direct2dCad.ViewModels.Services` 保存平台接口和 UI 无关的交互协作者；WPF 实现位于 `Direct2dCad.wpf/Services`，跨 ViewModel 通信使用 MessagePipe。
+`Direct2dCad.ViewModels.Services` 保存平台接口和 UI 无关的交互协作者；WPF、Avalonia 桌面端和 Browser 端分别提供平台服务实现，跨 ViewModel 通信使用 MessagePipe。
 
 ## 架构分层
 
@@ -41,24 +43,35 @@
 
 ```mermaid
 flowchart TD
-    WPF[WPF composition and presentation] --> VM[ViewModels / interaction services]
-    WPF --> D2D[Rendering.Direct2D]
-    VM --> APP[Application: tools / queries / workspace contracts]
-    AI[Agent / provider adapters] --> CONTRACT[AI.Contracts]
+    WPF["Direct2dCad.wpf (Windows Desktop)"] --> DESK["Direct2dCad.Desktop"]
+    AV["Direct2dCad.Avalonia (Windows Desktop)"] --> DESK
+    AV --> AVUI["Direct2dCad.Avalonia.UI (Shared UI)"]
+    WEB["Direct2dCad.Browser (WebAssembly)"] --> AVUI
+    DESK --> VM["ViewModels / Interaction Services"]
+    DESK --> D2D["Rendering.Direct2D"]
+    AVUI --> VM
+    AVUI --> SKIA["Rendering.Skia"]
+    AVUI --> CLOUDC["Cloud.Contracts"]
+    SRV["Direct2dCad.Server (ASP.NET Core)"] --> CLOUDC
+    SRV --> SKIA
+    SRV --> IO["IO"]
+    VM --> APP["Application: tools / queries / workspace contracts"]
+    AI["Agent / provider adapters"] --> CONTRACT["AI.Contracts"]
     APP --> CONTRACT
-    APP --> EDITOR[Editor]
-    APP --> IO[IO]
-    APP --> CLI[CommandLine]
-    VM --> R[Rendering contracts]
+    APP --> EDITOR["Editor"]
+    APP --> IO
+    APP --> CLI["CommandLine"]
+    VM --> R["Rendering contracts"]
     EDITOR --> R
-    EDITOR --> C[Commands]
-    EDITOR --> Q[Indexing / HitTesting]
-    C --> CH[ChangeTracking]
-    CH --> DB[Db]
+    EDITOR --> C["Commands"]
+    EDITOR --> Q["Indexing / HitTesting"]
+    C --> CH["ChangeTracking"]
+    CH --> DB["Db"]
     Q --> DB
     IO --> DB
     R --> CH
     D2D --> R
+    SKIA --> R
 ```
 
 
@@ -241,7 +254,7 @@ WPF Terminal 的日志、输入历史和当前文档适配仍由 ViewModel 层�
 
 ### Direct2dCad.Rendering.Direct2D
 
-Direct2D 渲染实现层，应该保留为独立项目。`Direct2dCad.Rendering` 是抽象；`Direct2dCad.Rendering.Direct2D` 是当前后端实现。
+Windows Direct2D 渲染实现层，保持独立项目。`Direct2dCad.Rendering` 是抽象；`Direct2dCad.Rendering.Direct2D` 是 Windows 桌面端默认后端实现。
 
 主要职责：
 
@@ -250,10 +263,21 @@ Direct2D 渲染实现层，应该保留为独立项目。`Direct2dCad.Rendering`
 - 管理 Direct2D geometry / brush / text layout / hatch brush 等资源缓存。
 - 绘制 background、grid、origin、实体、transient overlay、selection handle overlay。
 - 支持 full render 和多 dirty rect 局部刷新。
-- 处理 D3D11 / D3D9 shared surface 与 WPF `D3DImage` 交互。
+- 处理 D3D11 / D3D9 shared surface 与 WPF `D3DImage` / Avalonia 共享纹理交互。
 - 在 `EndDraw` 出现可恢复设备失败时重建设备资源并触发全量重绘。
 
 原则：绘制时不应该临时创建所有实体资源；实体创建、修改、删除时应通过 change tracking 驱动资源创建、更新和释放。特殊情况下可以延迟创建，但不能让正常绘制路径变成主要资源构造路径。
+
+### Direct2dCad.Rendering.Skia
+
+跨平台 Skia 渲染实现层（`net11.0`，`IsAotCompatible`），不依赖 Windows / Direct2D，服务于 WebAssembly 浏览器端、Linux/云端无头渲染以及 Avalonia 桌面端可选的 `--renderer=skia` 模式。
+
+主要职责：
+
+- 基于 `SkiaSharp` 实现 `ICadRenderSession`、`ICadRenderSessionFactory` 与 `ICadTextMetrics`。
+- 绘制背景、网格、原点、二维实体、填充与图案、transient 预览及选中控制点。
+- 通过 `SkiaFontResolver` 管理内嵌/系统字体与 CJK 回退字体（浏览器端加载 Inter 与 Noto Sans CJK，Linux 容器使用系统 Noto CJK 字体）。
+- 在无窗口环境下输出离屏位图，供 `Direct2dCad.Server` 渲染缩略图与导出 PNG。
 
 ### Direct2dCad.IO
 
@@ -261,11 +285,11 @@ Direct2D 渲染实现层，应该保留为独立项目。`Direct2dCad.Rendering`
 
 主要职责：
 
-- 保存和读取 `CadDocument`。
+- 保存和读取 `CadDocument`，同时提供基于文件路径与基于 `Stream` 的读写接口（`CadDocumentStorage.Stream.cs`），供浏览器虚拟文件系统与云端对象存储复用。
 - 定义 `.d2cad` 文件容器和 section。
 - 支持 section 级版本迁移。
 - 支持读取单独 section，例如只读取 settings。
-- 序列化文档级 view settings、layer、style、fill / hatch、origin、entity 等内容。
+- 序列化文档级 view settings、layer、style、fill / hatch、origin、entity 等内容，并提供 DXF / SVG / 矢量 PDF 导入导出。
 
 ### Direct2dCad.Client.Common
 
@@ -368,9 +392,59 @@ WPF 应用层。
 - 承载 `D3D11ImageSource` / `D3DImage`。
 - 通过依赖注入装配 ViewModel 和 WPF 服务。
 
+### Direct2dCad.Avalonia.UI
+
+跨平台 Avalonia 共享 UI 库（`net11.0`，`IsAotCompatible`），由 `Direct2dCad.Avalonia`（Windows 桌面）与 `Direct2dCad.Browser`（WebAssembly）共同引用。
+
+主要职责：
+
+- 提供主工作区壳层 `MainView`（Ribbon、欢迎页、多文档标签、Dock 面板停靠、状态栏、快捷键路由、文件拖放打开及云端工作区对话框 `CloudWorkspaceDialog`）。
+- 提供平台无关的 `CadCanvas` 与 `ICadCanvasPresenter` 抽象（桌面端可挂接 Direct2D 共享纹理或 Skia，浏览器端挂接 Skia）。
+- 承载由 `tools/Direct2dCad.Avalonia.Generate` 生成的编译绑定视图（`Views/Generated/`）、属性面板、径向菜单和通用 UI 服务（`DialogService`、`CultureService`、`ThemeService`、`CloudWorkspaceService`、`SkiaImageServices`）。
+
+### Direct2dCad.Avalonia
+
+Avalonia Windows x64 桌面宿主（`net11.0-windows`，支持 NativeAOT 发布）。
+
+主要职责：
+
+- 装配 `Direct2dCad.Desktop` 共享桌面服务与 `Direct2dCad.Avalonia.UI`，提供集成自绘标题栏的 `MainWindow`（含窗口级拖放兜底）。
+- 通过 `Direct2DCanvasPresenter` / `GpuCanvasPresenter` 以 keyed-mutex D3D11 共享纹理呈现 Direct2D 渲染结果，也支持 `--renderer=skia` 切换 Skia 渲染。
+- 提供 Windows 专属服务：文件对话框、OLE 宿主、矢量 XPS 打印与预览、高对比度主题适配及本地云端凭据存储（`DesktopCloudStorageStore`）。
+
+### Direct2dCad.Browser
+
+Avalonia WebAssembly 浏览器客户端（`net11.0-browser`），详见 [Direct2dCad.Browser/README.md](../Direct2dCad.Browser/README.md)。
+
+主要职责：
+
+- 基于 `Avalonia.Browser`（WebGL2 / WebGL1 / Software2D）在单视图宿主中挂载 `MainView` 与 `SkiaCadRenderSessionFactory`。
+- 通过 `wwwroot/main.js` 与 `cad-interop.js` 预加载 Pan-CJK 字体回退（`NotoSansCJK-Regular.otf`）、安装浏览器输入拦截（右键菜单、`Ctrl+滚轮`、`Ctrl+S/O/P/F`、防误拖跳转）并提供 Blob 下载与 `localStorage` 桥接。
+- 通过 `BrowserFileDialogService` 实现 HTML5 文件选择与拖放 `.d2cad`/`.dxf` 流式暂存到 WASM 虚拟文件系统，并支持保存/导出自动触发浏览器下载或同步到云端。
+
+### Direct2dCad.Cloud.Contracts
+
+云端 API 与实时协作客户端契约库（`net11.0`），供 `Direct2dCad.Avalonia.UI` 与 `Direct2dCad.Server` 共用。
+
+主要职责：
+
+- 定义工作区、图纸、修订版本、签出锁和协作事件的源生成 JSON 模型（`CloudModels.cs`、`CloudJsonContext.cs`）。
+- 提供 HTTP 客户端 `CadCloudApiClient` 与 SignalR 实时协作客户端 `CadCloudRealtimeClient`。
+
+### Direct2dCad.Server
+
+ASP.NET Core 云端工作区与协作后端（`net11.0`），详见 [Direct2dCad.Server/README.md](../Direct2dCad.Server/README.md)。
+
+主要职责：
+
+- 提供多租户账号认证（JWT Bearer）、工作区与角色权限管理（`Owner` / `Editor` / `Viewer`），同时支持默认零配置 SQLite 与 PostgreSQL。
+- 通过内容寻址存储（`LocalFileBlobStore`）管理 `.d2cad` 修订版本、乐观并发校验、一键回滚与超时签出锁。
+- 提供 SignalR 协作 Hub（`/hubs/collaboration`）及基于 `Direct2dCad.Rendering.Skia` 的无头服务端缩略图、PDF/SVG/DXF/PNG 导出与 DXF 导入接口。
+- 可通过 `CadCloud:StaticWebRoot`（及 `Dockerfile` / `docker-compose.yml`）同源托管 `Direct2dCad.Browser` 静态产物。
+
 ## 项目引用表
 
-以下为 2026-10-06 从当前解决方案项目文件核对的生产项目直接引用；测试和 benchmark 单独验证。
+以下从当前解决方案各生产 `.csproj` 文件核对直接项目引用；测试和 benchmark 单独验证。
 
 | 项目 | 直接项目引用 |
 | --- | --- |
@@ -387,11 +461,17 @@ WPF 应用层。
 | [Direct2dCad.Desktop](../Direct2dCad.Desktop/Direct2dCad.Desktop.csproj) | `Direct2dCad.ViewModels`, `Direct2dCad.Mcp`, `Direct2dCad.AI.LmStudio`, `Direct2dCad.Agent.Codex`, `Direct2dCad.Rendering.Direct2D` |
 | [Direct2dCad.wpf.Controls](../Direct2dCad.wpf.Controls/Direct2dCad.wpf.Controls.csproj) | 无 |
 | [Direct2dCad.wpf](../Direct2dCad.wpf/Direct2dCad.wpf.csproj) | `Direct2dCad.Desktop`, `Direct2dCad.Mcp`, `Direct2dCad.Agent.Codex`, `Direct2dCad.AI.Contracts`, `Direct2dCad.AI.LmStudio`, `Direct2dCad.CommandLine`, `Direct2dCad.wpf.Controls`, `Direct2dCad.Editor`, `Direct2dCad.Windows.Interop`, `Direct2dCad.Rendering.Direct2D`, `Direct2dCad.ViewModels`, `Direct2dCad.ViewModels.Services` |
+| [Direct2dCad.Avalonia.UI](../Direct2dCad.Avalonia.UI/Direct2dCad.Avalonia.UI.csproj) | `Direct2dCad.Cloud.Contracts`, `Direct2dCad.Rendering.Skia`, `Direct2dCad.ViewModels`, `Direct2dCad.AI.LmStudio` |
+| [Direct2dCad.Avalonia](../Direct2dCad.Avalonia/Direct2dCad.Avalonia.csproj) | `Direct2dCad.Avalonia.UI`, `Direct2dCad.Desktop`, `Direct2dCad.Mcp`, `Direct2dCad.ViewModels`, `Direct2dCad.AI.LmStudio`, `Direct2dCad.Agent.Codex`, `Direct2dCad.Rendering.Direct2D`, `Direct2dCad.Rendering.Skia`, `Direct2dCad.Windows.Interop` |
+| [Direct2dCad.Browser](../Direct2dCad.Browser/Direct2dCad.Browser.csproj) | `Direct2dCad.Avalonia.UI`, `Direct2dCad.Rendering.Skia`, `Direct2dCad.ViewModels`, `Direct2dCad.AI.LmStudio` |
+| [Direct2dCad.Cloud.Contracts](../Direct2dCad.Cloud.Contracts/Direct2dCad.Cloud.Contracts.csproj) | 无 |
+| [Direct2dCad.Server](../Direct2dCad.Server/Direct2dCad.Server.csproj) | `Direct2dCad.Cloud.Contracts`, `Direct2dCad.Db`, `Direct2dCad.IO`, `Direct2dCad.Rendering`, `Direct2dCad.Rendering.Skia` |
 | [Direct2dCad.Commands](../Direct2dCad.Commands/Direct2dCad.Commands.csproj) | `Direct2dCad.ChangeTracking`, `Direct2dCad.Db` |
 | [Direct2dCad.CommandLine](../Direct2dCad.CommandLine/Direct2dCad.CommandLine.csproj) | `Direct2dCad.Db`, `Direct2dCad.Lang` |
 | [Direct2dCad.ChangeTracking](../Direct2dCad.ChangeTracking/Direct2dCad.ChangeTracking.csproj) | `Direct2dCad.Db` |
 | [Direct2dCad.Db](../Direct2dCad.Db/Direct2dCad.Db.csproj) | 无 |
 | [Direct2dCad.Rendering.Direct2D](../Direct2dCad.Rendering.Direct2D/Direct2dCad.Rendering.Direct2D.csproj) | `Direct2dCad.ChangeTracking`, `Direct2dCad.Db`, `Direct2dCad.Rendering`, `Direct2dCad.Rendering.Handles`, `Direct2dCad.Rendering.Transient` |
+| [Direct2dCad.Rendering.Skia](../Direct2dCad.Rendering.Skia/Direct2dCad.Rendering.Skia.csproj) | `Direct2dCad.ChangeTracking`, `Direct2dCad.Db`, `Direct2dCad.Rendering`, `Direct2dCad.Rendering.Handles`, `Direct2dCad.Rendering.Transient` |
 | [Direct2dCad.Editor](../Direct2dCad.Editor/Direct2dCad.Editor.csproj) | `Direct2dCad.ChangeTracking`, `Direct2dCad.Commands`, `Direct2dCad.Db`, `Direct2dCad.HitTesting`, `Direct2dCad.Indexing`, `Direct2dCad.Rendering` |
 | [Direct2dCad.HitTesting](../Direct2dCad.HitTesting/Direct2dCad.HitTesting.csproj) | `Direct2dCad.Db` |
 | [Direct2dCad.Indexing](../Direct2dCad.Indexing/Direct2dCad.Indexing.csproj) | `Direct2dCad.Db` |
@@ -403,15 +483,24 @@ WPF 应用层。
 
 ## NuGet 依赖
 
-| 项目 | NuGet 依赖（声明版本） |
+核心包版本统一由 [Directory.Packages.props](../Directory.Packages.props)（NuGet Central Package Management）管理：
+
+| 项目 | 主要 NuGet 依赖 |
 | --- | --- |
 | `Direct2dCad.Lang` | `Antelcat.I18N.SourceGenerators` 2.0.0-preview-2 |
 | `Direct2dCad.ViewModels.Services` | `CommunityToolkit.Mvvm` 8.4.2, `MessagePipe` 1.8.2 |
-| `Direct2dCad.ViewModels` | `CommunityToolkit.Mvvm` 8.4.2, `Dirkster.AvalonDock.Core` 5.0.0, `Dirkster.AvalonDock.Mvvm` 5.0.0, `Dirkster.AvalonDock.Mvvm.CommunityToolkit` 5.0.0, `MessagePipe` 1.8.2, `Microsoft.Extensions.DependencyInjection.Abstractions` 11.0.0-preview.6.26359.118 |
-| `Direct2dCad.wpf` | `Antelcat.I18N.WPF` 2.0.0-preview-1, `CommunityToolkit.Mvvm` 8.4.2, `Dirkster.AvalonDock` 5.0.0, `Dirkster.AvalonDock.DependencyInjection` 5.0.0, `Dirkster.AvalonDock.Serializer.Json` 5.0.0, `Dirkster.AvalonDock.Themes.Arc` 5.0.0, `gong-wpf-dragdrop` 4.0.0, `MahApps.Metro` 3.0.0-rc0529, `MaterialDesignThemes.MahApps` 5.3.3-ci1419, `MessagePipe` 1.8.2, `Microsoft.Extensions.DependencyInjection` 11.0.0-preview.6.26359.118 |
-| `Direct2dCad.Benchmarks` | `BenchmarkDotNet` 0.15.8 |
+| `Direct2dCad.ViewModels` | `CommunityToolkit.Mvvm` 8.4.2, `Dirkster.AvalonDock.Core` / `.Mvvm` / `.Mvvm.CommunityToolkit` 5.1.0, `MessagePipe` 1.8.2, `Microsoft.Extensions.DependencyInjection` 11.0.1 |
+| `Direct2dCad.wpf` | `Antelcat.I18N.WPF` 2.0.0-preview-1, `CommunityToolkit.Mvvm` 8.4.2, `Dirkster.AvalonDock` 5.1.0, `gong-wpf-dragdrop` 4.0.0, `MahApps.Metro` 3.0.0-rc0529, `MaterialDesignThemes.MahApps` 5.4.0, `MessagePipe` 1.8.2, `Microsoft.Extensions.DependencyInjection` 11.0.1 |
+| `Direct2dCad.Avalonia.UI` | `Avalonia` / `.Skia` / `.HarfBuzz` / `.Themes.Fluent` / `.Controls.ColorPicker` 12.2.1, `Avalonia.Controls.DataGrid` 12.1.2, `Material.Avalonia` / `.DataGrid` 3.22.1, `DialogHost.Avalonia` 0.12.4, `Dock.Avalonia` / `.Model.Mvvm` / `.Themes.Fluent` 12.2.0 |
+| `Direct2dCad.Avalonia` | 上述 `Avalonia.UI` 依赖 + `Avalonia.Win32` 12.2.1（及 Debug/烟测用的 `Avalonia.Headless` 12.2.1） |
+| `Direct2dCad.Browser` | `Avalonia.Browser` 12.2.1, `Avalonia.Fonts.Inter` 12.2.1, `PrintSharp.Fonts.NotoSansCjk` 0.5.2, `SkiaSharp.NativeAssets.WebAssembly` 3.119.4 |
+| `Direct2dCad.Rendering.Direct2D` | `Vortice.Direct2D1` / `.Direct3D11` / `.Direct3D9` 3.8.3 |
+| `Direct2dCad.Rendering.Skia` | `SkiaSharp` 3.119.4 |
+| `Direct2dCad.Cloud.Contracts` | `Microsoft.AspNetCore.SignalR.Client` 11.0.1 |
+| `Direct2dCad.Server` | `Microsoft.AspNetCore.Authentication.JwtBearer` 11.0.1, `Microsoft.EntityFrameworkCore.Sqlite` 11.0.1, `Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0, `SkiaSharp.NativeAssets.Linux` 3.119.4 |
+| `Direct2dCad.Mcp` | `ModelContextProtocol.AspNetCore` 2.4.1 |
+| `Direct2dCad.IO` | `MessagePack` 3.1.12 |
 | `Direct2dCad.Db` | `StronglyTypedId` 1.0.0-beta08 |
-| `Direct2dCad.Rendering.Direct2D` | `Vortice.Direct2D1` 3.8.3, `Vortice.Direct3D11` 3.8.3, `Vortice.Direct3D9` 3.8.3 |
-| `Direct2dCad.Editor` | `Microsoft.Extensions.DependencyInjection.Abstractions` 11.0.0-preview.6.26359.118 |
-| `Direct2dCad.IO` | `MessagePack` 3.1.8 |
 | `Direct2dCad.Windows.Interop` | `Microsoft.Windows.CsWin32` 0.3.371 |
+| `Direct2dCad.Benchmarks` | `BenchmarkDotNet` 0.15.8 |
+| `Direct2dCad.Browser.E2E.Tests` | `Microsoft.Playwright` 1.66.1, `SkiaSharp` 3.119.4 |

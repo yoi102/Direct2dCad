@@ -8,6 +8,10 @@ Entries before 0.2.1 are summarized from the release commits.
 
 ### Added
 
+- Cross-platform Skia rendering backend (`Direct2dCad.Rendering.Skia` + `Direct2dCad.Rendering.Skia.Tests`) implementing `ICadRenderSession` and `ICadTextMetrics` on SkiaSharp/HarfBuzz with bundled font fallback (`SkiaFontResolver`), usable headless on Linux/servers, in WebAssembly, and optionally on Avalonia desktop via `--renderer=skia`.
+- Shared cross-platform Avalonia UI library (`Direct2dCad.Avalonia.UI` + headless `Direct2dCad.Avalonia.UI.Tests`) extracted from `Direct2dCad.Avalonia`, plus a WebAssembly browser client (`Direct2dCad.Browser` + Playwright `Direct2dCad.Browser.E2E.Tests`) running Skia/WebGL2 with runtime en-US/ja-JP/zh-CN localization, Inter + Noto Sans CJK fallback fonts, HTML5 file open/download, drag-and-drop `.d2cad`/`.dxf` open, and browser input guards.
+- Cloud workspace and real-time collaboration backend (`Direct2dCad.Cloud.Contracts`, `Direct2dCad.Server`, `Direct2dCad.Server.Tests`, `docker-compose.yml`) with SQLite and PostgreSQL support, JWT Bearer auth and workspace RBAC, SHA-256 content-addressed revision storage with conflict detection and restore, expiring checkout locks, SignalR collaboration (`/hubs/collaboration`), server-side Skia thumbnails/exports/DXF import, and Cloud workspace UI integration in Avalonia desktop and Web (`Ctrl+S` auto-sync).
+- Stream-based `.d2cad` storage (`CadDocumentStorage.SaveAsync`/`LoadAsync` over `Stream` in `Direct2dCad.IO/CadDocumentStorage.Stream.cs` + `CadDocumentStreamStorageTests`) for browser and cloud object storage without temporary OS paths.
 - Operational acceptance (`scripts/oat/`, `.github/workflows/acceptance.yml`). `Invoke-LocalOat.ps1` runs the WPF or
   Avalonia portable package from an isolated folder over MCP: save, kill with unsaved edits and recover, open a drawing
   passed on the command line, and with `-PreviousPackage` check that a drawing, a recovery copy and a preference left
@@ -49,6 +53,7 @@ Entries before 0.2.1 are summarized from the release commits.
 
 ### Fixed
 
+- Avalonia desktop and browser drag-and-drop file opening: Avalonia's `DragDrop.DragEnterEvent` / `DragOverEvent` / `DropEvent` route by `Bubble` only (never `Tunnel`), so registering `MainView` drop handlers with `RoutingStrategies.Tunnel` prevented dropped `.d2cad`/`.dxf` files from opening. Switched `MainView` and `MainWindow` to `Bubble` routing with `Background="Transparent"` hit-test coverage, added stream-based staging in `Direct2dCad.Browser` (`BrowserFileDialogService.StageDroppedFileAsync`) and HTML5 opaque `dragover` handling, and explicitly set `DragDropEffects.None` for rejected file drops (e.g., `.png`) in both Avalonia and WPF.
 - A drawing saved from a new document kept the tab title "Untitled" for good, also when opened later; every recovery
   copy was named "Untitled". A drawing whose name the program chose (a new drawing, a template, the sample, a recovery
   copy, a DXF import, or the file it was last saved to) now takes the name of the file it is saved to or opened from,

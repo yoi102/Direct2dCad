@@ -2,17 +2,18 @@
 
 [中文](README.md) | [日本語](README.ja.md) | [English](README.en.md)
 
-Direct2dCad 是面向 Windows 的二维 CAD 编辑器，提供 WPF 和 Avalonia 两种桌面客户端，使用 Direct2D 和 DirectWrite 绘制。它将绘图、精确输入、图形编辑、标注与图纸管理放在同一个桌面工作区中，并提供命令行和 AI 辅助操作。
+Direct2dCad 是二维 CAD 编辑器，提供 **Windows 桌面版（WPF / Avalonia）** 与 **WebAssembly 浏览器版（Avalonia + Skia / WebGL2）**，并附带可选的**云端工作区与协作后端（ASP.NET Core + SignalR + Skia 无头渲染）**。桌面端默认使用 Direct2D 与 DirectWrite 绘制（Avalonia 桌面端也支持 `--renderer=skia` 切换 Skia 渲染）；各端共享同一套 CAD 几何内核、精确输入、图形编辑、标注与图纸管理体验，桌面端还提供命令行、AI 辅助与 MCP 接入。
 
 ## 主要功能
 
-- **二维绘图**：直线、多段线、多边形、矩形、圆、圆弧、椭圆、椭圆弧、样条与 NURBS 曲线，以及文字、图像和 OLE 对象。
+- **二维绘图**：直线、多段线、多边形、矩形、圆、圆弧、椭圆、椭圆弧、样条与 NURBS 曲线，以及文字、图像和 OLE 对象（Web 版以只读占位框保留 OLE 原始字节）。
 - **精确输入**：在画布上直接输入坐标、长度、半径、直径、角度和椭圆半轴；支持对象捕捉、网格捕捉、正交与极轴约束。
 - **图形编辑**：点选、框选、跨选、选择过滤和控制点编辑；移动、复制、旋转、镜像、缩放，以及适用曲线的偏移、修剪、延伸、圆角、倒角、连接、打断和阵列；分解、清理未使用项、特性匹配、测量和对象锁定。闭合轮廓支持布尔并集、交集与差集。
 - **外观与标注**：颜色、线宽、虚线、端帽、连接样式、填充和图案；水平、垂直、对齐、半径、直径、角度标注与引线，可调整字体和箭头样式。
 - **图纸组织**：多文档、图层、块与嵌套块引用、块编辑、布局和模型视口，支持撤销重做与跨图纸复制粘贴。
-- **文件与输出**：原生 `.d2cad` 文件、常用二维实体的 DXF 导入导出（含填充图案）、SVG / 矢量 PDF / PNG 导出、自动恢复、打印预览和比例打印。
-- **命令行与 AI**：Terminal 提供命令帮助、补全和历史；可连接 LM Studio 或 Codex 查询图纸、创建图形和执行可撤销的编辑操作。
+- **文件与输出**：原生 `.d2cad` 文件（支持文件与流式读写）、常用二维实体的 DXF 导入导出（含填充图案）、SVG / 矢量 PDF / PNG 导出、自动恢复、打印预览和比例打印；**WPF、Avalonia 桌面端与 Web 浏览器端均支持将 `.d2cad` / `.dxf` 文件拖放到窗口直接打开**。
+- **Web 浏览器与云端协作**：浏览器端直接运行完整 WebAssembly + WebGL2/Skia 引擎，支持 CJK 字体回退、本地文件打开/拖拽与 Blob 下载；连接 `Direct2dCad.Server` 后，桌面端（Avalonia）与 Web 端可共享云端工作区、版本历史与一键回滚、签出锁、SignalR 实时在线协作以及服务端缩略图与多格式导出。
+- **命令行与 AI**：Terminal 提供命令帮助、补全和历史；可连接 LM Studio（或兼容 OpenAI HTTP 接口）与本机 Codex 查询图纸、创建图形和执行可撤销的编辑操作。
 
 界面支持中文、日语和英语，提供明暗主题、可停靠工具箱和可配置的径向菜单。
 
@@ -29,7 +30,7 @@ Direct2dCad 是面向 Windows 的二维 CAD 编辑器，提供 WPF 和 Avalonia 
 
 ## 快速开始
 
-1. 新建图纸或打开 `.d2cad` / DXF 文件。
+1. 新建图纸，或通过菜单打开 / **直接将 `.d2cad` 或 `.dxf` 文件拖放到窗口**（WPF、Avalonia 桌面端和 Web 端均支持）。
 2. 在“绘制”页选择工具，通过鼠标指定几何点，或直接在画布的短数值框中输入参数。
 3. 选择图形后，在属性面板调整图层和外观，使用“修改”页编辑，或在“标注”页添加尺寸。
 4. 保存为 `.d2cad`，也可以导出 DXF，或通过布局和打印预览输出图纸。
@@ -101,22 +102,46 @@ MCP 提供现有 CAD 工具的完整参数定义，支持查询、绘图、编�
 - `save_compatible_copy` 保存到独立路径并切换到兼容副本，需要 `allow_loss=true`。`get_application_settings` 与 `set_application_settings` 查询和修改全部通用、渲染、交互及径向菜单偏好。
 - `insert_image_from_clipboard` 插入剪贴板图片，`set_block_base_point` 修改块基点，`manage_grid_presets` 支持更新预设数值及完整重排。绘图内容操作可撤销。
 
+## Web 版与云端协作
+
+除 Windows 桌面版外，仓库还提供浏览器 WebAssembly 客户端与可自托管的云端协作后端：
+
+- **Web 浏览器客户端**（[Direct2dCad.Browser/README.md](Direct2dCad.Browser/README.md)）：基于 `Avalonia.Browser` 与 `Direct2dCad.Rendering.Skia`（WebGL2 / Skia），共享 `Direct2dCad.Avalonia.UI` 界面；内置 Inter 与 Noto Sans CJK 字体，支持中/日/英实时切换、文件选择器及拖放 `.d2cad`/`.dxf` 到页面打开、浏览器下载导出与打印预览。
+- **云端工作区后端**（[Direct2dCad.Server/README.md](Direct2dCad.Server/README.md)）：默认 SQLite + 本地内容寻址存储，支持一键切换 PostgreSQL 多租户部署；提供 JWT 认证、工作区角色权限（`Owner`/`Editor`/`Viewer`）、修订历史与版本冲突检测、编辑签出锁、SignalR 实时协作以及服务端 Skia 缩略图与 PDF/SVG/DXF/PNG 导出。在 Avalonia 桌面版或 Web 版标题栏点击 **Cloud** 即可登录，打开云端图纸后按 `Ctrl+S` 自动同步新版本。
+
+单容器一体化部署（同时托管 WebAssembly 前端与云端 API）：
+
+```bash
+docker compose up --build -d
+# 访问 http://localhost:5290
+```
+
 ## 从源码运行
 
-需要 Windows x64 和 .NET 11 SDK。仓库的 `global.json` 指定 SDK 11.0.100，并允许同特性带的补丁升级。
+需要 .NET 11 SDK（Windows 桌面版需 Windows x64；编译 `Direct2dCad.Browser` 需先执行 `dotnet workload install wasm-tools`）。仓库的 `global.json` 指定 SDK 11.0.100，并允许同特性带的补丁升级。
 
 在仓库根目录执行：
 
 ```powershell
+# 构建整个解决方案
 dotnet build .\Direct2dCad.slnx -c Release
+
+# 运行桌面客户端（WPF 或 Avalonia；Avalonia 可追加 -- --renderer=skia）
 dotnet run -c Release --project .\Direct2dCad.wpf\Direct2dCad.wpf.csproj
+dotnet run -c Release --project .\Direct2dCad.Avalonia\Direct2dCad.Avalonia.csproj
+
+# 本地运行云端后端（默认 http://127.0.0.1:5290）与 WebAssembly 客户端（默认 http://127.0.0.1:5280）
+dotnet run --project .\Direct2dCad.Server\Direct2dCad.Server.csproj
+dotnet run --project .\Direct2dCad.Browser\Direct2dCad.Browser.csproj
 ```
 
-生成包含运行时的发布目录：
+生成包含运行时的 WPF 发布目录：
 
 ```powershell
 dotnet publish .\Direct2dCad.wpf\Direct2dCad.wpf.csproj -c Release -r win-x64 --self-contained true
 ```
+
+更多架构说明见 [架构与项目职责](docs/ARCHITECTURE.md)。
 
 ## 演示与设计
 
