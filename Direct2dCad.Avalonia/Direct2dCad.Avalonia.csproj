@@ -22,9 +22,9 @@
     <Compile Remove="Diagnostics/**" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../Direct2dCad.Avalonia.UI/Direct2dCad.Avalonia.UI.csproj" />
     <ProjectReference Include="../Direct2dCad.Desktop/Direct2dCad.Desktop.csproj" />
     <ProjectReference Include="../Direct2dCad.Mcp/Direct2dCad.Mcp.csproj" />
-    <AvaloniaResource Include="Assets/**" />
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Win32" />
     <PackageReference Include="Avalonia.Skia" />
@@ -44,6 +44,7 @@
     <ProjectReference Include="../Direct2dCad.Agent.Codex/Direct2dCad.Agent.Codex.csproj" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <ProjectReference Include="../Direct2dCad.Rendering.Direct2D/Direct2dCad.Rendering.Direct2D.csproj" />
+    <ProjectReference Include="../Direct2dCad.Rendering.Skia/Direct2dCad.Rendering.Skia.csproj" />
     <ProjectReference Include="../Direct2dCad.Windows.Interop/Direct2dCad.Windows.Interop.csproj" />
   </ItemGroup>
   <ItemGroup>

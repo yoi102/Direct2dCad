@@ -86,7 +86,7 @@ public sealed class Phase4ReviewFixesTests
 
         foreach (var viewName in new[] { "TextPropertyView.axaml", "TransientTextPropertyView.axaml" })
         {
-            var doc = XDocument.Load(Path.Combine(root, "Direct2dCad.Avalonia", "Views", "Generated", viewName));
+            var doc = XDocument.Load(Path.Combine(root, "Direct2dCad.Avalonia.UI", "Views", "Generated", viewName));
             var contentBox = doc.Descendants().Single(e =>
                 e.Name.LocalName == "TextBox" &&
                 ((string?)e.Attribute("Text"))?.Contains("TextContent", StringComparison.Ordinal) == true);
@@ -94,9 +94,9 @@ public sealed class Phase4ReviewFixesTests
             Assert.Equal("64", (string?)contentBox.Attribute("MinHeight"));
         }
 
-        var terminalAxaml = File.ReadAllText(Path.Combine(root, "Direct2dCad.Avalonia", "Views", "Toolboxes", "TerminalView.axaml"));
+        var terminalAxaml = File.ReadAllText(Path.Combine(root, "Direct2dCad.Avalonia.UI", "Views", "Toolboxes", "TerminalView.axaml"));
         Assert.DoesNotContain("KeyDown=\"TerminalKey\"", terminalAxaml, StringComparison.Ordinal);
-        var terminalCs = File.ReadAllText(Path.Combine(root, "Direct2dCad.Avalonia", "Views", "Toolboxes", "TerminalView.axaml.cs"));
+        var terminalCs = File.ReadAllText(Path.Combine(root, "Direct2dCad.Avalonia.UI", "Views", "Toolboxes", "TerminalView.axaml.cs"));
         Assert.Contains("Input.AddHandler(KeyDownEvent, TerminalKey, RoutingStrategies.Tunnel);", terminalCs, StringComparison.Ordinal);
         Assert.DoesNotContain("_ = clipboard.SetTextAsync(text);", terminalCs, StringComparison.Ordinal);
         Assert.Contains("AppCrashLog.Write", terminalCs, StringComparison.Ordinal);
@@ -104,7 +104,7 @@ public sealed class Phase4ReviewFixesTests
         foreach (var relativePath in new[]
         {
             Path.Combine("Direct2dCad.wpf", "Views", "Toolboxes", "SelectionFilterToolboxView.xaml"),
-            Path.Combine("Direct2dCad.Avalonia", "Views", "Toolboxes", "FilterView.axaml"),
+            Path.Combine("Direct2dCad.Avalonia.UI", "Views", "Toolboxes", "FilterView.axaml"),
             Path.Combine("Direct2dCad.wpf", "Views", "Toolboxes", "EntityProperty", "MultiEntityPropertyView.xaml")
         })
         {

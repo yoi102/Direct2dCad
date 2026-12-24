@@ -272,7 +272,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task OpenFileAsync()
     {
-        var fileName = _fileDialogService.OpenD2cadFile();
+        var fileName = await _fileDialogService.OpenD2cadFileAsync();
         if (fileName is null)
             return;
         await OpenDrawingFileAsync(fileName);
@@ -427,9 +427,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void InsertImageFromFile()
+    private async Task InsertImageFromFileAsync()
     {
-        var fileName = _fileDialogService.OpenImageFile();
+        var fileName = await _fileDialogService.OpenImageFileAsync();
         if (fileName is null)
             return;
 
@@ -440,8 +440,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            CadTaskObserver.Observe(CadErrorMessages.ShowAsync(_dialogService, CadFailedOperation.InsertImage, ex),
-                CadTaskObserver.LogTo(_snackbarService, CadFailedOperation.ShowMessage));
+            await CadErrorMessages.ShowAsync(_dialogService, CadFailedOperation.InsertImage, ex);
         }
     }
 

@@ -22,7 +22,7 @@ public sealed partial class LayerContextMenuParityTests
     public void WpfLayerRowsOfferTheMenuAvaloniaLayerRowsOffer()
     {
         var root = RepositoryRoot();
-        var avalonia = File.ReadAllText(Path.Combine(root, "Direct2dCad.Avalonia", "Views", "Toolboxes", "LayersView.axaml.cs"));
+        var avalonia = File.ReadAllText(Path.Combine(root, "Direct2dCad.Avalonia.UI", "Views", "Toolboxes", "LayersView.axaml.cs"));
         var avaloniaKeys = MenuKey().Matches(avalonia).Select(match => match.Groups[1].Value).ToList();
         Assert.Equal(
             ["SetAsCurrentLayer", "AddLayer", "DeleteLayer", "Visible", "Locked", "Frozen", "MoveUp", "MoveDown", "Refresh"],

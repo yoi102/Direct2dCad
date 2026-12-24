@@ -467,3 +467,9 @@ StrykerOutput/
 # Local Claude Code settings and the local force-push helper must never be committed.
 .claude/settings.local.json
 /_claude-push.cmd
+
+# Runtime SQLite database and blob storage created by Direct2dCad.Server
+Direct2dCad.Server/[Dd]ata/*.db
+Direct2dCad.Server/[Dd]ata/*.db-shm
+Direct2dCad.Server/[Dd]ata/*.db-wal
+Direct2dCad.Server/[Dd]ata/blobs/

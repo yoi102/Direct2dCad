@@ -1,8 +1,11 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:vm="clr-namespace:Direct2dCad.ViewModels;assembly=Direct2dCad.ViewModels" xmlns:tb="clr-namespace:Direct2dCad.ViewModels.Toolboxes;assembly=Direct2dCad.ViewModels" xmlns:dialog="clr-namespace:DialogHostAvalonia;assembly=DialogHost.Avalonia"
-        xmlns:views="clr-namespace:Direct2dCad.Avalonia.Views.Generated" xmlns:ui="clr-namespace:Direct2dCad.Avalonia.Views" xmlns:local="clr-namespace:Direct2dCad.Avalonia" xmlns:controls="clr-namespace:Direct2dCad.Avalonia.Controls" xmlns:conv="using:Avalonia.Data.Converters" xmlns:chrome="using:Avalonia.Controls.Chrome"
+        xmlns:vm="clr-namespace:Direct2dCad.ViewModels;assembly=Direct2dCad.ViewModels"
+        xmlns:local="clr-namespace:Direct2dCad.Avalonia;assembly=Direct2dCad.Avalonia.UI"
+        xmlns:chrome="using:Avalonia.Controls.Chrome"
         x:Class="Direct2dCad.Avalonia.MainWindow" x:DataType="vm:MainViewModel" x:CompileBindings="True"
-        Title="Direct2dCad · Avalonia" Width="1300" Height="900" MinWidth="1000" MinHeight="640" WindowStartupLocation="CenterScreen" WindowDecorations="Full" ExtendClientAreaTitleBarHeightHint="32" Topmost="{Binding Topmost, Mode=TwoWay}"
+        Title="Direct2dCad · Avalonia" Width="1300" Height="900" MinWidth="1000" MinHeight="640"
+        WindowStartupLocation="CenterScreen" WindowDecorations="Full" ExtendClientAreaTitleBarHeightHint="32"
+        Topmost="{Binding Topmost, Mode=TwoWay}"
         AutomationProperties.AutomationId="Direct2dCad.Avalonia.MainWindow">
   <Window.Resources>
     <SolidColorBrush x:Key="CaptionButtonBackground" Color="#25FFFFFF" />
@@ -31,135 +34,4 @@
       </Setter>
     </ControlTheme>
   </Window.Resources>
-  <dialog:DialogHost x:Name="RootDialog" Identifier="Root" CloseOnClickAway="False">
-  <Grid RowDefinitions="32,Auto,*,Auto">
-    <Grid x:Name="CommandBar" ColumnDefinitions="Auto,*,Auto,141" Background="{DynamicResource CadTitleBarBrush}" chrome:WindowDecorationProperties.ElementRole="TitleBar">
-    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" chrome:WindowDecorationProperties.ElementRole="User">
-      <Button x:Name="ApplicationIconButton" Width="32" Height="32" Padding="8" Margin="0" Background="Transparent" BorderThickness="0" Click="ApplicationIconClicked" ContextRequested="ApplicationIconContextRequested" ToolTip.Tip="Direct2dCad" AutomationProperties.Name="Direct2dCad" AutomationProperties.AutomationId="ApplicationIconButton"><Image Source="/Assets/Direct2dCad.png" Width="16" Height="16" /></Button>
-    <Menu Classes="titleMenu" Background="Transparent">
-      <MenuItem Header="{local:Loc KeysMenuFile}" Foreground="{DynamicResource CadTitleBarForegroundBrush}">
-        <MenuItem x:Name="FileMenuNew" Header="{local:Loc New}" Command="{Binding NewCommand}" InputGesture="Ctrl+N" />
-        <MenuItem Header="{local:Loc EngineeringTemplate}">
-          <MenuItem Header="A4 · mm · 1:1" Command="{Binding NewTemplateCommand}" CommandParameter="A4" />
-          <MenuItem Header="A3 · mm · 1:100" Command="{Binding NewTemplateCommand}" CommandParameter="A3-100" />
-          <MenuItem Header="Letter · in · 1:1" Command="{Binding NewTemplateCommand}" CommandParameter="Letter" />
-        </MenuItem>
-        <MenuItem x:Name="FileMenuOpen" Header="{local:Loc OpenFile}" Command="{Binding OpenFileCommand}" InputGesture="Ctrl+O" />
-        <MenuItem Header="{local:Loc ImportDxf}" Command="{Binding ImportDxfCommand}" />
-        <Separator />
-        <MenuItem x:Name="FileMenuSave" Header="{local:Loc Save}" Command="{Binding CurrentEditorTabViewModel.SaveFileCommand}" InputGesture="Ctrl+S" />
-        <MenuItem x:Name="FileMenuSaveAs" Header="{local:Loc SaveAs}" Command="{Binding CurrentEditorTabViewModel.SaveAsFileCommand}" InputGesture="Ctrl+Shift+S" />
-        <MenuItem Header="{local:Loc SaveCompressedCopy}" Command="{Binding CurrentEditorTabViewModel.SaveCompressedCopyCommand}" />
-        <MenuItem Header="{local:Loc ExportDxf}" Command="{Binding CurrentEditorTabViewModel.ExportDxfCommand}" />
-        <MenuItem x:Name="FileMenuPrint" Header="{local:Loc Print}" Command="{Binding CurrentEditorTabViewModel.PrintCommand}" InputGesture="Ctrl+P" />
-        <Separator />
-      <MenuItem Header="{local:Loc EditTools}">
-        <MenuItem x:Name="FileMenuUndo" Header="{local:Loc Undo}" Command="{Binding CurrentEditorTabViewModel.UndoCommand}" InputGesture="Ctrl+Z" ToolTip.Tip="{Binding CurrentEditorTabViewModel.UndoToolTip}" />
-        <MenuItem x:Name="FileMenuRedo" Header="{local:Loc Redo}" Command="{Binding CurrentEditorTabViewModel.RedoCommand}" InputGesture="Ctrl+Y" ToolTip.Tip="{Binding CurrentEditorTabViewModel.RedoToolTip}" />
-      </MenuItem>
-      <MenuItem x:Name="FileMenuSettings" Header="{local:Loc Settings}" Command="{Binding OpenUserSettingsDialogCommand}" InputGesture="Ctrl+OemComma" />
-      </MenuItem>
-      <MenuItem x:Name="PanelsMenu" Header="{local:Loc KeysMenuView}" Foreground="{DynamicResource CadTitleBarForegroundBrush}" AutomationProperties.AutomationId="WindowViewMenu" />
-      <MenuItem x:Name="HelpMenu" Header="{local:Loc KeysMenuHelp}" Foreground="{DynamicResource CadTitleBarForegroundBrush}" AutomationProperties.AutomationId="WindowHelpMenu">
-        <MenuItem Header="{local:Loc CheckForUpdates}" Command="{Binding CheckForUpdatesCommand}" AutomationProperties.AutomationId="HelpMenuCheckForUpdatesItem" />
-      </MenuItem>
-    </Menu>
-    </StackPanel>
-    <TextBlock Grid.Column="1" Text="Direct2dCad" Foreground="{DynamicResource CadTitleBarForegroundBrush}" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
-    <StackPanel Grid.Column="2" Orientation="Horizontal" Classes="titleActions" chrome:WindowDecorationProperties.ElementRole="User">
-      <Button IsVisible="{Binding HasAvailableUpdate}" Command="{Binding OpenReleasePageCommand}" ToolTip.Tip="{Binding AvailableUpdateToolTip}" AutomationProperties.Name="{Binding AvailableUpdateToolTip}" AutomationProperties.AutomationId="UpdateAvailableButton"><StackPanel Orientation="Horizontal" Spacing="4"><controls:CadIcon Kind="Update" Foreground="{DynamicResource CadTitleBarForegroundBrush}" /><TextBlock Text="{Binding AvailableUpdateVersion}" Foreground="{DynamicResource CadTitleBarForegroundBrush}" VerticalAlignment="Center" /></StackPanel></Button>
-      <ToggleButton IsChecked="{Binding Topmost, Mode=TwoWay}" ToolTip.Tip="{local:Loc Topmost}"><controls:CadIcon Kind="PinOff" OnKind="Pin" IsOn="{Binding Topmost}" Foreground="{DynamicResource CadTitleBarForegroundBrush}" /></ToggleButton>
-      <ToggleButton IsChecked="{Binding IsDarkTheme, Mode=TwoWay}" ToolTip.Tip="{local:Loc DarkTheme}"><controls:CadIcon Kind="WeatherSunny" OnKind="WeatherNight" IsOn="{Binding IsDarkTheme}" Foreground="{DynamicResource CadTitleBarForegroundBrush}" /></ToggleButton>
-    <Menu Classes="titleMenu" Background="Transparent">
-      <MenuItem Header="{local:Loc KeysMenuLanguage}" Foreground="{DynamicResource CadTitleBarForegroundBrush}">
-        <MenuItem Header="{local:Loc English}" Command="{Binding ChangeCultureCommand}" CommandParameter="1033" />
-        <MenuItem Header="{local:Loc Japanese}" Command="{Binding ChangeCultureCommand}" CommandParameter="1041" />
-        <MenuItem Header="{local:Loc Chinese}" Command="{Binding ChangeCultureCommand}" CommandParameter="2052" />
-      </MenuItem>
-    </Menu>
-    </StackPanel>
-    </Grid>
-    <Grid Grid.Row="1">
-      <views:MainRibbonView x:Name="RibbonHost" />
-      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8,2">
-        <Button Classes="toolIcon" Command="{Binding TogglePrimarySideBarCommand}" ToolTip.Tip="{local:Loc TogglePrimarySideBar}" AutomationProperties.AutomationId="TogglePrimarySideBarButton"><controls:CadIcon Kind="DockLeft" /></Button>
-        <Button Classes="toolIcon" Command="{Binding ToggleBottomPanelCommand}" ToolTip.Tip="{local:Loc TogglePanel}" AutomationProperties.AutomationId="ToggleBottomPanelButton"><controls:CadIcon Kind="DockBottom" /></Button>
-        <Button Classes="toolIcon" Command="{Binding ToggleSecondarySideBarCommand}" ToolTip.Tip="{local:Loc ToggleSecondarySideBar}" AutomationProperties.AutomationId="ToggleSecondarySideBarButton"><controls:CadIcon Kind="DockRight" /></Button>
-      </StackPanel>
-    </Grid>
-    <Grid x:Name="DockHost" Grid.Row="2">
-      <TabControl x:Name="Documents" Classes="documentTabs" SelectionChanged="DocumentSelectionChanged">
-        <TabItem x:Name="WelcomeTab" Header="{local:Loc Welcome}">
-          <Border x:Name="WelcomePage" x:DataType="vm:WelcomeViewModel" Background="{DynamicResource CadPanelBrush}" Padding="40">
-            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-              <Grid MaxWidth="760" RowDefinitions="Auto,Auto" VerticalAlignment="Center" HorizontalAlignment="Center">
-                <StackPanel Orientation="Horizontal" Spacing="18" Margin="0,0,0,28"><controls:CadIcon Kind="HandWaveOutline" Width="56" Height="56" VerticalAlignment="Center" /><StackPanel VerticalAlignment="Center" Spacing="4"><TextBlock Text="Direct2dCad" FontSize="28" FontWeight="Light" /><TextBlock Text="{local:Loc StartTagline}" Opacity="0.7" /></StackPanel></StackPanel>
-                <Grid Grid.Row="1" ColumnDefinitions="240,40,*">
-                  <StackPanel>
-                    <TextBlock Text="{local:Loc StartSection}" FontSize="16" Margin="0,0,0,10" />
-                    <Button Command="{Binding NewDrawingCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.AutomationId="WelcomeNewDrawingButton"><StackPanel Orientation="Horizontal" Spacing="10"><controls:CadIcon Kind="Plus" Width="16" Height="16" /><TextBlock Text="{local:Loc StartNewDrawing}" VerticalAlignment="Center" /></StackPanel></Button>
-                    <Button Command="{Binding OpenCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.AutomationId="WelcomeOpenButton"><StackPanel Orientation="Horizontal" Spacing="10"><controls:CadIcon Kind="FolderOpenOutline" Width="16" Height="16" /><TextBlock Text="{local:Loc StartOpenDrawing}" VerticalAlignment="Center" /></StackPanel></Button>
-                    <Button Command="{Binding OpenSampleCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.AutomationId="WelcomeOpenSampleButton"><StackPanel Orientation="Horizontal" Spacing="10"><controls:CadIcon Kind="ShapeOutline" Width="16" Height="16" /><TextBlock Text="{local:Loc StartOpenSample}" VerticalAlignment="Center" /></StackPanel></Button>
-                    <TextBlock Text="{local:Loc StartDropHint}" FontSize="12" Opacity="0.6" TextWrapping="Wrap" Margin="0,18,0,0" />
-                  </StackPanel>
-                  <DockPanel Grid.Column="2" MinWidth="280">
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6"><Button DockPanel.Dock="Right" Command="{Binding ClearRecentCommand}" Content="{local:Loc StartClearRecent}" ToolTip.Tip="{local:Loc StartClearRecentHint}" AutomationProperties.AutomationId="WelcomeClearRecentButton" /><TextBlock Text="{local:Loc StartRecentFiles}" FontSize="16" VerticalAlignment="Center" /></DockPanel>
-                    <TextBlock DockPanel.Dock="Top" Text="{local:Loc StartNoRecentFiles}" Opacity="0.6" TextWrapping="Wrap" Margin="8,4,0,0" IsVisible="{Binding !HasRecentFiles}" />
-                    <ItemsControl ItemsSource="{Binding RecentFiles}" AutomationProperties.AutomationId="WelcomeRecentFiles">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:RecentFileItemViewModel">
-                          <Button Command="{Binding $parent[ItemsControl].((vm:WelcomeViewModel)DataContext).OpenRecentCommand}" CommandParameter="{Binding}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" ToolTip.Tip="{Binding Path}"><StackPanel><TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" /><TextBlock Text="{Binding Folder}" FontSize="11" Opacity="0.65" TextTrimming="CharacterEllipsis" /></StackPanel></Button>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </DockPanel>
-                </Grid>
-              </Grid>
-            </ScrollViewer>
-          </Border>
-        </TabItem>
-      </TabControl>
-    </Grid>
-    <Border Grid.Row="3" Background="{DynamicResource MaterialBackgroundBrush}" BorderBrush="{DynamicResource MaterialDividerBrush}" BorderThickness="0,1,0,0" Padding="8,2" AutomationProperties.AutomationId="MainStatusBarSurface">
-      <DockPanel>
-        <DockPanel DockPanel.Dock="Top" Height="18">
-          <TextBlock x:Name="SnapBadge" DockPanel.Dock="Right" FontSize="12" Margin="10,0,0,0" FontWeight="SemiBold" Foreground="{DynamicResource CadRibbonAccentBrush}" VerticalAlignment="Center" AutomationProperties.AutomationId="SnapCandidateStatusText" />
-          <TextBlock x:Name="SelectionBadge" DockPanel.Dock="Right" FontSize="12" Margin="10,0,0,0" Opacity="0.8" VerticalAlignment="Center" AutomationProperties.AutomationId="SelectionCountText" />
-          <StackPanel x:Name="StepText" Orientation="Horizontal" Spacing="6" Height="18" AutomationProperties.AutomationId="CurrentDrawingStepText" AutomationProperties.LiveSetting="Polite">
-            <TextBlock x:Name="StepError" FontSize="12" Foreground="{DynamicResource CadRibbonAccentBrush}" VerticalAlignment="Center" />
-            <TextBlock x:Name="StepPrompt" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-          </StackPanel>
-        </DockPanel>
-        <ui:StatusDetails DockPanel.Dock="Right" DataContext="{Binding CurrentEditorTabViewModel}" />
-        <Button x:Name="DrawingRecoveryStatusButton" DockPanel.Dock="Right" Classes="toolIcon" Command="{Binding ShowDrawingRecoveryCommand}" ToolTip.Tip="{local:Loc DrawingRecovery}" AutomationProperties.AutomationId="ShowDrawingAssistantButton" AutomationProperties.Name="{local:Loc DrawingRecovery}"><controls:CadIcon Kind="BackupRestore" /></Button>
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" IsVisible="{Binding OpenOperation.IsVisible}">
-          <TextBlock Text="{Binding OpenOperation.Message}" MaxWidth="150" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-          <Button Content="{local:Loc Cancel}" Command="{Binding OpenOperation.CancelCommand}" />
-        </StackPanel>
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" IsVisible="{Binding CurrentEditorTabViewModel.Operation.IsVisible, FallbackValue=False, TargetNullValue=False}">
-          <TextBlock Text="{Binding CurrentEditorTabViewModel.Operation.Message}" MaxWidth="150" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-          <Button Content="{local:Loc Cancel}" Command="{Binding CurrentEditorTabViewModel.Operation.CancelCommand}" />
-        </StackPanel>
-        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding CurrentEditorTabViewModel, Converter={x:Static conv:ObjectConverters.IsNotNull}}">
-          <TextBlock x:Name="Prompt" MinWidth="64" MaxWidth="180" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="CurrentToolStatusText" />
-          <ComboBox Width="118" ItemsSource="{Binding Layers.Layers}" SelectedItem="{Binding Layers.CurrentDrawingLayer, Mode=TwoWay}" IsEnabled="{Binding CurrentEditorTabViewModel.CadDocumentViewModel.CanEditDocument, FallbackValue=False}" ToolTip.Tip="{local:Loc CurrentLayer}" AutomationProperties.AutomationId="ActiveDrawingLayerSelector" AutomationProperties.Name="{local:Loc CurrentLayer}">
-            <ComboBox.ItemTemplate>
-              <DataTemplate x:DataType="tb:LayerItemViewModel">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <Border Width="10" Height="10" CornerRadius="2" VerticalAlignment="Center" Background="{Binding Color, Converter={x:Static local:CadColorPreviewBrushConverter.Instance}}" />
-                  <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                </StackPanel>
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
-          <TextBlock x:Name="Coordinates" Width="175" VerticalAlignment="Center" />
-          <ui:StatusControls DataContext="{Binding CurrentEditorTabViewModel}" />
-        </StackPanel>
-      </DockPanel>
-    </Border>
-    <Border x:Name="NotificationToast" Grid.Row="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="12" Padding="16,10" CornerRadius="3" MaxWidth="480" Background="{DynamicResource CadPanelBrush}" BorderBrush="{DynamicResource MaterialBodyLightBrush}" BorderThickness="1" IsVisible="False" ZIndex="20">
-      <TextBlock x:Name="Notification" TextWrapping="Wrap" VerticalAlignment="Center" />
-    </Border>
-  </Grid>
-  </dialog:DialogHost>
 </Window>

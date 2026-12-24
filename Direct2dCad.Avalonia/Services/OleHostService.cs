@@ -16,7 +16,7 @@ internal sealed class OleHostService : IOleHostService, IDisposable
     public OleHostService(IPublisher<CadOleObjectUpdatedMessage> publisher, IMainWindowAccessor windows)
     {
         _publisher = publisher; _windows = windows;
-        _host = new(action => Dispatcher.UIThread.Post(action), ex => _windows.Window?.ShowNotification(ex.Message));
+        _host = new(action => Dispatcher.UIThread.Post(action), ex => _windows.ShowNotification(ex.Message));
     }
     internal static CadOleImportData ToImportData(OleSnapshot snapshot) =>
         new(snapshot.Payload, "application/x-ole-storage", snapshot.Name, snapshot.AspectRatio);
@@ -49,7 +49,7 @@ internal sealed class OleHostService : IOleHostService, IDisposable
                 _windows.OwnerHandle,
                 (snapshot, persisted) => _publisher.Publish(new(sessionId, entityId, snapshot is null ? null : ToImportData(snapshot), persisted)));
         }
-        catch (Exception ex) { _windows.Window?.ShowNotification(ex.Message); throw; }
+        catch (Exception ex) { _windows.ShowNotification(ex.Message); throw; }
     }
     public void EndEditSession(Guid sessionId, EntityId entityId) => _host.EndEditSession(sessionId, entityId);
     public void EndEditSessions(Guid sessionId) => _host.EndEditSessions(sessionId);

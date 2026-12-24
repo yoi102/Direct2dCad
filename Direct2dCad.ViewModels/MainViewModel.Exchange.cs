@@ -11,7 +11,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task ImportDxfAsync()
     {
-        var path = _fileDialogService.OpenDxfFile(); if (path is null) return;
+        var path = await _fileDialogService.OpenDxfFileAsync(); if (path is null) return;
         await ImportDxfFileAsync(path);
     }
     /// <summary>Imports <paramref name="path"/> as a new unsaved drawing, asking for its unit when the file does not say.</summary>

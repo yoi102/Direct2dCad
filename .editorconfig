@@ -212,10 +212,10 @@ dotnet_naming_rule.camel_case_for_private_internal_fields.severity = warning
 dotnet_diagnostic.IDE1006.severity = warning
 
 # Written by tools/Direct2dCad.Avalonia.Generate; scripts/testing/Test-GeneratedViews.ps1 keeps them equal to its output.
-[Direct2dCad.Avalonia/Views/Generated/**.cs]
+[Direct2dCad.Avalonia.UI/Views/Generated/**.cs]
 dotnet_diagnostic.IDE0055.severity = none
 
-[Direct2dCad.Avalonia/{CadIconData,CadEnumLabelData,EnumValues,GeneratedViews}.cs]
+[Direct2dCad.Avalonia.UI/{CadIconData,CadEnumLabelData,EnumValues,GeneratedViews}.cs]
 dotnet_diagnostic.IDE0055.severity = none
 
 # Test projects have not had their formatting pass yet: these rules stay suggestions there.

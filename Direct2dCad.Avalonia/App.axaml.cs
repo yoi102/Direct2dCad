@@ -2,8 +2,11 @@ using AvalonDock.Core;
 using AvalonDock.Mvvm;
 using CommunityToolkit.Mvvm.DependencyInjection;
 using Direct2dCad.Application.Platform;
+using Direct2dCad.Avalonia.Controls;
 using Direct2dCad.Avalonia.Services;
 using Direct2dCad.Desktop;
+using Direct2dCad.Rendering;
+using Direct2dCad.Rendering.Skia;
 using Direct2dCad.ViewModels;
 using Direct2dCad.ViewModels.Services.Platform;
 using Direct2dCad.ViewModels.Services.Platform.Notifications;
@@ -28,6 +31,10 @@ public partial class App : global::Avalonia.Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            Direct2DCanvasPresenter.Register();
+            WindowsHighContrast.Install();
+            CadPlatformHooks.ClipboardHasAttachment = ClipboardTextService.HasAttachment;
+            var useSkiaRenderer = desktop.Args?.Any(a => string.Equals(a, "--renderer=skia", StringComparison.OrdinalIgnoreCase)) == true;
             var services = new ServiceCollection();
             var settings = SettingsPath.Location;
             services.AddDirect2dCadDesktop(new CadDesktopHostOptions
@@ -42,7 +49,12 @@ public partial class App : global::Avalonia.Application
                 ToolboxSettingsFallbackPath = settings.IsOverridden ? null : SettingsPath.WpfSettingsPath("toolbox-settings.json"),
                 AiSettingsFallbackPath = settings.IsOverridden ? null : SettingsPath.WpfAiSettingsPath,
             });
+            if (useSkiaRenderer)
+                services.AddSingleton<ICadRenderSessionFactory, SkiaCadRenderSessionFactory>();
             services.AddSingleton<IMainWindowAccessor>(_mainWindow);
+            services.AddSingleton<ICadHostAccessor>(_mainWindow);
+            services.AddSingleton<ICadCloudStorageStore, DesktopCloudStorageStore>();
+            services.AddSingleton<CloudWorkspaceService>();
             services.AddSingleton<IApplicationCultureService, CultureService>();
             services.AddSingleton<IApplicationThemeService, ThemeService>();
             services.AddSingleton<IFileDialogService, FileDialogs>();
@@ -67,13 +79,18 @@ public partial class App : global::Avalonia.Application
             services.AddSingleton<SideToggleManager>();
             _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
             Ioc.Default.ConfigureServices(_services);
+            var cloud = _services.GetRequiredService<CloudWorkspaceService>();
             var window = new MainWindow(
                 _services.GetRequiredService<MainViewModel>(),
                 _services.GetRequiredService<SnackbarService>(),
                 _services.GetRequiredService<IToolboxLayoutSettingsStore>(),
-                _services.GetRequiredService<IDialogService>());
+                _services.GetRequiredService<IDialogService>(),
+                cloud);
             _mainWindow.Attach(window);
             desktop.MainWindow = window;
+            var isSmokeRun = desktop.Args?.Any(a => a is "--smoke-test" or "--smoke-test-headless") == true;
+            if (!isSmokeRun)
+                window.Opened += (_, _) => _ = cloud.TryRestoreSessionAsync();
             window.Opened += async (_, _) =>
             {
                 try { await CadDesktopServices.StartMcpAsync(_services, desktop.Args ?? []); }

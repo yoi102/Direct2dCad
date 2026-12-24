@@ -1,0 +1,64 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <TargetFramework>net11.0-browser</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WasmMainJSPath>wwwroot\main.js</WasmMainJSPath>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <!-- Load full ICU data so runtime en-US / ja-JP / zh-CN switching works regardless of browser locale. -->
+    <BlazorWebAssemblyLoadAllGlobalizationData>true</BlazorWebAssemblyLoadAllGlobalizationData>
+    <!-- Fast interpreter loop in Debug; full high-performance Mono AOT in Release publish. -->
+    <RunAOTCompilation Condition="'$(Configuration)' == 'Release'">true</RunAOTCompilation>
+    <WasmBuildNative Condition="'$(Configuration)' == 'Release'">true</WasmBuildNative>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Browser" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="PrintSharp.Fonts.NotoSansCjk" GeneratePathProperty="true" IncludeAssets="none" />
+  </ItemGroup>
+
+  <!-- Stage NotoSansCJK-Regular.otf into an intermediate ContentRoot and register it as a first-class
+       StaticWebAsset so WasmAppHost (dotnet run), dotnet publish, and Direct2dCad.Server all serve
+       /fonts/NotoSansCJK-Regular.otf with HTTP 200 without committing a 16 MB binary to git. -->
+  <PropertyGroup>
+    <ResolveCoreStaticWebAssetsDependsOn>$(ResolveCoreStaticWebAssetsDependsOn);StageBrowserCjkFontStaticAsset</ResolveCoreStaticWebAssetsDependsOn>
+  </PropertyGroup>
+
+  <Target Name="StageBrowserCjkFontStaticAsset"
+          Condition="'$(PkgPrintSharp_Fonts_NotoSansCjk)' != '' and Exists('$(PkgPrintSharp_Fonts_NotoSansCjk)\contentFiles\any\any\Fonts\NotoSansCJKjp-Regular.otf')">
+    <PropertyGroup>
+      <_CjkStaticRoot>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)cjk-static-assets\'))</_CjkStaticRoot>
+      <_CjkStaticFile>$(_CjkStaticRoot)fonts\NotoSansCJK-Regular.otf</_CjkStaticFile>
+    </PropertyGroup>
+    <Copy SourceFiles="$(PkgPrintSharp_Fonts_NotoSansCjk)\contentFiles\any\any\Fonts\NotoSansCJKjp-Regular.otf"
+          DestinationFiles="$(_CjkStaticFile)"
+          SkipUnchangedFiles="true" />
+    <DefineStaticWebAssets CandidateAssets="$(_CjkStaticFile)"
+                           SourceId="$(PackageId)"
+                           SourceType="Computed"
+                           ContentRoot="$(_CjkStaticRoot)"
+                           BasePath="$(StaticWebAssetBasePath)"
+                           AssetKind="All"
+                           AssetMode="All"
+                           CopyToOutputDirectory="PreserveNewest"
+                           CopyToPublishDirectory="PreserveNewest">
+      <Output TaskParameter="Assets" ItemName="_CjkStaticWebAsset" />
+    </DefineStaticWebAssets>
+    <DefineStaticWebAssetEndpoints CandidateAssets="@(_CjkStaticWebAsset)"
+                                   ContentTypeMappings="@(StaticWebAssetContentTypeMapping)">
+      <Output TaskParameter="Endpoints" ItemName="StaticWebAssetEndpoint" />
+    </DefineStaticWebAssetEndpoints>
+    <ItemGroup>
+      <StaticWebAsset Include="@(_CjkStaticWebAsset)" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Direct2dCad.Avalonia.UI\Direct2dCad.Avalonia.UI.csproj" />
+    <ProjectReference Include="..\Direct2dCad.Rendering.Skia\Direct2dCad.Rendering.Skia.csproj" />
+    <ProjectReference Include="..\Direct2dCad.ViewModels\Direct2dCad.ViewModels.csproj" />
+    <ProjectReference Include="..\Direct2dCad.AI.LmStudio\Direct2dCad.AI.LmStudio.csproj" />
+  </ItemGroup>
+</Project>

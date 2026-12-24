@@ -37,8 +37,8 @@ try {
     & dotnet run --project $project -c $Configuration -- $repositoryPath --output $output
     if ($LASTEXITCODE -ne 0) { throw "Generated views: the generator failed with exit code $LASTEXITCODE." }
 
-    $committedRoot = Join-Path $repositoryPath 'Direct2dCad.Avalonia'
-    $generatedRoot = Join-Path $output 'Direct2dCad.Avalonia'
+    $committedRoot = Join-Path $repositoryPath 'Direct2dCad.Avalonia.UI'
+    $generatedRoot = Join-Path $output 'Direct2dCad.Avalonia.UI'
     $committed = Get-RelativeFiles $committedRoot
     $generated = Get-RelativeFiles $generatedRoot
     $failures = [System.Collections.Generic.List[string]]::new()

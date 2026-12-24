@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Platforms>AnyCPU;x64</Platforms>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PrintSharp.Fonts.NotoSansCjk" GeneratePathProperty="true" IncludeAssets="none" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(PkgPrintSharp_Fonts_NotoSansCjk)' != '' and Exists('$(PkgPrintSharp_Fonts_NotoSansCjk)\contentFiles\any\any\Fonts\NotoSansCJKjp-Regular.otf')">
+    <Content Include="$(PkgPrintSharp_Fonts_NotoSansCjk)\contentFiles\any\any\Fonts\NotoSansCJKjp-Regular.otf"
+             Link="Fonts\NotoSansCJK-Regular.otf"
+             CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Direct2dCad.Commands\Direct2dCad.Commands.csproj" />
+    <ProjectReference Include="..\Direct2dCad.Rendering.Skia\Direct2dCad.Rendering.Skia.csproj" />
+  </ItemGroup>
+
+</Project>

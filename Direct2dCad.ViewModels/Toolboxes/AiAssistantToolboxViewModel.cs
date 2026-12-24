@@ -223,9 +223,9 @@ public partial class AiAssistantToolboxViewModel : CadToolboxViewModelBase, IDis
     private bool CanOpenSettings() => !IsBusy;
 
     [RelayCommand(CanExecute = nameof(CanManageImages))]
-    private void AddFileFromFile()
+    private async Task AddFileFromFileAsync()
     {
-        AttachFile(_fileDialogService.OpenFile());
+        AttachFile(await _fileDialogService.OpenFileAsync());
     }
 
     public void AttachFile(string? filePath)

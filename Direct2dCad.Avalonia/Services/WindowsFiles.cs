@@ -6,7 +6,7 @@ using global::Avalonia.Input.Platform;
 
 namespace Direct2dCad.Avalonia.Services;
 
-internal sealed partial class FileDialogs(IMainWindowAccessor windows) : IFileDialogService
+internal sealed partial class FileDialogs(IMainWindowAccessor windows, CloudWorkspaceService cloud) : IFileDialogService
 {
     public string? SaveAsD2cad(string name) => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Drawing, CadFileDialogFilters.AllFiles), name, true, "d2cad");
     public string? ChooseCompatibleCopyPath(string name) => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Drawing), name, true, "d2cad", overwritePrompt: false);
@@ -18,6 +18,13 @@ internal sealed partial class FileDialogs(IMainWindowAccessor windows) : IFileDi
     public string? ExportSvgFile(string name) => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Svg), name, true, "svg", overwritePrompt: false);
     public string? ExportPdfFile(string name) => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Pdf), name, true, "pdf", overwritePrompt: false);
     public string? ExportPngFile(string name) => Choose(CadFileDialogFilters.ToWin32Filter(CadFileDialogFilters.Png), name, true, "png", overwritePrompt: false);
+
+    public Task NotifyFileWrittenAsync(
+        string filePath,
+        string suggestedFileName,
+        string mimeType,
+        CancellationToken cancellationToken = default) =>
+        cloud.TrySyncSavedFileAsync(filePath, cancellationToken);
     private string? Choose(string filter, string name, bool save, string extension = "", bool overwritePrompt = true)
     {
         const int maxFileChars = 32768;

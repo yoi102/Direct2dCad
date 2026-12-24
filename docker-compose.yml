@@ -1,0 +1,39 @@
+services:
+  # Default personal/intranet all-in-one deployment (SQLite + local content-addressed blob storage + WebAssembly client)
+  direct2dcad-cloud:
+    build:
+      context: .
+      dockerfile: Direct2dCad.Server/Dockerfile
+    ports:
+      - "5290:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      CadCloud__DatabaseProvider: Sqlite
+      CadCloud__ConnectionString: "Data Source=/data/direct2dcad-cloud.db"
+      CadCloud__BlobStorageRoot: "/data/blobs"
+      CadCloud__StaticWebRoot: "/app/wwwroot"
+      CadCloud__AllowSelfRegistration: "true"
+      # Set a strong secret in production:
+      # CadCloud__JwtSigningKey: "replace-with-32-plus-char-random-secret"
+    volumes:
+      - cad_cloud_data:/data
+    restart: unless-stopped
+
+  # Optional PostgreSQL database for commercial/multi-tenant SaaS deployments:
+  #   docker compose --profile postgres up -d
+  postgres:
+    image: postgres:17-alpine
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_DB: direct2dcad
+      POSTGRES_USER: direct2dcad
+      POSTGRES_PASSWORD: change_me_in_production
+    ports:
+      - "5432:5432"
+    volumes:
+      - cad_pg_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+volumes:
+  cad_cloud_data:
+  cad_pg_data:

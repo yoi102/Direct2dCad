@@ -149,7 +149,7 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         var fileName = string.IsNullOrWhiteSpace(CadDocumentViewModel.CadEditor.Document.Name)
             ? "Untitled.d2cad"
             : $"{CadDocumentViewModel.CadEditor.Document.Name}.d2cad";
-        var selectedFileName = _fileDialogService.SaveAsD2cad(fileName);
+        var selectedFileName = await _fileDialogService.SaveAsD2cadAsync(fileName);
         if (selectedFileName is null)
             return false;
 
@@ -552,7 +552,7 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
         var fileName = string.IsNullOrWhiteSpace(CadDocumentViewModel.CadEditor.Document.Name)
                   ? "Untitled.d2cad"
                   : $"{CadDocumentViewModel.CadEditor.Document.Name}.d2cad";
-        var selectedFileName = _fileDialogService.SaveAsD2cad(fileName);
+        var selectedFileName = await _fileDialogService.SaveAsD2cadAsync(fileName);
         if (selectedFileName is null)
             return false;
 
@@ -565,7 +565,7 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
 
     private async Task<bool> SaveCompatibleCopyCoreAsync()
     {
-        var target = _fileDialogService.ChooseCompatibleCopyPath(DocumentName + ".compatible.d2cad");
+        var target = await _fileDialogService.ChooseCompatibleCopyPathAsync(DocumentName + ".compatible.d2cad");
         if (target is null) return false;
         if (!string.IsNullOrWhiteSpace(CurrentFilePath)
             && string.Equals(Path.GetFullPath(target), Path.GetFullPath(CurrentFilePath), StringComparison.OrdinalIgnoreCase))
@@ -789,6 +789,14 @@ public partial class EditorTabViewModel : CadObservableDocument, IEditorTabDocum
                     : _saveSession.SaveAsync(filePath, OnCommitted, cancellationToken: token, overwriteAuthorization: authorization,
                         allowImplicitSamePathOverwrite: allowImplicitSamePathOverwrite), cancellationToken);
                 if (saved && !IsModified) await RemoveRecoveryCopiesAsync(saved: true);
+                if (saved && !string.IsNullOrWhiteSpace(CurrentFilePath))
+                {
+                    await _fileDialogService.NotifyFileWrittenAsync(
+                        CurrentFilePath,
+                        Path.GetFileName(CurrentFilePath),
+                        "application/octet-stream",
+                        cancellationToken);
+                }
                 return saved;
             }
             catch (CadFileConflictException conflict) when (interactiveConflict)

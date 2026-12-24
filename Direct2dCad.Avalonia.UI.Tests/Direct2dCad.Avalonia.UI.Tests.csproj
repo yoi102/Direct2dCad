@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Platforms>AnyCPU;x64</Platforms>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="Avalonia.Headless" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="PrintSharp.Fonts.NotoSansCjk" GeneratePathProperty="true" IncludeAssets="none" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(PkgPrintSharp_Fonts_NotoSansCjk)' != '' and Exists('$(PkgPrintSharp_Fonts_NotoSansCjk)\contentFiles\any\any\Fonts\NotoSansCJKjp-Regular.otf')">
+    <Content Include="$(PkgPrintSharp_Fonts_NotoSansCjk)\contentFiles\any\any\Fonts\NotoSansCJKjp-Regular.otf"
+             Link="Fonts\NotoSansCJK-Regular.otf"
+             CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Direct2dCad.Avalonia.UI\Direct2dCad.Avalonia.UI.csproj" />
+    <ProjectReference Include="..\Direct2dCad.Cloud.Contracts\Direct2dCad.Cloud.Contracts.csproj" />
+    <ProjectReference Include="..\Direct2dCad.CommandLine\Direct2dCad.CommandLine.csproj" />
+    <ProjectReference Include="..\Direct2dCad.Rendering.Skia\Direct2dCad.Rendering.Skia.csproj" />
+    <ProjectReference Include="..\Direct2dCad.Server\Direct2dCad.Server.csproj" />
+    <ProjectReference Include="..\Direct2dCad.ViewModels\Direct2dCad.ViewModels.csproj" />
+  </ItemGroup>
+
+</Project>

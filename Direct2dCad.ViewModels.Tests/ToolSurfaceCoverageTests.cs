@@ -64,8 +64,8 @@ public sealed class ToolSurfaceCoverageTests
     {
         var expected = Modes(Read("Direct2dCad.wpf/Views/MainRibbonView.xaml"));
         Assert.Equal(expected, Modes(Read("Direct2dCad.wpf/Views/EditorTabView.xaml")));
-        Assert.Equal(expected, Modes(Read("Direct2dCad.Avalonia/Views/Generated/MainRibbonView.axaml")));
-        Assert.Equal(expected, Modes(Read("Direct2dCad.Avalonia/Views/Generated/EditorContextMenu.axaml")));
+        Assert.Equal(expected, Modes(Read("Direct2dCad.Avalonia.UI/Views/Generated/MainRibbonView.axaml")));
+        Assert.Equal(expected, Modes(Read("Direct2dCad.Avalonia.UI/Views/Generated/EditorContextMenu.axaml")));
         foreach (var name in expected)
         {
             Assert.True(Enum.TryParse<CadRadialMenuAction>(name, out var action), $"Missing radial action: {name}");
@@ -78,7 +78,7 @@ public sealed class ToolSurfaceCoverageTests
     [Fact]
     public void EveryRadialActionHasLocalizedLabelsAndClientIcons()
     {
-        var radialIcons = Read("Direct2dCad.Avalonia/Views/Generated/RadialIconResources.axaml");
+        var radialIcons = Read("Direct2dCad.Avalonia.UI/Views/Generated/RadialIconResources.axaml");
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var keys = radialIcons.Descendants().Attributes(x + "Key").Select(a => a.Value).ToHashSet();
         var wpfCatalog = File.ReadAllText(Path.Combine(Root(), "Direct2dCad.wpf/Controls/CadRadialMenuActionIcon.cs"));

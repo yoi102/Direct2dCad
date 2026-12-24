@@ -1,0 +1,81 @@
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #1f2023;
+  color: #e6e8ec;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Hiragino Sans", sans-serif;
+}
+
+#out {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.cad-splash {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 35%, #2b2e36 0%, #181a1f 100%);
+  z-index: 9999;
+}
+
+.cad-splash-card {
+  width: min(420px, 88vw);
+  padding: 28px 32px;
+  border-radius: 10px;
+  background: rgba(34, 37, 44, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+}
+
+.cad-splash-logo {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cad-badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #5b48c8;
+  color: #ffffff;
+}
+
+.cad-splash-sub {
+  margin-top: 10px;
+  font-size: 13px;
+  color: #a6adbb;
+}
+
+.cad-progress-track {
+  margin-top: 18px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.cad-progress-bar {
+  width: 35%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6750d6, #38bdf8);
+  animation: cad-indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes cad-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(310%); }
+}

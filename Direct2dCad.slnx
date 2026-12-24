@@ -39,6 +39,9 @@
     <Project Path="Direct2dCad.Rendering.Direct2D/Direct2dCad.Rendering.Direct2D.csproj">
       <Platform Solution="*|x64" Project="x64" />
     </Project>
+    <Project Path="Direct2dCad.Rendering.Skia/Direct2dCad.Rendering.Skia.csproj">
+      <Platform Solution="*|x64" Project="x64" />
+    </Project>
   </Folder>
   <Folder Name="/ai/">
     <Project Path="Direct2dCad.AI.Contracts/Direct2dCad.AI.Contracts.csproj">
@@ -77,13 +80,19 @@
     </Project>
   </Folder>
   <Folder Name="/clients/avalonia/">
+    <Project Path="Direct2dCad.Avalonia.UI/Direct2dCad.Avalonia.UI.csproj" />
     <Project Path="Direct2dCad.Avalonia/Direct2dCad.Avalonia.csproj" />
+    <Project Path="Direct2dCad.Browser/Direct2dCad.Browser.csproj" />
   </Folder>
   <Folder Name="/clients/wpf/">
     <Project Path="Direct2dCad.wpf.Controls/Direct2dCad.wpf.Controls.csproj">
       <Platform Solution="*|x64" Project="x64" />
     </Project>
     <Project Path="Direct2dCad.wpf/Direct2dCad.wpf.csproj" />
+  </Folder>
+  <Folder Name="/cloud/">
+    <Project Path="Direct2dCad.Cloud.Contracts/Direct2dCad.Cloud.Contracts.csproj" />
+    <Project Path="Direct2dCad.Server/Direct2dCad.Server.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />
@@ -100,6 +109,8 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="Direct2dCad.Application.Tests/Direct2dCad.Application.Tests.csproj" />
+    <Project Path="Direct2dCad.Avalonia.UI.Tests/Direct2dCad.Avalonia.UI.Tests.csproj" />
+    <Project Path="Direct2dCad.Browser.E2E.Tests/Direct2dCad.Browser.E2E.Tests.csproj" />
     <Project Path="Direct2dCad.Agent.Codex.Tests/Direct2dCad.Agent.Codex.Tests.csproj" />
     <Project Path="Direct2dCad.Agent.Tests/Direct2dCad.Agent.Tests.csproj" />
     <Project Path="Direct2dCad.AI.Tests/Direct2dCad.AI.Tests.csproj" />
@@ -112,6 +123,8 @@
     <Project Path="Direct2dCad.HitTesting.Tests/Direct2dCad.HitTesting.Tests.csproj" />
     <Project Path="Direct2dCad.Indexing.Tests/Direct2dCad.Indexing.Tests.csproj" />
     <Project Path="Direct2dCad.IO.Tests/Direct2dCad.IO.Tests.csproj" />
+    <Project Path="Direct2dCad.Rendering.Skia.Tests/Direct2dCad.Rendering.Skia.Tests.csproj" />
+    <Project Path="Direct2dCad.Server.Tests/Direct2dCad.Server.Tests.csproj" />
     <Project Path="Direct2dCad.Mcp.LaunchProbe/Direct2dCad.Mcp.LaunchProbe.csproj" />
     <Project Path="Direct2dCad.UiAutomation.Tests/Direct2dCad.UiAutomation.Tests.csproj" />
     <Project Path="Direct2dCad.ViewModels.Services.Tests/Direct2dCad.ViewModels.Services.Tests.csproj" />

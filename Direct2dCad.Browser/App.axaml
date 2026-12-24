@@ -1,0 +1,17 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:material="clr-namespace:Material.Styles.Themes;assembly=Material.Styles"
+             x:Class="Direct2dCad.Browser.App">
+  <Application.Resources>
+    <SolidColorBrush x:Key="DockTargetIndicatorBrush" Color="#3879B8" />
+    <x:Double x:Key="DockTargetSelectorSize">34</x:Double>
+    <x:Double x:Key="DockTargetSelectorGridMaxSize">122</x:Double>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme />
+    <StyleInclude Source="avares://Dock.Avalonia.Themes.Fluent/DockFluentTheme.axaml" />
+    <!-- Fluent provides ColorPicker and icon fallbacks; Material owns the core control themes. -->
+    <material:CustomMaterialTheme BaseTheme="Inherit" PrimaryColor="#673AB7" SecondaryColor="#9C27B0" />
+    <StyleInclude Source="avares://Direct2dCad.Avalonia.UI/AppStyles.axaml" />
+  </Application.Styles>
+</Application>

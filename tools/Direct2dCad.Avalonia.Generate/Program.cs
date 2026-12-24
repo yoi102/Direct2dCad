@@ -15,8 +15,8 @@ var repo = Path.GetFullPath(args.Length > 0 && !args[0].StartsWith("--", StringC
 var outputOption = Array.IndexOf(args, "--output");
 var outputRoot = outputOption >= 0 && outputOption + 1 < args.Length ? Path.GetFullPath(args[outputOption + 1]) : repo;
 if (!File.Exists(Path.Combine(repo, "Direct2dCad.slnx"))) throw new DirectoryNotFoundException("Not a Direct2dCad checkout: " + repo);
-var hostSource = Path.Combine(repo, "Direct2dCad.Avalonia");
-var client = Path.Combine(outputRoot, "Direct2dCad.Avalonia");
+var hostSource = Path.Combine(repo, "Direct2dCad.Avalonia.UI");
+var client = Path.Combine(outputRoot, "Direct2dCad.Avalonia.UI");
 Directory.CreateDirectory(Path.Combine(client, "Views", "Generated"));
 var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 void Write(string path, string text)
@@ -845,7 +845,7 @@ string RibbonNode(XElement node)
         var body = icon.Length > 0 ? icon : $"<TextBlock Text=\"{E(label)}\" TextWrapping=\"Wrap\" FontSize=\"10\" MaxWidth=\"72\" />";
         if (size == 80)
             body =
-                $"<StackPanel Spacing=\"5\" HorizontalAlignment=\"Center\">{body}<StackPanel Orientation=\"Horizontal\" HorizontalAlignment=\"Center\" Spacing=\"2\"><TextBlock Text=\"{E(label)}\" FontSize=\"11\" TextWrapping=\"Wrap\" TextAlignment=\"Center\" MaxWidth=\"72\" HorizontalAlignment=\"Center\" />" + (menu is null ? "" : "<TextBlock Text=\"▾\" />") + "</StackPanel></StackPanel>";
+                $"<StackPanel Spacing=\"5\" HorizontalAlignment=\"Center\">{body}<StackPanel Orientation=\"Horizontal\" HorizontalAlignment=\"Center\" Spacing=\"2\"><TextBlock Text=\"{E(label)}\" FontSize=\"11\" TextWrapping=\"Wrap\" TextAlignment=\"Center\" MaxWidth=\"72\" HorizontalAlignment=\"Center\" />" + (menu is null ? "" : "<TextBlock Text=\"▼\" FontSize=\"8\" VerticalAlignment=\"Center\" />") + "</StackPanel></StackPanel>";
         var flyout = menu is null
             ? ""
             : $"<Button.Flyout><MenuFlyout Placement=\"Bottom\">{string.Join("\n", menu.Elements().Select(item => MenuNode(item, typeof(MainViewModel))))}</MenuFlyout></Button.Flyout>";

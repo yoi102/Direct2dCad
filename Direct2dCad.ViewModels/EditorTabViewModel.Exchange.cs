@@ -18,10 +18,10 @@ namespace Direct2dCad.ViewModels;
 public partial class EditorTabViewModel
 {
     private async Task<(string Path, CadFileRevision Expected)?> ResolveExportDestinationAsync(
-        Func<string, string?> pickPath,
+        Func<string, Task<string?>> pickPath,
         string suggestedName)
     {
-        var path = pickPath(suggestedName);
+        var path = await pickPath(suggestedName);
         if (path is null)
             return null;
 
@@ -43,7 +43,7 @@ public partial class EditorTabViewModel
             if (choice == CadFileConflictChoice.Overwrite)
                 return (path, expected);
 
-            path = pickPath(suggestedName);
+            path = await pickPath(suggestedName);
             if (path is null)
                 return null;
         }
@@ -75,7 +75,7 @@ public partial class EditorTabViewModel
         try
         {
             var resolved = await ResolveExportDestinationAsync(
-                _fileDialogService.ChooseCompatibleCopyPath,
+                _fileDialogService.ChooseCompatibleCopyPathAsync,
                 DocumentName + "-compressed");
             if (resolved is null)
                 return;
@@ -87,6 +87,7 @@ public partial class EditorTabViewModel
                     () => !_disposed && ReferenceEquals(editor, CadDocumentViewModel.CadEditor) && version == editor.DocumentChangeVersion,
                     async c => await Task.Delay(1, c))
                 { ExpectedDestination = expected, UpdateOrigin = false }, ct));
+            await _fileDialogService.NotifyFileWrittenAsync(path, Path.GetFileName(path), "application/octet-stream");
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -99,7 +100,7 @@ public partial class EditorTabViewModel
     [RelayCommand]
     private async Task ExportDxfAsync()
     {
-        var path = _fileDialogService.ExportDxfFile(DocumentName);
+        var path = await _fileDialogService.ExportDxfFileAsync(DocumentName);
         if (path is null)
             return;
         try
@@ -123,7 +124,7 @@ public partial class EditorTabViewModel
                     return;
                 if (choice == CadFileConflictChoice.Overwrite)
                     break;
-                path = _fileDialogService.ExportDxfFile(DocumentName);
+                path = await _fileDialogService.ExportDxfFileAsync(DocumentName);
                 if (path is null)
                     return;
                 if (!string.IsNullOrEmpty(CurrentFilePath)
@@ -134,6 +135,7 @@ public partial class EditorTabViewModel
             if (_disposed)
                 return;
             await Operation.RunAsync(CadUiText.Get("ExportDxf"), ct => storage.ExportAsync(snapshot, path, true, expected, ct));
+            await _fileDialogService.NotifyFileWrittenAsync(path, Path.GetFileName(path), "application/dxf");
             _snackbarService.Enqueue(string.Format(CultureInfo.CurrentCulture, CadUiText.Get("ExportedFormat"), Path.GetFileName(path)));
         }
         catch (OperationCanceledException) { }
@@ -145,7 +147,7 @@ public partial class EditorTabViewModel
     {
         try
         {
-            var resolved = await ResolveExportDestinationAsync(_fileDialogService.ExportSvgFile, DocumentName);
+            var resolved = await ResolveExportDestinationAsync(_fileDialogService.ExportSvgFileAsync, DocumentName);
             if (resolved is null)
                 return;
             var (path, expected) = resolved.Value;
@@ -155,6 +157,7 @@ public partial class EditorTabViewModel
                 return;
             var options = CreateSvgExportOptions();
             var report = await Operation.RunAsync(title, ct => new CadSvgExporter().ExportToFileAsync(snapshot, path, options, expected, ct));
+            await _fileDialogService.NotifyFileWrittenAsync(path, Path.GetFileName(path), "image/svg+xml");
             await ShowExportLossesAsync(report, title);
             _snackbarService.Enqueue(string.Format(CultureInfo.CurrentCulture, CadUiText.Get("ExportedFormat"), Path.GetFileName(path)));
         }
@@ -167,7 +170,7 @@ public partial class EditorTabViewModel
     {
         try
         {
-            var resolved = await ResolveExportDestinationAsync(_fileDialogService.ExportPdfFile, DocumentName);
+            var resolved = await ResolveExportDestinationAsync(_fileDialogService.ExportPdfFileAsync, DocumentName);
             if (resolved is null)
                 return;
             var (path, expected) = resolved.Value;
@@ -177,6 +180,7 @@ public partial class EditorTabViewModel
                 return;
             var options = CreatePdfExportOptions();
             var report = await Operation.RunAsync(title, ct => new CadPdfExporter().ExportToFileAsync(snapshot, path, options, expected, ct));
+            await _fileDialogService.NotifyFileWrittenAsync(path, Path.GetFileName(path), "application/pdf");
             await ShowExportLossesAsync(report, title);
             _snackbarService.Enqueue(string.Format(CultureInfo.CurrentCulture, CadUiText.Get("ExportedFormat"), Path.GetFileName(path)));
         }
@@ -191,7 +195,7 @@ public partial class EditorTabViewModel
         {
             if (_viewCaptureService is null)
                 throw new InvalidOperationException(CadUiText.Get("L10nErrorExportImageUnavailable"));
-            var resolved = await ResolveExportDestinationAsync(_fileDialogService.ExportPngFile, DocumentName);
+            var resolved = await ResolveExportDestinationAsync(_fileDialogService.ExportPngFileAsync, DocumentName);
             if (resolved is null)
                 return;
             var (path, expected) = resolved.Value;
@@ -208,6 +212,7 @@ public partial class EditorTabViewModel
                 var pngBytes = await _viewCaptureService.RenderHighResPngAsync(request, ct).ConfigureAwait(false);
                 await CadPngWriter.WriteFileAtomicallyAsync(path, pngBytes, expected, ct).ConfigureAwait(false);
             });
+            await _fileDialogService.NotifyFileWrittenAsync(path, Path.GetFileName(path), "image/png");
             _snackbarService.Enqueue(string.Format(CultureInfo.CurrentCulture, CadUiText.Get("ExportedFormat"), Path.GetFileName(path)));
         }
         catch (OperationCanceledException) { }
