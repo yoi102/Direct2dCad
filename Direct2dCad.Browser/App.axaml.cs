@@ -66,7 +66,8 @@ public partial class App : global::Avalonia.Application
             services.AddSingleton<CloudWorkspaceService>();
             services.AddSingleton<IApplicationCultureService, CultureService>();
             services.AddSingleton<IApplicationThemeService, ThemeService>();
-            services.AddSingleton<IFileDialogService, BrowserFileDialogService>();
+            services.AddSingleton<BrowserFileDialogService>();
+            services.AddSingleton<IFileDialogService>(sp => sp.GetRequiredService<BrowserFileDialogService>());
             services.AddSingleton<IFileLocationService, BrowserFileLocationService>();
             services.AddSingleton<IImageImportService, SkiaImageImportService>();
             services.AddSingleton<ICadViewCaptureService, SkiaViewCaptureService>();
@@ -93,6 +94,7 @@ public partial class App : global::Avalonia.Application
 
             var mainModel = _services.GetRequiredService<MainViewModel>();
             var cloud = _services.GetRequiredService<CloudWorkspaceService>();
+            var fileDialogs = _services.GetRequiredService<BrowserFileDialogService>();
             var mainView = new MainView(
                 mainModel,
                 _services.GetRequiredService<SnackbarService>(),
@@ -108,7 +110,8 @@ public partial class App : global::Avalonia.Application
                     TitleText = "Direct2dCad · Web",
                     LoadDockState = BrowserDockLayoutStore.Load,
                     SaveDockState = BrowserDockLayoutStore.Save,
-                    OpenCloudWorkspace = () => _ = cloud.OpenDialogAsync(mainModel)
+                    OpenCloudWorkspace = () => _ = cloud.OpenDialogAsync(mainModel),
+                    StageDroppedFileAsync = fileDialogs.StageDroppedFileAsync
                 });
             _host.AttachView(mainView);
             singleView.MainView = mainView;

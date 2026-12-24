@@ -28,6 +28,7 @@ internal sealed record MainViewHostOptions
     public Action<global::Avalonia.Point>? ShowApplicationMenu { get; init; }
     public Func<IReadOnlyList<global::Avalonia.Platform.Screen>>? GetScreens { get; init; }
     public Action? OpenCloudWorkspace { get; init; }
+    public Func<ICadDroppedFile, CancellationToken, Task<string?>>? StageDroppedFileAsync { get; init; }
 }
 
 public partial class MainView : UserControl

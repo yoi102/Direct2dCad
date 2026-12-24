@@ -5,10 +5,31 @@ using Avalonia.Media;
 using Avalonia.Media.Fonts;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
+using CommunityToolkit.Mvvm.DependencyInjection;
 using Material.Styles.Themes;
 using SkiaSharp;
 
 namespace Direct2dCad.Avalonia.UI.Tests;
+
+internal static class TestIoc
+{
+    private static readonly SwitchingServiceProvider Proxy = Register();
+
+    private static SwitchingServiceProvider Register()
+    {
+        var proxy = new SwitchingServiceProvider();
+        Ioc.Default.ConfigureServices(proxy);
+        return proxy;
+    }
+
+    public static void Use(IServiceProvider provider) => Proxy.Current = provider;
+
+    private sealed class SwitchingServiceProvider : IServiceProvider
+    {
+        public IServiceProvider? Current { get; set; }
+        public object? GetService(Type serviceType) => Current?.GetService(serviceType);
+    }
+}
 
 [CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class AvaloniaUiCollection : ICollectionFixture<AvaloniaHeadlessFixture>

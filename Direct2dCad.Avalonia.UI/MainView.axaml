@@ -8,6 +8,7 @@
              xmlns:controls="clr-namespace:Direct2dCad.Avalonia.Controls"
              xmlns:conv="using:Avalonia.Data.Converters"
              xmlns:chrome="using:Avalonia.Controls.Chrome"
+             Background="Transparent"
              x:Class="Direct2dCad.Avalonia.MainView" x:DataType="vm:MainViewModel" x:CompileBindings="True">
   <dialog:DialogHost x:Name="RootDialog" Identifier="Root" CloseOnClickAway="False">
     <Grid RowDefinitions="32,Auto,*,Auto">

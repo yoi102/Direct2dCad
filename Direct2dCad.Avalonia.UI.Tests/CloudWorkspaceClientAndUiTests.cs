@@ -233,15 +233,6 @@ public sealed class CloudWorkspaceClientAndUiTests(AvaloniaHeadlessFixture headl
             }
         });
 
-    private static readonly SwitchingServiceProvider SharedIocProxy = RegisterIocProxy();
-
-    private static SwitchingServiceProvider RegisterIocProxy()
-    {
-        var proxy = new SwitchingServiceProvider();
-        Ioc.Default.ConfigureServices(proxy);
-        return proxy;
-    }
-
     private static ServiceProvider BuildBrowserLikeServiceProvider(
         InProcessCloudServer backend,
         out CloudWorkspaceService cloud,
@@ -301,16 +292,10 @@ public sealed class CloudWorkspaceClientAndUiTests(AvaloniaHeadlessFixture headl
         services.AddSingleton<SideToggleManager>();
 
         var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-        SharedIocProxy.Current = provider;
+        TestIoc.Use(provider);
         cloud = provider.GetRequiredService<CloudWorkspaceService>();
         snackbar = provider.GetRequiredService<SnackbarService>();
         return provider;
-    }
-
-    private sealed class SwitchingServiceProvider : IServiceProvider
-    {
-        public IServiceProvider? Current { get; set; }
-        public object? GetService(Type serviceType) => Current?.GetService(serviceType);
     }
 
     private static async Task DrainUiAsync()

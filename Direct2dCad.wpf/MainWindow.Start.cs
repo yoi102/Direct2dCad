@@ -14,23 +14,31 @@ public partial class MainWindow
         WelcomePage.DataContext = welcome;
         AllowDrop = true;
         // Preview: text boxes and the canvas would otherwise claim the drag before the window sees it.
+        PreviewDragEnter += OnFileDragOver;
         PreviewDragOver += OnFileDragOver;
         PreviewDrop += OnFileDrop;
     }
 
     private void OnFileDragOver(object sender, DragEventArgs e)
     {
-        if (GetDroppedFiles(e.Data).Count == 0) return;
-        e.Effects = CanOpenDroppedFiles() ? DragDropEffects.Copy : DragDropEffects.None;
+        if (e.Data?.GetDataPresent(DataFormats.FileDrop) != true) return;
+        e.Effects = GetDroppedFiles(e.Data).Count > 0 && CanOpenDroppedFiles()
+            ? DragDropEffects.Copy
+            : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void OnFileDrop(object sender, DragEventArgs e)
     {
+        if (e.Data?.GetDataPresent(DataFormats.FileDrop) != true) return;
         var files = GetDroppedFiles(e.Data);
-        if (files.Count == 0) return;
         e.Handled = true;
-        if (!CanOpenDroppedFiles()) return;
+        if (files.Count == 0 || !CanOpenDroppedFiles())
+        {
+            e.Effects = DragDropEffects.None;
+            return;
+        }
+        e.Effects = DragDropEffects.Copy;
         Activate();
         // Let the drag source (Explorer) finish first; a DXF import may still ask for its unit.
         Dispatcher.InvokeAsync(async () =>

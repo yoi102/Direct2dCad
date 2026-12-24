@@ -51,6 +51,10 @@ public partial class MainWindow : Window
         });
         Content = _shell;
         RegisterShellNames();
+        global::Avalonia.Input.DragDrop.SetAllowDrop(this, true);
+        AddHandler(global::Avalonia.Input.DragDrop.DragEnterEvent, (_, e) => _shell.HandleFileDragOver(e), global::Avalonia.Interactivity.RoutingStrategies.Bubble);
+        AddHandler(global::Avalonia.Input.DragDrop.DragOverEvent, (_, e) => _shell.HandleFileDragOver(e), global::Avalonia.Interactivity.RoutingStrategies.Bubble);
+        AddHandler(global::Avalonia.Input.DragDrop.DropEvent, (_, e) => _shell.HandleFileDrop(e), global::Avalonia.Interactivity.RoutingStrategies.Bubble);
 
         Opened += (_, _) => _shell.OnHostOpened();
         Closing += OnClosing;

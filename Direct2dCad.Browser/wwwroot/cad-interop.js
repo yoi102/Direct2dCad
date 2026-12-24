@@ -35,6 +35,20 @@ export function installBrowserInputGuards() {
       e.preventDefault();
     }
   });
+
+  // Fallback guard so dropping a file outside the mounted Avalonia surface (e.g. over the splash screen)
+  // never navigates the tab away and discards unsaved work; Avalonia's own listener runs first on #out.
+  window.addEventListener('dragover', (e) => {
+    if (!e.defaultPrevented) {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+    }
+  });
+  window.addEventListener('drop', (e) => {
+    if (!e.defaultPrevented) {
+      e.preventDefault();
+    }
+  });
 }
 
 export function downloadFile(fileName, mimeType, bytes) {

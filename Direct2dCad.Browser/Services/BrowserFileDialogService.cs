@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using Direct2dCad.Avalonia;
 using Direct2dCad.Avalonia.Services;
 using Direct2dCad.ViewModels.Services.Platform;
 using global::Avalonia.Platform.Storage;
@@ -15,6 +16,7 @@ internal sealed class BrowserFileDialogService(ICadHostAccessor host, CloudWorks
     private static readonly string WorkspaceRoot = Path.Combine(Path.GetTempPath(), "direct2dcad-web");
     private static readonly string UploadsRoot = Path.Combine(WorkspaceRoot, "uploads");
     private static readonly string ExportsRoot = Path.Combine(WorkspaceRoot, "exports");
+    private const long MaximumStagedBytes = 600L * 1024 * 1024;
 
     public string? SaveAsD2cad(string fileName) => AllocateExportPath(fileName, ".d2cad");
     public string? ChooseCompatibleCopyPath(string fileName) => AllocateExportPath(fileName, ".d2cad");
@@ -54,6 +56,61 @@ internal sealed class BrowserFileDialogService(ICadHostAccessor host, CloudWorks
         BrowserInterop.DownloadFile(downloadName, mimeType, bytes);
     }
 
+    public Task<string?> StageDroppedFileAsync(ICadDroppedFile file, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        return StageStreamAsync(file.Name, file.OpenReadAsync, cancellationToken);
+    }
+
+    public Task<string?> StageStorageFileAsync(IStorageFile file, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        return StageStreamAsync(file.Name, file.OpenReadAsync, cancellationToken);
+    }
+
+    private static async Task<string?> StageStreamAsync(
+        string? fileName,
+        Func<Task<Stream>> openReadAsync,
+        CancellationToken cancellationToken)
+    {
+        var safeName = SanitizeFileName(fileName, "drawing.d2cad");
+        var folder = Path.Combine(UploadsRoot, Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder);
+        var target = Path.Combine(folder, safeName);
+
+        try
+        {
+            await using var source = await openReadAsync();
+            if (source.CanSeek && source.Length > MaximumStagedBytes)
+                throw new InvalidDataException("File exceeds the maximum supported size.");
+
+            await using var destination = File.Create(target);
+            var buffer = new byte[81920];
+            long totalRead = 0;
+            while (true)
+            {
+                var read = await source.ReadAsync(buffer, cancellationToken);
+                if (read == 0)
+                    break;
+                totalRead += read;
+                if (totalRead > MaximumStagedBytes)
+                    throw new InvalidDataException("File exceeds the maximum supported size.");
+                await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            }
+            return target;
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(target))
+                    File.Delete(target);
+            }
+            catch { /* Best-effort cleanup. */ }
+            throw;
+        }
+    }
+
     private async Task<string?> PickAndStageAsync(string title, FilePickerFileType filter)
     {
         var storage = host.TopLevel?.StorageProvider;
@@ -69,16 +126,8 @@ internal sealed class BrowserFileDialogService(ICadHostAccessor host, CloudWorks
         if (picked.Count == 0)
             return null;
 
-        var file = picked[0];
-        var safeName = SanitizeFileName(file.Name, "drawing.d2cad");
-        var folder = Path.Combine(UploadsRoot, Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(folder);
-        var target = Path.Combine(folder, safeName);
-
-        await using var source = await file.OpenReadAsync();
-        await using var destination = File.Create(target);
-        await source.CopyToAsync(destination);
-        return target;
+        using var file = picked[0];
+        return await StageStorageFileAsync(file);
     }
 
     private static string AllocateExportPath(string fileName, string extension)
@@ -98,9 +147,14 @@ internal sealed class BrowserFileDialogService(ICadHostAccessor host, CloudWorks
 
     private static string SanitizeFileName(string? name, string fallback)
     {
-        var raw = string.IsNullOrWhiteSpace(name) ? fallback : Path.GetFileName(name.Trim());
+        var trimmed = name?.Trim() ?? string.Empty;
+        var lastSep = trimmed.LastIndexOfAny(['/', '\\']);
+        var raw = lastSep >= 0 ? trimmed[(lastSep + 1)..] : trimmed;
+        if (string.IsNullOrWhiteSpace(raw) || raw is "." or "..")
+            return fallback;
         foreach (var invalid in Path.GetInvalidFileNameChars())
             raw = raw.Replace(invalid, '_');
-        return string.IsNullOrWhiteSpace(raw) ? fallback : raw;
+        raw = raw.Replace(':', '_');
+        return string.IsNullOrWhiteSpace(raw) || raw is "." or ".." ? fallback : raw;
     }
 }
