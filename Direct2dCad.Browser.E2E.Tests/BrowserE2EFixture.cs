@@ -28,15 +28,26 @@ internal sealed class BrowserE2EFixture : IAsyncDisposable
         Directory.CreateDirectory(_tempRoot);
     }
 
+    private static string BuildConfiguration =>
+#if DEBUG
+        "Debug";
+#else
+        "Release";
+#endif
+
     public async Task StartAsync()
     {
         var repoRoot = FindRepoRoot();
+        var configuration = BuildConfiguration;
         var serverPort = AllocateFreePort();
         ServerUrl = $"http://127.0.0.1:{serverPort}";
 
+        var serverBuiltDll = Path.Combine(repoRoot, "Direct2dCad.Server", "bin", configuration, "net11.0", "Direct2dCad.Server.dll");
+        var serverNoBuild = File.Exists(serverBuiltDll) ? " --no-build" : string.Empty;
+
         _serverProcess = StartProcess(
             repoRoot,
-            $"run --project \"Direct2dCad.Server/Direct2dCad.Server.csproj\" --no-build --no-launch-profile --urls {ServerUrl}",
+            $"run --project \"Direct2dCad.Server/Direct2dCad.Server.csproj\" -c {configuration}{serverNoBuild} --no-launch-profile --urls {ServerUrl}",
             new Dictionary<string, string>
             {
                 ["CadCloud__DatabaseProvider"] = "Sqlite",
@@ -48,10 +59,12 @@ internal sealed class BrowserE2EFixture : IAsyncDisposable
             _serverLogs,
             onLine: null);
 
+        var browserRuntimeConfig = Path.Combine(repoRoot, "Direct2dCad.Browser", "bin", configuration, "net11.0-browser", "Direct2dCad.Browser.runtimeconfig.json");
+        var browserNoBuild = File.Exists(browserRuntimeConfig) ? " --no-build" : string.Empty;
         var browserUrlReady = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         _browserHostProcess = StartProcess(
             repoRoot,
-            "run --project \"Direct2dCad.Browser/Direct2dCad.Browser.csproj\" --no-build --no-launch-profile",
+            $"run --project \"Direct2dCad.Browser/Direct2dCad.Browser.csproj\" -c {configuration}{browserNoBuild} --no-launch-profile",
             extraEnv: null,
             _browserLogs,
             onLine: line =>
@@ -60,12 +73,32 @@ internal sealed class BrowserE2EFixture : IAsyncDisposable
                 if (m.Success)
                     browserUrlReady.TrySetResult(m.Groups[1].Value.TrimEnd('/'));
             });
+        _browserHostProcess.EnableRaisingEvents = true;
+        _browserHostProcess.Exited += (_, _) =>
+        {
+            browserUrlReady.TrySetException(new InvalidOperationException(
+                $"Direct2dCad.Browser exited unexpectedly with code {_browserHostProcess.ExitCode}.\n{string.Join('\n', _browserLogs.TakeLast(25))}"));
+        };
+        if (_browserHostProcess.HasExited)
+        {
+            throw new InvalidOperationException(
+                $"Direct2dCad.Browser exited unexpectedly with code {_browserHostProcess.ExitCode}.\n{string.Join('\n', _browserLogs.TakeLast(25))}");
+        }
 
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
         await WaitUntilHealthyAsync(http, $"{ServerUrl}/healthz", _serverProcess, "Direct2dCad.Server", _serverLogs);
 
-        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-        BrowserUrl = await browserUrlReady.Task.WaitAsync(timeoutCts.Token);
+        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try
+        {
+            BrowserUrl = await browserUrlReady.Task.WaitAsync(timeoutCts.Token);
+        }
+        catch (OperationCanceledException ex) when (timeoutCts.IsCancellationRequested)
+        {
+            throw new TimeoutException(
+                $"Timed out waiting for Direct2dCad.Browser App url.\n{string.Join('\n', _browserLogs.TakeLast(25))}",
+                ex);
+        }
         await WaitUntilHealthyAsync(http, $"{BrowserUrl}/", _browserHostProcess, "Direct2dCad.Browser", _browserLogs);
 
         _playwright = await Playwright.CreateAsync();
