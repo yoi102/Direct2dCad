@@ -40,6 +40,10 @@ export const CadCanvasView = React.forwardRef<CadCanvasHandle, CadCanvasViewProp
         onContextMenuRequested: (req) => callbacksRef.current.onContextMenuRequested?.(req),
         onOpenLayerManager: () => callbacksRef.current.onOpenLayerManager?.(),
         onOpenArrayModal: () => callbacksRef.current.onOpenArrayModal?.(),
+        onOpenBlockLibrary: () => callbacksRef.current.onOpenBlockLibrary?.(),
+        onOpenAiPanel: () => callbacksRef.current.onOpenAiPanel?.(),
+        onLocalScenePatch: (op, upserted, deleted, layers) =>
+          callbacksRef.current.onLocalScenePatch?.(op, upserted, deleted, layers),
       });
       engine.setDarkTheme(darkTheme);
       engineRef.current = engine;

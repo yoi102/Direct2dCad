@@ -2,6 +2,8 @@ export type WorkspaceRole = 'Viewer' | 'Editor' | 'Owner';
 export type WorkspacePlanTier = 'Free' | 'Pro' | 'Team' | 'Enterprise';
 export type CloudExportFormat = 'd2cad' | 'pdf' | 'svg' | 'dxf' | 'png';
 
+export type CadFillPattern = 'none' | 'solid' | 'diagonal' | 'cross' | 'horizontal' | 'vertical';
+
 export type CadLineType = 'continuous' | 'dashed' | 'center' | 'dotted';
 
 export interface ServerCapabilitiesDto {
@@ -252,6 +254,7 @@ export type CadEntityKind =
   | 'ellipse'
   | 'text'
   | 'dimension'
+  | 'spline'
   | 'curve';
 
 export interface CadSceneEntityDto {
@@ -294,6 +297,11 @@ export interface CadSceneEntityDto {
   segments?: CadSceneSegmentDto[];
   readOnlyGeometry?: boolean;
   lineType?: CadLineType;
+  fillPattern?: CadFillPattern;
+  fillColorHex?: string;
+  fillOpacity?: number;
+  blockName?: string;
+  zIndex?: number;
 }
 
 export interface CadSceneDocumentDto {
@@ -351,4 +359,132 @@ export interface CloudApiErrorDto {
   message: string;
   currentVersion?: number | null;
   activeLock?: DrawingLockDto | null;
+}
+
+export interface DrawingScenePatchEvent {
+  workspaceId: string;
+  drawingId: string;
+  actorUserId: string;
+  actorName: string;
+  op: string;
+  upsertedEntities?: CadSceneEntityDto[] | null;
+  deletedEntityIds?: number[] | null;
+  layers?: CadSceneLayerDto[] | null;
+}
+
+export interface DeletedDrawingSummaryDto {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description?: string | null;
+  currentVersion: number;
+  entityCount: number;
+  sizeBytes: number;
+  deletedAtUtc: string;
+  purgeAtUtc: string;
+  deletedByName: string;
+}
+
+export interface ForgotPasswordResponse {
+  sent: boolean;
+  devResetToken?: string | null;
+}
+
+export interface CheckoutSessionDto {
+  sessionId: string;
+  checkoutUrl: string;
+  targetPlan: WorkspacePlanTier;
+  currency: string;
+  amountCents: number;
+  simulatedMode: boolean;
+}
+
+export interface BillingEventDto {
+  id: string;
+  eventType: string;
+  planTier: WorkspacePlanTier;
+  amountCents: number;
+  currency: string;
+  status: string;
+  summary: string;
+  createdAtUtc: string;
+}
+
+export interface WorkspaceAiSettingsDto {
+  provider: string;
+  endpoint: string;
+  model: string;
+  hasApiKey: boolean;
+  maskedApiKey?: string | null;
+  dailyUsed: number;
+  dailyLimit: number;
+  visionSupported: boolean;
+}
+
+export interface CadAiChatTurnDto {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface CadAiToolReceiptDto {
+  tool: string;
+  summary: string;
+  succeeded: boolean;
+}
+
+export interface CadAiChatResponse {
+  reply: string;
+  providerUsed: string;
+  modelUsed: string;
+  toolReceipts: CadAiToolReceiptDto[];
+  addedLayers: CadSceneLayerDto[];
+  addedEntities: CadSceneEntityDto[];
+  updatedEntities: CadSceneEntityDto[];
+  deletedEntityIds: number[];
+  dailyUsed: number;
+  dailyLimit: number;
+}
+
+export interface CadAuditIssueDto {
+  id: string;
+  code: string;
+  severity: 'error' | 'warning' | 'info';
+  title: string;
+  description: string;
+  worldX?: number | null;
+  worldY?: number | null;
+  affectedEntityIds: number[];
+  autoFixable: boolean;
+}
+
+export interface CadAuditResponse {
+  score: number;
+  issueCount: number;
+  issues: CadAuditIssueDto[];
+  summary: string;
+}
+
+export interface CadBomLayerRowDto {
+  layerName: string;
+  entityCount: number;
+  totalLength: number;
+  totalArea: number;
+}
+
+export interface CadBomHoleGroupDto {
+  diameter: number;
+  count: number;
+  layerName: string;
+}
+
+export interface CadBomResponse {
+  totalEntities: number;
+  totalLength: number;
+  totalArea: number;
+  envelopeWidth: number;
+  envelopeHeight: number;
+  byLayer: CadBomLayerRowDto[];
+  holeSchedule: CadBomHoleGroupDto[];
+  csv: string;
+  markdown: string;
 }

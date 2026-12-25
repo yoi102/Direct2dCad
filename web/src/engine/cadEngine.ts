@@ -1,10 +1,13 @@
 import type {
+  CadAuditIssueDto,
+  CadFillPattern,
   CadSceneBoundsDto,
   CadSceneEntityDto,
   CadSceneLayerDto,
   CadScenePointDto,
   DrawingCommentDto,
   DrawingPresenceDto,
+  DrawingScenePatchEvent,
 } from '../types/api';
 import {
   applyEntityGripDrag,
@@ -33,14 +36,20 @@ export type CadTool =
   | 'select'
   | 'line'
   | 'polyline'
+  | 'spline'
   | 'rectangle'
   | 'circle'
   | 'arc'
   | 'ellipse'
   | 'polygon'
+  | 'hatch'
   | 'text'
   | 'dimension'
+  | 'dimradius'
+  | 'dimdiameter'
+  | 'dimangular'
   | 'measure'
+  | 'area'
   | 'move'
   | 'copy'
   | 'rotate'
@@ -53,6 +62,12 @@ export type CadTool =
   | 'chamfer'
   | 'matchprop'
   | 'comment';
+
+export interface CadBlockDef {
+  name: string;
+  entities: CadSceneEntityDto[];
+  createdAt: string;
+}
 
 export type SnapKind =
   | 'none'
@@ -123,8 +138,11 @@ export interface EngineStatusSnapshot {
   isLayerIsolated: boolean;
   dynamicInputEnabled: boolean;
   orthoEnabled: boolean;
+  polarEnabled: boolean;
+  polarIncrementDeg: number;
   snapEnabled: boolean;
   gridVisible: boolean;
+  hasClipboard: boolean;
 }
 
 export interface EngineCallbacks {
@@ -142,6 +160,14 @@ export interface EngineCallbacks {
   onContextMenuRequested?: (req: CanvasContextMenuRequest) => void;
   onOpenLayerManager?: () => void;
   onOpenArrayModal?: () => void;
+  onOpenBlockLibrary?: () => void;
+  onOpenAiPanel?: () => void;
+  onLocalScenePatch?: (
+    op: string,
+    upserted: CadSceneEntityDto[] | null,
+    deleted: number[] | null,
+    layers: CadSceneLayerDto[] | null,
+  ) => void;
 }
 
 interface UndoEntry {
@@ -180,6 +206,10 @@ export class CadCanvasEngine {
   private showGrid = true;
   private snapEnabled = true;
   private orthoEnabled = false;
+  private polarEnabled = true;
+  private polarIncrementDeg = 30;
+  private activePolarRay: { anchor: CadScenePointDto; angleDeg: number } | null = null;
+  private activeHatchPattern: CadFillPattern = 'diagonal';
   private dynamicInputEnabled = true;
   private osnap: OsnapConfig = {
     endpoint: true,
@@ -318,8 +348,26 @@ export class CadCanvasEngine {
 
   setOrthoEnabled(enabled: boolean) {
     this.orthoEnabled = enabled;
+    if (enabled) this.activePolarRay = null;
     this.emitStatus();
     this.requestRedraw();
+  }
+
+  setPolarEnabled(enabled: boolean) {
+    this.polarEnabled = enabled;
+    if (!enabled) this.activePolarRay = null;
+    this.emitStatus();
+    this.requestRedraw();
+  }
+
+  setPolarIncrement(deg: number) {
+    this.polarIncrementDeg = Math.max(5, Math.min(90, deg));
+    this.emitStatus();
+    this.requestRedraw();
+  }
+
+  setActiveHatchPattern(pattern: CadFillPattern) {
+    this.activeHatchPattern = pattern;
   }
 
   setDynamicInputEnabled(enabled: boolean) {
@@ -350,6 +398,10 @@ export class CadCanvasEngine {
   finishActiveDraft(closePolyline = false) {
     if (this.tool === 'polyline' && this.draftPoints.length >= 2) {
       this.commitPolyline(closePolyline);
+    } else if (this.tool === 'spline' && this.draftPoints.length >= 2) {
+      this.commitSpline(closePolyline);
+    } else if (this.tool === 'area' && this.measurePoints.length >= 3) {
+      this.finalizeAreaMeasurement();
     } else {
       this.cancelActiveAction();
     }
@@ -431,6 +483,12 @@ export class CadCanvasEngine {
     else if (tool === 'rectangle') this.logCommand('RECTANGLE: Specify first corner', 'info');
     else if (tool === 'circle') this.logCommand('CIRCLE: Specify center point', 'info');
     else if (tool === 'polygon') this.logCommand(`POLYGON (${this.polygonSides} sides): Type sides count or specify center point`, 'info');
+    else if (tool === 'spline') this.logCommand('SPLINE: Click fit points (Enter to finish, C to close)', 'info');
+    else if (tool === 'hatch') this.logCommand(`HATCH (${this.activeHatchPattern}): Click any closed circle, rectangle, ellipse, or polyline`, 'info');
+    else if (tool === 'dimradius') this.logCommand('DIMRADIUS: Click a circle or arc to place radius dimension', 'info');
+    else if (tool === 'dimdiameter') this.logCommand('DIMDIAMETER: Click a circle or arc to place diameter dimension', 'info');
+    else if (tool === 'dimangular') this.logCommand('DIMANGULAR: Click vertex point, then point on ray 1, then point on ray 2', 'info');
+    else if (tool === 'area') this.logCommand('AREA: Click polygon vertices (Enter to finish & compute area/perimeter)', 'info');
     else if (tool === 'move') this.logCommand('MOVE: Specify base point', 'info');
     else if (tool === 'copy') this.logCommand('COPY: Specify base point', 'info');
     else if (tool === 'rotate') this.logCommand('ROTATE: Specify center point (then angle° or 2nd point)', 'info');
@@ -498,7 +556,285 @@ export class CadCanvasEngine {
     const updated = updater(structuredClone(this.entities[idx]));
     this.entities[idx] = updated;
     this.dirty = true;
+    this.callbacks.onLocalScenePatch?.('upsert', [structuredClone(updated)], null, null);
     this.emitAll();
+    this.requestRedraw();
+  }
+
+  updateSelectedEntities(updater: (entity: CadSceneEntityDto) => CadSceneEntityDto) {
+    if (this.readOnly || this.selectedIds.size === 0) return;
+    this.pushUndo();
+    const changed: CadSceneEntityDto[] = [];
+    this.entities = this.entities.map((ent) => {
+      if (!this.selectedIds.has(ent.id) || this.isEntityLocked(ent)) return ent;
+      const next = updater(structuredClone(ent));
+      changed.push(structuredClone(next));
+      return next;
+    });
+    if (changed.length > 0) {
+      this.dirty = true;
+      this.callbacks.onLocalScenePatch?.('upsert', changed, null, null);
+      this.emitAll();
+      this.requestRedraw();
+    }
+  }
+
+  bringSelectedToFront() {
+    if (this.readOnly || this.selectedIds.size === 0) return;
+    this.pushUndo();
+    const rest = this.entities.filter((e) => !this.selectedIds.has(e.id));
+    const sel = this.entities.filter((e) => this.selectedIds.has(e.id));
+    this.entities = [...rest, ...sel].map((e, idx) => ({ ...e, zIndex: idx }));
+    this.dirty = true;
+    this.logCommand(`Brought ${sel.length} entity(s) to front.`, 'info');
+    this.emitAll();
+    this.requestRedraw();
+  }
+
+  sendSelectedToBack() {
+    if (this.readOnly || this.selectedIds.size === 0) return;
+    this.pushUndo();
+    const rest = this.entities.filter((e) => !this.selectedIds.has(e.id));
+    const sel = this.entities.filter((e) => this.selectedIds.has(e.id));
+    this.entities = [...sel, ...rest].map((e, idx) => ({ ...e, zIndex: idx }));
+    this.dirty = true;
+    this.logCommand(`Sent ${sel.length} entity(s) to back.`, 'info');
+    this.emitAll();
+    this.requestRedraw();
+  }
+
+  copySelectedToClipboard(cut = false): number {
+    if (this.selectedIds.size === 0) return 0;
+    const selected = this.entities.filter((e) => this.selectedIds.has(e.id));
+    if (selected.length === 0) return 0;
+
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const e of selected) {
+      const b = this.computeEntityBounds(e);
+      if (!b) continue;
+      minX = Math.min(minX, b.minX);
+      minY = Math.min(minY, b.minY);
+      maxX = Math.max(maxX, b.maxX);
+      maxY = Math.max(maxY, b.maxY);
+    }
+    const cx = Number.isFinite(minX) ? (minX + maxX) * 0.5 : 0;
+    const cy = Number.isFinite(minY) ? (minY + maxY) * 0.5 : 0;
+    const normalized = selected.map((e) => translateEntityCopy(e, -cx, -cy));
+    localStorage.setItem('d2dcad_clipboard_v1', JSON.stringify({ entities: normalized, baseX: cx, baseY: cy }));
+
+    if (cut && !this.readOnly) {
+      this.deleteSelected();
+      this.logCommand(`Cut ${selected.length} entity(s) to clipboard.`, 'info');
+    } else {
+      this.logCommand(`Copied ${selected.length} entity(s) to clipboard (Ctrl+V to paste).`, 'info');
+    }
+    this.emitStatus();
+    return selected.length;
+  }
+
+  pasteFromClipboard(targetWorld?: CadScenePointDto): number {
+    if (this.readOnly) return 0;
+    const raw = localStorage.getItem('d2dcad_clipboard_v1');
+    if (!raw) return 0;
+    try {
+      const parsed = JSON.parse(raw) as { entities: CadSceneEntityDto[]; baseX: number; baseY: number };
+      if (!Array.isArray(parsed.entities) || parsed.entities.length === 0) return 0;
+      const dest = targetWorld ?? (this.cursorInside ? { x: this.cursorWorld.x, y: this.cursorWorld.y } : { x: parsed.baseX + 20, y: parsed.baseY - 20 });
+      this.pushUndo();
+      const pasted: CadSceneEntityDto[] = [];
+      const newIds: number[] = [];
+      for (const src of parsed.entities) {
+        const placed = translateEntityCopy(src, dest.x, dest.y);
+        placed.id = this.nextLocalId--;
+        if (!this.layers.some((l) => l.id === placed.layerId)) placed.layerId = this.activeLayerId;
+        this.entities.push(placed);
+        pasted.push(structuredClone(placed));
+        newIds.push(placed.id);
+      }
+      this.selectedIds = new Set(newIds);
+      this.dirty = true;
+      this.callbacks.onLocalScenePatch?.('upsert', pasted, null, null);
+      this.logCommand(`Pasted ${pasted.length} entity(s) at (${dest.x.toFixed(1)}, ${dest.y.toFixed(1)}).`, 'info');
+      this.emitAll();
+      this.requestRedraw();
+      return pasted.length;
+    } catch {
+      return 0;
+    }
+  }
+
+  listBlocks(): CadBlockDef[] {
+    try {
+      const raw = localStorage.getItem('d2dcad_blocks_v1');
+      if (!raw) return [];
+      const arr = JSON.parse(raw) as CadBlockDef[];
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  createBlockFromSelection(name: string): CadBlockDef | null {
+    const trimmed = name.trim();
+    if (!trimmed || this.selectedIds.size === 0) return null;
+    const selected = this.entities.filter((e) => this.selectedIds.has(e.id));
+    if (selected.length === 0) return null;
+
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const e of selected) {
+      const b = this.computeEntityBounds(e);
+      if (!b) continue;
+      minX = Math.min(minX, b.minX);
+      minY = Math.min(minY, b.minY);
+      maxX = Math.max(maxX, b.maxX);
+      maxY = Math.max(maxY, b.maxY);
+    }
+    const cx = Number.isFinite(minX) ? (minX + maxX) * 0.5 : 0;
+    const cy = Number.isFinite(minY) ? (minY + maxY) * 0.5 : 0;
+    const def: CadBlockDef = {
+      name: trimmed,
+      entities: selected.map((e) => translateEntityCopy(e, -cx, -cy)),
+      createdAt: new Date().toISOString(),
+    };
+    const next = [def, ...this.listBlocks().filter((b) => b.name.toLowerCase() !== trimmed.toLowerCase())];
+    localStorage.setItem('d2dcad_blocks_v1', JSON.stringify(next));
+    this.logCommand(`BLOCK: Saved reusable block "${trimmed}" (${selected.length} entities).`, 'info');
+    return def;
+  }
+
+  deleteBlock(name: string) {
+    const next = this.listBlocks().filter((b) => b.name !== name);
+    localStorage.setItem('d2dcad_blocks_v1', JSON.stringify(next));
+  }
+
+  insertBlock(name: string, wx: number, wy: number, scale = 1, rotationDeg = 0): number {
+    if (this.readOnly) return 0;
+    const def = this.listBlocks().find((b) => b.name === name);
+    if (!def || def.entities.length === 0) return 0;
+    this.pushUndo();
+    const rad = (rotationDeg * Math.PI) / 180;
+    const inserted: CadSceneEntityDto[] = [];
+    const newIds: number[] = [];
+    for (const src of def.entities) {
+      let item = scale !== 1 ? scaleEntityCopy(src, 0, 0, scale) : structuredClone(src);
+      if (Math.abs(rad) > 1e-5) item = rotateEntityCopy(item, 0, 0, rad);
+      item = translateEntityCopy(item, wx, wy);
+      item.id = this.nextLocalId--;
+      item.blockName = def.name;
+      if (!this.layers.some((l) => l.id === item.layerId)) item.layerId = this.activeLayerId;
+      this.entities.push(item);
+      inserted.push(structuredClone(item));
+      newIds.push(item.id);
+    }
+    this.selectedIds = new Set(newIds);
+    this.dirty = true;
+    this.callbacks.onLocalScenePatch?.('upsert', inserted, null, null);
+    this.logCommand(`INSERT: Placed block "${def.name}" (${inserted.length} entities).`, 'info');
+    this.emitAll();
+    this.requestRedraw();
+    return inserted.length;
+  }
+
+  applyAiSceneMutation(
+    addedLayers: CadSceneLayerDto[],
+    addedEntities: CadSceneEntityDto[],
+    updatedEntities: CadSceneEntityDto[],
+    deletedEntityIds: number[],
+  ) {
+    if (this.readOnly) return;
+    if (addedLayers.length === 0 && addedEntities.length === 0 && updatedEntities.length === 0 && deletedEntityIds.length === 0) {
+      return;
+    }
+    this.pushUndo();
+
+    const layerIdRemap = new Map<number, number>();
+    for (const nl of addedLayers) {
+      const existing = this.layers.find((l) => l.name.toLowerCase() === nl.name.toLowerCase());
+      if (existing) {
+        layerIdRemap.set(nl.id, existing.id);
+      } else {
+        const nextId = this.layers.reduce((m, l) => Math.max(m, l.id), 0) + 1;
+        layerIdRemap.set(nl.id, nextId);
+        this.layers.push({ ...nl, id: nextId });
+      }
+    }
+
+    if (deletedEntityIds.length > 0) {
+      const delSet = new Set(deletedEntityIds);
+      this.entities = this.entities.filter((e) => !delSet.has(e.id));
+    }
+
+    for (const upd of updatedEntities) {
+      const idx = this.entities.findIndex((e) => e.id === upd.id);
+      if (idx >= 0) {
+        this.entities[idx] = { ...upd, layerId: layerIdRemap.get(upd.layerId) ?? upd.layerId };
+      }
+    }
+
+    const newlyAddedIds: number[] = [];
+    const addedCopies: CadSceneEntityDto[] = [];
+    for (const add of addedEntities) {
+      const copy: CadSceneEntityDto = {
+        ...structuredClone(add),
+        id: this.nextLocalId--,
+        layerId: layerIdRemap.get(add.layerId) ?? (this.layers.some((l) => l.id === add.layerId) ? add.layerId : this.activeLayerId),
+      };
+      this.entities.push(copy);
+      addedCopies.push(copy);
+      newlyAddedIds.push(copy.id);
+    }
+
+    if (newlyAddedIds.length > 0) this.selectedIds = new Set(newlyAddedIds);
+    this.dirty = true;
+    this.callbacks.onLocalScenePatch?.('ai_mutation', [...addedCopies, ...updatedEntities], deletedEntityIds, addedLayers.length > 0 ? structuredClone(this.layers) : null);
+    this.emitAll();
+    if (addedCopies.length > 0) this.zoomToFit();
+    this.requestRedraw();
+  }
+
+  applyAuditAutoFix(issues: CadAuditIssueDto[]): number {
+    if (this.readOnly) return 0;
+    const toDelete = new Set<number>();
+    const toClose = new Set<number>();
+    for (const issue of issues) {
+      if (!issue.autoFixable) continue;
+      if (issue.code === 'MICRO_SEGMENT' || issue.code === 'DUPLICATE_GEOMETRY') {
+        for (const id of issue.affectedEntityIds) toDelete.add(id);
+      } else if (issue.code === 'NEAR_CLOSED_POLYLINE') {
+        for (const id of issue.affectedEntityIds) toClose.add(id);
+      }
+    }
+    const fixed = toDelete.size + toClose.size;
+    if (fixed === 0) return 0;
+    this.pushUndo();
+    this.entities = this.entities
+      .filter((e) => !toDelete.has(e.id))
+      .map((e) => (toClose.has(e.id) ? { ...e, closed: true } : e));
+    this.dirty = true;
+    this.logCommand(`AI DRC Auto-Fix: Cleaned ${toDelete.size} redundant/micro item(s), closed ${toClose.size} contour(s).`, 'info');
+    this.emitAll();
+    this.requestRedraw();
+    return fixed;
+  }
+
+  applyRemoteScenePatch(evt: DrawingScenePatchEvent) {
+    if (evt.layers && evt.layers.length > 0) {
+      for (const l of evt.layers) {
+        if (!this.layers.some((x) => x.id === l.id)) this.layers.push(structuredClone(l));
+      }
+    }
+    if (evt.deletedEntityIds && evt.deletedEntityIds.length > 0) {
+      const delSet = new Set(evt.deletedEntityIds);
+      this.entities = this.entities.filter((e) => !delSet.has(e.id));
+    }
+    if (evt.upsertedEntities && evt.upsertedEntities.length > 0) {
+      for (const item of evt.upsertedEntities) {
+        const idx = this.entities.findIndex((e) => e.id === item.id);
+        if (idx >= 0) this.entities[idx] = structuredClone(item);
+        else this.entities.push(structuredClone(item));
+      }
+    }
+    this.callbacks.onSceneChanged?.(structuredClone(this.entities), structuredClone(this.layers), this.dirty);
     this.requestRedraw();
   }
 
@@ -968,6 +1304,8 @@ export class CadCanvasEngine {
       P: 'polyline',
       PL: 'polyline',
       POLYLINE: 'polyline',
+      SPL: 'spline',
+      SPLINE: 'spline',
       R: 'rectangle',
       REC: 'rectangle',
       RECT: 'rectangle',
@@ -981,6 +1319,8 @@ export class CadCanvasEngine {
       ELLIPSE: 'ellipse',
       POL: 'polygon',
       POLYGON: 'polygon',
+      H: 'hatch',
+      HATCH: 'hatch',
       T: 'text',
       DT: 'text',
       TEXT: 'text',
@@ -989,10 +1329,18 @@ export class CadCanvasEngine {
       DAL: 'dimension',
       DIM: 'dimension',
       DIMENSION: 'dimension',
+      DRA: 'dimradius',
+      DIMRADIUS: 'dimradius',
+      DDI: 'dimdiameter',
+      DIMDIAMETER: 'dimdiameter',
+      DAN: 'dimangular',
+      DIMANGULAR: 'dimangular',
       I: 'measure',
       DI: 'measure',
       DIST: 'measure',
       MEASURE: 'measure',
+      AA: 'area',
+      AREA: 'area',
       M: 'move',
       MOVE: 'move',
       CO: 'copy',
@@ -1039,8 +1387,27 @@ export class CadCanvasEngine {
       this.logCommand('Closed polyline.', 'info');
       return;
     }
+    if (upper === 'C' && this.tool === 'spline' && this.draftPoints.length >= 3) {
+      this.commitSpline(true);
+      this.logCommand('Closed spline.', 'info');
+      return;
+    }
     if (upper in shortcuts) {
       this.setTool(shortcuts[upper]);
+      return;
+    }
+    if (upper === 'B' || upper === 'BLOCK' || upper === 'IN' || upper === 'INSERT') {
+      this.lastCommand = upper === 'IN' || upper === 'INSERT' ? 'INSERT' : 'BLOCK';
+      this.callbacks.onOpenBlockLibrary?.();
+      return;
+    }
+    if (upper === 'AI' || upper === 'COPILOT') {
+      this.callbacks.onOpenAiPanel?.();
+      return;
+    }
+    if (upper === 'POLAR' || upper === 'F10') {
+      this.setPolarEnabled(!this.polarEnabled);
+      this.logCommand(`Polar Tracking ${this.polarEnabled ? `ON (${this.polarIncrementDeg}°)` : 'OFF'}.`, 'info');
       return;
     }
     if (upper === 'X' || upper === 'EXPLODE') {
@@ -1399,6 +1766,95 @@ export class CadCanvasEngine {
       return;
     }
 
+    if (this.tool === 'hatch' && !this.readOnly) {
+      const hitId = this.hitTestEntity(pos.x, pos.y);
+      if (hitId !== null) {
+        const target = this.entities.find((item) => item.id === hitId);
+        if (target && !this.isEntityLocked(target) && (target.kind === 'circle' || target.kind === 'rectangle' || target.kind === 'ellipse' || target.kind === 'polyline' || target.kind === 'spline')) {
+          this.pushUndo();
+          const idx = this.entities.findIndex((item) => item.id === hitId);
+          if (idx >= 0) {
+            const next: CadSceneEntityDto = {
+              ...this.entities[idx],
+              fillPattern: this.activeHatchPattern,
+              fillOpacity: this.activeHatchPattern === 'solid' ? 0.24 : 0.45,
+              fillColorHex: this.entities[idx].fillColorHex || this.resolveEntityColor(this.entities[idx], this.getLayerById(this.entities[idx].layerId)),
+              closed: target.kind === 'polyline' || target.kind === 'spline' ? true : this.entities[idx].closed,
+            };
+            this.entities[idx] = next;
+            this.selectedIds = new Set([hitId]);
+            this.dirty = true;
+            this.callbacks.onLocalScenePatch?.('upsert', [structuredClone(next)], null, null);
+            this.logCommand(`HATCH: Applied "${this.activeHatchPattern}" fill to ${target.kind}.`, 'info');
+            this.emitAll();
+            this.requestRedraw();
+          }
+        } else {
+          this.logCommand('HATCH: Click an unlocked closed shape (circle, rectangle, ellipse, polyline, spline).', 'warn');
+        }
+      }
+      return;
+    }
+
+    if ((this.tool === 'dimradius' || this.tool === 'dimdiameter') && !this.readOnly) {
+      const hitId = this.hitTestEntity(pos.x, pos.y);
+      if (hitId !== null) {
+        const target = this.entities.find((item) => item.id === hitId);
+        if (target && (target.kind === 'circle' || target.kind === 'arc') && target.cx !== undefined && target.cy !== undefined && target.radius !== undefined) {
+          const ang = Math.atan2(world.y - target.cy, world.x - target.cx);
+          const rimX = target.cx + Math.cos(ang) * target.radius;
+          const rimY = target.cy + Math.sin(ang) * target.radius;
+          const isDia = this.tool === 'dimdiameter';
+          const oppX = isDia ? target.cx - Math.cos(ang) * target.radius : target.cx;
+          const oppY = isDia ? target.cy - Math.sin(ang) * target.radius : target.cy;
+          const val = isDia ? target.radius * 2 : target.radius;
+          const label = isDia ? `Ø ${val.toFixed(2)}` : `R ${val.toFixed(2)}`;
+          const layer = this.getLayerById(this.activeLayerId);
+          this.pushUndo();
+          const dimEnt: CadSceneEntityDto = {
+            id: this.nextLocalId--,
+            kind: 'dimension',
+            layerId: this.activeLayerId,
+            name: `${isDia ? 'Dia' : 'Rad'}Dim-${Math.abs(this.nextLocalId)}`,
+            colorHex: layer.colorHex,
+            useLayerColor: true,
+            lineWeight: 0.18,
+            lineType: 'continuous',
+            isVisible: true,
+            isLocked: false,
+            dimKind: isDia ? 'diameter' : 'radius',
+            x1: oppX,
+            y1: oppY,
+            x2: rimX,
+            y2: rimY,
+            px: target.cx + Math.cos(ang) * (target.radius + 14 / Math.max(0.25, this.zoom)),
+            py: target.cy + Math.sin(ang) * (target.radius + 14 / Math.max(0.25, this.zoom)),
+            measurement: val,
+            displayText: label,
+            textHeight: Math.max(2.5, Math.min(16, target.radius * 0.16)),
+          };
+          this.entities.push(dimEnt);
+          this.selectedIds = new Set([dimEnt.id]);
+          this.dirty = true;
+          this.callbacks.onLocalScenePatch?.('upsert', [structuredClone(dimEnt)], null, null);
+          this.logCommand(`${isDia ? 'DIMDIAMETER' : 'DIMRADIUS'}: Created ${label}.`, 'info');
+          this.emitAll();
+          this.requestRedraw();
+        } else {
+          this.logCommand(`${this.tool.toUpperCase()}: Click a circle or arc.`, 'warn');
+        }
+      }
+      return;
+    }
+
+    if (this.tool === 'area') {
+      this.measurePoints.push({ x: world.x, y: world.y });
+      this.updateAreaSummary();
+      this.emitStatus();
+      this.requestRedraw();
+      return;
+    }
+
     if (this.tool === 'comment') {
       this.callbacks.onRequestCommentPlacement?.(world.x, world.y);
       this.setTool('select');
@@ -1698,6 +2154,10 @@ export class CadCanvasEngine {
     }
     if (this.tool === 'polyline' && this.draftPoints.length >= 2) {
       this.commitPolyline(false);
+    } else if (this.tool === 'spline' && this.draftPoints.length >= 2) {
+      this.commitSpline(false);
+    } else if (this.tool === 'area' && this.measurePoints.length >= 3) {
+      this.finalizeAreaMeasurement();
     }
   };
 
@@ -1780,6 +2240,21 @@ export class CadCanvasEngine {
       this.selectAll();
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && this.selectedIds.size > 0) {
+      e.preventDefault();
+      this.copySelectedToClipboard(false);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && this.selectedIds.size > 0) {
+      e.preventDefault();
+      this.copySelectedToClipboard(true);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+      e.preventDefault();
+      this.pasteFromClipboard();
+      return;
+    }
 
     if (e.key === 'Escape') {
       this.draftPoints = [];
@@ -1788,6 +2263,7 @@ export class CadCanvasEngine {
       this.matchSourceEntity = null;
       this.measurePoints = [];
       this.measureSummary = null;
+      this.activePolarRay = null;
       if (this.tool !== 'select') this.setTool('select');
       else {
         this.selectedIds.clear();
@@ -1799,6 +2275,14 @@ export class CadCanvasEngine {
     }
     if (e.key === 'Enter' && this.tool === 'polyline' && this.draftPoints.length >= 2) {
       this.commitPolyline(false);
+      return;
+    }
+    if (e.key === 'Enter' && this.tool === 'spline' && this.draftPoints.length >= 2) {
+      this.commitSpline(false);
+      return;
+    }
+    if (e.key === 'Enter' && this.tool === 'area' && this.measurePoints.length >= 3) {
+      this.finalizeAreaMeasurement();
       return;
     }
     if ((e.key === 'Delete' || e.key === 'Backspace') && this.selectedIds.size > 0) {
@@ -1824,6 +2308,12 @@ export class CadCanvasEngine {
       this.logCommand(`Ortho ${this.orthoEnabled ? 'ON' : 'OFF'} (F8).`, 'info');
       return;
     }
+    if (e.key === 'F10') {
+      e.preventDefault();
+      this.setPolarEnabled(!this.polarEnabled);
+      this.logCommand(`Polar Tracking ${this.polarEnabled ? `ON (${this.polarIncrementDeg}°)` : 'OFF'} (F10).`, 'info');
+      return;
+    }
     if (e.key === 'F12') {
       e.preventDefault();
       this.setDynamicInputEnabled(!this.dynamicInputEnabled);
@@ -1840,9 +2330,11 @@ export class CadCanvasEngine {
       else if (k === 'r') this.setTool('rectangle');
       else if (k === 'c') {
         if (this.tool === 'polyline' && this.draftPoints.length >= 3) this.commitPolyline(true);
+        else if (this.tool === 'spline' && this.draftPoints.length >= 3) this.commitSpline(true);
         else this.setTool('circle');
       } else if (k === 'a') this.setTool('arc');
       else if (k === 'e') this.setTool('ellipse');
+      else if (k === 'h') this.setTool('hatch');
       else if (k === 't') this.setTool('text');
       else if (k === 'd') this.setTool('dimension');
       else if (k === 'i') this.setTool('measure');
@@ -2103,7 +2595,7 @@ export class CadCanvasEngine {
       return;
     }
 
-    if (this.tool === 'polyline') {
+    if (this.tool === 'polyline' || this.tool === 'spline') {
       this.draftPoints.push(pt);
       this.requestRedraw();
       return;
@@ -2263,6 +2755,56 @@ export class CadCanvasEngine {
       return;
     }
 
+    if (this.tool === 'dimangular') {
+      if (this.draftPoints.length < 2) {
+        this.draftPoints.push(pt);
+        if (this.draftPoints.length === 1) this.logCommand('DIMANGULAR: Click point on first ray.', 'info');
+        else this.logCommand('DIMANGULAR: Click point on second ray.', 'info');
+      } else {
+        const vertex = this.draftPoints[0];
+        const r1 = this.draftPoints[1];
+        const r2 = pt;
+        const a1 = Math.atan2(r1.y - vertex.y, r1.x - vertex.x);
+        const a2 = Math.atan2(r2.y - vertex.y, r2.x - vertex.x);
+        let diff = Math.abs(a2 - a1);
+        if (diff > Math.PI) diff = Math.PI * 2 - diff;
+        const deg = (diff * 180) / Math.PI;
+        if (deg > 0.1) {
+          this.pushUndo();
+          const dimEnt: CadSceneEntityDto = {
+            id: this.nextLocalId--,
+            kind: 'dimension',
+            layerId: this.activeLayerId,
+            name: `AngDim-${Math.abs(this.nextLocalId)}`,
+            colorHex: layer.colorHex,
+            useLayerColor: true,
+            lineWeight: 0.18,
+            lineType: 'continuous',
+            isVisible: true,
+            isLocked: false,
+            dimKind: 'angular',
+            x1: r1.x,
+            y1: r1.y,
+            x2: r2.x,
+            y2: r2.y,
+            px: vertex.x,
+            py: vertex.y,
+            measurement: deg,
+            displayText: `${deg.toFixed(1)}°`,
+            textHeight: 5,
+          };
+          this.entities.push(dimEnt);
+          this.dirty = true;
+          this.callbacks.onLocalScenePatch?.('upsert', [structuredClone(dimEnt)], null, null);
+          this.logCommand(`DIMANGULAR: Created ${deg.toFixed(1)}° dimension.`, 'info');
+          this.emitAll();
+        }
+        this.draftPoints = [];
+      }
+      this.requestRedraw();
+      return;
+    }
+
     if (this.tool === 'dimension') {
       if (this.draftPoints.length < 2) {
         this.draftPoints.push(pt);
@@ -2310,7 +2852,7 @@ export class CadCanvasEngine {
     }
     const layer = this.getLayerById(this.activeLayerId);
     this.pushUndo();
-    this.entities.push({
+    const created: CadSceneEntityDto = {
       id: this.nextLocalId--,
       kind: 'polyline',
       layerId: this.activeLayerId,
@@ -2323,10 +2865,74 @@ export class CadCanvasEngine {
       isLocked: false,
       points: structuredClone(this.draftPoints),
       closed,
-    });
+    };
+    this.entities.push(created);
     this.dirty = true;
     this.draftPoints = [];
+    this.callbacks.onLocalScenePatch?.('upsert', [structuredClone(created)], null, null);
     this.emitAll();
+    this.requestRedraw();
+  }
+
+  private commitSpline(closed: boolean) {
+    if (this.draftPoints.length < 2) {
+      this.draftPoints = [];
+      return;
+    }
+    const layer = this.getLayerById(this.activeLayerId);
+    this.pushUndo();
+    const created: CadSceneEntityDto = {
+      id: this.nextLocalId--,
+      kind: 'spline',
+      layerId: this.activeLayerId,
+      name: `Spline-${Math.abs(this.nextLocalId)}`,
+      colorHex: layer.colorHex,
+      useLayerColor: true,
+      lineWeight: layer.lineWeight,
+      lineType: 'continuous',
+      isVisible: true,
+      isLocked: false,
+      points: structuredClone(this.draftPoints),
+      closed,
+    };
+    this.entities.push(created);
+    this.dirty = true;
+    this.draftPoints = [];
+    this.callbacks.onLocalScenePatch?.('upsert', [structuredClone(created)], null, null);
+    this.logCommand(`SPLINE: Created ${closed ? 'closed ' : ''}smooth spline (${created.points?.length ?? 0} fit points).`, 'info');
+    this.emitAll();
+    this.requestRedraw();
+  }
+
+  private updateAreaSummary() {
+    const pts = this.measurePoints;
+    if (pts.length < 2) {
+      this.measureSummary = `AREA: ${pts.length} pt (click ≥3 vertices, Enter to finish)`;
+      return;
+    }
+    let perim = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      perim += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    }
+    if (pts.length >= 3) {
+      perim += Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y);
+      let area2 = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        area2 += a.x * b.y - b.x * a.y;
+      }
+      const area = Math.abs(area2) * 0.5;
+      this.measureSummary = `Area = ${area.toFixed(2)} mm²  Perim = ${perim.toFixed(2)} mm (${pts.length} pts)`;
+    } else {
+      this.measureSummary = `Perim = ${perim.toFixed(2)} mm (click ≥3 pts)`;
+    }
+  }
+
+  private finalizeAreaMeasurement() {
+    this.updateAreaSummary();
+    if (this.measureSummary) this.logCommand(`AREA: ${this.measureSummary}`, 'info');
+    this.emitStatus();
     this.requestRedraw();
   }
 
@@ -2334,6 +2940,7 @@ export class CadCanvasEngine {
 
   private resolveCursorWorld(sx: number, sy: number): SnapResult {
     let raw = this.screenToWorld(sx, sy);
+    this.activePolarRay = null;
 
     const anchor = this.draftPoints[this.draftPoints.length - 1] ?? this.measurePoints[this.measurePoints.length - 1];
     if (anchor && (this.orthoEnabled || this.shiftHeld) && this.tool !== 'select') {
@@ -2341,6 +2948,23 @@ export class CadCanvasEngine {
       const dy = raw.y - anchor.y;
       if (Math.abs(dx) >= Math.abs(dy)) raw = { x: raw.x, y: anchor.y };
       else raw = { x: anchor.x, y: raw.y };
+    } else if (anchor && this.polarEnabled && this.tool !== 'select') {
+      const dx = raw.x - anchor.x;
+      const dy = raw.y - anchor.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 3 / this.zoom) {
+        const deg = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+        const inc = Math.max(5, this.polarIncrementDeg);
+        const nearest = Math.round(deg / inc) * inc;
+        const delta = Math.abs(deg - nearest);
+        const wrappedDelta = Math.min(delta, 360 - delta);
+        if (wrappedDelta <= 4.5) {
+          const snappedDeg = nearest % 360;
+          const rad = (snappedDeg * Math.PI) / 180;
+          raw = { x: anchor.x + Math.cos(rad) * dist, y: anchor.y + Math.sin(rad) * dist };
+          this.activePolarRay = { anchor, angleDeg: snappedDeg };
+        }
+      }
     }
 
     if (!this.snapEnabled) {
@@ -2407,7 +3031,7 @@ export class CadCanvasEngine {
           consider(x2, (y1 + y2) * 0.5, 'midpoint');
         }
         if (this.osnap.center) consider((x1 + x2) * 0.5, (y1 + y2) * 0.5, 'center');
-      } else if ((ent.kind === 'polyline' || ent.kind === 'curve') && ent.points) {
+      } else if ((ent.kind === 'polyline' || ent.kind === 'curve' || ent.kind === 'spline') && ent.points) {
         for (let i = 0; i < ent.points.length; i++) {
           const p = ent.points[i];
           if (this.osnap.endpoint) consider(p.x, p.y, 'endpoint');
@@ -2530,7 +3154,8 @@ export class CadCanvasEngine {
         return Math.abs(norm - 1) * Math.min(e.radiusX, e.radiusY);
       }
       case 'polyline':
-      case 'curve': {
+      case 'curve':
+      case 'spline': {
         const pts = e.points;
         if (!pts || pts.length < 2) return Infinity;
         let min = Infinity;
@@ -2764,8 +3389,10 @@ export class CadCanvasEngine {
       case 'circle': {
         if (e.cx === undefined || e.cy === undefined || e.radius === undefined) break;
         const c = this.worldToScreen(e.cx, e.cy);
+        const rPx = Math.max(0.5, e.radius * this.zoom);
         ctx.beginPath();
-        ctx.arc(c.x, c.y, Math.max(0.5, e.radius * this.zoom), 0, Math.PI * 2);
+        ctx.arc(c.x, c.y, rPx, 0, Math.PI * 2);
+        if (!ghost) this.applyEntityFill(ctx, e, stroke, { minX: c.x - rPx, minY: c.y - rPx, maxX: c.x + rPx, maxY: c.y + rPx });
         ctx.stroke();
         break;
       }
@@ -2789,17 +3416,27 @@ export class CadCanvasEngine {
           const center = this.worldToScreen(e.x + e.width * 0.5, e.y + e.height * 0.5);
           ctx.translate(center.x, center.y);
           ctx.rotate(-e.rotation);
-          ctx.strokeRect(-sw * 0.5, -sh * 0.5, sw, sh);
+          ctx.beginPath();
+          ctx.rect(-sw * 0.5, -sh * 0.5, sw, sh);
+          if (!ghost) this.applyEntityFill(ctx, e, stroke, { minX: -sw * 0.5, minY: -sh * 0.5, maxX: sw * 0.5, maxY: sh * 0.5 });
+          ctx.stroke();
         } else {
-          ctx.strokeRect(tl.x, tl.y, sw, sh);
+          ctx.beginPath();
+          ctx.rect(tl.x, tl.y, sw, sh);
+          if (!ghost) this.applyEntityFill(ctx, e, stroke, { minX: tl.x, minY: tl.y, maxX: tl.x + sw, maxY: tl.y + sh });
+          ctx.stroke();
         }
         break;
       }
       case 'ellipse': {
         if (e.cx === undefined || e.cy === undefined || e.radiusX === undefined || e.radiusY === undefined) break;
         const c = this.worldToScreen(e.cx, e.cy);
+        const rxPx = Math.max(0.5, e.radiusX * this.zoom);
+        const ryPx = Math.max(0.5, e.radiusY * this.zoom);
         ctx.beginPath();
-        ctx.ellipse(c.x, c.y, Math.max(0.5, e.radiusX * this.zoom), Math.max(0.5, e.radiusY * this.zoom), -(e.rotation || 0), 0, Math.PI * 2);
+        ctx.ellipse(c.x, c.y, rxPx, ryPx, -(e.rotation || 0), 0, Math.PI * 2);
+        const maxR = Math.max(rxPx, ryPx);
+        if (!ghost) this.applyEntityFill(ctx, e, stroke, { minX: c.x - maxR, minY: c.y - maxR, maxX: c.x + maxR, maxY: c.y + maxR });
         ctx.stroke();
         break;
       }
@@ -2808,13 +3445,26 @@ export class CadCanvasEngine {
         const pts = e.points;
         if (!pts || pts.length < 2) break;
         ctx.beginPath();
-        const p0 = this.worldToScreen(pts[0].x, pts[0].y);
-        ctx.moveTo(p0.x, p0.y);
-        for (let i = 1; i < pts.length; i++) {
-          const pi = this.worldToScreen(pts[i].x, pts[i].y);
-          ctx.lineTo(pi.x, pi.y);
+        const screenPts = pts.map((p) => this.worldToScreen(p.x, p.y));
+        ctx.moveTo(screenPts[0].x, screenPts[0].y);
+        for (let i = 1; i < screenPts.length; i++) {
+          ctx.lineTo(screenPts[i].x, screenPts[i].y);
         }
-        if (e.closed) ctx.closePath();
+        if (e.closed) {
+          ctx.closePath();
+          if (!ghost) this.applyEntityFill(ctx, e, stroke, computeScreenBounds(screenPts));
+        }
+        ctx.stroke();
+        break;
+      }
+      case 'spline': {
+        const pts = e.points;
+        if (!pts || pts.length < 2) break;
+        const screenPts = pts.map((p) => this.worldToScreen(p.x, p.y));
+        this.buildSmoothSplinePath(ctx, screenPts, Boolean(e.closed));
+        if (e.closed && !ghost) {
+          this.applyEntityFill(ctx, e, stroke, computeScreenBounds(screenPts));
+        }
         ctx.stroke();
         break;
       }
@@ -2843,6 +3493,28 @@ export class CadCanvasEngine {
           break;
         }
         if (e.x1 === undefined || e.y1 === undefined || e.x2 === undefined || e.y2 === undefined) break;
+        if (e.dimKind === 'radius' || e.dimKind === 'diameter') {
+          this.drawRadialDimension(
+            ctx,
+            { x: e.x1, y: e.y1 },
+            { x: e.x2, y: e.y2 },
+            { x: e.px ?? e.x2, y: e.py ?? e.y2 },
+            e.displayText || (e.dimKind === 'diameter' ? `Ø ${(e.measurement ?? 0).toFixed(2)}` : `R ${(e.measurement ?? 0).toFixed(2)}`),
+            stroke,
+          );
+          break;
+        }
+        if (e.dimKind === 'angular' && e.px !== undefined && e.py !== undefined) {
+          this.drawAngularDimension(
+            ctx,
+            { x: e.px, y: e.py },
+            { x: e.x1, y: e.y1 },
+            { x: e.x2, y: e.y2 },
+            e.displayText || `${(e.measurement ?? 0).toFixed(1)}°`,
+            stroke,
+          );
+          break;
+        }
         this.drawSimpleDimension(
           ctx,
           { x: e.x1, y: e.y1 },
@@ -2854,6 +3526,180 @@ export class CadCanvasEngine {
         break;
       }
     }
+    ctx.restore();
+  }
+
+  private applyEntityFill(
+    ctx: CanvasRenderingContext2D,
+    e: CadSceneEntityDto,
+    fallbackColor: string,
+    bounds: { minX: number; minY: number; maxX: number; maxY: number },
+  ) {
+    const pattern = e.fillPattern;
+    if (!pattern || pattern === 'none') return;
+    const fillColor = e.fillColorHex || fallbackColor;
+    const opacity = e.fillOpacity ?? (pattern === 'solid' ? 0.24 : 0.48);
+
+    ctx.save();
+    ctx.clip();
+    ctx.setLineDash([]);
+
+    if (pattern === 'solid') {
+      ctx.globalAlpha = opacity;
+      ctx.fillStyle = fillColor;
+      ctx.fillRect(bounds.minX - 2, bounds.minY - 2, bounds.maxX - bounds.minX + 4, bounds.maxY - bounds.minY + 4);
+      ctx.restore();
+      return;
+    }
+
+    ctx.globalAlpha = Math.min(0.12, opacity * 0.25);
+    ctx.fillStyle = fillColor;
+    ctx.fillRect(bounds.minX - 2, bounds.minY - 2, bounds.maxX - bounds.minX + 4, bounds.maxY - bounds.minY + 4);
+
+    ctx.globalAlpha = opacity;
+    ctx.strokeStyle = fillColor;
+    ctx.lineWidth = 1;
+    const step = 9;
+    const w = bounds.maxX - bounds.minX;
+    const h = bounds.maxY - bounds.minY;
+    const span = Math.max(w, h) + step * 2;
+    ctx.beginPath();
+    if (pattern === 'horizontal') {
+      for (let y = bounds.minY; y <= bounds.maxY; y += step) {
+        ctx.moveTo(bounds.minX, y);
+        ctx.lineTo(bounds.maxX, y);
+      }
+    } else if (pattern === 'vertical') {
+      for (let x = bounds.minX; x <= bounds.maxX; x += step) {
+        ctx.moveTo(x, bounds.minY);
+        ctx.lineTo(x, bounds.maxY);
+      }
+    } else if (pattern === 'diagonal' || pattern === 'cross') {
+      for (let d = -span; d <= span * 2; d += step) {
+        ctx.moveTo(bounds.minX + d, bounds.minY);
+        ctx.lineTo(bounds.minX + d - h, bounds.maxY);
+      }
+      if (pattern === 'cross') {
+        for (let d = -span; d <= span * 2; d += step) {
+          ctx.moveTo(bounds.minX + d, bounds.minY);
+          ctx.lineTo(bounds.minX + d + h, bounds.maxY);
+        }
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private buildSmoothSplinePath(ctx: CanvasRenderingContext2D, pts: { x: number; y: number }[], closed: boolean) {
+    ctx.beginPath();
+    if (pts.length === 0) return;
+    ctx.moveTo(pts[0].x, pts[0].y);
+    if (pts.length === 2) {
+      ctx.lineTo(pts[1].x, pts[1].y);
+      return;
+    }
+    const n = pts.length;
+    const count = closed ? n : n - 1;
+    for (let i = 0; i < count; i++) {
+      const p0 = pts[(i - 1 + n) % n];
+      const p1 = pts[i];
+      const p2 = pts[(i + 1) % n];
+      const p3 = pts[(i + 2) % n];
+      const a = !closed && i === 0 ? p1 : p0;
+      const d = !closed && i === n - 2 ? p2 : p3;
+      const cp1x = p1.x + (p2.x - a.x) / 6;
+      const cp1y = p1.y + (p2.y - a.y) / 6;
+      const cp2x = p2.x - (d.x - p1.x) / 6;
+      const cp2y = p2.y - (d.y - p1.y) / 6;
+      ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y);
+    }
+    if (closed) ctx.closePath();
+  }
+
+  private drawRadialDimension(
+    ctx: CanvasRenderingContext2D,
+    p1: CadScenePointDto,
+    p2: CadScenePointDto,
+    callout: CadScenePointDto,
+    label: string,
+    color: string,
+  ) {
+    const s1 = this.worldToScreen(p1.x, p1.y);
+    const s2 = this.worldToScreen(p2.x, p2.y);
+    const sc = this.worldToScreen(callout.x, callout.y);
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(s1.x, s1.y);
+    ctx.lineTo(s2.x, s2.y);
+    ctx.lineTo(sc.x, sc.y);
+    ctx.stroke();
+
+    ctx.fillStyle = color;
+    for (const pt of [s1, s2]) {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.font = '600 11px ui-monospace, "JetBrains Mono", monospace';
+    const tw = ctx.measureText(label).width;
+    ctx.fillStyle = this.darkTheme ? 'rgba(13, 17, 23, 0.92)' : 'rgba(248, 250, 252, 0.94)';
+    ctx.fillRect(sc.x - tw * 0.5 - 5, sc.y - 9, tw + 10, 17);
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, sc.x, sc.y);
+    ctx.restore();
+  }
+
+  private drawAngularDimension(
+    ctx: CanvasRenderingContext2D,
+    vertex: CadScenePointDto,
+    r1: CadScenePointDto,
+    r2: CadScenePointDto,
+    label: string,
+    color: string,
+  ) {
+    const sv = this.worldToScreen(vertex.x, vertex.y);
+    const s1 = this.worldToScreen(r1.x, r1.y);
+    const s2 = this.worldToScreen(r2.x, r2.y);
+    const a1 = Math.atan2(r1.y - vertex.y, r1.x - vertex.x);
+    const a2 = Math.atan2(r2.y - vertex.y, r2.x - vertex.x);
+    const arcR = Math.max(18, Math.min(Math.hypot(s1.x - sv.x, s1.y - sv.y), Math.hypot(s2.x - sv.x, s2.y - sv.y)) * 0.55);
+
+    let sweep = a2 - a1;
+    while (sweep <= -Math.PI) sweep += Math.PI * 2;
+    while (sweep > Math.PI) sweep -= Math.PI * 2;
+    const mid = a1 + sweep * 0.5;
+
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.moveTo(sv.x, sv.y);
+    ctx.lineTo(s1.x, s1.y);
+    ctx.moveTo(sv.x, sv.y);
+    ctx.lineTo(s2.x, s2.y);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(sv.x, sv.y, arcR, -a1, -(a1 + sweep), sweep > 0);
+    ctx.stroke();
+
+    const lx = sv.x + Math.cos(-mid) * (arcR + 14);
+    const ly = sv.y + Math.sin(-mid) * (arcR + 14);
+    ctx.font = '600 11px ui-monospace, "JetBrains Mono", monospace';
+    const tw = ctx.measureText(label).width;
+    ctx.fillStyle = this.darkTheme ? 'rgba(13, 17, 23, 0.92)' : 'rgba(248, 250, 252, 0.94)';
+    ctx.fillRect(lx - tw * 0.5 - 5, ly - 9, tw + 10, 17);
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, lx, ly);
     ctx.restore();
   }
 
@@ -2962,6 +3808,22 @@ export class CadCanvasEngine {
 
   private drawDraftPreview(ctx: CanvasRenderingContext2D) {
     const cur = { x: this.cursorWorld.x, y: this.cursorWorld.y };
+
+    // Polar Tracking dashed green guide ray (F10)
+    if (this.activePolarRay) {
+      const sa = this.worldToScreen(this.activePolarRay.anchor.x, this.activePolarRay.anchor.y);
+      const rad = (this.activePolarRay.angleDeg * Math.PI) / 180;
+      const far = Math.max(this.cssWidth, this.cssHeight) * 2;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.78)';
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(sa.x, sa.y);
+      ctx.lineTo(sa.x + Math.cos(rad) * far, sa.y - Math.sin(rad) * far);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Offset ghost preview
     if (this.tool === 'offset' && this.offsetSourceId !== null) {
@@ -3076,6 +3938,27 @@ export class CadCanvasEngine {
         ctx.lineTo(pi.x, pi.y);
       }
       ctx.stroke();
+    } else if (this.tool === 'spline') {
+      const pts = [...this.draftPoints, cur].map((p) => this.worldToScreen(p.x, p.y));
+      this.buildSmoothSplinePath(ctx, pts, false);
+      ctx.stroke();
+    } else if (this.tool === 'dimangular') {
+      if (this.draftPoints.length === 1) {
+        const a = this.worldToScreen(this.draftPoints[0].x, this.draftPoints[0].y);
+        const b = this.worldToScreen(cur.x, cur.y);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      } else if (this.draftPoints.length === 2) {
+        const v = this.draftPoints[0];
+        const r1 = this.draftPoints[1];
+        const a1 = Math.atan2(r1.y - v.y, r1.x - v.x);
+        const a2 = Math.atan2(cur.y - v.y, cur.x - v.x);
+        let diff = Math.abs(a2 - a1);
+        if (diff > Math.PI) diff = Math.PI * 2 - diff;
+        this.drawAngularDimension(ctx, v, r1, cur, `${((diff * 180) / Math.PI).toFixed(1)}°`, '#fbbf24');
+      }
     } else if (this.tool === 'rectangle') {
       const a = this.draftPoints[0];
       const tl = this.worldToScreen(Math.min(a.x, cur.x), Math.max(a.y, cur.y));
@@ -3160,6 +4043,39 @@ export class CadCanvasEngine {
 
   private drawMeasureOverlay(ctx: CanvasRenderingContext2D) {
     if (this.measurePoints.length === 0) return;
+
+    if (this.tool === 'area') {
+      const pts = [...this.measurePoints, { x: this.cursorWorld.x, y: this.cursorWorld.y }];
+      const screenPts = pts.map((p) => this.worldToScreen(p.x, p.y));
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(screenPts[0].x, screenPts[0].y);
+      for (let i = 1; i < screenPts.length; i++) ctx.lineTo(screenPts[i].x, screenPts[i].y);
+      if (screenPts.length >= 3) {
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
+        ctx.fill();
+      }
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([5, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#fbbf24';
+      for (const s of screenPts.slice(0, this.measurePoints.length)) {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (this.measureSummary) {
+        const cx = screenPts.reduce((acc, p) => acc + p.x, 0) / screenPts.length;
+        const cy = screenPts.reduce((acc, p) => acc + p.y, 0) / screenPts.length;
+        this.drawHudBadge(ctx, cx, cy, this.measureSummary);
+      }
+      ctx.restore();
+      return;
+    }
+
     const p1 = this.measurePoints[0];
     const p2 = this.measurePoints[1] ?? { x: this.cursorWorld.x, y: this.cursorWorld.y };
     const s1 = this.worldToScreen(p1.x, p1.y);
@@ -3337,7 +4253,7 @@ export class CadCanvasEngine {
     };
 
     if (!this.dynamicInputEnabled || this.readOnly || !this.cursorInside) return hidden;
-    if (this.tool === 'select' || this.tool === 'trim' || this.tool === 'extend' || this.tool === 'fillet' || this.tool === 'chamfer' || this.tool === 'matchprop' || this.tool === 'comment') {
+    if (this.tool === 'select' || this.tool === 'trim' || this.tool === 'extend' || this.tool === 'fillet' || this.tool === 'chamfer' || this.tool === 'matchprop' || this.tool === 'comment' || this.tool === 'hatch' || this.tool === 'dimradius' || this.tool === 'dimdiameter') {
       return hidden;
     }
 
@@ -3423,7 +4339,7 @@ export class CadCanvasEngine {
       };
     }
 
-    if (anchor && (this.tool === 'line' || this.tool === 'polyline' || this.tool === 'move' || this.tool === 'copy' || this.tool === 'mirror' || this.tool === 'measure')) {
+    if (anchor && (this.tool === 'line' || this.tool === 'polyline' || this.tool === 'spline' || this.tool === 'move' || this.tool === 'copy' || this.tool === 'mirror' || this.tool === 'measure' || this.tool === 'area')) {
       const len = Math.hypot(cur.x - anchor.x, cur.y - anchor.y);
       const deg = (Math.atan2(cur.y - anchor.y, cur.x - anchor.x) * 180) / Math.PI;
       return {
@@ -3490,7 +4406,8 @@ export class CadCanvasEngine {
         if (e.x === undefined || e.y === undefined || e.width === undefined || e.height === undefined) return null;
         return { minX: e.x, minY: e.y, maxX: e.x + e.width, maxY: e.y + e.height };
       case 'polyline':
-      case 'curve': {
+      case 'curve':
+      case 'spline': {
         if (!e.points || e.points.length === 0) return null;
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         for (const p of e.points) {
@@ -3543,8 +4460,11 @@ export class CadCanvasEngine {
       isLayerIsolated: this.preIsolateVisibility !== null,
       dynamicInputEnabled: this.dynamicInputEnabled,
       orthoEnabled: this.orthoEnabled,
+      polarEnabled: this.polarEnabled,
+      polarIncrementDeg: this.polarIncrementDeg,
       snapEnabled: this.snapEnabled,
       gridVisible: this.showGrid,
+      hasClipboard: Boolean(localStorage.getItem('d2dcad_clipboard_v1')),
     });
   }
 
@@ -3552,6 +4472,17 @@ export class CadCanvasEngine {
     this.callbacks.onSceneChanged?.(structuredClone(this.entities), structuredClone(this.layers), this.dirty);
     this.emitSelection();
   }
+}
+
+function computeScreenBounds(pts: { x: number; y: number }[]) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, minY, maxX, maxY };
 }
 
 function distPointToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {

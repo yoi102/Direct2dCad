@@ -624,6 +624,213 @@ public sealed class SaasWebE2ETests
         Assert.Empty(consoleErrors);
     }
 
+    [Fact]
+    public async Task ReactSaasAiCopilotAuditBomClipboardHatchBlocksTrashAndResetPasswordWork()
+    {
+        await using var fixture = new SaasServerE2EFixture();
+        await fixture.StartAsync();
+
+        var screenshotDir = Environment.GetEnvironmentVariable("DIRECT2DCAD_SAAS_E2E_SCREENSHOT_DIR");
+        if (!string.IsNullOrWhiteSpace(screenshotDir))
+            Directory.CreateDirectory(screenshotDir);
+
+        await using var context = await fixture.Browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1440, Height = 920 },
+            Locale = "zh-CN"
+        });
+        var page = await context.NewPageAsync();
+        page.Dialog += (_, dialog) => dialog.AcceptAsync();
+
+        var pageErrors = new List<string>();
+        var consoleErrors = new List<string>();
+        page.PageError += (_, err) => pageErrors.Add(err);
+        page.Console += (_, msg) =>
+        {
+            if (string.Equals(msg.Type, "error", StringComparison.OrdinalIgnoreCase))
+                consoleErrors.Add(msg.Text);
+        };
+
+        // 1. Register & open new drawing editor.
+        await page.GotoAsync(fixture.ServerUrl, new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle, Timeout = 30_000 });
+        await page.GetByTestId("tab-register").ClickAsync();
+        await page.GetByTestId("auth-email").FillAsync("ai-e2e@cadcloud.io");
+        await page.GetByTestId("auth-display-name").FillAsync("Lin AI Lead");
+        await page.GetByTestId("auth-password").FillAsync("InitialPass123!");
+        await page.GetByTestId("auth-submit").ClickAsync();
+        await page.GetByTestId("dashboard-view").WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
+
+        await page.GetByTestId("new-drawing-btn").ClickAsync();
+        await page.GetByTestId("new-drawing-name").FillAsync("AI-Flange-Studio");
+        await page.GetByTestId("confirm-create-drawing").ClickAsync();
+        await page.GetByTestId("editor-view").WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
+        await page.WaitForFunctionAsync(
+            "() => !document.querySelector('[data-testid=\"editor-save-btn\"]')?.hasAttribute('disabled')",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 10_000 });
+
+        // 2. AI CAD Copilot Chat: generate a 6-bolt DN50 flange directly from Chinese natural language!
+        await page.GetByTestId("right-tab-ai").ClickAsync();
+        await page.GetByTestId("ai-copilot-panel").WaitForAsync();
+        await page.GetByTestId("ai-chat-input").FillAsync("画一个外径 120 中心孔 44 节圆 85 的 6 孔法兰");
+        await page.GetByTestId("ai-chat-send").ClickAsync();
+
+        await page.WaitForFunctionAsync(
+            "() => { const m = document.querySelector('[data-testid=\"hud-entity-count\"]')?.textContent || ''; const n = parseInt(m, 10); return Number.isFinite(n) && n >= 8; }",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 15_000 });
+        await page.WaitForTimeoutAsync(250);
+        await SaveShotAsync(page, screenshotDir, "14-saas-ai-copilot.png");
+
+        // 3. Inject a micro-line via command line, run AI DRC Audit -> Pin Comment & Auto-Fix!
+        var cmd = page.GetByTestId("cad-command-input");
+        await cmd.FillAsync("L");
+        await cmd.PressAsync("Enter");
+        await cmd.FillAsync("0,0");
+        await cmd.PressAsync("Enter");
+        await cmd.FillAsync("0.04,0");
+        await cmd.PressAsync("Enter");
+        await page.Keyboard.PressAsync("Escape");
+
+        await page.GetByTestId("ai-subtab-audit").ClickAsync();
+        await page.GetByTestId("ai-run-audit-btn").ClickAsync();
+        await page.GetByTestId("ai-audit-score").WaitForAsync(new LocatorWaitForOptions { Timeout = 10_000 });
+        await page.GetByTestId("ai-audit-issue").First.WaitForAsync();
+
+        // Convert first DRC finding to a pinned review comment & auto-fix defects.
+        await page.GetByTestId("ai-audit-autofix-btn").ClickAsync();
+        await page.GetByTestId("ai-audit-pin-btn").First.ClickAsync();
+        await page.GetByTestId("comments-panel").WaitForAsync(new LocatorWaitForOptions { Timeout = 10_000 });
+        Assert.True(await page.GetByTestId("comment-card").CountAsync() >= 1);
+
+        // 4. AI BOM & Hole Schedule: verify envelope >= 120mm & hole schedule rows.
+        await page.GetByTestId("right-tab-ai").ClickAsync();
+        await page.GetByTestId("ai-subtab-bom").ClickAsync();
+        await page.GetByTestId("ai-run-bom-btn").ClickAsync();
+        await page.GetByTestId("ai-bom-envelope").WaitForAsync(new LocatorWaitForOptions { Timeout = 10_000 });
+        var envelopeText = await page.GetByTestId("ai-bom-envelope").InnerTextAsync();
+        Assert.Contains("×", envelopeText);
+        Assert.True(await page.GetByTestId("ai-bom-hole-row").CountAsync() >= 1);
+        await SaveShotAsync(page, screenshotDir, "15-saas-ai-audit-bom.png");
+
+        // 5. Hatch Fill + Clipboard (Ctrl+C / Ctrl+V) + Multi-select Batch Inspector + Block Library.
+        await page.GetByTestId("right-tab-inspector").ClickAsync();
+        await page.Locator(".entity-row").First.ClickAsync();
+        await page.GetByTestId("inspector-fill-pattern").SelectOptionAsync("diagonal");
+
+        var countBeforePasteText = await page.GetByTestId("hud-entity-count").InnerTextAsync();
+        var countBeforePaste = int.Parse(countBeforePasteText.Split(' ')[0]);
+
+        await page.Keyboard.PressAsync("Control+c");
+        await page.Keyboard.PressAsync("Control+v");
+        await page.WaitForFunctionAsync(
+            $"(expected) => (document.querySelector('[data-testid=\"hud-entity-count\"]')?.textContent || '').startsWith(expected + ' ')",
+            countBeforePaste + 1,
+            new PageWaitForFunctionOptions { Timeout = 5_000 });
+
+        // Select All -> verify Multi-Select Batch Property Inspector appears -> Save & Insert reusable Block!
+        await cmd.FillAsync("ALL");
+        await cmd.PressAsync("Enter");
+        await page.GetByTestId("multi-select-inspector").WaitForAsync(new LocatorWaitForOptions { Timeout = 5_000 });
+
+        await page.GetByTestId("tool-blocks").ClickAsync();
+        await page.GetByTestId("block-library-modal").WaitForAsync();
+        await page.GetByTestId("block-name-input").FillAsync("DN50-Flange-Block");
+        await page.GetByTestId("block-create-btn").ClickAsync();
+        await page.GetByTestId("block-row").First.WaitForAsync();
+        await page.GetByTestId("block-insert-btn").First.ClickAsync();
+
+        await page.WaitForFunctionAsync(
+            $"(minCount) => parseInt(document.querySelector('[data-testid=\"hud-entity-count\"]')?.textContent || '0', 10) >= minCount",
+            (countBeforePaste + 1) * 2,
+            new PageWaitForFunctionOptions { Timeout = 5_000 });
+
+        // Save v2 to native C# backend.
+        await page.GetByTestId("editor-save-btn").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.querySelector('[data-testid=\"editor-version-badge\"]')?.textContent?.trim() === 'v2'",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 10_000 });
+
+        // 6. Dashboard: Workspace Rename + AI Settings BYOK + Billing Checkout + Recycle Bin Soft-Delete & Restore!
+        await page.GetByTestId("editor-back-btn").ClickAsync();
+        await page.GetByTestId("dashboard-view").WaitForAsync();
+        await page.GetByTestId("drawing-card").First.WaitForAsync();
+
+        // Workspace Rename
+        await page.GetByTestId("rename-workspace-btn").ClickAsync();
+        await page.GetByTestId("rename-ws-input").FillAsync("Precision AI CAD Lab");
+        await page.GetByTestId("confirm-rename-ws").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.querySelector('[data-testid=\"workspace-title\"]')?.textContent?.includes('Precision AI CAD Lab')",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 10_000 });
+
+        // AI Settings (BYOK provider preset + daily usage meter)
+        await page.GetByTestId("nav-ai").ClickAsync();
+        await page.GetByTestId("ai-settings-panel").WaitForAsync();
+        await page.GetByTestId("ai-provider-select").SelectOptionAsync("gemini");
+        await page.GetByTestId("ai-apikey-input").FillAsync("AIzaPlaywrightMockKey12345");
+        await page.GetByTestId("ai-settings-save-btn").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.querySelector('[data-testid=\"ai-settings-panel\"]')?.textContent?.includes('12345') || document.querySelector('[data-testid=\"ai-settings-panel\"]')?.textContent?.includes('2345')",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 10_000 });
+        await SaveShotAsync(page, screenshotDir, "16-saas-trash-ai-settings.png");
+
+        // Billing Checkout + Invoice History
+        await page.GetByTestId("upgrade-plan-btn").ClickAsync();
+        await page.GetByTestId("plan-modal").WaitForAsync();
+        await page.GetByTestId("plan-select-Pro").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.querySelector('[data-testid=\"quota-box\"]')?.textContent?.includes('Pro')",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 10_000 });
+
+        await page.GetByTestId("upgrade-plan-btn").ClickAsync();
+        await page.GetByTestId("billing-event-row").First.WaitForAsync(new LocatorWaitForOptions { Timeout = 10_000 });
+        await page.Keyboard.PressAsync("Escape");
+        await page.Locator(".modal-backdrop").ClickAsync(new LocatorClickOptions { Position = new Position { X = 10, Y = 10 } });
+
+        // Soft-Delete into Recycle Bin & Restore!
+        await page.GetByTestId("nav-drawings").ClickAsync();
+        await page.GetByTestId("card-delete-btn").First.ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.querySelectorAll('[data-testid=\"drawing-card\"]').length === 0",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 10_000 });
+
+        await page.GetByTestId("nav-trash").ClickAsync();
+        await page.GetByTestId("trash-row").First.WaitForAsync(new LocatorWaitForOptions { Timeout = 10_000 });
+        await page.GetByTestId("trash-restore-btn").First.ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.querySelectorAll('[data-testid=\"trash-row\"]').length === 0",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 10_000 });
+        await page.GetByTestId("nav-drawings").ClickAsync();
+        await page.GetByTestId("drawing-card").First.WaitForAsync(new LocatorWaitForOptions { Timeout = 10_000 });
+
+        // 7. Forgot / Reset Password flow via UI + login with new password!
+        await page.GetByTestId("logout-btn").ClickAsync();
+        await page.GetByTestId("landing-page").WaitForAsync(new LocatorWaitForOptions { Timeout = 10_000 });
+
+        await page.GetByTestId("forgot-password-link").ClickAsync();
+        await page.GetByTestId("auth-email").FillAsync("ai-e2e@cadcloud.io");
+        await page.GetByTestId("auth-submit").ClickAsync();
+        await page.GetByTestId("dev-reset-token-box").WaitForAsync(new LocatorWaitForOptions { Timeout = 10_000 });
+        await page.GetByTestId("reset-new-password-input").FillAsync("ResetPass789!");
+        await page.GetByTestId("auth-submit").ClickAsync();
+
+        await page.GetByTestId("auth-password").WaitForAsync(new LocatorWaitForOptions { Timeout = 10_000 });
+        await page.GetByTestId("auth-email").FillAsync("ai-e2e@cadcloud.io");
+        await page.GetByTestId("auth-password").FillAsync("ResetPass789!");
+        await page.GetByTestId("auth-submit").ClickAsync();
+        await page.GetByTestId("dashboard-view").WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
+
+        Assert.Empty(pageErrors);
+        Assert.Empty(consoleErrors);
+    }
+
     private static async Task SaveShotAsync(IPage page, string? dir, string fileName)
     {
         if (string.IsNullOrWhiteSpace(dir)) return;

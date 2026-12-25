@@ -2,7 +2,7 @@
 
 [中文](README.md) | [日本語](README.ja.md) | [English](README.en.md)
 
-Direct2dCad is a 2D CAD editor available as **Windows desktop clients (WPF and Avalonia)** and a **WebAssembly browser client (Avalonia + Skia / WebGL2)**, accompanied by an optional **cloud workspace and collaboration backend (ASP.NET Core + SignalR + headless Skia rendering)**. The desktop clients default to Direct2D and DirectWrite (Avalonia desktop also supports `--renderer=skia`), sharing the same CAD geometry engine, precise numeric input, editing, dimensions, and drawing management across platforms, with command-line, AI, and MCP integration on desktop.
+Direct2dCad is a 2D CAD editor available as **Windows desktop clients (WPF and Avalonia)**, an **external commercial Web CAD SaaS platform (React 19 + TypeScript + native HTML5 Canvas + AI CAD Suite)**, and a **WebAssembly browser client (Avalonia + Skia / WebGL2)**, backed by a **multi-tenant cloud collaboration server (ASP.NET Core + SignalR + headless Skia rendering)**. The desktop clients default to Direct2D and DirectWrite (Avalonia desktop also supports `--renderer=skia`), sharing native `.d2cad` storage and server-grade DXF/PDF/SVG exports across all editions.
 
 ## Features
 
@@ -93,14 +93,15 @@ For unattended saves, pass `interactive=false` and a `file_path` for new drawing
 
 `get_application_settings` and `set_application_settings` cover all general, rendering, interaction and radial-menu preferences. `insert_image_from_clipboard`, `set_block_base_point` and the update/reorder operations of `manage_grid_presets` expose the corresponding editing features with drawing undo.
 
-## Web edition and cloud workspace
+## Web SaaS Platform, AI CAD Suite & Cloud Workspace
 
-Alongside the Windows desktop editions, the repository includes a WebAssembly browser client and a self-hostable cloud collaboration backend:
+Alongside the Windows desktop editions, the repository includes a zero-WASM **React + TypeScript Web CAD SaaS portal**, an optional **Avalonia WebAssembly client**, and a self-hostable **multi-tenant cloud backend** (see [docs/WEB-SAAS-AND-AI-CAD.md](docs/WEB-SAAS-AND-AI-CAD.md)):
 
-- **WebAssembly browser client** ([Direct2dCad.Browser/README.md](Direct2dCad.Browser/README.md)): Built on `Avalonia.Browser`, `Direct2dCad.Avalonia.UI`, and `Direct2dCad.Rendering.Skia` (WebGL2 / Skia). Ships Inter + Noto Sans CJK fallback fonts with runtime English / Japanese / Chinese switching, HTML5 file picker and drag-and-drop `.d2cad`/`.dxf` open, Blob downloads, and browser PDF print/export.
-- **Cloud workspace backend** ([Direct2dCad.Server/README.md](Direct2dCad.Server/README.md)): Zero-config SQLite + local content-addressed blob storage out of the box, with PostgreSQL support for multi-tenant SaaS. Provides JWT auth, workspace roles (`Owner`/`Editor`/`Viewer`), versioned revisions with optimistic concurrency and one-click restore, checkout locks, SignalR collaboration, and headless Skia thumbnail & PDF/SVG/DXF/PNG export. Click **Cloud** in the top-right title bar (Web or Avalonia desktop) to sign in; `Ctrl+S` on a cloud-opened drawing automatically syncs a new revision.
+- **External Commercial Web CAD SaaS Portal** (`web/` + [Direct2dCad.Server/README.md](Direct2dCad.Server/README.md)): Zero-WASM instant-boot HTML5 Canvas 2D CAD engine featuring **Dynamic Input (`F12`)**, **35+ CAD commands with autocomplete & `F2` command log**, **Polar Tracking (`F10`)**, **Layer Properties Manager (`LA`)**, **context-aware right-click menus**, **smooth splines (`SPL`) & hatch fills (`H`)**, **radius/diameter/angular dimensions & area measurement (`AA`)**, **reusable block library (`B`/`IN`)**, **cross-drawing clipboard & multi-select batch editing**; plus a full **AI CAD Suite** (multi-provider LLM Tool Calling + Vision sketch-to-CAD + zero-key parametric engine + DRC audit with pin-to-comment & auto-fix + BOM & hole schedule CSV/Markdown export + BYOK settings & daily quotas), **30-day Recycle Bin**, **Forgot/Reset Password (SMTP)**, **Stripe-compatible checkout & HMAC webhooks**, **password-protected / embeddable share links**, and live SignalR `ScenePatch` sync.
+- **Avalonia WebAssembly browser client** ([Direct2dCad.Browser/README.md](Direct2dCad.Browser/README.md)): Built on `Avalonia.Browser`, `Direct2dCad.Avalonia.UI`, and `Direct2dCad.Rendering.Skia` (WebGL2 / Skia) for desktop-parity intranet deployments.
+- **Multi-tenant cloud backend** ([Direct2dCad.Server/README.md](Direct2dCad.Server/README.md)): Zero-config SQLite + local blobs out of the box, with PostgreSQL + S3/MinIO/R2, headless Skia thumbnails, PDF/SVG/DXF/PNG exports, and high-fidelity `.d2cad` round-trip persistence.
 
-All-in-one single-origin deployment (Docker hosts both WebAssembly UI and Cloud API):
+All-in-one single-origin deployment (Docker hosts both the React SaaS portal and Cloud API):
 
 ```bash
 docker compose up --build -d
@@ -121,9 +122,11 @@ dotnet build .\Direct2dCad.slnx -c Release
 dotnet run -c Release --project .\Direct2dCad.wpf\Direct2dCad.wpf.csproj
 dotnet run -c Release --project .\Direct2dCad.Avalonia\Direct2dCad.Avalonia.csproj
 
-# Run the Cloud API server (http://127.0.0.1:5290) and WebAssembly client (http://127.0.0.1:5280)
-dotnet run --project .\Direct2dCad.Server\Direct2dCad.Server.csproj
-dotnet run --project .\Direct2dCad.Browser\Direct2dCad.Browser.csproj
+# Run the External SaaS Web CAD portal + Cloud API (build web/ first with npm install && npm run build; open http://127.0.0.1:5280)
+dotnet run --project .\Direct2dCad.Server\Direct2dCad.Server.csproj --urls http://127.0.0.1:5280
+
+# (Optional) Run the Avalonia WebAssembly client (http://127.0.0.1:5281)
+dotnet run --project .\Direct2dCad.Browser\Direct2dCad.Browser.csproj --urls http://127.0.0.1:5281
 ```
 
 Create a publish directory for WPF that includes the runtime:

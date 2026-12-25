@@ -155,6 +155,51 @@ public sealed class CadCloudApiClient : IDisposable
         return (await resp.Content.ReadFromJsonAsync<IReadOnlyList<DrawingCommentDto>>(JsonOptions, ct))!;
     }
 
+    public Task<ForgotPasswordResponse> ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken ct = default) =>
+        SendJsonAsync<ForgotPasswordResponse>(HttpMethod.Post, "api/v1/auth/forgot-password", request, ct);
+
+    public async Task ResetPasswordAsync(ResetPasswordRequest request, CancellationToken ct = default)
+    {
+        using var req = CreateRequest(HttpMethod.Post, "api/v1/auth/reset-password");
+        req.Content = JsonContent.Create(request, options: JsonOptions);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureSuccessAsync(resp, ct);
+    }
+
+    public Task<IReadOnlyList<DeletedDrawingSummaryDto>> ListTrashDrawingsAsync(Guid workspaceId, CancellationToken ct = default) =>
+        SendJsonAsync<IReadOnlyList<DeletedDrawingSummaryDto>>(HttpMethod.Get, $"api/v1/workspaces/{workspaceId:D}/drawings/trash", null, ct);
+
+    public Task<DrawingSummaryDto> RestoreDrawingFromTrashAsync(Guid workspaceId, Guid drawingId, CancellationToken ct = default) =>
+        SendJsonAsync<DrawingSummaryDto>(HttpMethod.Post, $"api/v1/workspaces/{workspaceId:D}/drawings/{drawingId:D}/restore-trash", null, ct);
+
+    public async Task PermanentlyDeleteDrawingAsync(Guid workspaceId, Guid drawingId, CancellationToken ct = default)
+    {
+        using var req = CreateRequest(HttpMethod.Delete, $"api/v1/workspaces/{workspaceId:D}/drawings/{drawingId:D}/permanent");
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureSuccessAsync(resp, ct);
+    }
+
+    public Task<CheckoutSessionDto> CreateCheckoutSessionAsync(Guid workspaceId, CreateCheckoutRequest request, CancellationToken ct = default) =>
+        SendJsonAsync<CheckoutSessionDto>(HttpMethod.Post, $"api/v1/workspaces/{workspaceId:D}/billing/checkout", request, ct);
+
+    public Task<IReadOnlyList<BillingEventDto>> ListBillingEventsAsync(Guid workspaceId, CancellationToken ct = default) =>
+        SendJsonAsync<IReadOnlyList<BillingEventDto>>(HttpMethod.Get, $"api/v1/workspaces/{workspaceId:D}/billing/events", null, ct);
+
+    public Task<WorkspaceAiSettingsDto> GetWorkspaceAiSettingsAsync(Guid workspaceId, CancellationToken ct = default) =>
+        SendJsonAsync<WorkspaceAiSettingsDto>(HttpMethod.Get, $"api/v1/workspaces/{workspaceId:D}/ai/settings", null, ct);
+
+    public Task<WorkspaceAiSettingsDto> UpdateWorkspaceAiSettingsAsync(Guid workspaceId, UpdateWorkspaceAiSettingsRequest request, CancellationToken ct = default) =>
+        SendJsonAsync<WorkspaceAiSettingsDto>(HttpMethod.Put, $"api/v1/workspaces/{workspaceId:D}/ai/settings", request, ct);
+
+    public Task<CadAiChatResponse> SendAiChatAsync(Guid workspaceId, Guid drawingId, CadAiChatRequest request, CancellationToken ct = default) =>
+        SendJsonAsync<CadAiChatResponse>(HttpMethod.Post, $"api/v1/workspaces/{workspaceId:D}/drawings/{drawingId:D}/ai/chat", request, ct);
+
+    public Task<CadAuditResponse> RunAiAuditAsync(Guid workspaceId, Guid drawingId, CadAuditRequest request, CancellationToken ct = default) =>
+        SendJsonAsync<CadAuditResponse>(HttpMethod.Post, $"api/v1/workspaces/{workspaceId:D}/drawings/{drawingId:D}/ai/audit", request, ct);
+
+    public Task<CadBomResponse> ComputeAiBomAsync(Guid workspaceId, Guid drawingId, CadAuditRequest request, CancellationToken ct = default) =>
+        SendJsonAsync<CadBomResponse>(HttpMethod.Post, $"api/v1/workspaces/{workspaceId:D}/drawings/{drawingId:D}/ai/bom", request, ct);
+
     public Task<IReadOnlyList<WorkspaceDto>> ListWorkspacesAsync(CancellationToken ct = default) =>
         SendJsonAsync<IReadOnlyList<WorkspaceDto>>(HttpMethod.Get, "api/v1/workspaces", null, ct);
 

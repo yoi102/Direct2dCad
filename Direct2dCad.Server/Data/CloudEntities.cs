@@ -93,6 +93,8 @@ public sealed class CloudDrawingEntity
     public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public Guid UpdatedByUserId { get; set; }
     public string UpdatedByName { get; set; } = string.Empty;
+    public DateTimeOffset? DeletedAtUtc { get; set; }
+    public string? DeletedByName { get; set; }
 
     public CloudWorkspaceEntity Workspace { get; set; } = null!;
     public List<DrawingRevisionEntity> Revisions { get; set; } = [];
@@ -195,5 +197,56 @@ public sealed class AuditLogEntity
     public string? ResourceId { get; set; }
     public string Summary { get; set; } = string.Empty;
     public string? IpAddress { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class PasswordResetTokenEntity
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public string TokenHash { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset ExpiresAtUtc { get; set; }
+    public DateTimeOffset? UsedAtUtc { get; set; }
+
+    public CloudUserEntity User { get; set; } = null!;
+}
+
+public sealed class WorkspaceAiConfigEntity
+{
+    public Guid WorkspaceId { get; set; }
+    public string Provider { get; set; } = "builtin";
+    public string Endpoint { get; set; } = string.Empty;
+    public string Model { get; set; } = string.Empty;
+    public string? ApiKey { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+
+    public CloudWorkspaceEntity Workspace { get; set; } = null!;
+}
+
+public sealed class AiUsageLogEntity
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public Guid UserId { get; set; }
+    public Guid? DrawingId { get; set; }
+    public string Provider { get; set; } = "builtin";
+    public string Model { get; set; } = string.Empty;
+    public string Operation { get; set; } = "chat";
+    public int ToolCallCount { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class BillingEventEntity
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public string ExternalEventId { get; set; } = string.Empty;
+    public string EventType { get; set; } = string.Empty;
+    public WorkspacePlanTier PlanTier { get; set; } = WorkspacePlanTier.Free;
+    public long AmountCents { get; set; }
+    public string Currency { get; set; } = "USD";
+    public string Status { get; set; } = "paid";
+    public string Summary { get; set; } = string.Empty;
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
 }

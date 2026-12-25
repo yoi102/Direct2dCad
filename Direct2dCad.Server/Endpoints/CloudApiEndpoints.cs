@@ -1139,11 +1139,14 @@ public static class CloudApiEndpoints
             }
 
             var name = drawing.Name;
-            db.Drawings.Remove(drawing);
+            drawing.DeletedAtUtc = DateTimeOffset.UtcNow;
+            drawing.DeletedByName = principal.GetDisplayName();
+            if (drawing.Lock is not null)
+                db.DrawingLocks.Remove(drawing.Lock);
             WorkspaceGovernance.RecordAudit(
                 db, http, workspaceId, userId, principal.GetEmail(),
                 "drawing.deleted", "Drawing", drawingId.ToString("D"),
-                $"Deleted drawing '{name}'");
+                $"Moved drawing '{name}' to Recycle Bin");
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         }).RequireRateLimiting("api");

@@ -1,10 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
+  ArrowDownToLine,
   ArrowLeft,
   ArrowUpRight,
+  ArrowUpToLine,
+  Bot,
+  Box,
   CheckCircle2,
   ChevronUp,
   Circle,
+  CircleDot,
+  Compass,
   Copy as CopyIcon,
   CornerUpRight,
   Download,
@@ -12,8 +19,10 @@ import {
   Eye,
   EyeOff,
   FlipHorizontal2,
+  Gauge,
   Grid,
   Grid3X3,
+  Hash,
   Hexagon,
   History,
   Layers as LayersIcon,
@@ -29,6 +38,7 @@ import {
   MoveDiagonal2,
   Paintbrush,
   PencilRuler,
+  Pentagon,
   Plus,
   Redo2,
   RotateCcw,
@@ -52,7 +62,9 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError, SignalRCollabClient } from '../api/client';
+import { AiCopilotPanel } from '../components/AiCopilotPanel';
 import { ArrayModal } from '../components/ArrayModal';
+import { BlockLibraryModal } from '../components/BlockLibraryModal';
 import { CadCanvasView, type CadCanvasHandle } from '../components/CadCanvasView';
 import { CanvasContextMenu } from '../components/CanvasContextMenu';
 import { DynamicInputOverlay } from '../components/DynamicInputOverlay';
@@ -61,6 +73,7 @@ import { ShareModal } from '../components/ShareModal';
 import { TopUtilities } from '../components/TopUtilities';
 import { searchCadCommands } from '../engine/cadCommands';
 import type {
+  CadBlockDef,
   CadTool,
   CanvasContextMenuRequest,
   DynamicInputState,
@@ -70,6 +83,8 @@ import type {
 import { computeEntityMetrics } from '../engine/cadTransforms';
 import { useI18n } from '../i18n/translations';
 import type {
+  CadAuditIssueDto,
+  CadFillPattern,
   CadLineType,
   CadSceneDocumentDto,
   CadSceneEntityDto,
@@ -113,7 +128,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const [entities, setEntities] = useState<CadSceneEntityDto[]>([]);
   const [comments, setComments] = useState<DrawingCommentDto[]>([]);
   const [focusedCommentId, setFocusedCommentId] = useState<string | null>(null);
-  const [rightTab, setRightTab] = useState<'inspector' | 'comments'>('inspector');
+  const [rightTab, setRightTab] = useState<'inspector' | 'comments' | 'ai'>('inspector');
   const [activeLayerId, setActiveLayerId] = useState(1);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [tool, setTool] = useState<CadTool>('select');
@@ -122,6 +137,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const [gridOn, setGridOn] = useState(true);
   const [snapOn, setSnapOn] = useState(true);
   const [orthoOn, setOrthoOn] = useState(false);
+  const [polarOn, setPolarOn] = useState(true);
+  const [polarInc, setPolarInc] = useState(30);
   const [dynOn, setDynOn] = useState(true);
   const [osnap, setOsnap] = useState<OsnapConfig>({
     endpoint: true,
@@ -151,6 +168,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const [showExport, setShowExport] = useState(false);
   const [showLayerManager, setShowLayerManager] = useState(false);
   const [showArrayModal, setShowArrayModal] = useState(false);
+  const [showBlockLibrary, setShowBlockLibrary] = useState(false);
+  const [blocks, setBlocks] = useState<CadBlockDef[]>([]);
   const [revisions, setRevisions] = useState<DrawingRevisionDto[]>([]);
   const [textModal, setTextModal] = useState<{ x: number; y: number; text: string; height: number } | null>(null);
   const [commentPinModal, setCommentPinModal] = useState<{ x: number; y: number; body: string } | null>(null);
@@ -206,6 +225,11 @@ export const EditorView: React.FC<EditorViewProps> = ({
         if (evt.updatedByUserId !== user.id) {
           setConflictBanner(`${evt.updatedByName} saved v${evt.version}.`);
           onNotify(`${evt.updatedByName} saved v${evt.version}`, 'info');
+        }
+      };
+      client.onScenePatch = (evt) => {
+        if (evt.actorUserId !== user.id) {
+          canvasRef.current?.getEngine()?.applyRemoteScenePatch(evt);
         }
       };
       client.connect(token, workspaceId, drawingId);
@@ -270,6 +294,15 @@ export const EditorView: React.FC<EditorViewProps> = ({
     else if (action === 'scale') eng.setTool('scale');
     else if (action === 'offset') eng.setTool('offset');
     else if (action === 'array') setShowArrayModal(true);
+    else if (action === 'clipboard-copy') eng.copySelectedToClipboard(false);
+    else if (action === 'clipboard-cut') eng.copySelectedToClipboard(true);
+    else if (action === 'clipboard-paste') {
+      eng.pasteFromClipboard(contextMenu ? { x: contextMenu.worldX, y: contextMenu.worldY } : undefined);
+    } else if (action === 'create-block' || action === 'block-library') {
+      setBlocks(eng.listBlocks());
+      setShowBlockLibrary(true);
+    } else if (action === 'bring-front') eng.bringSelectedToFront();
+    else if (action === 'send-back') eng.sendSelectedToBack();
     else if (action === 'duplicate') eng.duplicateSelected();
     else if (action === 'explode') eng.explodeSelected();
     else if (action === 'join') eng.joinSelected();
@@ -279,11 +312,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
     else if (action === 'unisolate-layer') eng.unisolateLayers();
     else if (action === 'zoom-selected') eng.zoomToSelected();
     else if (action === 'inspect') setRightTab('inspector');
+    else if (action === 'open-ai') setRightTab('ai');
     else if (action === 'delete') eng.deleteSelected();
     else if (action === 'repeat') eng.repeatLastCommand();
     else if (action === 'tool-line') eng.setTool('line');
     else if (action === 'tool-polyline') eng.setTool('polyline');
     else if (action === 'tool-rectangle') eng.setTool('rectangle');
+    else if (action === 'tool-hatch') eng.setTool('hatch');
     else if (action === 'tool-trim') eng.setTool('trim');
     else if (action === 'select-all') eng.selectAll();
     else if (action === 'zoom-fit') eng.zoomToFit();
@@ -419,13 +454,18 @@ export const EditorView: React.FC<EditorViewProps> = ({
     { id: 'select', icon: <MousePointer2 size={15} />, label: t('tool.select') },
     { id: 'line', icon: <Minus size={15} />, label: t('tool.line'), editOnly: true },
     { id: 'polyline', icon: <Spline size={15} />, label: t('tool.polyline'), editOnly: true },
+    { id: 'spline', icon: <Activity size={15} />, label: t('tool.spline'), editOnly: true },
     { id: 'rectangle', icon: <Square size={15} />, label: t('tool.rectangle'), editOnly: true },
     { id: 'circle', icon: <Circle size={15} />, label: t('tool.circle'), editOnly: true },
     { id: 'arc', icon: <RotateCcw size={15} />, label: t('tool.arc'), editOnly: true },
     { id: 'ellipse', icon: <MoveDiagonal2 size={15} />, label: t('tool.ellipse'), editOnly: true },
     { id: 'polygon', icon: <Hexagon size={15} />, label: t('tool.polygon'), editOnly: true },
+    { id: 'hatch', icon: <Hash size={15} />, label: t('tool.hatch'), editOnly: true },
     { id: 'text', icon: <Type size={15} />, label: t('tool.text'), editOnly: true },
     { id: 'dimension', icon: <PencilRuler size={15} />, label: t('tool.dimension'), editOnly: true },
+    { id: 'dimradius', icon: <CircleDot size={15} />, label: t('tool.dimradius'), editOnly: true },
+    { id: 'dimdiameter', icon: <Compass size={15} />, label: t('tool.dimdiameter'), editOnly: true },
+    { id: 'dimangular', icon: <Gauge size={15} />, label: t('tool.dimangular'), editOnly: true },
   ];
 
   const modifyTools: { id: CadTool; icon: React.ReactNode; label: string }[] = [
@@ -651,6 +691,18 @@ export const EditorView: React.FC<EditorViewProps> = ({
           >
             <Link size={15} />
           </button>
+          <button
+            className="tool-btn"
+            onClick={() => {
+              const eng = canvasRef.current?.getEngine();
+              setBlocks(eng?.listBlocks() ?? []);
+              setShowBlockLibrary(true);
+            }}
+            title={t('tool.blocks')}
+            data-testid="tool-blocks"
+          >
+            <Box size={15} />
+          </button>
 
           <div style={{ width: 24, height: 1, background: 'var(--border)', margin: '3px 0', flexShrink: 0 }} />
 
@@ -661,6 +713,14 @@ export const EditorView: React.FC<EditorViewProps> = ({
             data-testid="tool-measure"
           >
             <Ruler size={15} />
+          </button>
+          <button
+            className={`tool-btn ${tool === 'area' ? 'active' : ''}`}
+            onClick={() => canvasRef.current?.getEngine()?.setTool('area')}
+            title={t('tool.area')}
+            data-testid="tool-area"
+          >
+            <Pentagon size={15} />
           </button>
           <button
             className={`tool-btn ${tool === 'comment' ? 'active' : ''}`}
@@ -848,6 +908,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
                   setStatus(st);
                   setDynOn(st.dynamicInputEnabled);
                   setOrthoOn(st.orthoEnabled);
+                  setPolarOn(st.polarEnabled);
+                  setPolarInc(st.polarIncrementDeg);
                   setSnapOn(st.snapEnabled);
                   setGridOn(st.gridVisible);
                 },
@@ -860,6 +922,14 @@ export const EditorView: React.FC<EditorViewProps> = ({
                 onContextMenuRequested: setContextMenu,
                 onOpenLayerManager: () => setShowLayerManager(true),
                 onOpenArrayModal: () => setShowArrayModal(true),
+                onOpenBlockLibrary: () => {
+                  setBlocks(canvasRef.current?.getEngine()?.listBlocks() ?? []);
+                  setShowBlockLibrary(true);
+                },
+                onOpenAiPanel: () => setRightTab('ai'),
+                onLocalScenePatch: (op, upserted, deleted, nextLayers) => {
+                  collabRef.current?.broadcastScenePatch(drawingId, op, upserted, deleted, nextLayers);
+                },
                 onCursorWorldMoved: (wx, wy, activeTool) => {
                   collabRef.current?.updateCursor(drawingId, wx, wy, activeTool);
                 },
@@ -1081,6 +1151,19 @@ export const EditorView: React.FC<EditorViewProps> = ({
             </button>
             <button
               type="button"
+              className={`btn btn-sm ${polarOn ? 'btn-primary' : ''}`}
+              onClick={() => {
+                const next = !polarOn;
+                setPolarOn(next);
+                canvasRef.current?.getEngine()?.setPolarEnabled(next);
+              }}
+              title={t('editor.polar')}
+              data-testid="toggle-polar-btn"
+            >
+              POLAR {polarInc}°
+            </button>
+            <button
+              type="button"
               className={`btn btn-sm ${orthoOn ? 'btn-primary' : ''}`}
               onClick={() => {
                 const next = !orthoOn;
@@ -1093,12 +1176,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
           </form>
         </div>
 
-        {/* Right Panel: Property Inspector & Pinned Review Comments */}
+        {/* Right Panel: Property Inspector, Review Comments & AI CAD Copilot */}
         <aside className="editor-inspector">
-          <div className="auth-tabs" style={{ marginBottom: 12 }}>
+          <div className="auth-tabs" style={{ marginBottom: 10, gridTemplateColumns: '1fr auto 1fr' }}>
             <button
               type="button"
               className={`auth-tab ${rightTab === 'inspector' ? 'active' : ''}`}
+              style={{ fontSize: 11.5, padding: '6px 4px' }}
               onClick={() => setRightTab('inspector')}
               data-testid="right-tab-inspector"
             >
@@ -1107,16 +1191,165 @@ export const EditorView: React.FC<EditorViewProps> = ({
             <button
               type="button"
               className={`auth-tab ${rightTab === 'comments' ? 'active' : ''}`}
+              style={{ fontSize: 11.5, padding: '6px 4px' }}
               onClick={() => setRightTab('comments')}
               data-testid="right-tab-comments"
             >
-              <MessageSquare size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
-              {t('editor.comments')} ({comments.length})
+              <MessageSquare size={11} style={{ marginRight: 3, verticalAlign: -1 }} />
+              {comments.length}
+            </button>
+            <button
+              type="button"
+              className={`auth-tab ${rightTab === 'ai' ? 'active' : ''}`}
+              style={{ fontSize: 11.5, padding: '6px 4px' }}
+              onClick={() => setRightTab('ai')}
+              data-testid="right-tab-ai"
+            >
+              <Bot size={11} style={{ marginRight: 3, verticalAlign: -1 }} />
+              {t('ai.title')}
             </button>
           </div>
 
-          {rightTab === 'inspector' ? (
-            !selectedEntity ? (
+          {rightTab === 'ai' ? (
+            <AiCopilotPanel
+              workspaceId={workspaceId}
+              drawingId={drawingId}
+              layers={layers}
+              entities={entities}
+              selectedEntityIds={selectedIds}
+              canEdit={canEdit}
+              onApplyMutation={(aLayers, aEnts, uEnts, dIds) => {
+                canvasRef.current?.getEngine()?.applyAiSceneMutation(aLayers, aEnts, uEnts, dIds);
+              }}
+              onAutoFixIssues={(issues) => canvasRef.current?.getEngine()?.applyAuditAutoFix(issues) ?? 0}
+              onFocusPoint={(wx, wy) => canvasRef.current?.getEngine()?.focusWorldPoint(wx, wy)}
+              onPinIssueAsComment={async (issue: CadAuditIssueDto) => {
+                await handleAddComment(
+                  `[AI DRC · ${issue.severity.toUpperCase()}] ${issue.title}: ${issue.description}`,
+                  issue.worldX ?? 0,
+                  issue.worldY ?? 0,
+                );
+              }}
+              onNotify={onNotify}
+            />
+          ) : rightTab === 'inspector' ? (
+            selectedIds.length > 1 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="multi-select-inspector">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span className="pill pill-accent mono">{selectedIds.length} SELECTED</span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{t('editor.multiEdit')}</span>
+                </div>
+
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label>Layer</label>
+                  <select
+                    className="select"
+                    disabled={!canEdit}
+                    defaultValue=""
+                    onChange={(e) => {
+                      if (!e.target.value) return;
+                      canvasRef.current?.getEngine()?.moveSelectedToLayer(Number(e.target.value));
+                    }}
+                    data-testid="multi-edit-layer"
+                  >
+                    <option value="">-- Apply Layer to All --</option>
+                    {layers.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <div className="field" style={{ marginBottom: 0 }}>
+                    <label>{t('editor.lineType')}</label>
+                    <select
+                      className="select"
+                      disabled={!canEdit}
+                      defaultValue=""
+                      onChange={(e) => {
+                        if (!e.target.value) return;
+                        const lt = e.target.value as CadLineType;
+                        canvasRef.current?.getEngine()?.updateSelectedEntities((ent) => ({ ...ent, lineType: lt }));
+                      }}
+                    >
+                      <option value="">--</option>
+                      <option value="continuous">Continuous</option>
+                      <option value="dashed">Dashed</option>
+                      <option value="center">Center</option>
+                      <option value="dotted">Dotted</option>
+                    </select>
+                  </div>
+                  <div className="field" style={{ marginBottom: 0 }}>
+                    <label>{t('editor.fillPattern')}</label>
+                    <select
+                      className="select"
+                      disabled={!canEdit}
+                      defaultValue=""
+                      onChange={(e) => {
+                        if (!e.target.value) return;
+                        const fp = e.target.value as CadFillPattern;
+                        canvasRef.current?.getEngine()?.updateSelectedEntities((ent) => ({ ...ent, fillPattern: fp }));
+                      }}
+                    >
+                      <option value="">--</option>
+                      <option value="none">None</option>
+                      <option value="solid">Solid</option>
+                      <option value="diagonal">Diagonal</option>
+                      <option value="cross">Cross</option>
+                      <option value="horizontal">Horizontal</option>
+                      <option value="vertical">Vertical</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12 }}>
+                  <span>Batch Color</span>
+                  <input
+                    type="color"
+                    disabled={!canEdit}
+                    defaultValue="#38bdf8"
+                    onChange={(e) => {
+                      const hex = e.target.value;
+                      canvasRef.current?.getEngine()?.updateSelectedEntities((ent) => ({
+                        ...ent,
+                        useLayerColor: false,
+                        colorHex: hex,
+                      }));
+                    }}
+                    data-testid="multi-edit-color"
+                  />
+                </div>
+
+                {canEdit && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    <button className="btn btn-sm" onClick={() => canvasRef.current?.getEngine()?.bringSelectedToFront()}>
+                      <ArrowUpToLine size={12} />
+                      {t('editor.bringFront')}
+                    </button>
+                    <button className="btn btn-sm" onClick={() => canvasRef.current?.getEngine()?.sendSelectedToBack()}>
+                      <ArrowDownToLine size={12} />
+                      {t('editor.sendBack')}
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setBlocks(canvasRef.current?.getEngine()?.listBlocks() ?? []);
+                        setShowBlockLibrary(true);
+                      }}
+                    >
+                      <Box size={12} />
+                      {t('blocks.create')}
+                    </button>
+                    <button className="btn btn-danger btn-sm" onClick={() => canvasRef.current?.getEngine()?.deleteSelected()}>
+                      <Trash2 size={12} />
+                      Delete ({selectedIds.length})
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : !selectedEntity ? (
               <div style={{ fontSize: 12.5, lineHeight: 1.6, color: 'var(--text-muted)' }}>
                 <p style={{ marginTop: 0 }}>{t('editor.selectHint')}</p>
                 <div className="panel-card" style={{ padding: 12, marginTop: 14 }}>
@@ -1135,16 +1368,6 @@ export const EditorView: React.FC<EditorViewProps> = ({
                     </div>
                   </div>
                 </div>
-                {selectedIds.length > 1 && canEdit && (
-                  <button
-                    className="btn btn-danger btn-sm"
-                    style={{ width: '100%' }}
-                    onClick={() => canvasRef.current?.getEngine()?.deleteSelected()}
-                  >
-                    <Trash2 size={13} />
-                    Delete {selectedIds.length} Selected
-                  </button>
-                )}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1343,7 +1566,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                   </div>
                 )}
 
-                {selectedEntity.kind === 'polyline' && (
+                {(selectedEntity.kind === 'polyline' || selectedEntity.kind === 'spline') && (
                   <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
                     <input
                       type="checkbox"
@@ -1356,8 +1579,67 @@ export const EditorView: React.FC<EditorViewProps> = ({
                         }))
                       }
                     />
-                    Closed Polyline
+                    Closed Contour
                   </label>
+                )}
+
+                {(selectedEntity.kind === 'circle' ||
+                  selectedEntity.kind === 'rectangle' ||
+                  selectedEntity.kind === 'ellipse' ||
+                  selectedEntity.kind === 'polyline' ||
+                  selectedEntity.kind === 'spline') && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, alignItems: 'end' }}>
+                    <div className="field" style={{ marginBottom: 0 }}>
+                      <label>{t('editor.fillPattern')}</label>
+                      <select
+                        className="select"
+                        disabled={!canEdit}
+                        value={selectedEntity.fillPattern ?? 'none'}
+                        onChange={(e) => {
+                          const fp = e.target.value as CadFillPattern;
+                          canvasRef.current?.getEngine()?.updateEntity(selectedEntity.id, (ent) => ({
+                            ...ent,
+                            fillPattern: fp,
+                            fillOpacity: fp === 'solid' ? 0.24 : 0.45,
+                            closed: ent.kind === 'polyline' || ent.kind === 'spline' ? (fp !== 'none' ? true : ent.closed) : ent.closed,
+                          }));
+                        }}
+                        data-testid="inspector-fill-pattern"
+                      >
+                        <option value="none">None</option>
+                        <option value="solid">Solid Fill</option>
+                        <option value="diagonal">Diagonal Hatch (45°)</option>
+                        <option value="cross">Cross Hatch</option>
+                        <option value="horizontal">Horizontal Hatch</option>
+                        <option value="vertical">Vertical Hatch</option>
+                      </select>
+                    </div>
+                    <input
+                      type="color"
+                      disabled={!canEdit || !selectedEntity.fillPattern || selectedEntity.fillPattern === 'none'}
+                      value={selectedEntity.fillColorHex || selectedEntity.colorHex || '#38bdf8'}
+                      onChange={(e) =>
+                        canvasRef.current?.getEngine()?.updateEntity(selectedEntity.id, (ent) => ({
+                          ...ent,
+                          fillColorHex: e.target.value,
+                        }))
+                      }
+                      style={{ height: 32, width: 32, border: 'none', background: 'none', cursor: 'pointer' }}
+                    />
+                  </div>
+                )}
+
+                {canEdit && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    <button className="btn btn-sm" onClick={() => canvasRef.current?.getEngine()?.bringSelectedToFront()}>
+                      <ArrowUpToLine size={12} />
+                      {t('editor.bringFront')}
+                    </button>
+                    <button className="btn btn-sm" onClick={() => canvasRef.current?.getEngine()?.sendSelectedToBack()}>
+                      <ArrowDownToLine size={12} />
+                      {t('editor.sendBack')}
+                    </button>
+                  </div>
                 )}
 
                 {selectedEntity.kind === 'text' && (
@@ -1376,16 +1658,36 @@ export const EditorView: React.FC<EditorViewProps> = ({
                         }
                       />
                     </div>
-                    <div className="field" style={{ marginBottom: 0 }}>
-                      <label>{t('editor.textHeight')}</label>
-                      <input
-                        className="input mono"
-                        type="number"
-                        min="1"
-                        disabled={!canEdit}
-                        value={selectedEntity.textHeight ?? 10}
-                        onChange={(e) => updateSelectedNumeric('textHeight', e.target.value)}
-                      />
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <div className="field" style={{ marginBottom: 0 }}>
+                        <label>{t('editor.textHeight')}</label>
+                        <input
+                          className="input mono"
+                          type="number"
+                          min="1"
+                          disabled={!canEdit}
+                          value={selectedEntity.textHeight ?? 10}
+                          onChange={(e) => updateSelectedNumeric('textHeight', e.target.value)}
+                        />
+                      </div>
+                      <div className="field" style={{ marginBottom: 0 }}>
+                        <label>Rot (°)</label>
+                        <input
+                          className="input mono"
+                          type="number"
+                          step="15"
+                          disabled={!canEdit}
+                          value={Math.round(((selectedEntity.rotation ?? 0) * 180) / Math.PI)}
+                          onChange={(e) => {
+                            const deg = Number(e.target.value);
+                            if (!Number.isFinite(deg)) return;
+                            canvasRef.current?.getEngine()?.updateEntity(selectedEntity.id, (ent) => ({
+                              ...ent,
+                              rotation: (deg * Math.PI) / 180,
+                            }));
+                          }}
+                        />
+                      </div>
                     </div>
                   </>
                 )}
@@ -1679,11 +1981,38 @@ export const EditorView: React.FC<EditorViewProps> = ({
         />
       )}
 
+      {showBlockLibrary && (
+        <BlockLibraryModal
+          blocks={blocks}
+          selectedCount={selectedIds.length}
+          canEdit={canEdit}
+          onCreateBlock={(name) => {
+            const eng = canvasRef.current?.getEngine();
+            const created = eng?.createBlockFromSelection(name);
+            if (created) {
+              setBlocks(eng?.listBlocks() ?? []);
+              onNotify(`Saved block "${created.name}"`, 'success');
+            }
+          }}
+          onInsertBlock={(name, x, y, sc, rot) => {
+            const n = canvasRef.current?.getEngine()?.insertBlock(name, x, y, sc, rot) ?? 0;
+            if (n > 0) onNotify(`Inserted block "${name}" (${n} entities)`, 'success');
+          }}
+          onDeleteBlock={(name) => {
+            const eng = canvasRef.current?.getEngine();
+            eng?.deleteBlock(name);
+            setBlocks(eng?.listBlocks() ?? []);
+          }}
+          onClose={() => setShowBlockLibrary(false)}
+        />
+      )}
+
       <CanvasContextMenu
         request={contextMenu}
         canEdit={canEdit}
         canUndo={Boolean(status?.canUndo)}
         canRedo={Boolean(status?.canRedo)}
+        hasClipboard={Boolean(status?.hasClipboard)}
         onClose={() => setContextMenu(null)}
         onAction={handleContextAction}
       />

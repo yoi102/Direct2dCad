@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Direct2dCad.Cloud.Contracts;
@@ -813,5 +814,297 @@ public sealed class SaasPlatformIntegrationTests
                 // Best effort cleanup
             }
         }
+    }
+
+    [Fact]
+    public async Task PasswordResetTokenLifecycleUpdatesPasswordAndRevokesSessions()
+    {
+        using var server = new CloudTestServer();
+        using var api = server.CreateApiClient();
+
+        var reg = await api.RegisterAsync(new RegisterRequest("reset-me@saas.test", "Reset User", "OldPass123!"));
+        var oldRefresh = reg.RefreshToken!;
+
+        // 1. Request password reset token (SMTP unconfigured -> dev outbox returns DevResetToken).
+        var forgot = await api.ForgotPasswordAsync(new ForgotPasswordRequest("reset-me@saas.test"));
+        Assert.True(forgot.Sent);
+        Assert.False(string.IsNullOrWhiteSpace(forgot.DevResetToken));
+
+        // 2. Complete password reset with token.
+        await api.ResetPasswordAsync(new ResetPasswordRequest(forgot.DevResetToken!, "NewPass456!"));
+
+        // 3. Old password fails, old refresh session is revoked, and token cannot be reused.
+        var oldLogin = await Assert.ThrowsAsync<CloudApiException>(() =>
+            api.LoginAsync(new LoginRequest("reset-me@saas.test", "OldPass123!")));
+        Assert.Equal(HttpStatusCode.Unauthorized, oldLogin.StatusCode);
+
+        var oldRefreshErr = await Assert.ThrowsAsync<CloudApiException>(() => api.RefreshTokenAsync(oldRefresh));
+        Assert.Equal(HttpStatusCode.Unauthorized, oldRefreshErr.StatusCode);
+
+        var reuseErr = await Assert.ThrowsAsync<CloudApiException>(() =>
+            api.ResetPasswordAsync(new ResetPasswordRequest(forgot.DevResetToken!, "AnotherPass789!")));
+        Assert.Equal(HttpStatusCode.BadRequest, reuseErr.StatusCode);
+
+        // 4. New password works cleanly.
+        var login = await api.LoginAsync(new LoginRequest("reset-me@saas.test", "NewPass456!"));
+        Assert.Equal("reset-me@saas.test", login.User.Email);
+    }
+
+    [Fact]
+    public async Task RecycleBinSoftDeleteRestoreQuotaAndPermanentPurgeWork()
+    {
+        using var server = new CloudTestServer();
+        using var api = server.CreateApiClient();
+
+        var reg = await api.RegisterAsync(new RegisterRequest("trash@saas.test", "Trash Tester", "secret123"));
+        var wsId = reg.Workspaces[0].Id;
+
+        var d1 = await api.CreateDrawingAsync(wsId, new CreateDrawingRequest("Bracket-A", "Soft delete target"));
+        var d2 = await api.CreateDrawingAsync(wsId, new CreateDrawingRequest("Bracket-B", "Kept active"));
+
+        // Soft-delete d1 -> hidden from active list, visible in Recycle Bin with 30-day purge deadline.
+        await api.DeleteDrawingAsync(wsId, d1.Id);
+        var active = await api.ListDrawingsAsync(wsId);
+        Assert.Single(active);
+        Assert.Equal(d2.Id, active[0].Id);
+
+        var trash = await api.ListTrashDrawingsAsync(wsId);
+        var deleted = Assert.Single(trash);
+        Assert.Equal(d1.Id, deleted.Id);
+        Assert.True(deleted.PurgeAtUtc > deleted.DeletedAtUtc.AddDays(25));
+
+        // Restore d1 from Trash -> reappears in active list and its scene remains intact.
+        var restored = await api.RestoreDrawingFromTrashAsync(wsId, d1.Id);
+        Assert.Equal(d1.Id, restored.Id);
+        Assert.Empty(await api.ListTrashDrawingsAsync(wsId));
+        Assert.Equal(2, (await api.ListDrawingsAsync(wsId)).Count);
+        var restoredScene = await api.GetDrawingSceneAsync(wsId, d1.Id);
+        Assert.Equal("Bracket-A", restoredScene.Name);
+
+        // Soft-delete again and permanently purge -> gone from both active and trash.
+        await api.DeleteDrawingAsync(wsId, d1.Id);
+        await api.PermanentlyDeleteDrawingAsync(wsId, d1.Id);
+        Assert.Empty(await api.ListTrashDrawingsAsync(wsId));
+        Assert.Single(await api.ListDrawingsAsync(wsId));
+    }
+
+    [Fact]
+    public async Task BillingCheckoutAndHmacSignedWebhookUpdatePlanAndRecordInvoices()
+    {
+        // Part 1: Simulated checkout mode (no StripeWebhookSecret configured) immediately upgrades plan & records billing event.
+        using (var simServer = new CloudTestServer())
+        using (var api = simServer.CreateApiClient())
+        {
+            var reg = await api.RegisterAsync(new RegisterRequest("billing-sim@saas.test", "Sim Owner", "secret123"));
+            var wsId = reg.Workspaces[0].Id;
+
+            var checkout = await api.CreateCheckoutSessionAsync(wsId, new CreateCheckoutRequest(WorkspacePlanTier.Pro));
+            Assert.True(checkout.SimulatedMode);
+            Assert.Equal(WorkspacePlanTier.Pro, checkout.TargetPlan);
+            Assert.True(checkout.AmountCents > 0);
+
+            var usage = await api.GetWorkspaceUsageAsync(wsId);
+            Assert.Equal(WorkspacePlanTier.Pro, usage.PlanTier);
+
+            var events = await api.ListBillingEventsAsync(wsId);
+            var ev = Assert.Single(events);
+            Assert.Equal(WorkspacePlanTier.Pro, ev.PlanTier);
+            Assert.Equal("paid", ev.Status);
+        }
+
+        // Part 2: Live webhook mode enforces Stripe-Signature HMAC-SHA256 verification and idempotency.
+        const string webhookSecret = "whsec_direct2dcad_test_secret_2026";
+        using var liveServer = new CloudTestServer(extraConfig: new Dictionary<string, string?>
+        {
+            ["CadCloud:StripeWebhookSecret"] = webhookSecret
+        });
+        using var liveApi = liveServer.CreateApiClient();
+        using var raw = liveServer.CreateRawHttpClient();
+
+        var reg2 = await liveApi.RegisterAsync(new RegisterRequest("billing-live@saas.test", "Live Owner", "secret123"));
+        var ws2Id = reg2.Workspaces[0].Id;
+
+        var checkout2 = await liveApi.CreateCheckoutSessionAsync(ws2Id, new CreateCheckoutRequest(WorkspacePlanTier.Team));
+        Assert.False(checkout2.SimulatedMode);
+
+        var webhookPayload = JsonSerializer.Serialize(new
+        {
+            id = "evt_team_upgrade_001",
+            type = "checkout.session.completed",
+            workspaceId = ws2Id.ToString("D"),
+            planTier = "Team",
+            amountCents = 4900
+        });
+
+        // Unsigned or invalid signature is rejected with 401.
+        using (var badReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/billing/webhook")
+        {
+            Content = new StringContent(webhookPayload, Encoding.UTF8, "application/json")
+        })
+        {
+            badReq.Headers.Add("Stripe-Signature", "t=1700000000,v1=deadbeef");
+            using var badResp = await raw.SendAsync(badReq);
+            Assert.Equal(HttpStatusCode.Unauthorized, badResp.StatusCode);
+        }
+
+        // Valid HMAC-SHA256 signature upgrades workspace to Team and records exactly 1 event even on replay.
+        const string ts = "1735000000";
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(webhookSecret));
+        var sig = Convert.ToHexStringLower(hmac.ComputeHash(Encoding.UTF8.GetBytes($"{ts}.{webhookPayload}")));
+        var sigHeader = $"t={ts},v1={sig}";
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            using var okReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/billing/webhook")
+            {
+                Content = new StringContent(webhookPayload, Encoding.UTF8, "application/json")
+            };
+            okReq.Headers.Add("Stripe-Signature", sigHeader);
+            using var okResp = await raw.SendAsync(okReq);
+            Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
+        }
+
+        var liveUsage = await liveApi.GetWorkspaceUsageAsync(ws2Id);
+        Assert.Equal(WorkspacePlanTier.Team, liveUsage.PlanTier);
+        var liveEvents = await liveApi.ListBillingEventsAsync(ws2Id);
+        Assert.Single(liveEvents);
+        Assert.Equal(4900, liveEvents[0].AmountCents);
+    }
+
+    [Fact]
+    public async Task AiCopilotParametricGenerationDrcAuditBomByokSettingsAndDailyQuotaWork()
+    {
+        using var server = new CloudTestServer(extraConfig: new Dictionary<string, string?>
+        {
+            ["CadCloud:FreeDailyAiLimit"] = "2"
+        });
+        using var api = server.CreateApiClient();
+
+        var reg = await api.RegisterAsync(new RegisterRequest("ai-cad@saas.test", "AI Engineer", "secret123"));
+        var wsId = reg.Workspaces[0].Id;
+        var drawing = await api.CreateDrawingAsync(wsId, new CreateDrawingRequest("AI-Flange-Test", "AI test"));
+
+        // 1. Default AI settings use built-in zero-key parametric engine with Free daily limit = 2.
+        var initialCfg = await api.GetWorkspaceAiSettingsAsync(wsId);
+        Assert.Equal("builtin", initialCfg.Provider);
+        Assert.Equal(0, initialCfg.DailyUsed);
+        Assert.Equal(2, initialCfg.DailyLimit);
+
+        // 2. Parametric AI Copilot generates a 6-bolt DN50 flange directly from Chinese natural language.
+        var baseLayers = new[]
+        {
+            new CadSceneLayerDto(1, "DefaultLayer", "#4ade80", 0.25, true, false)
+        };
+        var chat1 = await api.SendAiChatAsync(wsId, drawing.Id, new CadAiChatRequest(
+            "画一个外径 120 中心孔 44 节圆 85 的 6 孔法兰",
+            baseLayers,
+            Array.Empty<CadSceneEntityDto>()));
+        Assert.Equal("builtin", chat1.ProviderUsed);
+        Assert.Equal(1, chat1.DailyUsed);
+        Assert.Equal(2, chat1.DailyLimit);
+        Assert.NotEmpty(chat1.ToolReceipts);
+        Assert.True(chat1.AddedEntities.Count(e => e.Kind == "circle") >= 8, "Expected outer + bore + 6 bolt holes");
+
+        // 3. BOM & Hole Schedule accurately summarizes generated flange geometry (envelope includes extended centerlines).
+        var bom = await api.ComputeAiBomAsync(
+            wsId,
+            drawing.Id,
+            new CadAuditRequest(baseLayers.Concat(chat1.AddedLayers).ToList(), chat1.AddedEntities));
+        Assert.True(bom.TotalEntities >= 8);
+        Assert.True(bom.EnvelopeWidth >= 120.0, $"Expected flange envelope >= 120 mm, got {bom.EnvelopeWidth}");
+        Assert.Contains(bom.HoleSchedule, h => h.Count == 6);
+        Assert.Contains("Layer,Entities", bom.Csv);
+        Assert.Contains("Hole Schedule", bom.Markdown);
+
+        // 4. DRC Audit detects micro-segments, duplicates, and near-closed contours with AutoFixable flags.
+        var defective = new List<CadSceneEntityDto>(chat1.AddedEntities)
+        {
+            new(-501, "line", 1, "Micro", "#ffffff", true, 0.25, X1: 0, Y1: 0, X2: 0.04, Y2: 0),
+            new(-502, "line", 1, "Dup1", "#ffffff", true, 0.25, X1: 10, Y1: 10, X2: 50, Y2: 10),
+            new(-503, "line", 1, "Dup2", "#ffffff", true, 0.25, X1: 10, Y1: 10, X2: 50, Y2: 10),
+            new(-504, "polyline", 1, "GapContour", "#ffffff", true, 0.25, Closed: false,
+                Points: [new(0, 0), new(30, 0), new(30, 20), new(0.2, 0.1)])
+        };
+        var audit = await api.RunAiAuditAsync(wsId, drawing.Id, new CadAuditRequest(baseLayers, defective));
+        Assert.True(audit.Score < 100);
+        Assert.Contains(audit.Issues, i => i.Code == "MICRO_SEGMENT" && i.AutoFixable);
+        Assert.Contains(audit.Issues, i => i.Code == "DUPLICATE_GEOMETRY" && i.AutoFixable);
+        Assert.Contains(audit.Issues, i => i.Code == "NEAR_CLOSED_POLYLINE" && i.AutoFixable);
+
+        // 5. BYOK settings store & mask API keys cleanly, then clear key.
+        var updatedCfg = await api.UpdateWorkspaceAiSettingsAsync(wsId, new UpdateWorkspaceAiSettingsRequest(
+            "gemini",
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            "gemini-2.5-flash",
+            "AIzaTestSecretKey98765"));
+        Assert.Equal("gemini", updatedCfg.Provider);
+        Assert.True(updatedCfg.HasApiKey);
+        Assert.DoesNotContain("SecretKey", updatedCfg.MaskedApiKey ?? string.Empty);
+
+        var resetCfg = await api.UpdateWorkspaceAiSettingsAsync(wsId, new UpdateWorkspaceAiSettingsRequest(
+            "builtin", "", "direct2dcad-parametric-v1", null, ClearApiKey: true));
+        Assert.False(resetCfg.HasApiKey);
+
+        // 6. Daily AI quota enforces 402 PaymentRequired once Free limit (2/day) is exceeded.
+        var chat2 = await api.SendAiChatAsync(wsId, drawing.Id, new CadAiChatRequest("画一个 100x60 安装板", baseLayers, Array.Empty<CadSceneEntityDto>()));
+        Assert.Equal(2, chat2.DailyUsed);
+
+        var quotaErr = await Assert.ThrowsAsync<CloudApiException>(() =>
+            api.SendAiChatAsync(wsId, drawing.Id, new CadAiChatRequest("画一个正六边形", baseLayers, Array.Empty<CadSceneEntityDto>())));
+        Assert.Equal(HttpStatusCode.PaymentRequired, quotaErr.StatusCode);
+        Assert.Equal("ai_quota_exceeded", quotaErr.ErrorCode);
+    }
+
+    [Fact]
+    public async Task SceneBridgePreservesSplinesHatchFillsAndRotatedRectangles()
+    {
+        using var server = new CloudTestServer();
+        using var api = server.CreateApiClient();
+
+        var reg = await api.RegisterAsync(new RegisterRequest("fidelity@saas.test", "Fidelity User", "secret123"));
+        var wsId = reg.Workspaces[0].Id;
+        var drawing = await api.CreateDrawingAsync(wsId, new CreateDrawingRequest("Native-Fidelity", "Spline + Hatch + Rotated Rect"));
+
+        var layers = new[] { new CadSceneLayerDto(1, "DefaultLayer", "#38bdf8", 0.30, true, false) };
+        var entities = new List<CadSceneEntityDto>
+        {
+            new(-1, "spline", 1, "SmoothContour", "#38bdf8", true, 0.30,
+                Closed: true, FillPattern: "diagonal", FillColorHex: "#38bdf8", FillOpacity: 0.45,
+                Points: [new(0, 0), new(60, 10), new(55, 50), new(5, 45)]),
+            new(-2, "circle", 1, "SolidDisc", "#f472b6", false, 0.25,
+                Cx: 120, Cy: 30, Radius: 22, FillPattern: "solid", FillColorHex: "#f472b6", FillOpacity: 0.30),
+            new(-3, "rectangle", 1, "TiltedPlate", "#34d399", false, 0.25,
+                X: -80, Y: -20, Width: 50, Height: 30, Rotation: Math.PI / 6.0, FillPattern: "cross", FillColorHex: "#34d399", FillOpacity: 0.50)
+        };
+
+        var saved = await api.SaveDrawingSceneAsync(wsId, drawing.Id, new SaveCadSceneRequest(1, "Fidelity save", layers, entities));
+        Assert.Equal(2, saved.Version);
+
+        // Reload scene freshly decoded from native .d2cad binary and verify every advanced attribute survived round-trip!
+        var reloaded = await api.GetDrawingSceneAsync(wsId, drawing.Id);
+        var spline = Assert.Single(reloaded.Entities, e => e.Kind == "spline");
+        Assert.True(spline.Closed);
+        Assert.Equal(4, spline.Points?.Count);
+        Assert.Equal("diagonal", spline.FillPattern);
+
+        var circle = Assert.Single(reloaded.Entities, e => e.Kind == "circle");
+        Assert.Equal("solid", circle.FillPattern);
+        Assert.Equal("#F472B6", circle.FillColorHex);
+        Assert.InRange(circle.FillOpacity ?? 0, 0.28, 0.32);
+        Assert.Equal(22.0, circle.Radius!.Value, 2);
+
+        // Rotated rectangles are persisted as exact closed 4-vertex polylines preserving the 30° tilt and cross hatch.
+        var tilted = Assert.Single(reloaded.Entities, e => e.Kind == "polyline" && e.Name == "TiltedPlate");
+        Assert.True(tilted.Closed);
+        Assert.Equal("cross", tilted.FillPattern);
+        Assert.Equal(4, tilted.Points?.Count);
+        var edgeAngle = Math.Atan2(tilted.Points![1].Y - tilted.Points[0].Y, tilted.Points[1].X - tilted.Points[0].X);
+        Assert.InRange(edgeAngle, (Math.PI / 6.0) - 0.02, (Math.PI / 6.0) + 0.02);
+
+        // Verify native SVG & DXF export work seamlessly on splines + hatches + rotated rectangles.
+        var (svgBytes, _, _) = await api.ExportDrawingAsync(wsId, drawing.Id, CloudExportFormat.Svg);
+        Assert.True(svgBytes.Length > 200);
+        var (dxfBytes, _, _) = await api.ExportDrawingAsync(wsId, drawing.Id, CloudExportFormat.Dxf);
+        Assert.True(dxfBytes.Length > 200);
     }
 }

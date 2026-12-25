@@ -76,6 +76,37 @@ public sealed class CloudServerOptions
     public int FreeMaxMembers { get; set; } = 3;
     public int FreeMaxShareLinks { get; set; } = 5;
 
+    /// <summary>Optional SMTP settings for transactional password reset &amp; team invitation emails.</summary>
+    public string? SmtpHost { get; set; }
+    public int SmtpPort { get; set; } = 587;
+    public string? SmtpUsername { get; set; }
+    public string? SmtpPassword { get; set; }
+    public string SmtpFromAddress { get; set; } = "no-reply@direct2dcad.local";
+    public bool SmtpUseSsl { get; set; } = true;
+    public int RecycleBinRetentionDays { get; set; } = 30;
+
+    /// <summary>Optional Stripe-compatible billing webhook secret; when empty, local simulated checkout is enabled.</summary>
+    public string? StripeWebhookSecret { get; set; }
+
+    /// <summary>Server-managed AI defaults &amp; per-plan daily AI request quotas (workspaces may override via BYOK).</summary>
+    public string DefaultAiProvider { get; set; } = "builtin";
+    public string? DefaultAiEndpoint { get; set; }
+    public string? DefaultAiModel { get; set; }
+    public string? DefaultAiApiKey { get; set; }
+    public int FreeDailyAiLimit { get; set; } = 30;
+    public int ProDailyAiLimit { get; set; } = 300;
+    public int TeamDailyAiLimit { get; set; } = 2_000;
+    public int EnterpriseDailyAiLimit { get; set; } = 50_000;
+
+    public int GetDailyAiLimitForPlan(WorkspacePlanTier tier) => tier switch
+    {
+        WorkspacePlanTier.Free => Math.Max(1, FreeDailyAiLimit),
+        WorkspacePlanTier.Pro => Math.Max(1, ProDailyAiLimit),
+        WorkspacePlanTier.Team => Math.Max(1, TeamDailyAiLimit),
+        WorkspacePlanTier.Enterprise => Math.Max(1, EnterpriseDailyAiLimit),
+        _ => 30
+    };
+
     public WorkspaceQuotaLimits GetQuotaForPlan(WorkspacePlanTier tier) => tier switch
     {
         WorkspacePlanTier.Free => new WorkspaceQuotaLimits(

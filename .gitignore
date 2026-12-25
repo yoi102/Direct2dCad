@@ -370,6 +370,7 @@ FodyWeavers.xsd
 # Keep curated reports plus only the evidence they link to; omit snapshots and TRX logs.
 /docs/*
 !/docs/SHORTCUTS-AND-FOCUS.md
+!/docs/WEB-SAAS-AND-AI-CAD.md
 !/docs/shortcuts/
 /docs/shortcuts/**
 !/docs/shortcuts/enter-validation-2026-10-07/

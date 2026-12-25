@@ -79,6 +79,40 @@ public sealed class CollaborationHub(
         }
     }
 
+    public async Task BroadcastScenePatch(
+        Guid drawingId,
+        string op,
+        IReadOnlyList<CadSceneEntityDto>? upsertedEntities,
+        IReadOnlyList<long>? deletedEntityIds,
+        IReadOnlyList<CadSceneLayerDto>? layers)
+    {
+        var userId = Context.User!.GetUserId();
+        var displayName = Context.User!.GetDisplayName();
+        var drawing = await db.Drawings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == drawingId && d.DeletedAtUtc == null);
+        if (drawing is null)
+            return;
+
+        var isEditor = await db.WorkspaceMembers
+            .AsNoTracking()
+            .AnyAsync(m => m.WorkspaceId == drawing.WorkspaceId && m.UserId == userId && m.Role >= WorkspaceRole.Editor);
+        if (!isEditor)
+            return;
+
+        await Clients.OthersInGroup(DrawingGroup(drawingId)).SendAsync(
+            CloudHubEvents.ScenePatch,
+            new DrawingScenePatchEvent(
+                drawing.WorkspaceId,
+                drawingId,
+                userId,
+                displayName,
+                op,
+                upsertedEntities,
+                deletedEntityIds,
+                layers));
+    }
+
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         var left = presence.Leave(Context.ConnectionId);

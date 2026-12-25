@@ -74,7 +74,7 @@ export function rotateEntityCopy(e: CadSceneEntityDto, cx: number, cy: number, r
     copy.x = nextMid.x - copy.width * 0.5;
     copy.y = nextMid.y - copy.height * 0.5;
     copy.rotation = (copy.rotation ?? 0) + rad;
-  } else if ((copy.kind === 'polyline' || copy.kind === 'curve') && copy.points) {
+  } else if ((copy.kind === 'polyline' || copy.kind === 'spline' || copy.kind === 'curve') && copy.points) {
     copy.points = copy.points.map((p) => rotatePoint(p.x, p.y, cx, cy, rad));
   } else if (copy.kind === 'text' && copy.x !== undefined && copy.y !== undefined) {
     const p = rotatePoint(copy.x, copy.y, cx, cy, rad);
@@ -148,7 +148,7 @@ export function mirrorEntityCopy(
     copy.x = nextMid.x - copy.width * 0.5;
     copy.y = nextMid.y - copy.height * 0.5;
     copy.rotation = 2 * axisAngle - (copy.rotation ?? 0);
-  } else if ((copy.kind === 'polyline' || copy.kind === 'curve') && copy.points) {
+  } else if ((copy.kind === 'polyline' || copy.kind === 'spline' || copy.kind === 'curve') && copy.points) {
     copy.points = copy.points.map((p) => mirrorPoint(p.x, p.y, ax1, ay1, ax2, ay2));
   } else if (copy.kind === 'text' && copy.x !== undefined && copy.y !== undefined) {
     const p = mirrorPoint(copy.x, copy.y, ax1, ay1, ax2, ay2);
@@ -202,7 +202,7 @@ export function scaleEntityCopy(e: CadSceneEntityDto, cx: number, cy: number, ra
     copy.y = p.y;
     copy.width = Math.max(0.1, copy.width * factor);
     copy.height = Math.max(0.1, copy.height * factor);
-  } else if ((copy.kind === 'polyline' || copy.kind === 'curve') && copy.points) {
+  } else if ((copy.kind === 'polyline' || copy.kind === 'spline' || copy.kind === 'curve') && copy.points) {
     copy.points = copy.points.map((p) => scalePoint(p.x, p.y, cx, cy, factor));
   } else if (copy.kind === 'text' && copy.x !== undefined && copy.y !== undefined) {
     const p = scalePoint(copy.x, copy.y, cx, cy, factor);
@@ -337,7 +337,7 @@ export function getEntityGrips(e: CadSceneEntityDto): EntityGrip[] {
       { index: 2, x: e.cx, y: e.cy + e.radiusY, kind: 'radius' },
     ];
   }
-  if (e.kind === 'polyline' && e.points) {
+  if ((e.kind === 'polyline' || e.kind === 'spline') && e.points) {
     return e.points.slice(0, 20).map((p, index) => ({ index, x: p.x, y: p.y, kind: 'stretch' }));
   }
   if (e.kind === 'text' && e.x !== undefined && e.y !== undefined) {
@@ -412,7 +412,7 @@ export function applyEntityGripDrag(
     } else if (gripIndex === 2) {
       copy.radiusY = Math.max(0.5, Math.abs(targetY - copy.cy));
     }
-  } else if (copy.kind === 'polyline' && copy.points && gripIndex >= 0 && gripIndex < copy.points.length) {
+  } else if ((copy.kind === 'polyline' || copy.kind === 'spline') && copy.points && gripIndex >= 0 && gripIndex < copy.points.length) {
     copy.points[gripIndex] = { x: targetX, y: targetY };
   } else if (copy.kind === 'text' && copy.x !== undefined && copy.y !== undefined) {
     copy.x = targetX;
@@ -449,7 +449,7 @@ export function computeEntityMetrics(e: CadSceneEntityDto): EntityMetricRow[] {
       { label: 'Area', value: (e.width * e.height).toFixed(2) },
     ];
   }
-  if (e.kind === 'polyline' && e.points && e.points.length >= 2) {
+  if ((e.kind === 'polyline' || e.kind === 'spline') && e.points && e.points.length >= 2) {
     let total = 0;
     for (let i = 0; i < e.points.length - 1; i++) {
       total += Math.hypot(e.points[i + 1].x - e.points[i].x, e.points[i + 1].y - e.points[i].y);

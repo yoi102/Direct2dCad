@@ -33,6 +33,7 @@ public sealed class CadCloudRealtimeClient : IAsyncDisposable
         _connection.On<DrawingPresenceChangedEvent>(CloudHubEvents.PresenceUpdated, e => PresenceUpdated?.Invoke(e));
         _connection.On<DrawingChangedEvent>(CloudHubEvents.DrawingChanged, e => DrawingChanged?.Invoke(e));
         _connection.On<DrawingLockChangedEvent>(CloudHubEvents.LockChanged, e => LockChanged?.Invoke(e));
+        _connection.On<DrawingScenePatchEvent>(CloudHubEvents.ScenePatch, e => ScenePatchReceived?.Invoke(e));
 
         _connection.Reconnecting += ex =>
         {
@@ -66,6 +67,7 @@ public sealed class CadCloudRealtimeClient : IAsyncDisposable
     public event Action<DrawingPresenceChangedEvent>? PresenceUpdated;
     public event Action<DrawingChangedEvent>? DrawingChanged;
     public event Action<DrawingLockChangedEvent>? LockChanged;
+    public event Action<DrawingScenePatchEvent>? ScenePatchReceived;
     public event Action<HubConnectionState, Exception?>? ConnectionStateChanged;
 
     public async Task StartAsync(CancellationToken ct = default)
@@ -108,6 +110,17 @@ public sealed class CadCloudRealtimeClient : IAsyncDisposable
         CancellationToken ct = default) =>
         _connection.State == HubConnectionState.Connected
             ? _connection.SendAsync("UpdateCursor", drawingId, worldX, worldY, activeTool, ct)
+            : Task.CompletedTask;
+
+    public Task BroadcastScenePatchAsync(
+        Guid drawingId,
+        string op,
+        IReadOnlyList<CadSceneEntityDto>? upsertedEntities = null,
+        IReadOnlyList<long>? deletedEntityIds = null,
+        IReadOnlyList<CadSceneLayerDto>? layers = null,
+        CancellationToken ct = default) =>
+        _connection.State == HubConnectionState.Connected
+            ? _connection.SendAsync("BroadcastScenePatch", drawingId, op, upsertedEntities, deletedEntityIds, layers, ct)
             : Task.CompletedTask;
 
     public ValueTask DisposeAsync() => _connection.DisposeAsync();

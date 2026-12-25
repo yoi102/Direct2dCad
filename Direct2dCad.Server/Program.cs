@@ -1,5 +1,6 @@
 using System.Threading.RateLimiting;
 using Direct2dCad.Cloud.Contracts;
+using Direct2dCad.Server.AI;
 using Direct2dCad.Server.Configuration;
 using Direct2dCad.Server.Data;
 using Direct2dCad.Server.Endpoints;
@@ -49,6 +50,8 @@ builder.Services.AddSingleton<ICadBlobStore>(sp =>
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<ServerCadRenderService>();
 builder.Services.AddSingleton<ServerCadSceneService>();
+builder.Services.AddSingleton<CloudEmailSender>();
+builder.Services.AddSingleton<CadAiCopilotService>();
 builder.Services.AddSingleton<DrawingPresenceTracker>();
 
 const string compositeAuthScheme = "JwtOrApiKey";
@@ -193,6 +196,7 @@ app.UseAuthorization();
 
 app.MapCloudApiEndpoints();
 app.MapSaasEndpoints();
+app.MapSaasAdvancedEndpoints();
 app.MapHub<CollaborationHub>(CloudHubEvents.HubPath);
 
 ConfigureStaticWebClient(app);

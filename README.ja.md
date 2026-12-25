@@ -2,7 +2,7 @@
 
 [中文](README.md) | [日本語](README.ja.md) | [English](README.en.md)
 
-Direct2dCad は、**Windows デスクトップ版（WPF / Avalonia）** と **WebAssembly ブラウザー版（Avalonia + Skia / WebGL2）** を提供する 2D CAD エディターで、オプションの**クラウドワークスペース・共同編集バックエンド（ASP.NET Core + SignalR + Skia ヘッドレス描画）**も備えています。デスクトップ版は既定で Direct2D と DirectWrite を使用し（Avalonia デスクトップ版では `--renderer=skia` による Skia 描画も選択可能）、全プラットフォームで共通の幾何エンジン・数値入力・図形編集・寸法・図面管理を提供し、デスクトップ版ではコマンドライン、AI、MCP 連携も利用できます。
+Direct2dCad は、**Windows デスクトップ版（WPF / Avalonia）**、**外部向け商用 Web CAD SaaS プラットフォーム（React 19 + TypeScript + ネイティブ HTML5 Canvas + AI CAD スイート）**、および **WebAssembly ブラウザー版（Avalonia + Skia / WebGL2）** を提供する 2D CAD エディターで、**マルチテナントクラウド共同編集バックエンド（ASP.NET Core + SignalR + Skia ヘッドレス描画）**を備えています。デスクトップ版は既定で Direct2D と DirectWrite を使用し（Avalonia 版は `--renderer=skia` も選択可能）、ネイティブ `.d2cad` 形式とサーバー品質の DXF/PDF/SVG 出力を共通利用できます。
 
 ## 主な機能
 
@@ -93,14 +93,15 @@ MCP は既存の CAD ツール定義、編集、ファイル操作、画面キ�
 
 `get_application_settings` と `set_application_settings` は一般、描画、操作、ラジアルメニューの全設定に対応します。クリップボード画像、ブロック基点、グリッドプリセットの値と順序も各ツールで編集できます。
 
-## Web 版とクラウド連携
+## Web SaaS プラットフォーム・AI CAD スイート・クラウド連携
 
-Windows デスクトップ版に加え、WebAssembly ブラウザー版とセルフホスト可能なクラウドバックエンドも同梱しています。
+Windows デスクトップ版に加え、WASM 不要の **React + TypeScript 商用 Web CAD SaaS ポータル**、オプションの **Avalonia WebAssembly 版**、およびセルフホスト可能な **マルチテナントクラウドバックエンド**を同梱しています（詳細は [docs/WEB-SAAS-AND-AI-CAD.md](docs/WEB-SAAS-AND-AI-CAD.md) を参照）。
 
-- **WebAssembly ブラウザー版**（[Direct2dCad.Browser/README.md](Direct2dCad.Browser/README.md)）：`Avalonia.Browser`、`Direct2dCad.Avalonia.UI`、`Direct2dCad.Rendering.Skia`（WebGL2 / Skia）で構成。Inter と Noto Sans CJK フォントを内蔵し、実行時の英語・日本語・中国語切り替え、ファイル選択やドラッグ＆ドロップでの `.d2cad`/`.dxf` 読み込み、Blob ダウンロード出力に対応します。
-- **クラウドバックエンド**（[Direct2dCad.Server/README.md](Direct2dCad.Server/README.md)）：初期構成は SQLite + ローカルコンテンツアドレス保存で設定不要、PostgreSQL への切り替えにも対応。JWT 認証、ロール権限（`Owner`/`Editor`/`Viewer`）、版管理と楽観ロック・復元、編集ロック、SignalR リアルタイム連携、サーバー側 Skia サムネイル・PDF/SVG/DXF/PNG 書き出しを提供します。Web 版または Avalonia デスクトップ版のタイトルバー右上の **Cloud** から接続でき、クラウド図面を `Ctrl+S` で保存すると新しいリビジョンが自動同期されます。
+- **外部向け商用 Web CAD SaaS ポータル**（`web/` + [Direct2dCad.Server/README.md](Direct2dCad.Server/README.md)）：WASM 不要で瞬時に起動する HTML5 Canvas 2D CAD エンジン。**ダイナミック入力 HUD（`F12`）**、**35種以上のコマンド補完・履歴（`F2`）**、**極トラッキング（`F10`）**、**画層プロパティ管理（`LA`）**、**右クリックコンテキストメニュー**、**スプライン（`SPL`）・ハッチング（`H`）**、**半径/直径/角度寸法・面積計測（`AA`）**、**ブロックライブラリ（`B`/`IN`）**、**クリップボード＆複数選択一括編集**に対応。さらに **AI CAD スイート**（マルチプロバイダー Tool Calling＋スケッチ画像認識＋キー不要パラメトリック作図＋DRC 検図/自動修正/コメントピン化＋BOM・穴表 CSV/Markdown 出力＋BYOK 設定＆日次クォータ）、**30日間ゴミ箱復元**、**パスワード再設定（SMTP）**、**Stripe 互換チェックアウト＆HMAC Webhook**、**閲覧専用共有リンク＆iframe 埋め込み**、SignalR 差分同期を統合しています。
+- **Avalonia WebAssembly ブラウザー版**（[Direct2dCad.Browser/README.md](Direct2dCad.Browser/README.md)）：`Avalonia.Browser` と `Direct2dCad.Rendering.Skia`（WebGL2 / Skia）によりデスクトップ版と同一 UI をブラウザーで実行します。
+- **マルチテナントクラウドバックエンド**（[Direct2dCad.Server/README.md](Direct2dCad.Server/README.md)）：SQLite＋ローカル保存から PostgreSQL＋S3/MinIO/R2 構成まで対応し、ヘッドレス Skia サムネイル・PDF/SVG/DXF/PNG 出力・`.d2cad` 高精度ラウンドトリップを提供します。
 
-Docker による単一オリジン一括デプロイ（WebAssembly UI と Cloud API を同時配信）：
+Docker による単一オリジン一括デプロイ（React SaaS UI と Cloud API を同時配信）：
 
 ```bash
 docker compose up --build -d
@@ -121,9 +122,11 @@ dotnet build .\Direct2dCad.slnx -c Release
 dotnet run -c Release --project .\Direct2dCad.wpf\Direct2dCad.wpf.csproj
 dotnet run -c Release --project .\Direct2dCad.Avalonia\Direct2dCad.Avalonia.csproj
 
-# クラウド API（既定 http://127.0.0.1:5290）と WebAssembly クライアント（既定 http://127.0.0.1:5280）を起動
-dotnet run --project .\Direct2dCad.Server\Direct2dCad.Server.csproj
-dotnet run --project .\Direct2dCad.Browser\Direct2dCad.Browser.csproj
+# React Web CAD SaaS ポータル＋クラウド API を起動（先に web/ で npm install && npm run build を実行、http://127.0.0.1:5280）
+dotnet run --project .\Direct2dCad.Server\Direct2dCad.Server.csproj --urls http://127.0.0.1:5280
+
+# （任意）Avalonia WebAssembly クライアントを起動（http://127.0.0.1:5281）
+dotnet run --project .\Direct2dCad.Browser\Direct2dCad.Browser.csproj --urls http://127.0.0.1:5281
 ```
 
 ランタイムを含む WPF 発行用フォルダーを作成するには、次のコマンドを実行します。

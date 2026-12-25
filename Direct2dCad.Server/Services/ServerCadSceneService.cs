@@ -4,6 +4,7 @@ using Direct2dCad.Db;
 using Direct2dCad.Db.Cad;
 using Direct2dCad.Db.Data.Entities;
 using Direct2dCad.Db.Data.Styles;
+using Direct2dCad.Db.Data.Styles.FillStyles;
 using Direct2dCad.Db.Geometry;
 using Direct2dCad.IO;
 
@@ -119,13 +120,21 @@ public sealed class ServerCadSceneService
         var nextDoc = CadDocument.Create(string.IsNullOrWhiteSpace(drawingName) ? existingDoc.Name : drawingName.Trim());
         nextDoc.DocumentSettings.SetUnit(existingDoc.DocumentSettings.Unit);
 
-        // Register standard engineering linetypes so dashed/center/dotted strokes round-trip cleanly.
+        // Register standard engineering linetypes and hatch patterns so strokes & fills round-trip natively.
         var lineTypeMap = new Dictionary<string, LineTypeId>(StringComparer.OrdinalIgnoreCase)
         {
             ["continuous"] = LineTypeId.Continuous,
             ["dashed"] = nextDoc.CreateLineType("Dashed", [8.0, 4.0], "Dashed hidden line"),
             ["center"] = nextDoc.CreateLineType("Center", [12.0, 3.0, 2.5, 3.0], "Center line"),
             ["dotted"] = nextDoc.CreateLineType("Dotted", [1.5, 3.0], "Dotted line")
+        };
+
+        var hatchPatternMap = new Dictionary<string, HatchPatternId>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["diagonal"] = nextDoc.CreateHatchPattern("Diagonal", CadHatchPatternLines.Diagonal45(6.0), "ANSI31 45-degree hatch"),
+            ["cross"] = nextDoc.CreateHatchPattern("Cross", CadHatchPatternLines.Grid(6.0), "ANSI37 crosshatch"),
+            ["horizontal"] = nextDoc.CreateHatchPattern("Horizontal", CadHatchPatternLines.Horizontal(6.0), "Horizontal hatch"),
+            ["vertical"] = nextDoc.CreateHatchPattern("Vertical", CadHatchPatternLines.Vertical(6.0), "Vertical hatch")
         };
 
         // 1. Rebuild layers and track mapping from client layer ID -> nextDoc LayerId.
@@ -180,9 +189,42 @@ public sealed class ServerCadSceneService
         if (fallbackLayerId.Value <= 0)
             fallbackLayerId = LayerId.Default;
 
-        // Cache explicit graphic styles by (colorHex, lineWeight, lineType) to avoid duplicates.
+        // Cache explicit graphic & fill styles to avoid duplicates.
         var styleCache = new Dictionary<string, StyleId>(StringComparer.OrdinalIgnoreCase);
+        var fillStyleCache = new Dictionary<string, StyleId>(StringComparer.OrdinalIgnoreCase);
         var styleCounter = 0;
+
+        StyleId? ResolveFillStyle(CadSceneEntityDto dto, LayerId resolvedLayerId)
+        {
+            var pattern = dto.FillPattern?.Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(pattern) || pattern == "none")
+                return null;
+
+            var layer = nextDoc.GetLayer(resolvedLayerId);
+            var baseColor = ParseHexColor(dto.FillColorHex ?? dto.ColorHex, layer.Color);
+            var alpha = (byte)Math.Clamp((int)Math.Round((dto.FillOpacity ?? 0.25) * 255), 16, 255);
+            var fillColor = CadColor.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B);
+            var key = $"{pattern}:{fillColor.R:X2}{fillColor.G:X2}{fillColor.B:X2}{fillColor.A:X2}";
+            if (fillStyleCache.TryGetValue(key, out var cachedFill))
+                return cachedFill;
+
+            StyleId createdFill;
+            if (pattern == "solid")
+            {
+                createdFill = nextDoc.CreateSolidFillStyle($"WebSolid-{++styleCounter}", fillColor);
+            }
+            else if (hatchPatternMap.TryGetValue(pattern, out var patId))
+            {
+                createdFill = nextDoc.CreateHatchFillStyle($"WebHatch-{++styleCounter}", patId, baseColor, 1.0, 0.0);
+            }
+            else
+            {
+                return null;
+            }
+
+            fillStyleCache[key] = createdFill;
+            return createdFill;
+        }
 
         StyleId? ResolveGraphicStyle(CadSceneEntityDto dto, LayerId resolvedLayerId)
         {
@@ -211,12 +253,36 @@ public sealed class ServerCadSceneService
             return styleId;
         }
 
-        // 2. Materialize editable & preserved entities into the native CadDocument.
-        foreach (var dto in request.Entities)
+        // 2. Materialize editable & preserved entities into the native CadDocument (ordered by ZIndex when provided).
+        var orderedEntities = request.Entities
+            .Select((dto, idx) => (Dto: dto, Order: dto.ZIndex ?? idx, Index: idx))
+            .OrderBy(x => x.Order)
+            .ThenBy(x => x.Index);
+
+        foreach (var (dto, _, _) in orderedEntities)
         {
             var layerId = layerMap.TryGetValue(dto.LayerId, out var mapped) ? mapped : fallbackLayerId;
             var styleId = ResolveGraphicStyle(dto, layerId);
+            var fillStyleId = ResolveFillStyle(dto, layerId);
             var entityName = dto.Name ?? string.Empty;
+
+            // Preserve unmodified native desktop CadImage entities when kept in the scene.
+            if (dto.ReadOnlyGeometry && dto.Id > 0 &&
+                existingDoc.TryGetEntity(new EntityId(dto.Id), out var origEntity) &&
+                origEntity is CadImage origImg)
+            {
+                nextDoc.AddImage(
+                    origImg.Bounds,
+                    origImg.PixelWidth,
+                    origImg.PixelHeight,
+                    origImg.Stride,
+                    origImg.Pixels.ToArray(),
+                    layerId,
+                    origImg.ContentType,
+                    origImg.SourceName,
+                    origImg.Name);
+                continue;
+            }
 
             switch (dto.Kind.Trim().ToLowerInvariant())
             {
@@ -232,7 +298,7 @@ public sealed class ServerCadSceneService
                     if (dto.Cx is { } ccx && dto.Cy is { } ccy && dto.Radius is { } cr &&
                         IsFinite(ccx, ccy, cr) && cr > 1e-6)
                     {
-                        nextDoc.AddCircle(new CadPointD(ccx, ccy), cr, layerId, styleId, null, entityName);
+                        nextDoc.AddCircle(new CadPointD(ccx, ccy), cr, layerId, styleId, fillStyleId, entityName);
                     }
                     break;
 
@@ -252,10 +318,33 @@ public sealed class ServerCadSceneService
                     {
                         var minX = Math.Min(rx0, rx0 + rw);
                         var minY = Math.Min(ry0, ry0 + rh);
-                        var rect = CadRectD.FromXYWH(minX, minY, Math.Abs(rw), Math.Abs(rh));
-                        var cornerX = Math.Max(0, dto.CornerRadiusX ?? 0);
-                        var cornerY = Math.Max(0, dto.CornerRadiusY ?? 0);
-                        nextDoc.AddRectangle(rect, cornerX, cornerY, layerId, styleId, null, entityName);
+                        var absW = Math.Abs(rw);
+                        var absH = Math.Abs(rh);
+                        var rot = dto.Rotation is { } rr && double.IsFinite(rr) ? rr : 0.0;
+                        if (Math.Abs(rot) > 1e-5)
+                        {
+                            var cx = minX + absW * 0.5;
+                            var cy = minY + absH * 0.5;
+                            var cos = Math.Cos(rot);
+                            var sin = Math.Sin(rot);
+                            CadPointD Rot(double px, double py) => new(
+                                cx + (px - cx) * cos - (py - cy) * sin,
+                                cy + (px - cx) * sin + (py - cy) * cos);
+                            nextDoc.AddPolyline(
+                                [Rot(minX, minY), Rot(minX + absW, minY), Rot(minX + absW, minY + absH), Rot(minX, minY + absH)],
+                                true,
+                                layerId,
+                                styleId,
+                                fillStyleId,
+                                entityName);
+                        }
+                        else
+                        {
+                            var rect = CadRectD.FromXYWH(minX, minY, absW, absH);
+                            var cornerX = Math.Max(0, dto.CornerRadiusX ?? 0);
+                            var cornerY = Math.Max(0, dto.CornerRadiusY ?? 0);
+                            nextDoc.AddRectangle(rect, cornerX, cornerY, layerId, styleId, fillStyleId, entityName);
+                        }
                     }
                     break;
 
@@ -265,7 +354,16 @@ public sealed class ServerCadSceneService
                     {
                         var valid = pts.Where(p => IsFinite(p.X, p.Y)).Select(p => new CadPointD(p.X, p.Y)).ToList();
                         if (valid.Count >= 2)
-                            nextDoc.AddPolyline(valid, dto.Closed ?? false, layerId, styleId, null, entityName);
+                            nextDoc.AddPolyline(valid, dto.Closed ?? false, layerId, styleId, fillStyleId, entityName);
+                    }
+                    break;
+
+                case "spline":
+                    if (dto.Points is { Count: >= 2 } spts)
+                    {
+                        var valid = spts.Where(p => IsFinite(p.X, p.Y)).Select(p => new CadPointD(p.X, p.Y)).ToList();
+                        if (valid.Count >= 2)
+                            nextDoc.AddSpline(valid, dto.Closed ?? false, layerId, styleId, fillStyleId, entityName);
                     }
                     break;
 
@@ -273,7 +371,26 @@ public sealed class ServerCadSceneService
                     if (dto.Cx is { } ecx && dto.Cy is { } ecy && dto.RadiusX is { } erx && dto.RadiusY is { } ery &&
                         IsFinite(ecx, ecy, erx, ery) && erx > 1e-6 && ery > 1e-6)
                     {
-                        nextDoc.AddEllipse(new CadPointD(ecx, ecy), erx, ery, layerId, styleId, null, entityName);
+                        var rot = dto.Rotation is { } er && double.IsFinite(er) ? er : 0.0;
+                        if (Math.Abs(rot) > 1e-5)
+                        {
+                            const int steps = 48;
+                            var cos = Math.Cos(rot);
+                            var sin = Math.Sin(rot);
+                            var ring = new List<CadPointD>(steps);
+                            for (var i = 0; i < steps; i++)
+                            {
+                                var a = i * Math.PI * 2 / steps;
+                                var lx = Math.Cos(a) * erx;
+                                var ly = Math.Sin(a) * ery;
+                                ring.Add(new CadPointD(ecx + lx * cos - ly * sin, ecy + lx * sin + ly * cos));
+                            }
+                            nextDoc.AddPolyline(ring, true, layerId, styleId, fillStyleId, entityName);
+                        }
+                        else
+                        {
+                            nextDoc.AddEllipse(new CadPointD(ecx, ecy), erx, ery, layerId, styleId, fillStyleId, entityName);
+                        }
                     }
                     break;
 
@@ -444,6 +561,7 @@ public sealed class ServerCadSceneService
     private static CadSceneEntityDto? ConvertEntity(CadDocument doc, CadEntity entity)
     {
         var (colorHex, lineWeight, lineType) = ResolveAppearance(doc, entity);
+        var (fillPattern, fillColorHex, fillOpacity) = ResolveFill(doc, entity);
         var useLayerColor = entity.UseLayerColor;
 
         switch (entity)
@@ -452,20 +570,21 @@ public sealed class ServerCadSceneService
                 return new CadSceneEntityDto(
                     line.Id.Value, "line", line.LayerId.Value, line.Name, colorHex, useLayerColor, lineWeight,
                     line.IsVisible, line.IsLocked,
-                    X1: line.Start.X, Y1: line.Start.Y, X2: line.End.X, Y2: line.End.Y, LineType: lineType);
+                    X1: line.Start.X, Y1: line.Start.Y, X2: line.End.X, Y2: line.End.Y, LineType: lineType, ZIndex: line.ZIndex);
 
             case CadCircle circle:
                 return new CadSceneEntityDto(
                     circle.Id.Value, "circle", circle.LayerId.Value, circle.Name, colorHex, useLayerColor, lineWeight,
                     circle.IsVisible, circle.IsLocked,
-                    Cx: circle.Center.X, Cy: circle.Center.Y, Radius: circle.Radius, LineType: lineType);
+                    Cx: circle.Center.X, Cy: circle.Center.Y, Radius: circle.Radius, LineType: lineType,
+                    FillPattern: fillPattern, FillColorHex: fillColorHex, FillOpacity: fillOpacity, ZIndex: circle.ZIndex);
 
             case CadArc arc:
                 return new CadSceneEntityDto(
                     arc.Id.Value, "arc", arc.LayerId.Value, arc.Name, colorHex, useLayerColor, lineWeight,
                     arc.IsVisible, arc.IsLocked,
                     Cx: arc.Center.X, Cy: arc.Center.Y, Radius: arc.Radius,
-                    StartAngle: arc.StartAngleRadians, SweepAngle: arc.SweepAngleRadians, LineType: lineType);
+                    StartAngle: arc.StartAngleRadians, SweepAngle: arc.SweepAngleRadians, LineType: lineType, ZIndex: arc.ZIndex);
 
             case CadRectangle rect:
                 return new CadSceneEntityDto(
@@ -474,14 +593,16 @@ public sealed class ServerCadSceneService
                     X: rect.FrameBounds.MinX, Y: rect.FrameBounds.MinY,
                     Width: rect.FrameBounds.Width, Height: rect.FrameBounds.Height,
                     CornerRadiusX: rect.CornerRadiusX, CornerRadiusY: rect.CornerRadiusY,
-                    Rotation: rect.RotationRadians, LineType: lineType);
+                    Rotation: rect.RotationRadians, LineType: lineType,
+                    FillPattern: fillPattern, FillColorHex: fillColorHex, FillOpacity: fillOpacity, ZIndex: rect.ZIndex);
 
             case CadPolyline poly:
                 return new CadSceneEntityDto(
                     poly.Id.Value, "polyline", poly.LayerId.Value, poly.Name, colorHex, useLayerColor, lineWeight,
                     poly.IsVisible, poly.IsLocked,
                     Points: poly.Points.Select(p => new CadScenePointDto(p.X, p.Y)).ToArray(),
-                    Closed: poly.Closed, LineType: lineType);
+                    Closed: poly.Closed, LineType: lineType,
+                    FillPattern: fillPattern, FillColorHex: fillColorHex, FillOpacity: fillOpacity, ZIndex: poly.ZIndex);
 
             case CadEllipse ellipse:
                 return new CadSceneEntityDto(
@@ -489,7 +610,8 @@ public sealed class ServerCadSceneService
                     ellipse.IsVisible, ellipse.IsLocked,
                     Cx: ellipse.Center.X, Cy: ellipse.Center.Y,
                     RadiusX: ellipse.RadiusX, RadiusY: ellipse.RadiusY,
-                    Rotation: ellipse.RotationRadians, LineType: lineType);
+                    Rotation: ellipse.RotationRadians, LineType: lineType,
+                    FillPattern: fillPattern, FillColorHex: fillColorHex, FillOpacity: fillOpacity, ZIndex: ellipse.ZIndex);
 
             case CadEllipseArc earc:
                 {
@@ -508,15 +630,16 @@ public sealed class ServerCadSceneService
 
             case CadSpline spline:
                 {
-                    var pts = spline.EnumerateFlattenedPoints(16)
+                    var pts = (spline.FitPoints.Count >= 2 ? spline.FitPoints : spline.EnumerateFlattenedPoints(16))
                         .Select(p => new CadScenePointDto(p.X, p.Y))
                         .ToArray();
                     if (pts.Length < 2)
                         return null;
                     return new CadSceneEntityDto(
-                        spline.Id.Value, "curve", spline.LayerId.Value, spline.Name, colorHex, useLayerColor, lineWeight,
+                        spline.Id.Value, "spline", spline.LayerId.Value, spline.Name, colorHex, useLayerColor, lineWeight,
                         spline.IsVisible, spline.IsLocked,
-                        Points: pts, Closed: spline.Closed, ReadOnlyGeometry: true, LineType: lineType);
+                        Points: pts, Closed: spline.Closed, ReadOnlyGeometry: false, LineType: lineType,
+                        FillPattern: fillPattern, FillColorHex: fillColorHex, FillOpacity: fillOpacity, ZIndex: spline.ZIndex);
                 }
 
             case CadCompositePath composite:
@@ -612,6 +735,38 @@ public sealed class ServerCadSceneService
             weight = ew;
 
         return (ToHex(color), weight, lineType);
+    }
+
+    private static (string? FillPattern, string? FillColorHex, double? FillOpacity) ResolveFill(CadDocument doc, CadEntity entity)
+    {
+        if (entity is not ICadFillStyledEntity { FillStyleId: { } fillId } ||
+            !doc.TryGetStyle(fillId, out var style))
+        {
+            return (null, null, null);
+        }
+
+        if (style is CadGradientFillStyle grad && grad.Stops.Count > 0)
+        {
+            var c = grad.Stops[0].Color;
+            return ("solid", ToHex(c), Math.Round(c.A / 255.0, 2));
+        }
+
+        if (style is CadHatchFillStyle hatch)
+        {
+            var patternName = doc.HatchPatterns.TryGetValue(hatch.PatternId, out var pat)
+                ? pat.Name.ToLowerInvariant()
+                : "diagonal";
+            var normalized = patternName.Contains("cross") || patternName.Contains("grid")
+                ? "cross"
+                : patternName.Contains("horiz")
+                    ? "horizontal"
+                    : patternName.Contains("vert")
+                        ? "vertical"
+                        : "diagonal";
+            return (normalized, ToHex(hatch.ForegroundColor), 0.35);
+        }
+
+        return (null, null, null);
     }
 
     private static string ClassifyLineType(string? name)

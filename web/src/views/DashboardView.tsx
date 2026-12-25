@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Bot,
   Building2,
   Compass,
   Copy,
@@ -14,6 +15,7 @@ import {
   Lock,
   LogOut,
   Plus,
+  RotateCcw,
   Search,
   Share2,
   Shield,
@@ -33,10 +35,12 @@ import { useI18n } from '../i18n/translations';
 import type {
   AuditLogEntryDto,
   CloudExportFormat,
+  DeletedDrawingSummaryDto,
   DrawingSummaryDto,
   ServerReadinessDto,
   UserProfileDto,
   UserSessionDto,
+  WorkspaceAiSettingsDto,
   WorkspaceApiKeyDto,
   WorkspaceDto,
   WorkspaceInvitationDto,
@@ -59,8 +63,18 @@ interface DashboardViewProps {
   onNotify: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
-type DashTab = 'drawings' | 'team' | 'apikeys' | 'audit' | 'account';
+type DashTab = 'drawings' | 'trash' | 'team' | 'apikeys' | 'ai' | 'audit' | 'account';
 type SortMode = 'updated' | 'name' | 'entities';
+
+const AI_PROVIDER_PRESETS: Record<string, { label: string; endpoint: string; model: string }> = {
+  builtin: { label: 'Built-in Parametric CAD Engine (Zero-Key)', endpoint: '', model: 'direct2dcad-parametric-v1' },
+  gemini: { label: 'Google Gemini (OpenAI-Compatible)', endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
+  openai: { label: 'OpenAI (GPT-4o / GPT-4.1)', endpoint: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  deepseek: { label: 'DeepSeek', endpoint: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  qwen: { label: 'Alibaba Qwen (DashScope)', endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+  ollama: { label: 'Local Ollama (On-Premise)', endpoint: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b' },
+  lmstudio: { label: 'Local LM Studio (On-Premise)', endpoint: 'http://127.0.0.1:1234/v1', model: 'local-model' },
+};
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -123,6 +137,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [sortMode, setSortMode] = useState<SortMode>('updated');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [drawings, setDrawings] = useState<DrawingSummaryDto[]>([]);
+  const [trashDrawings, setTrashDrawings] = useState<DeletedDrawingSummaryDto[]>([]);
+  const [aiSettings, setAiSettings] = useState<WorkspaceAiSettingsDto | null>(null);
+  const [aiProvider, setAiProvider] = useState('builtin');
+  const [aiEndpoint, setAiEndpoint] = useState('');
+  const [aiModel, setAiModel] = useState('direct2dcad-parametric-v1');
+  const [aiKeyInput, setAiKeyInput] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
   const [usage, setUsage] = useState<WorkspaceUsageDto | null>(null);
   const [members, setMembers] = useState<WorkspaceMemberDto[]>([]);
   const [invitations, setInvitations] = useState<WorkspaceInvitationDto[]>([]);
@@ -148,6 +169,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [renameTarget, setRenameTarget] = useState<{ id: string; name: string; description: string } | null>(null);
   const [showCreateWs, setShowCreateWs] = useState(false);
   const [newWsName, setNewWsName] = useState('');
+  const [renameWsValue, setRenameWsValue] = useState<string | null>(null);
   const [shareTarget, setShareTarget] = useState<DrawingSummaryDto | null>(null);
   const [showPlanModal, setShowPlanModal] = useState(false);
 
@@ -225,6 +247,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
+  const refreshTrash = async (wsId: string) => {
+    try {
+      const list = await api.listTrashDrawings(wsId);
+      setTrashDrawings(list);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to load recycle bin', 'error');
+    }
+  };
+
+  const refreshAiSettings = async (wsId: string) => {
+    try {
+      const cfg = await api.getAiSettings(wsId);
+      setAiSettings(cfg);
+      setAiProvider(cfg.provider || 'builtin');
+      setAiEndpoint(cfg.endpoint || '');
+      setAiModel(cfg.model || '');
+      setAiKeyInput('');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to load AI settings', 'error');
+    }
+  };
+
   useEffect(() => {
     api.getReadiness().then(setReadiness).catch(() => setReadiness(null));
   }, []);
@@ -232,8 +276,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   useEffect(() => {
     if (!activeWs) return;
     void refreshWorkspaceData(activeWs.id);
+    if (tab === 'trash') void refreshTrash(activeWs.id);
     if (tab === 'team') void refreshTeam(activeWs.id);
     if (tab === 'apikeys') void refreshApiKeys(activeWs.id);
+    if (tab === 'ai') void refreshAiSettings(activeWs.id);
     if (tab === 'audit') void refreshAudit(activeWs.id, auditFilter);
     if (tab === 'account') void refreshSessions();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -304,14 +350,75 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const handleDeleteDrawing = async (drawing: DrawingSummaryDto) => {
     if (!activeWs) return;
-    if (!window.confirm(t('dash.confirmDelete', { name: drawing.name }))) return;
+    if (!window.confirm(t('dash.confirmSoftDelete', { name: drawing.name }))) return;
     try {
       await api.deleteDrawing(activeWs.id, drawing.id);
       setDrawings((prev) => prev.filter((d) => d.id !== drawing.id));
       const u = await api.getWorkspaceUsage(activeWs.id);
       setUsage(u);
+      onNotify(`Moved "${drawing.name}" to Recycle Bin`, 'info');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Delete failed', 'error');
+    }
+  };
+
+  const handleRestoreTrash = async (item: DeletedDrawingSummaryDto) => {
+    if (!activeWs) return;
+    try {
+      const restored = await api.restoreDrawingFromTrash(activeWs.id, item.id);
+      setTrashDrawings((prev) => prev.filter((d) => d.id !== item.id));
+      setDrawings((prev) => [restored, ...prev]);
+      const u = await api.getWorkspaceUsage(activeWs.id);
+      setUsage(u);
+      onNotify(`Restored "${restored.name}"`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Restore failed', 'error');
+    }
+  };
+
+  const handlePurgeTrash = async (item: DeletedDrawingSummaryDto) => {
+    if (!activeWs) return;
+    if (!window.confirm(t('trash.confirmPurge', { name: item.name }))) return;
+    try {
+      await api.permanentlyDeleteDrawing(activeWs.id, item.id);
+      setTrashDrawings((prev) => prev.filter((d) => d.id !== item.id));
+      onNotify(`Permanently purged "${item.name}"`, 'info');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Purge failed', 'error');
+    }
+  };
+
+  const handleRenameWorkspace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeWs || !renameWsValue?.trim()) return;
+    try {
+      const updated = await api.renameWorkspace(activeWs.id, renameWsValue.trim());
+      onWorkspacesChanged(workspaces.map((w) => (w.id === updated.id ? { ...w, name: updated.name } : w)));
+      setRenameWsValue(null);
+      onNotify(`Workspace renamed to "${updated.name}"`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Rename workspace failed', 'error');
+    }
+  };
+
+  const handleSaveAiSettings = async (clearApiKey = false) => {
+    if (!activeWs) return;
+    setAiBusy(true);
+    try {
+      const saved = await api.updateAiSettings(activeWs.id, {
+        provider: aiProvider,
+        endpoint: aiEndpoint.trim(),
+        model: aiModel.trim(),
+        apiKey: aiKeyInput.trim() || undefined,
+        clearApiKey,
+      });
+      setAiSettings(saved);
+      setAiKeyInput('');
+      onNotify('AI settings updated', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to save AI settings', 'error');
+    } finally {
+      setAiBusy(false);
     }
   };
 
@@ -461,6 +568,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {drawings.length}
             </span>
           </button>
+          <button className={`nav-item ${tab === 'trash' ? 'active' : ''}`} onClick={() => setTab('trash')} data-testid="nav-trash">
+            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Trash2 size={15} />
+              {t('nav.trash')}
+            </span>
+            {trashDrawings.length > 0 && (
+              <span className="mono" style={{ fontSize: 11 }}>
+                {trashDrawings.length}
+              </span>
+            )}
+          </button>
           <button className={`nav-item ${tab === 'team' ? 'active' : ''}`} onClick={() => setTab('team')} data-testid="nav-team">
             <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Users size={15} />
@@ -468,12 +586,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </span>
           </button>
           {isOwner && (
-            <button className={`nav-item ${tab === 'apikeys' ? 'active' : ''}`} onClick={() => setTab('apikeys')} data-testid="nav-apikeys">
-              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <KeyRound size={15} />
-                {t('nav.apiKeys')}
-              </span>
-            </button>
+            <>
+              <button className={`nav-item ${tab === 'ai' ? 'active' : ''}`} onClick={() => setTab('ai')} data-testid="nav-ai">
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Bot size={15} />
+                  {t('nav.aiSettings')}
+                </span>
+              </button>
+              <button className={`nav-item ${tab === 'apikeys' ? 'active' : ''}`} onClick={() => setTab('apikeys')} data-testid="nav-apikeys">
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <KeyRound size={15} />
+                  {t('nav.apiKeys')}
+                </span>
+              </button>
+            </>
           )}
           <button className={`nav-item ${tab === 'audit' ? 'active' : ''}`} onClick={() => setTab('audit')} data-testid="nav-audit">
             <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -567,7 +693,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <header className="dash-topbar">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1 }}>
-            <h2 style={{ margin: 0, fontSize: 17 }}>{activeWs?.name ?? t('nav.drawings')}</h2>
+            <h2 style={{ margin: 0, fontSize: 17 }} data-testid="workspace-title">
+              {activeWs?.name ?? t('nav.drawings')}
+            </h2>
+            {isOwner && activeWs && (
+              <button
+                className="btn btn-ghost btn-icon"
+                style={{ width: 26, height: 26 }}
+                onClick={() => setRenameWsValue(activeWs.name)}
+                title={t('dash.renameWorkspace')}
+                data-testid="rename-workspace-btn"
+              >
+                <Edit3 size={13} />
+              </button>
+            )}
             {tab === 'drawings' && (
               <>
                 <div style={{ position: 'relative', maxWidth: 260, flex: 1 }}>
@@ -751,7 +890,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             )}
                           </div>
                           {canEdit && (
-                            <button className="btn btn-danger btn-sm" onClick={() => void handleDeleteDrawing(drawing)} title={t('dash.delete')}>
+                            <button className="btn btn-danger btn-sm" onClick={() => void handleDeleteDrawing(drawing)} title={t('dash.delete')} data-testid="card-delete-btn">
                               <Trash2 size={12} />
                             </button>
                           )}
@@ -795,6 +934,189 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               )}
             </>
+          )}
+
+          {tab === 'trash' && activeWs && (
+            <div className="panel-card" data-testid="trash-panel">
+              <h3 style={{ marginTop: 0, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Trash2 size={16} color="var(--warning)" />
+                {t('trash.title')}
+              </h3>
+              <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 0 }}>{t('trash.subtitle')}</p>
+
+              {trashDrawings.length === 0 ? (
+                <div style={{ color: 'var(--text-dim)', fontSize: 13, padding: '18px 0' }}>{t('trash.empty')}</div>
+              ) : (
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Drawing</th>
+                      <th>Entities</th>
+                      <th>Deleted By</th>
+                      <th>Auto-Purge</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {trashDrawings.map((item) => (
+                      <tr key={item.id} data-testid="trash-row">
+                        <td>
+                          <strong>{item.name}</strong>
+                          <span className="pill mono" style={{ marginLeft: 8, fontSize: 10.5 }}>
+                            v{item.currentVersion}
+                          </span>
+                        </td>
+                        <td className="mono">{item.entityCount}</td>
+                        <td>{item.deletedByName}</td>
+                        <td className="mono" style={{ fontSize: 11.5 }}>
+                          {new Date(item.purgeAtUtc).toLocaleDateString()}
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          {canEdit && (
+                            <>
+                              <button
+                                className="btn btn-primary btn-sm"
+                                style={{ marginRight: 6 }}
+                                onClick={() => void handleRestoreTrash(item)}
+                                data-testid="trash-restore-btn"
+                              >
+                                <RotateCcw size={12} />
+                                {t('trash.restore')}
+                              </button>
+                              <button
+                                className="btn btn-danger btn-sm"
+                                onClick={() => void handlePurgeTrash(item)}
+                                data-testid="trash-purge-btn"
+                              >
+                                {t('trash.purge')}
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
+          {tab === 'ai' && activeWs && isOwner && (
+            <div className="panel-card" data-testid="ai-settings-panel">
+              <h3 style={{ marginTop: 0, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Bot size={16} color="var(--accent)" />
+                {t('ai.settingsTitle')}
+              </h3>
+              <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 0, lineHeight: 1.55 }}>
+                {t('ai.settingsDesc')}
+              </p>
+
+              {aiSettings && (
+                <div className="quota-box" style={{ marginBottom: 16 }}>
+                  <div className="quota-row">
+                    <div className="quota-row-top">
+                      <span>{t('ai.dailyQuota')}</span>
+                      <span className="mono" data-testid="ai-settings-quota">
+                        {aiSettings.dailyUsed} / {aiSettings.dailyLimit}
+                      </span>
+                    </div>
+                    <div className="quota-bar">
+                      <div
+                        className="quota-fill"
+                        style={{ width: `${Math.min(100, (aiSettings.dailyUsed / Math.max(1, aiSettings.dailyLimit)) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSaveAiSettings(false);
+                }}
+                style={{ maxWidth: 560 }}
+              >
+                <div className="field">
+                  <label>{t('ai.provider')}</label>
+                  <select
+                    className="select"
+                    value={aiProvider}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setAiProvider(next);
+                      const preset = AI_PROVIDER_PRESETS[next];
+                      if (preset) {
+                        setAiEndpoint(preset.endpoint);
+                        setAiModel(preset.model);
+                      }
+                    }}
+                    data-testid="ai-provider-select"
+                  >
+                    {Object.entries(AI_PROVIDER_PRESETS).map(([key, info]) => (
+                      <option key={key} value={key}>
+                        {info.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {aiProvider !== 'builtin' && (
+                  <>
+                    <div className="field">
+                      <label>{t('ai.endpoint')}</label>
+                      <input
+                        className="input mono"
+                        value={aiEndpoint}
+                        onChange={(e) => setAiEndpoint(e.target.value)}
+                        placeholder="https://api.openai.com/v1"
+                        data-testid="ai-endpoint-input"
+                      />
+                    </div>
+                    <div className="field">
+                      <label>{t('ai.model')}</label>
+                      <input
+                        className="input mono"
+                        value={aiModel}
+                        onChange={(e) => setAiModel(e.target.value)}
+                        placeholder="gemini-2.5-flash"
+                        data-testid="ai-model-input"
+                      />
+                    </div>
+                    <div className="field">
+                      <label>
+                        {t('ai.apiKey')}
+                        {aiSettings?.hasApiKey && aiSettings.maskedApiKey ? ` (${aiSettings.maskedApiKey})` : ''}
+                      </label>
+                      <input
+                        className="input mono"
+                        type="password"
+                        value={aiKeyInput}
+                        onChange={(e) => setAiKeyInput(e.target.value)}
+                        placeholder={aiSettings?.hasApiKey ? 'Stored securely (enter new key to replace)' : 'sk-... / AIza...'}
+                        data-testid="ai-apikey-input"
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button className="btn btn-primary" type="submit" disabled={aiBusy} data-testid="ai-settings-save-btn">
+                    {t('ai.saveSettings')}
+                  </button>
+                  {aiSettings?.hasApiKey && (
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={aiBusy}
+                      onClick={() => void handleSaveAiSettings(true)}
+                    >
+                      {t('ai.clearKey')}
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
           )}
 
           {tab === 'team' && activeWs && (
@@ -1307,6 +1629,40 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {t('dash.cancel')}
                 </button>
                 <button className="btn btn-primary" type="submit" data-testid="confirm-rename-drawing">
+                  Save
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {renameWsValue !== null && (
+        <div className="modal-backdrop" onClick={() => setRenameWsValue(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>{t('dash.renameWorkspace')}</h3>
+              <button className="btn btn-ghost btn-icon" onClick={() => setRenameWsValue(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleRenameWorkspace}>
+              <div className="field">
+                <label>Workspace Name</label>
+                <input
+                  className="input"
+                  required
+                  autoFocus
+                  value={renameWsValue}
+                  onChange={(e) => setRenameWsValue(e.target.value)}
+                  data-testid="rename-ws-input"
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button className="btn" type="button" onClick={() => setRenameWsValue(null)}>
+                  {t('dash.cancel')}
+                </button>
+                <button className="btn btn-primary" type="submit" data-testid="confirm-rename-ws">
                   Save
                 </button>
               </div>

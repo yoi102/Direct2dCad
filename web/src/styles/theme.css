@@ -635,7 +635,7 @@ textarea {
 .editor-body {
   flex: 1;
   display: grid;
-  grid-template-columns: 48px 236px minmax(0, 1fr) 264px;
+  grid-template-columns: 48px 232px minmax(0, 1fr) 292px;
   min-height: 0;
   overflow: hidden;
 }
@@ -830,12 +830,15 @@ textarea {
 
 .toast-stack {
   position: fixed;
-  right: 18px;
-  bottom: 18px;
+  left: 50%;
+  top: 56px;
+  transform: translateX(-50%);
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
   z-index: 200;
+  pointer-events: none;
 }
 
 .toast {
@@ -1082,4 +1085,20 @@ textarea {
   flex-direction: column;
   gap: 6px;
   font-size: 12px;
+}
+
+/* --- AI CAD Copilot Bubbles --- */
+.ai-bubble {
+  border-radius: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+}
+
+.ai-bubble-user {
+  background: var(--accent-soft);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.ai-bubble-assistant {
+  background: var(--bg-elevated);
 }

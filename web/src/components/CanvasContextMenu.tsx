@@ -1,11 +1,17 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  Bot,
+  Box,
   Check,
+  ClipboardPaste,
   Copy,
   Expand,
   FlipHorizontal2,
   Focus,
   Grid,
+  Hash,
   Layers,
   Maximize2,
   MessageSquarePlus,
@@ -34,6 +40,7 @@ interface CanvasContextMenuProps {
   canEdit: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  hasClipboard?: boolean;
   onClose: () => void;
   onAction: (action: string) => void;
 }
@@ -53,6 +60,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   canEdit,
   canUndo,
   canRedo,
+  hasClipboard,
   onClose,
   onAction,
 }) => {
@@ -106,7 +114,12 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
         { id: 'scale', label: t('tool.scale'), shortcut: 'SC', icon: <Expand size={14} /> },
         { id: 'offset', label: t('tool.offset'), shortcut: 'O', icon: <Layers size={14} /> },
         { id: 'array', label: t('tool.array'), shortcut: 'AR', icon: <Grid size={14} /> },
-        { id: 'duplicate', label: t('ctx.duplicate'), shortcut: 'Ctrl+D', icon: <Copy size={14} />, dividerBefore: true },
+        { id: 'clipboard-copy', label: t('ctx.copyClip'), shortcut: 'Ctrl+C', icon: <Copy size={14} />, dividerBefore: true },
+        { id: 'clipboard-cut', label: t('ctx.cutClip'), shortcut: 'Ctrl+X', icon: <Scissors size={14} /> },
+        { id: 'duplicate', label: t('ctx.duplicate'), shortcut: 'Ctrl+D', icon: <Copy size={14} /> },
+        { id: 'create-block', label: t('blocks.create'), shortcut: 'B', icon: <Box size={14} /> },
+        { id: 'bring-front', label: t('ctx.bringFront'), icon: <ArrowUpToLine size={14} /> },
+        { id: 'send-back', label: t('ctx.sendBack'), icon: <ArrowDownToLine size={14} /> },
       );
       if (request.canExplode) {
         items.push({ id: 'explode', label: t('tool.explode'), shortcut: 'X', icon: <Ungroup size={14} /> });
@@ -146,13 +159,19 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
         { id: 'tool-line', label: t('tool.line'), shortcut: 'L', icon: <Minus size={14} />, dividerBefore: Boolean(request.lastCommand) },
         { id: 'tool-polyline', label: t('tool.polyline'), shortcut: 'PL', icon: <Spline size={14} /> },
         { id: 'tool-rectangle', label: t('tool.rectangle'), shortcut: 'REC', icon: <Square size={14} /> },
+        { id: 'tool-hatch', label: t('tool.hatch'), shortcut: 'H', icon: <Hash size={14} /> },
         { id: 'tool-trim', label: t('tool.trim'), shortcut: 'TR', icon: <Scissors size={14} /> },
       );
+      if (hasClipboard) {
+        items.push({ id: 'clipboard-paste', label: t('ctx.pasteClip'), shortcut: 'Ctrl+V', icon: <ClipboardPaste size={14} />, dividerBefore: true });
+      }
     }
     items.push(
       { id: 'select-all', label: t('ctx.selectAll'), shortcut: 'Ctrl+A', icon: <Sparkles size={14} />, dividerBefore: true },
       { id: 'zoom-fit', label: t('editor.fit'), shortcut: 'FIT', icon: <Maximize2 size={14} /> },
       { id: 'layer-manager', label: t('layers.managerTitle'), shortcut: 'LA', icon: <Layers size={14} /> },
+      { id: 'block-library', label: t('blocks.title'), shortcut: 'IN', icon: <Box size={14} /> },
+      { id: 'open-ai', label: t('ai.title'), shortcut: 'AI', icon: <Bot size={14} /> },
       { id: 'add-comment-here', label: t('ctx.commentHere'), icon: <MessageSquarePlus size={14} /> },
     );
     if (request.isLayerIsolated) {

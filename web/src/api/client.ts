@@ -1,18 +1,29 @@
 import type {
   AuditLogEntryDto,
   AuthResponse,
+  BillingEventDto,
+  CadAiChatResponse,
+  CadAiChatTurnDto,
+  CadAuditResponse,
+  CadBomResponse,
   CadSceneDocumentDto,
+  CadSceneEntityDto,
+  CadSceneLayerDto,
+  CheckoutSessionDto,
   CloudApiErrorDto,
   CloudExportFormat,
   CreatedWorkspaceApiKeyDto,
+  DeletedDrawingSummaryDto,
   DrawingChangedEvent,
   DrawingCommentDto,
   DrawingLockChangedEvent,
   DrawingLockDto,
   DrawingPresenceChangedEvent,
   DrawingRevisionDto,
+  DrawingScenePatchEvent,
   DrawingShareLinkDto,
   DrawingSummaryDto,
+  ForgotPasswordResponse,
   PublicShareInfoDto,
   SaveCadSceneRequest,
   SaveDrawingResponse,
@@ -21,6 +32,7 @@ import type {
   UnlockShareResponse,
   UserProfileDto,
   UserSessionDto,
+  WorkspaceAiSettingsDto,
   WorkspaceApiKeyDto,
   WorkspaceDto,
   WorkspaceInvitationDto,
@@ -177,6 +189,107 @@ class CloudSaasClient {
 
   getReadiness(): Promise<ServerReadinessDto> {
     return this.requestJson<ServerReadinessDto>('/readyz', {}, false);
+  }
+
+  forgotPassword(email: string): Promise<ForgotPasswordResponse> {
+    return this.requestJson<ForgotPasswordResponse>(
+      '/api/v1/auth/forgot-password',
+      { method: 'POST', body: JSON.stringify({ email }) },
+      false,
+    );
+  }
+
+  async resetPassword(token: string, newPassword: string): Promise<void> {
+    await this.requestRaw(
+      '/api/v1/auth/reset-password',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, newPassword }),
+      },
+      false,
+    );
+  }
+
+  listTrashDrawings(workspaceId: string): Promise<DeletedDrawingSummaryDto[]> {
+    return this.requestJson<DeletedDrawingSummaryDto[]>(`/api/v1/workspaces/${workspaceId}/drawings/trash`);
+  }
+
+  restoreDrawingFromTrash(workspaceId: string, drawingId: string): Promise<DrawingSummaryDto> {
+    return this.requestJson<DrawingSummaryDto>(`/api/v1/workspaces/${workspaceId}/drawings/${drawingId}/restore-trash`, {
+      method: 'POST',
+    });
+  }
+
+  async permanentlyDeleteDrawing(workspaceId: string, drawingId: string): Promise<void> {
+    await this.requestRaw(`/api/v1/workspaces/${workspaceId}/drawings/${drawingId}/permanent`, { method: 'DELETE' });
+  }
+
+  createCheckoutSession(workspaceId: string, targetPlan: WorkspacePlanTier): Promise<CheckoutSessionDto> {
+    return this.requestJson<CheckoutSessionDto>(`/api/v1/workspaces/${workspaceId}/billing/checkout`, {
+      method: 'POST',
+      body: JSON.stringify({ targetPlan }),
+    });
+  }
+
+  listBillingEvents(workspaceId: string): Promise<BillingEventDto[]> {
+    return this.requestJson<BillingEventDto[]>(`/api/v1/workspaces/${workspaceId}/billing/events`);
+  }
+
+  getAiSettings(workspaceId: string): Promise<WorkspaceAiSettingsDto> {
+    return this.requestJson<WorkspaceAiSettingsDto>(`/api/v1/workspaces/${workspaceId}/ai/settings`);
+  }
+
+  updateAiSettings(
+    workspaceId: string,
+    payload: { provider: string; endpoint?: string; model?: string; apiKey?: string; clearApiKey?: boolean },
+  ): Promise<WorkspaceAiSettingsDto> {
+    return this.requestJson<WorkspaceAiSettingsDto>(`/api/v1/workspaces/${workspaceId}/ai/settings`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  sendAiChat(
+    workspaceId: string,
+    drawingId: string,
+    payload: {
+      prompt: string;
+      layers: CadSceneLayerDto[];
+      entities: CadSceneEntityDto[];
+      selectedEntityIds?: number[];
+      history?: CadAiChatTurnDto[];
+      sketchImageDataUrl?: string | null;
+    },
+  ): Promise<CadAiChatResponse> {
+    return this.requestJson<CadAiChatResponse>(`/api/v1/workspaces/${workspaceId}/drawings/${drawingId}/ai/chat`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  runAiAudit(
+    workspaceId: string,
+    drawingId: string,
+    layers: CadSceneLayerDto[],
+    entities: CadSceneEntityDto[],
+  ): Promise<CadAuditResponse> {
+    return this.requestJson<CadAuditResponse>(`/api/v1/workspaces/${workspaceId}/drawings/${drawingId}/ai/audit`, {
+      method: 'POST',
+      body: JSON.stringify({ layers, entities }),
+    });
+  }
+
+  computeAiBom(
+    workspaceId: string,
+    drawingId: string,
+    layers: CadSceneLayerDto[],
+    entities: CadSceneEntityDto[],
+  ): Promise<CadBomResponse> {
+    return this.requestJson<CadBomResponse>(`/api/v1/workspaces/${workspaceId}/drawings/${drawingId}/ai/bom`, {
+      method: 'POST',
+      body: JSON.stringify({ layers, entities }),
+    });
   }
 
   updateProfile(displayName: string): Promise<UserProfileDto> {
@@ -573,6 +686,7 @@ export class SignalRCollabClient {
   onPresence?: (event: DrawingPresenceChangedEvent) => void;
   onDrawingChanged?: (event: DrawingChangedEvent) => void;
   onLockChanged?: (event: DrawingLockChangedEvent) => void;
+  onScenePatch?: (event: DrawingScenePatchEvent) => void;
 
   connect(token: string, workspaceId: string, drawingId: string) {
     this.dispose();
@@ -618,6 +732,7 @@ export class SignalRCollabClient {
             if (msg.target === 'PresenceUpdated') this.onPresence?.(payload as DrawingPresenceChangedEvent);
             else if (msg.target === 'DrawingChanged') this.onDrawingChanged?.(payload as DrawingChangedEvent);
             else if (msg.target === 'LockChanged') this.onLockChanged?.(payload as DrawingLockChangedEvent);
+            else if (msg.target === 'ScenePatch') this.onScenePatch?.(payload as DrawingScenePatchEvent);
           }
         } catch {
           // Ignore malformed frame
@@ -629,6 +744,17 @@ export class SignalRCollabClient {
   updateCursor(drawingId: string, worldX: number, worldY: number, activeTool: string) {
     if (!this.handshakeDone || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.invoke('UpdateCursor', [drawingId, worldX, worldY, activeTool]);
+  }
+
+  broadcastScenePatch(
+    drawingId: string,
+    op: string,
+    upsertedEntities: CadSceneEntityDto[] | null,
+    deletedEntityIds: number[] | null,
+    layers: CadSceneLayerDto[] | null,
+  ) {
+    if (!this.handshakeDone || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.invoke('BroadcastScenePatch', [drawingId, op, upsertedEntities, deletedEntityIds, layers]);
   }
 
   private invoke(target: string, args: unknown[]) {

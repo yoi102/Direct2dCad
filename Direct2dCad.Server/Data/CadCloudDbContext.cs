@@ -16,6 +16,10 @@ public sealed class CadCloudDbContext(DbContextOptions<CadCloudDbContext> option
     public DbSet<WorkspaceApiKeyEntity> WorkspaceApiKeys => Set<WorkspaceApiKeyEntity>();
     public DbSet<DrawingCommentEntity> DrawingComments => Set<DrawingCommentEntity>();
     public DbSet<AuditLogEntity> AuditLogs => Set<AuditLogEntity>();
+    public DbSet<PasswordResetTokenEntity> PasswordResetTokens => Set<PasswordResetTokenEntity>();
+    public DbSet<WorkspaceAiConfigEntity> WorkspaceAiConfigs => Set<WorkspaceAiConfigEntity>();
+    public DbSet<AiUsageLogEntity> AiUsageLogs => Set<AiUsageLogEntity>();
+    public DbSet<BillingEventEntity> BillingEvents => Set<BillingEventEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -87,7 +91,10 @@ public sealed class CadCloudDbContext(DbContextOptions<CadCloudDbContext> option
             entity.Property(d => d.Description).HasMaxLength(1000);
             entity.Property(d => d.CurrentBlobSha256).HasMaxLength(64).IsRequired();
             entity.Property(d => d.UpdatedByName).HasMaxLength(128).IsRequired();
+            entity.Property(d => d.DeletedByName).HasMaxLength(128);
             entity.HasIndex(d => new { d.WorkspaceId, d.UpdatedAtUtc });
+            entity.HasIndex(d => new { d.WorkspaceId, d.DeletedAtUtc });
+            entity.HasQueryFilter(d => d.DeletedAtUtc == null);
             entity.HasOne(d => d.Workspace)
                 .WithMany(w => w.Drawings)
                 .HasForeignKey(d => d.WorkspaceId)
@@ -105,6 +112,7 @@ public sealed class CadCloudDbContext(DbContextOptions<CadCloudDbContext> option
                 .WithMany(d => d.Revisions)
                 .HasForeignKey(r => r.DrawingId)
                 .OnDelete(DeleteBehavior.Cascade);
+            entity.HasQueryFilter(r => r.Drawing.DeletedAtUtc == null);
         });
 
         modelBuilder.Entity<DrawingLockEntity>(entity =>
@@ -115,6 +123,7 @@ public sealed class CadCloudDbContext(DbContextOptions<CadCloudDbContext> option
                 .WithOne(d => d.Lock)
                 .HasForeignKey<DrawingLockEntity>(l => l.DrawingId)
                 .OnDelete(DeleteBehavior.Cascade);
+            entity.HasQueryFilter(l => l.Drawing.DeletedAtUtc == null);
         });
 
         modelBuilder.Entity<DrawingShareLinkEntity>(entity =>
@@ -130,6 +139,7 @@ public sealed class CadCloudDbContext(DbContextOptions<CadCloudDbContext> option
                 .WithMany(d => d.ShareLinks)
                 .HasForeignKey(s => s.DrawingId)
                 .OnDelete(DeleteBehavior.Cascade);
+            entity.HasQueryFilter(s => s.Drawing.DeletedAtUtc == null);
         });
 
         modelBuilder.Entity<WorkspaceApiKeyEntity>(entity =>
@@ -158,6 +168,7 @@ public sealed class CadCloudDbContext(DbContextOptions<CadCloudDbContext> option
                 .WithMany(d => d.Comments)
                 .HasForeignKey(c => c.DrawingId)
                 .OnDelete(DeleteBehavior.Cascade);
+            entity.HasQueryFilter(c => c.Drawing.DeletedAtUtc == null);
         });
 
         modelBuilder.Entity<AuditLogEntity>(entity =>
@@ -171,6 +182,51 @@ public sealed class CadCloudDbContext(DbContextOptions<CadCloudDbContext> option
             entity.Property(a => a.IpAddress).HasMaxLength(64);
             entity.HasIndex(a => new { a.WorkspaceId, a.CreatedAtUtc });
             entity.HasIndex(a => a.Action);
+        });
+
+        modelBuilder.Entity<PasswordResetTokenEntity>(entity =>
+        {
+            entity.HasKey(t => t.Id);
+            entity.Property(t => t.TokenHash).HasMaxLength(64).IsRequired();
+            entity.HasIndex(t => t.TokenHash).IsUnique();
+            entity.HasIndex(t => t.UserId);
+            entity.HasOne(t => t.User)
+                .WithMany()
+                .HasForeignKey(t => t.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<WorkspaceAiConfigEntity>(entity =>
+        {
+            entity.HasKey(c => c.WorkspaceId);
+            entity.Property(c => c.Provider).HasMaxLength(64).IsRequired();
+            entity.Property(c => c.Endpoint).HasMaxLength(512).IsRequired();
+            entity.Property(c => c.Model).HasMaxLength(160).IsRequired();
+            entity.Property(c => c.ApiKey).HasMaxLength(512);
+            entity.HasOne(c => c.Workspace)
+                .WithOne()
+                .HasForeignKey<WorkspaceAiConfigEntity>(c => c.WorkspaceId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AiUsageLogEntity>(entity =>
+        {
+            entity.HasKey(u => u.Id);
+            entity.Property(u => u.Provider).HasMaxLength(64).IsRequired();
+            entity.Property(u => u.Model).HasMaxLength(160).IsRequired();
+            entity.Property(u => u.Operation).HasMaxLength(48).IsRequired();
+            entity.HasIndex(u => new { u.WorkspaceId, u.CreatedAtUtc });
+        });
+
+        modelBuilder.Entity<BillingEventEntity>(entity =>
+        {
+            entity.HasKey(b => b.Id);
+            entity.Property(b => b.ExternalEventId).HasMaxLength(128).IsRequired();
+            entity.Property(b => b.EventType).HasMaxLength(64).IsRequired();
+            entity.Property(b => b.Currency).HasMaxLength(16).IsRequired();
+            entity.Property(b => b.Status).HasMaxLength(32).IsRequired();
+            entity.Property(b => b.Summary).HasMaxLength(512).IsRequired();
+            entity.HasIndex(b => new { b.WorkspaceId, b.CreatedAtUtc });
         });
     }
 }

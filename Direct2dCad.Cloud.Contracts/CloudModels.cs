@@ -320,4 +320,135 @@ public static class CloudHubEvents
     public const string PresenceUpdated = "PresenceUpdated";
     public const string DrawingChanged = "DrawingChanged";
     public const string LockChanged = "LockChanged";
+    public const string ScenePatch = "ScenePatch";
 }
+
+// --- Recycle Bin, Password Reset, Billing & AI CAD Suite ---
+
+public sealed record DeletedDrawingSummaryDto(
+    Guid Id,
+    Guid WorkspaceId,
+    string Name,
+    string? Description,
+    int CurrentVersion,
+    int EntityCount,
+    long SizeBytes,
+    DateTimeOffset DeletedAtUtc,
+    DateTimeOffset PurgeAtUtc,
+    string DeletedByName);
+
+public sealed record ForgotPasswordRequest(string Email);
+
+public sealed record ForgotPasswordResponse(bool Sent, string? DevResetToken = null);
+
+public sealed record ResetPasswordRequest(string Token, string NewPassword);
+
+public sealed record CreateCheckoutRequest(
+    WorkspacePlanTier TargetPlan,
+    string? SuccessUrl = null,
+    string? CancelUrl = null);
+
+public sealed record CheckoutSessionDto(
+    string SessionId,
+    string CheckoutUrl,
+    WorkspacePlanTier TargetPlan,
+    string Currency,
+    long AmountCents,
+    bool SimulatedMode);
+
+public sealed record BillingEventDto(
+    Guid Id,
+    string EventType,
+    WorkspacePlanTier PlanTier,
+    long AmountCents,
+    string Currency,
+    string Status,
+    string Summary,
+    DateTimeOffset CreatedAtUtc);
+
+public sealed record WorkspaceAiSettingsDto(
+    string Provider,
+    string Endpoint,
+    string Model,
+    bool HasApiKey,
+    string? MaskedApiKey,
+    int DailyUsed,
+    int DailyLimit,
+    bool VisionSupported);
+
+public sealed record UpdateWorkspaceAiSettingsRequest(
+    string Provider,
+    string? Endpoint = null,
+    string? Model = null,
+    string? ApiKey = null,
+    bool ClearApiKey = false);
+
+public sealed record CadAiChatTurnDto(string Role, string Content);
+
+public sealed record CadAiChatRequest(
+    string Prompt,
+    IReadOnlyList<CadSceneLayerDto> Layers,
+    IReadOnlyList<CadSceneEntityDto> Entities,
+    IReadOnlyList<long>? SelectedEntityIds = null,
+    IReadOnlyList<CadAiChatTurnDto>? History = null,
+    string? SketchImageDataUrl = null);
+
+public sealed record CadAiToolReceiptDto(
+    string Tool,
+    string Summary,
+    bool Succeeded);
+
+public sealed record CadAiChatResponse(
+    string Reply,
+    string ProviderUsed,
+    string ModelUsed,
+    IReadOnlyList<CadAiToolReceiptDto> ToolReceipts,
+    IReadOnlyList<CadSceneLayerDto> AddedLayers,
+    IReadOnlyList<CadSceneEntityDto> AddedEntities,
+    IReadOnlyList<CadSceneEntityDto> UpdatedEntities,
+    IReadOnlyList<long> DeletedEntityIds,
+    int DailyUsed,
+    int DailyLimit);
+
+public sealed record CadAuditIssueDto(
+    string Id,
+    string Code,
+    string Severity,
+    string Title,
+    string Description,
+    double? WorldX,
+    double? WorldY,
+    IReadOnlyList<long> AffectedEntityIds,
+    bool AutoFixable);
+
+public sealed record CadAuditRequest(
+    IReadOnlyList<CadSceneLayerDto> Layers,
+    IReadOnlyList<CadSceneEntityDto> Entities);
+
+public sealed record CadAuditResponse(
+    int Score,
+    int IssueCount,
+    IReadOnlyList<CadAuditIssueDto> Issues,
+    string Summary);
+
+public sealed record CadBomLayerRowDto(
+    string LayerName,
+    int EntityCount,
+    double TotalLength,
+    double TotalArea);
+
+public sealed record CadBomHoleGroupDto(
+    double Diameter,
+    int Count,
+    string LayerName);
+
+public sealed record CadBomResponse(
+    int TotalEntities,
+    double TotalLength,
+    double TotalArea,
+    double EnvelopeWidth,
+    double EnvelopeHeight,
+    IReadOnlyList<CadBomLayerRowDto> ByLayer,
+    IReadOnlyList<CadBomHoleGroupDto> HoleSchedule,
+    string Csv,
+    string Markdown);

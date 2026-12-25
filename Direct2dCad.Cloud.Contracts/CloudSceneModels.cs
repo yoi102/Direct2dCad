@@ -54,7 +54,12 @@ public sealed record CadSceneEntityDto(
     double? Measurement = null,
     IReadOnlyList<CadSceneSegmentDto>? Segments = null,
     bool ReadOnlyGeometry = false,
-    string? LineType = null);
+    string? LineType = null,
+    string? FillPattern = null,
+    string? FillColorHex = null,
+    double? FillOpacity = null,
+    string? BlockName = null,
+    int? ZIndex = null);
 
 public sealed record CadSceneDocumentDto(
     Guid DrawingId,
@@ -72,3 +77,13 @@ public sealed record SaveCadSceneRequest(
     string? Comment,
     IReadOnlyList<CadSceneLayerDto>? Layers,
     IReadOnlyList<CadSceneEntityDto> Entities);
+
+public sealed record DrawingScenePatchEvent(
+    Guid WorkspaceId,
+    Guid DrawingId,
+    Guid ActorUserId,
+    string ActorName,
+    string Op,
+    IReadOnlyList<CadSceneEntityDto>? UpsertedEntities = null,
+    IReadOnlyList<long>? DeletedEntityIds = null,
+    IReadOnlyList<CadSceneLayerDto>? Layers = null);

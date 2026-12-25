@@ -21,6 +21,10 @@ export const CAD_COMMANDS: readonly CadCommandSpec[] = [
   { id: 'arc', name: 'ARC', aliases: ['A'], category: 'draw', zh: '绘制三点圆弧', en: 'Draw 3-Point Arc', ja: '3点円弧を作図' },
   { id: 'ellipse', name: 'ELLIPSE', aliases: ['EL', 'E'], category: 'draw', zh: '绘制椭圆', en: 'Draw Ellipse', ja: '楕円を作図' },
   { id: 'polygon', name: 'POLYGON', aliases: ['POL'], category: 'draw', zh: '绘制正多边形 (默认6边)', en: 'Draw Regular Polygon', ja: '正多角形を作図', usage: 'POL -> sides -> center -> radius' },
+  { id: 'spline', name: 'SPLINE', aliases: ['SPL'], category: 'draw', zh: '绘制平滑样条曲线 (Enter完成)', en: 'Draw Smooth Spline Curve', ja: 'スプライン曲線を作図' },
+  { id: 'hatch', name: 'HATCH', aliases: ['H'], category: 'draw', zh: '为闭合图元添加剖面线/实体填充', en: 'Hatch / Fill Closed Shape', ja: 'ハッチング・塗りつぶし' },
+  { id: 'block', name: 'BLOCK', aliases: ['B'], category: 'modify', zh: '将选中图元创建为可复用图块', en: 'Create Reusable Block', ja: 'ブロックを作成' },
+  { id: 'insert', name: 'INSERT', aliases: ['IN'], category: 'draw', zh: '从图块库插入图块', en: 'Insert Block from Library', ja: 'ブロックを挿入' },
 
   // Modify
   { id: 'move', name: 'MOVE', aliases: ['M'], category: 'modify', zh: '移动选中图元', en: 'Move Selected Entities', ja: '移動' },
@@ -44,8 +48,13 @@ export const CAD_COMMANDS: readonly CadCommandSpec[] = [
   // Annotate
   { id: 'text', name: 'TEXT', aliases: ['T', 'DT'], category: 'annotate', zh: '放置文字标注', en: 'Place Text Annotation', ja: '文字を配置' },
   { id: 'dimension', name: 'DIM', aliases: ['D', 'DLI', 'DAL'], category: 'annotate', zh: '对齐尺寸标注', en: 'Aligned Dimension', ja: '寸法記入' },
+  { id: 'dimradius', name: 'DIMRADIUS', aliases: ['DRA'], category: 'annotate', zh: '半径标注（点击圆或圆弧）', en: 'Radius Dimension (click circle/arc)', ja: '半径寸法' },
+  { id: 'dimdiameter', name: 'DIMDIAMETER', aliases: ['DDI'], category: 'annotate', zh: '直径标注（点击圆或圆弧）', en: 'Diameter Dimension (click circle/arc)', ja: '直径寸法' },
+  { id: 'dimangular', name: 'DIMANGULAR', aliases: ['DAN'], category: 'annotate', zh: '三点角度标注（顶点+两条边点）', en: 'Angular Dimension (vertex + 2 rays)', ja: '角度寸法' },
   { id: 'measure', name: 'DIST', aliases: ['DI', 'I', 'MEASURE'], category: 'annotate', zh: '测量距离与角度', en: 'Measure Distance & Angle', ja: '距離計測' },
+  { id: 'area', name: 'AREA', aliases: ['AA'], category: 'annotate', zh: '多点围合面积与周长测量', en: 'Measure Polygon Area & Perimeter', ja: '面積・周長計測' },
   { id: 'comment', name: 'COMMENT', aliases: ['CM'], category: 'annotate', zh: '放置云端审图批注钉点', en: 'Place Pinned Review Comment', ja: 'レビューコメントを配置' },
+  { id: 'ai', name: 'AI', aliases: ['COPILOT'], category: 'annotate', zh: '打开 AI 智能绘图与审图助手', en: 'Open AI CAD Copilot Panel', ja: 'AI CAD コパイロットを開く' },
 
   // Layer
   { id: 'layer', name: 'LAYER', aliases: ['LA'], category: 'layer', zh: '打开完整图层特性管理器', en: 'Open Layer Properties Manager', ja: '画層プロパティ管理を開く' },
@@ -56,6 +65,7 @@ export const CAD_COMMANDS: readonly CadCommandSpec[] = [
   { id: 'fit', name: 'ZOOM', aliases: ['Z', 'ZE', 'FIT'], category: 'view', zh: '缩放至全图范围', en: 'Zoom to Extents', ja: '全体表示' },
   { id: 'selectall', name: 'SELECTALL', aliases: ['ALL'], category: 'view', zh: '全选可见未锁定图元', en: 'Select All Visible Entities', ja: 'すべて選択' },
   { id: 'dyn', name: 'DYNMODE', aliases: ['DYN'], category: 'settings', zh: '开关动态输入 (F12)', en: 'Toggle Dynamic Input (F12)', ja: 'ダイナミック入力切替 (F12)' },
+  { id: 'polar', name: 'POLAR', aliases: ['F10'], category: 'settings', zh: '开关极轴追踪 15°/30°/45° (F10)', en: 'Toggle Polar Tracking (F10)', ja: '極トラッキング切替 (F10)' },
   { id: 'ortho', name: 'ORTHO', aliases: ['F8'], category: 'settings', zh: '开关正交模式 (F8)', en: 'Toggle Ortho Mode (F8)', ja: '直交モード切替 (F8)' },
   { id: 'snap', name: 'OSNAP', aliases: ['OS', 'SNAP'], category: 'settings', zh: '开关对象捕捉 (F3)', en: 'Toggle Object Snap (F3)', ja: 'オブジェクトスナップ切替 (F3)' },
   { id: 'grid', name: 'GRID', aliases: ['GR'], category: 'settings', zh: '开关背景网格 (F7)', en: 'Toggle Grid (F7)', ja: 'グリッド表示切替 (F7)' },

@@ -68,6 +68,26 @@ public static partial class CloudDatabaseInitializer
             }
         }
 
+        // 1b. Add soft-delete Recycle Bin columns on pre-existing Drawings tables.
+        var existingDrawingCols = await GetTableColumnsAsync(db, "Drawings", isSqlite, ct);
+        if (existingDrawingCols.Count > 0)
+        {
+            var requiredDrawingCols = new (string Name, string SqliteType, string PgType)[]
+            {
+                ("DeletedAtUtc", "TEXT NULL", "timestamp with time zone NULL"),
+                ("DeletedByName", "TEXT NULL", "character varying(128) NULL")
+            };
+            foreach (var (colName, sqliteType, pgType) in requiredDrawingCols)
+            {
+                if (existingDrawingCols.Contains(colName))
+                    continue;
+                var colDef = isSqlite ? sqliteType : pgType;
+                var alterSql = $"ALTER TABLE \"Drawings\" ADD COLUMN \"{colName}\" {colDef};";
+                logger.LogInformation("Upgrading legacy Drawings table: adding column {Column}.", colName);
+                await db.Database.ExecuteSqlRawAsync(alterSql, ct);
+            }
+        }
+
         // 2. Idempotently create any tables or indexes added after initial EnsureCreated().
         var createScript = db.Database.GenerateCreateScript();
         foreach (var rawStatement in createScript.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Compass, Layers, ShieldCheck, Share2, Sparkles, Zap } from 'lucide-react';
+import { Compass, KeyRound, Layers, ShieldCheck, Share2, Sparkles, Zap } from 'lucide-react';
 import { api, ApiError } from '../api/client';
 import { TopUtilities } from '../components/TopUtilities';
 import { useI18n } from '../i18n/translations';
@@ -21,10 +21,14 @@ export const LandingAuthView: React.FC<LandingAuthViewProps> = ({
   onAuthenticated,
 }) => {
   const { t } = useI18n();
-  const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot' | 'reset'>(initialMode);
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [devResetToken, setDevResetToken] = useState<string | null>(null);
+  const [infoBanner, setInfoBanner] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [demoCreds, setDemoCreds] = useState<{ email: string; password: string } | null>(null);
@@ -43,6 +47,7 @@ export const LandingAuthView: React.FC<LandingAuthViewProps> = ({
   const handleDemoLogin = async () => {
     if (!demoCreds || busy) return;
     setError(null);
+    setInfoBanner(null);
     setBusy(true);
     try {
       const auth = await api.login(demoCreds.email, demoCreds.password);
@@ -57,8 +62,26 @@ export const LandingAuthView: React.FC<LandingAuthViewProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setInfoBanner(null);
     setBusy(true);
     try {
+      if (mode === 'forgot') {
+        const res = await api.forgotPassword(email.trim());
+        setDevResetToken(res.devResetToken ?? null);
+        if (res.devResetToken) setResetToken(res.devResetToken);
+        setInfoBanner(t('auth.resetSent'));
+        setMode('reset');
+        return;
+      }
+      if (mode === 'reset') {
+        await api.resetPassword(resetToken.trim(), resetNewPassword);
+        setInfoBanner(t('auth.resetDone'));
+        setResetToken('');
+        setResetNewPassword('');
+        setDevResetToken(null);
+        setMode('login');
+        return;
+      }
       const auth =
         mode === 'register'
           ? await api.register(email.trim(), displayName.trim(), password)
@@ -117,30 +140,55 @@ export const LandingAuthView: React.FC<LandingAuthViewProps> = ({
         <section className="auth-card">
           {pendingInviteToken && <div className="alert-info">{t('auth.inviteBanner')}</div>}
 
-          <div className="auth-tabs">
-            <button
-              type="button"
-              className={`auth-tab ${mode === 'login' ? 'active' : ''}`}
-              onClick={() => {
-                setMode('login');
-                setError(null);
-              }}
-              data-testid="tab-login"
-            >
-              {t('auth.login')}
-            </button>
-            <button
-              type="button"
-              className={`auth-tab ${mode === 'register' ? 'active' : ''}`}
-              onClick={() => {
-                setMode('register');
-                setError(null);
-              }}
-              data-testid="tab-register"
-            >
-              {t('auth.register')}
-            </button>
-          </div>
+          {(mode === 'login' || mode === 'register') ? (
+            <div className="auth-tabs">
+              <button
+                type="button"
+                className={`auth-tab ${mode === 'login' ? 'active' : ''}`}
+                onClick={() => {
+                  setMode('login');
+                  setError(null);
+                }}
+                data-testid="tab-login"
+              >
+                {t('auth.login')}
+              </button>
+              <button
+                type="button"
+                className={`auth-tab ${mode === 'register' ? 'active' : ''}`}
+                onClick={() => {
+                  setMode('register');
+                  setError(null);
+                }}
+                data-testid="tab-register"
+              >
+                {t('auth.register')}
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: 15 }}>
+                <KeyRound size={16} color="var(--accent)" />
+                <span>{mode === 'forgot' ? t('auth.forgotTitle') : t('auth.resetTitle')}</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setMode('login');
+                  setError(null);
+                }}
+              >
+                {t('auth.backToLogin')}
+              </button>
+            </div>
+          )}
+
+          {infoBanner && (
+            <div className="alert-info" data-testid="auth-info">
+              {infoBanner}
+            </div>
+          )}
 
           {error && (
             <div className="alert-error" data-testid="auth-error">
@@ -149,19 +197,21 @@ export const LandingAuthView: React.FC<LandingAuthViewProps> = ({
           )}
 
           <form onSubmit={handleSubmit}>
-            <div className="field">
-              <label>{t('auth.email')}</label>
-              <input
-                className="input"
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="engineer@company.com"
-                data-testid="auth-email"
-              />
-            </div>
+            {(mode === 'login' || mode === 'register' || mode === 'forgot') && (
+              <div className="field">
+                <label>{t('auth.email')}</label>
+                <input
+                  className="input"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="engineer@company.com"
+                  data-testid="auth-email"
+                />
+              </div>
+            )}
 
             {mode === 'register' && (
               <div className="field">
@@ -177,27 +227,88 @@ export const LandingAuthView: React.FC<LandingAuthViewProps> = ({
               </div>
             )}
 
-            <div className="field">
-              <label>{t('auth.password')}</label>
-              <input
-                className="input"
-                type="password"
-                required
-                minLength={6}
-                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                data-testid="auth-password"
-              />
-            </div>
+            {(mode === 'login' || mode === 'register') && (
+              <div className="field">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label>{t('auth.password')}</label>
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: '0 4px', fontSize: 11.5, color: 'var(--accent)' }}
+                      onClick={() => {
+                        setMode('forgot');
+                        setError(null);
+                        setInfoBanner(null);
+                      }}
+                      data-testid="forgot-password-link"
+                    >
+                      {t('auth.forgotLink')}
+                    </button>
+                  )}
+                </div>
+                <input
+                  className="input"
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  data-testid="auth-password"
+                />
+              </div>
+            )}
+
+            {mode === 'reset' && (
+              <>
+                {devResetToken && (
+                  <div className="alert-info mono" style={{ fontSize: 11, wordBreak: 'break-all' }} data-testid="dev-reset-token-box">
+                    Dev Reset Token: {devResetToken}
+                  </div>
+                )}
+                <div className="field">
+                  <label>{t('auth.resetToken')}</label>
+                  <input
+                    className="input mono"
+                    required
+                    value={resetToken}
+                    onChange={(e) => setResetToken(e.target.value)}
+                    placeholder="Paste reset token"
+                    data-testid="reset-token-input"
+                  />
+                </div>
+                <div className="field">
+                  <label>{t('account.newPassword')}</label>
+                  <input
+                    className="input"
+                    type="password"
+                    required
+                    minLength={6}
+                    value={resetNewPassword}
+                    onChange={(e) => setResetNewPassword(e.target.value)}
+                    placeholder="••••••••"
+                    data-testid="reset-new-password-input"
+                  />
+                </div>
+              </>
+            )}
 
             <button className="btn btn-primary" type="submit" disabled={busy} style={{ width: '100%', padding: '10px 14px' }} data-testid="auth-submit">
-              {busy ? t('common.loading') : mode === 'register' ? t('auth.submitRegister') : t('auth.submitLogin')}
+              {busy
+                ? t('common.loading')
+                : mode === 'register'
+                  ? t('auth.submitRegister')
+                  : mode === 'forgot'
+                    ? t('auth.sendReset')
+                    : mode === 'reset'
+                      ? t('auth.confirmReset')
+                      : t('auth.submitLogin')}
             </button>
           </form>
 
-          {demoCreds && (
+          {demoCreds && (mode === 'login' || mode === 'register') && (
             <div
               style={{
                 marginTop: 16,

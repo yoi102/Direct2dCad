@@ -2,7 +2,7 @@
 
 [中文](README.md) | [日本語](README.ja.md) | [English](README.en.md)
 
-Direct2dCad 是二维 CAD 编辑器，提供 **Windows 桌面版（WPF / Avalonia）** 与 **WebAssembly 浏览器版（Avalonia + Skia / WebGL2）**，并附带可选的**云端工作区与协作后端（ASP.NET Core + SignalR + Skia 无头渲染）**。桌面端默认使用 Direct2D 与 DirectWrite 绘制（Avalonia 桌面端也支持 `--renderer=skia` 切换 Skia 渲染）；各端共享同一套 CAD 几何内核、精确输入、图形编辑、标注与图纸管理体验，桌面端还提供命令行、AI 辅助与 MCP 接入。
+Direct2dCad 是二维 CAD 编辑器，提供 **Windows 桌面版（WPF / Avalonia）**、**外部商业化 Web CAD SaaS 平台（React 19 + TypeScript + 原生 HTML5 Canvas + AI CAD 套件）** 与 **WebAssembly 浏览器版（Avalonia + Skia / WebGL2）**，并附带一体化**多租户云端协作后端（ASP.NET Core + SignalR + Skia 无头渲染）**。桌面端默认使用 Direct2D 与 DirectWrite 绘制（Avalonia 桌面端也支持 `--renderer=skia` 切换 Skia 渲染）；各端共享原生 `.d2cad` 图纸内核与工业级 DXF/PDF/SVG 导出能力。
 
 ## 主要功能
 
@@ -102,14 +102,15 @@ MCP 提供现有 CAD 工具的完整参数定义，支持查询、绘图、编�
 - `save_compatible_copy` 保存到独立路径并切换到兼容副本，需要 `allow_loss=true`。`get_application_settings` 与 `set_application_settings` 查询和修改全部通用、渲染、交互及径向菜单偏好。
 - `insert_image_from_clipboard` 插入剪贴板图片，`set_block_base_point` 修改块基点，`manage_grid_presets` 支持更新预设数值及完整重排。绘图内容操作可撤销。
 
-## Web 版与云端协作
+## Web 版、商业 SaaS 门户与 AI CAD 套件
 
-除 Windows 桌面版外，仓库还提供浏览器 WebAssembly 客户端与可自托管的云端协作后端：
+除 Windows 桌面版外，仓库提供面向外部团队的 **React + TypeScript Web CAD SaaS 平台**、可选 **Avalonia WebAssembly 客户端** 与可自托管的 **云端协作后端**（详见 [Web SaaS 与 AI CAD 完整文档](docs/WEB-SAAS-AND-AI-CAD.md)）：
 
-- **Web 浏览器客户端**（[Direct2dCad.Browser/README.md](Direct2dCad.Browser/README.md)）：基于 `Avalonia.Browser` 与 `Direct2dCad.Rendering.Skia`（WebGL2 / Skia），共享 `Direct2dCad.Avalonia.UI` 界面；内置 Inter 与 Noto Sans CJK 字体，支持中/日/英实时切换、文件选择器及拖放 `.d2cad`/`.dxf` 到页面打开、浏览器下载导出与打印预览。
-- **云端工作区后端**（[Direct2dCad.Server/README.md](Direct2dCad.Server/README.md)）：默认 SQLite + 本地内容寻址存储，支持一键切换 PostgreSQL 多租户部署；提供 JWT 认证、工作区角色权限（`Owner`/`Editor`/`Viewer`）、修订历史与版本冲突检测、编辑签出锁、SignalR 实时协作以及服务端 Skia 缩略图与 PDF/SVG/DXF/PNG 导出。在 Avalonia 桌面版或 Web 版标题栏点击 **Cloud** 即可登录，打开云端图纸后按 `Ctrl+S` 自动同步新版本。
+- **外部商业化 Web CAD SaaS 门户**（`web/` + [Direct2dCad.Server/README.md](Direct2dCad.Server/README.md)）：零 WASM 秒开原生 HiDPI HTML5 Canvas 2D CAD 引擎，内置 **动态输入 HUD（`F12`）**、**35+ 命令自动补全与历史抽屉（`F2`）**、**极轴追踪（`F10`）**、**全功能图层特性管理器（`LA`）**、**上下文智能右键菜单**、**平滑样条（`SPL`）与图案填充（`H`）**、**半径/直径/角度标注与面积测算（`AA`）**、**图块库（`B`/`IN`）**、**跨图纸剪贴板与多选批量编辑**；集成商业级 **AI CAD 套件**（多模型 Tool Calling + 草图视觉识别 + 零密钥参数化引擎 + DRC 自动审图与一键修复 + BOM 工程量与孔表导出 + 工作空间 BYOK 与每日配额）、**30 天软删除回收站**、**找回/重置密码（SMTP）**、**Stripe 兼容结账与 HMAC Webhook 账单**、**外链分享与 iframe 嵌入** 以及 SignalR 图元级实时协同。
+- **Avalonia WebAssembly 浏览器客户端**（[Direct2dCad.Browser/README.md](Direct2dCad.Browser/README.md)）：基于 `Avalonia.Browser` 与 `Direct2dCad.Rendering.Skia`（WebGL2 / Skia），与桌面端共享 `Direct2dCad.Avalonia.UI`，适合内网桌面一致性迁移场景。
+- **多租户云端后端**（[Direct2dCad.Server/README.md](Direct2dCad.Server/README.md)）：默认 SQLite + 本地内容寻址存储，支持一键切换 PostgreSQL + S3/MinIO/R2 多租户部署；提供服务端 Skia 缩略图、PDF/SVG/DXF/PNG 导出与 `.d2cad` 高保真双向场景桥接。
 
-单容器一体化部署（同时托管 WebAssembly 前端与云端 API）：
+单容器一体化部署（同时托管 React SaaS 前端与云端 API）：
 
 ```bash
 docker compose up --build -d
@@ -130,9 +131,11 @@ dotnet build .\Direct2dCad.slnx -c Release
 dotnet run -c Release --project .\Direct2dCad.wpf\Direct2dCad.wpf.csproj
 dotnet run -c Release --project .\Direct2dCad.Avalonia\Direct2dCad.Avalonia.csproj
 
-# 本地运行云端后端（默认 http://127.0.0.1:5290）与 WebAssembly 客户端（默认 http://127.0.0.1:5280）
-dotnet run --project .\Direct2dCad.Server\Direct2dCad.Server.csproj
-dotnet run --project .\Direct2dCad.Browser\Direct2dCad.Browser.csproj
+# 本地运行 React Web CAD SaaS 平台（先在 web/ 下 npm install && npm run build，访问 http://127.0.0.1:5280）
+dotnet run --project .\Direct2dCad.Server\Direct2dCad.Server.csproj --urls http://127.0.0.1:5280
+
+# （可选）单独运行 Avalonia WebAssembly 客户端（默认 http://127.0.0.1:5281）
+dotnet run --project .\Direct2dCad.Browser\Direct2dCad.Browser.csproj --urls http://127.0.0.1:5281
 ```
 
 生成包含运行时的 WPF 发布目录：
