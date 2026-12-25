@@ -35,6 +35,11 @@ export const CadCanvasView = React.forwardRef<CadCanvasHandle, CadCanvasViewProp
         onCommentPinClicked: (id) => callbacksRef.current.onCommentPinClicked?.(id),
         onToolChanged: (tool) => callbacksRef.current.onToolChanged?.(tool),
         onCommandMessage: (msg) => callbacksRef.current.onCommandMessage?.(msg),
+        onCommandLog: (entry) => callbacksRef.current.onCommandLog?.(entry),
+        onDynamicInputChanged: (st) => callbacksRef.current.onDynamicInputChanged?.(st),
+        onContextMenuRequested: (req) => callbacksRef.current.onContextMenuRequested?.(req),
+        onOpenLayerManager: () => callbacksRef.current.onOpenLayerManager?.(),
+        onOpenArrayModal: () => callbacksRef.current.onOpenArrayModal?.(),
       });
       engine.setDarkTheme(darkTheme);
       engineRef.current = engine;

@@ -15,6 +15,19 @@ import {
   scaleEntityCopy,
   translateEntityCopy,
 } from './cadTransforms';
+import {
+  chamferTwoLines,
+  createPolarArrayCopies,
+  createRectangularArrayCopies,
+  createRegularPolygonEntity,
+  explodeEntityToLines,
+  extendEntityAtPoint,
+  filletTwoLines,
+  findNearbyIntersections,
+  findPerpendicularPoint,
+  joinLinesIntoPolyline,
+  trimEntityAtPoint,
+} from './cadGeometryOps';
 
 export type CadTool =
   | 'select'
@@ -24,6 +37,7 @@ export type CadTool =
   | 'circle'
   | 'arc'
   | 'ellipse'
+  | 'polygon'
   | 'text'
   | 'dimension'
   | 'measure'
@@ -33,14 +47,66 @@ export type CadTool =
   | 'mirror'
   | 'offset'
   | 'scale'
+  | 'trim'
+  | 'extend'
+  | 'fillet'
+  | 'chamfer'
+  | 'matchprop'
   | 'comment';
 
-export type SnapKind = 'none' | 'endpoint' | 'midpoint' | 'center' | 'quadrant' | 'grid';
+export type SnapKind =
+  | 'none'
+  | 'endpoint'
+  | 'midpoint'
+  | 'center'
+  | 'quadrant'
+  | 'intersection'
+  | 'perpendicular'
+  | 'grid';
+
+export interface OsnapConfig {
+  endpoint: boolean;
+  midpoint: boolean;
+  center: boolean;
+  quadrant: boolean;
+  intersection: boolean;
+  perpendicular: boolean;
+  grid: boolean;
+}
 
 export interface SnapResult {
   x: number;
   y: number;
   kind: SnapKind;
+}
+
+export interface DynamicInputState {
+  visible: boolean;
+  screenX: number;
+  screenY: number;
+  prompt: string;
+  mode: 'xy' | 'polar' | 'rect' | 'radius' | 'angle' | 'factor' | 'distance';
+  primaryLabel: string;
+  primaryValue: string;
+  secondaryLabel?: string;
+  secondaryValue?: string;
+  tool: CadTool;
+}
+
+export interface CanvasContextMenuRequest {
+  clientX: number;
+  clientY: number;
+  worldX: number;
+  worldY: number;
+  hitEntityId: number | null;
+  hitEntityKind: string | null;
+  selectedCount: number;
+  tool: CadTool;
+  isDrafting: boolean;
+  lastCommand: string | null;
+  canExplode: boolean;
+  canJoin: boolean;
+  isLayerIsolated: boolean;
 }
 
 export interface EngineStatusSnapshot {
@@ -54,6 +120,11 @@ export interface EngineStatusSnapshot {
   canUndo: boolean;
   canRedo: boolean;
   measureSummary: string | null;
+  isLayerIsolated: boolean;
+  dynamicInputEnabled: boolean;
+  orthoEnabled: boolean;
+  snapEnabled: boolean;
+  gridVisible: boolean;
 }
 
 export interface EngineCallbacks {
@@ -66,6 +137,11 @@ export interface EngineCallbacks {
   onCommentPinClicked?: (commentId: string) => void;
   onToolChanged?: (tool: CadTool) => void;
   onCommandMessage?: (msg: string) => void;
+  onCommandLog?: (entry: { text: string; kind: 'cmd' | 'info' | 'warn' }) => void;
+  onDynamicInputChanged?: (state: DynamicInputState) => void;
+  onContextMenuRequested?: (req: CanvasContextMenuRequest) => void;
+  onOpenLayerManager?: () => void;
+  onOpenArrayModal?: () => void;
 }
 
 interface UndoEntry {
@@ -104,11 +180,30 @@ export class CadCanvasEngine {
   private showGrid = true;
   private snapEnabled = true;
   private orthoEnabled = false;
+  private dynamicInputEnabled = true;
+  private osnap: OsnapConfig = {
+    endpoint: true,
+    midpoint: true,
+    center: true,
+    quadrant: true,
+    intersection: true,
+    perpendicular: true,
+    grid: true,
+  };
 
   // Interactive drafting / modify state
   private draftPoints: CadScenePointDto[] = [];
   private offsetSourceId: number | null = null;
+  private firstPickEntityId: number | null = null;
+  private matchSourceEntity: CadSceneEntityDto | null = null;
+  private polygonSides = 6;
+  private filletRadius = 10;
+  private chamferDist = 10;
+  private lastCommand: string | null = null;
+  private preIsolateVisibility: Map<number, boolean> | null = null;
   private cursorWorld: SnapResult = { x: 0, y: 0, kind: 'none' };
+  private cursorScreen = { x: 0, y: 0 };
+  private cursorInside = false;
   private shiftHeld = false;
   private spaceHeld = false;
 
@@ -211,16 +306,73 @@ export class CadCanvasEngine {
 
   setGridVisible(visible: boolean) {
     this.showGrid = visible;
+    this.emitStatus();
     this.requestRedraw();
   }
 
   setSnapEnabled(enabled: boolean) {
     this.snapEnabled = enabled;
+    this.emitStatus();
     this.requestRedraw();
   }
 
   setOrthoEnabled(enabled: boolean) {
     this.orthoEnabled = enabled;
+    this.emitStatus();
+    this.requestRedraw();
+  }
+
+  setDynamicInputEnabled(enabled: boolean) {
+    this.dynamicInputEnabled = enabled;
+    this.emitDynamicInput();
+    this.emitStatus();
+  }
+
+  setOsnapConfig(patch: Partial<OsnapConfig>) {
+    this.osnap = { ...this.osnap, ...patch };
+    this.requestRedraw();
+  }
+
+  getOsnapConfig(): OsnapConfig {
+    return { ...this.osnap };
+  }
+
+  getLastCommand(): string | null {
+    return this.lastCommand;
+  }
+
+  repeatLastCommand() {
+    if (this.lastCommand) {
+      this.executeCommand(this.lastCommand);
+    }
+  }
+
+  finishActiveDraft(closePolyline = false) {
+    if (this.tool === 'polyline' && this.draftPoints.length >= 2) {
+      this.commitPolyline(closePolyline);
+    } else {
+      this.cancelActiveAction();
+    }
+  }
+
+  undoLastDraftPoint() {
+    if (this.draftPoints.length > 0) {
+      this.draftPoints.pop();
+      this.emitDynamicInput();
+      this.requestRedraw();
+    }
+  }
+
+  cancelActiveAction() {
+    this.draftPoints = [];
+    this.offsetSourceId = null;
+    this.firstPickEntityId = null;
+    this.matchSourceEntity = null;
+    this.measurePoints = [];
+    this.measureSummary = null;
+    if (this.tool !== 'select') this.setTool('select');
+    this.emitDynamicInput();
+    this.emitStatus();
     this.requestRedraw();
   }
 
@@ -259,25 +411,39 @@ export class CadCanvasEngine {
       return;
     }
     if (MODIFY_TOOLS.has(tool) && tool !== 'offset' && this.selectedIds.size === 0) {
-      this.callbacks.onCommandMessage?.(`Select at least one entity before running ${tool.toUpperCase()}.`);
+      this.logCommand(`Select at least one entity before running ${tool.toUpperCase()}.`, 'warn');
       return;
     }
+    if (tool !== 'select') this.lastCommand = tool.toUpperCase();
     this.tool = tool;
     this.draftPoints = [];
     this.offsetSourceId = null;
+    this.firstPickEntityId = null;
+    this.matchSourceEntity = null;
     if (tool !== 'measure') {
       this.measurePoints = [];
       this.measureSummary = null;
     }
     this.canvas.style.cursor = tool === 'select' ? 'default' : 'crosshair';
     this.callbacks.onToolChanged?.(tool);
-    if (tool === 'move') this.callbacks.onCommandMessage?.('MOVE: Specify base point');
-    else if (tool === 'copy') this.callbacks.onCommandMessage?.('COPY: Specify base point');
-    else if (tool === 'rotate') this.callbacks.onCommandMessage?.('ROTATE: Specify center point (then angle or 2nd point)');
-    else if (tool === 'mirror') this.callbacks.onCommandMessage?.('MIRROR: Specify first point of mirror axis');
-    else if (tool === 'offset') this.callbacks.onCommandMessage?.('OFFSET: Click entity to offset, then click offset side or type distance');
-    else if (tool === 'scale') this.callbacks.onCommandMessage?.('SCALE: Specify base point (then scale factor or reference)');
-    else if (tool === 'comment') this.callbacks.onCommandMessage?.('COMMENT: Click canvas location to drop a review pin');
+    if (tool === 'line') this.logCommand('LINE: Specify first point (or type X,Y)', 'info');
+    else if (tool === 'polyline') this.logCommand('POLYLINE: Specify points (C to close, Enter to finish)', 'info');
+    else if (tool === 'rectangle') this.logCommand('RECTANGLE: Specify first corner', 'info');
+    else if (tool === 'circle') this.logCommand('CIRCLE: Specify center point', 'info');
+    else if (tool === 'polygon') this.logCommand(`POLYGON (${this.polygonSides} sides): Type sides count or specify center point`, 'info');
+    else if (tool === 'move') this.logCommand('MOVE: Specify base point', 'info');
+    else if (tool === 'copy') this.logCommand('COPY: Specify base point', 'info');
+    else if (tool === 'rotate') this.logCommand('ROTATE: Specify center point (then angle° or 2nd point)', 'info');
+    else if (tool === 'mirror') this.logCommand('MIRROR: Specify first point of mirror axis', 'info');
+    else if (tool === 'offset') this.logCommand('OFFSET: Click entity to offset, then click side or enter distance', 'info');
+    else if (tool === 'scale') this.logCommand('SCALE: Specify base point (then scale factor or reference)', 'info');
+    else if (tool === 'trim') this.logCommand('TRIM: Click segment to trim between cutting intersections', 'info');
+    else if (tool === 'extend') this.logCommand('EXTEND: Click near line end to extend to nearest boundary', 'info');
+    else if (tool === 'fillet') this.logCommand(`FILLET (R=${this.filletRadius}): Click 1st line, or type "R <radius>"`, 'info');
+    else if (tool === 'chamfer') this.logCommand(`CHAMFER (D=${this.chamferDist}): Click 1st line, or type "D <dist>"`, 'info');
+    else if (tool === 'matchprop') this.logCommand('MATCHPROP: Pick source entity, then click target entities', 'info');
+    else if (tool === 'comment') this.logCommand('COMMENT: Click canvas location to drop a review pin', 'info');
+    this.emitDynamicInput();
     this.emitStatus();
     this.requestRedraw();
   }
@@ -299,6 +465,13 @@ export class CadCanvasEngine {
   }
 
   selectEntity(id: number | null, focus = false) {
+    if (id !== null && this.tool !== 'select') {
+      this.tool = 'select';
+      this.draftPoints = [];
+      this.canvas.style.cursor = 'default';
+      this.callbacks.onToolChanged?.('select');
+      this.emitDynamicInput();
+    }
     this.selectedIds.clear();
     if (id !== null) {
       const entity = this.entities.find((e) => e.id === id);
@@ -339,7 +512,7 @@ export class CadCanvasEngine {
     this.requestRedraw();
   }
 
-  addLayer(name: string, colorHex: string) {
+  addLayer(name: string, colorHex: string, lineWeight = 0.25) {
     if (this.readOnly) return;
     this.pushUndo();
     const maxId = this.layers.reduce((m, l) => Math.max(m, l.id), 0);
@@ -347,9 +520,10 @@ export class CadCanvasEngine {
       id: maxId + 1,
       name: name.trim() || `Layer ${maxId + 1}`,
       colorHex: colorHex || '#38bdf8',
-      lineWeight: 0.25,
+      lineWeight: Math.max(0.05, Math.min(5, lineWeight)),
       isVisible: true,
       isLocked: false,
+      isFrozen: false,
     };
     this.layers.push(created);
     this.activeLayerId = created.id;
@@ -357,6 +531,279 @@ export class CadCanvasEngine {
     this.emitAll();
     this.requestRedraw();
     return created;
+  }
+
+  renameLayer(layerId: number, newName: string) {
+    const trimmed = newName.trim();
+    if (this.readOnly || !trimmed) return;
+    this.updateLayer(layerId, { name: trimmed });
+  }
+
+  deleteLayer(layerId: number): boolean {
+    if (this.readOnly || this.layers.length <= 1) return false;
+    const defaultLayer = this.layers[0];
+    if (layerId === defaultLayer.id) {
+      this.logCommand('Cannot delete the default layer.', 'warn');
+      return false;
+    }
+    const idx = this.layers.findIndex((l) => l.id === layerId);
+    if (idx < 0) return false;
+
+    this.pushUndo();
+    const removedName = this.layers[idx].name;
+    this.layers.splice(idx, 1);
+    for (const ent of this.entities) {
+      if (ent.layerId === layerId) ent.layerId = defaultLayer.id;
+    }
+    if (this.activeLayerId === layerId) this.activeLayerId = defaultLayer.id;
+    this.dirty = true;
+    this.logCommand(`Deleted layer "${removedName}" (entities moved to "${defaultLayer.name}").`, 'info');
+    this.emitAll();
+    this.requestRedraw();
+    return true;
+  }
+
+  isolateLayer(targetLayerId?: number) {
+    let keepId = targetLayerId;
+    if (keepId === undefined && this.selectedIds.size > 0) {
+      const firstId = Array.from(this.selectedIds)[0];
+      const ent = this.entities.find((e) => e.id === firstId);
+      if (ent) keepId = ent.layerId;
+    }
+    if (keepId === undefined) keepId = this.activeLayerId;
+
+    if (!this.preIsolateVisibility) {
+      this.preIsolateVisibility = new Map(this.layers.map((l) => [l.id, l.isVisible]));
+    }
+    for (const layer of this.layers) {
+      layer.isVisible = layer.id === keepId;
+    }
+    this.activeLayerId = keepId;
+    const kept = this.getLayerById(keepId);
+    this.logCommand(`LAYISO: Isolated layer "${kept.name}". Run LAYUNISO to restore.`, 'info');
+    this.emitAll();
+    this.requestRedraw();
+  }
+
+  unisolateLayers() {
+    if (this.preIsolateVisibility) {
+      for (const layer of this.layers) {
+        layer.isVisible = this.preIsolateVisibility.get(layer.id) ?? true;
+      }
+      this.preIsolateVisibility = null;
+    } else {
+      for (const layer of this.layers) layer.isVisible = true;
+    }
+    this.logCommand('LAYUNISO: Restored layer visibility.', 'info');
+    this.emitAll();
+    this.requestRedraw();
+  }
+
+  moveSelectedToLayer(targetLayerId: number) {
+    if (this.readOnly || this.selectedIds.size === 0) return;
+    if (!this.layers.some((l) => l.id === targetLayerId)) return;
+    this.pushUndo();
+    const target = this.getLayerById(targetLayerId);
+    for (const ent of this.entities) {
+      if (this.selectedIds.has(ent.id) && !this.isEntityLocked(ent)) {
+        ent.layerId = targetLayerId;
+        if (ent.useLayerColor) ent.colorHex = target.colorHex;
+      }
+    }
+    this.dirty = true;
+    this.logCommand(`Moved ${this.selectedIds.size} entity(s) to layer "${target.name}".`, 'info');
+    this.emitAll();
+    this.requestRedraw();
+  }
+
+  selectEntitiesOnLayer(layerId: number) {
+    const layer = this.getLayerById(layerId);
+    if (!this.isLayerRenderable(layer)) return;
+    this.selectedIds = new Set(
+      this.entities.filter((e) => e.layerId === layerId && e.isVisible !== false).map((e) => e.id),
+    );
+    this.emitSelection();
+    this.requestRedraw();
+  }
+
+  selectAll() {
+    this.selectedIds = new Set(
+      this.entities
+        .filter((e) => {
+          const layer = this.getLayerById(e.layerId);
+          return this.isLayerRenderable(layer) && e.isVisible !== false && !this.isEntityLocked(e);
+        })
+        .map((e) => e.id),
+    );
+    this.logCommand(`Selected ${this.selectedIds.size} entities.`, 'info');
+    this.emitSelection();
+    this.requestRedraw();
+  }
+
+  zoomToSelected() {
+    if (this.selectedIds.size === 0) {
+      this.zoomToFit();
+      return;
+    }
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const id of this.selectedIds) {
+      const e = this.entities.find((item) => item.id === id);
+      if (!e) continue;
+      const b = this.computeEntityBounds(e);
+      if (!b) continue;
+      minX = Math.min(minX, b.minX);
+      minY = Math.min(minY, b.minY);
+      maxX = Math.max(maxX, b.maxX);
+      maxY = Math.max(maxY, b.maxY);
+    }
+    if (Number.isFinite(minX)) {
+      const pad = Math.max(15, Math.max(maxX - minX, maxY - minY) * 0.35);
+      this.zoomToFit({ minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad });
+    }
+  }
+
+  explodeSelected(): number {
+    if (this.readOnly || this.selectedIds.size === 0) return 0;
+    const replacements = new Map<number, CadSceneEntityDto[]>();
+    for (const id of this.selectedIds) {
+      const ent = this.entities.find((e) => e.id === id);
+      if (!ent || this.isEntityLocked(ent)) continue;
+      const pieces = explodeEntityToLines(ent, () => this.nextLocalId--);
+      if (pieces && pieces.length > 0) replacements.set(id, pieces);
+    }
+    if (replacements.size === 0) {
+      this.logCommand('EXPLODE: Select a rectangle or polyline to explode.', 'warn');
+      return 0;
+    }
+    this.pushUndo();
+    const nextEntities: CadSceneEntityDto[] = [];
+    const nextSelected = new Set<number>();
+    for (const ent of this.entities) {
+      const pieces = replacements.get(ent.id);
+      if (pieces) {
+        nextEntities.push(...pieces);
+        for (const p of pieces) nextSelected.add(p.id);
+      } else {
+        nextEntities.push(ent);
+      }
+    }
+    this.entities = nextEntities;
+    this.selectedIds = nextSelected;
+    this.dirty = true;
+    this.logCommand(`EXPLODE: Exploded ${replacements.size} object(s) into ${nextSelected.size} line segments.`, 'info');
+    this.emitAll();
+    this.requestRedraw();
+    return nextSelected.size;
+  }
+
+  joinSelected(): boolean {
+    if (this.readOnly || this.selectedIds.size < 2) {
+      this.logCommand('JOIN: Select at least 2 connected lines or polylines.', 'warn');
+      return false;
+    }
+    const candidates = this.entities.filter((e) => this.selectedIds.has(e.id) && !this.isEntityLocked(e));
+    const joined = joinLinesIntoPolyline(candidates, () => this.nextLocalId--);
+    if (!joined) {
+      this.logCommand('JOIN: No touching endpoints found among selected entities.', 'warn');
+      return false;
+    }
+    this.pushUndo();
+    const consumed = new Set(joined.consumedIds);
+    this.entities = this.entities.filter((e) => !consumed.has(e.id));
+    this.entities.push(joined.joined);
+    this.selectedIds = new Set([joined.joined.id]);
+    this.dirty = true;
+    this.logCommand(`JOIN: Merged ${consumed.size} segments into ${joined.joined.closed ? 'closed ' : ''}polyline.`, 'info');
+    this.emitAll();
+    this.requestRedraw();
+    return true;
+  }
+
+  applyRectangularArray(rows: number, cols: number, spacingX: number, spacingY: number): number {
+    if (this.readOnly || this.selectedIds.size === 0) return 0;
+    const sources = this.entities.filter((e) => this.selectedIds.has(e.id));
+    const created = createRectangularArrayCopies(sources, rows, cols, spacingX, spacingY, () => this.nextLocalId--);
+    if (created.length === 0) return 0;
+    this.pushUndo();
+    this.entities.push(...created);
+    this.dirty = true;
+    this.logCommand(`ARRAY: Created ${created.length} rectangular array copies (${rows}×${cols}).`, 'info');
+    this.emitAll();
+    this.requestRedraw();
+    return created.length;
+  }
+
+  applyPolarArray(cx: number, cy: number, count: number, totalAngleDeg: number, rotateItems: boolean): number {
+    if (this.readOnly || this.selectedIds.size === 0) return 0;
+    const sources = this.entities.filter((e) => this.selectedIds.has(e.id));
+    const created = createPolarArrayCopies(sources, cx, cy, count, totalAngleDeg, rotateItems, () => this.nextLocalId--);
+    if (created.length === 0) return 0;
+    this.pushUndo();
+    this.entities.push(...created);
+    this.dirty = true;
+    this.logCommand(`ARRAY: Created ${created.length} polar array copies (${count} items over ${totalAngleDeg}°).`, 'info');
+    this.emitAll();
+    this.requestRedraw();
+    return created.length;
+  }
+
+  commitDynamicInput(primary: number, secondary?: number) {
+    if (this.readOnly) return;
+    const dyn = this.computeDynamicInputState();
+    if (!dyn.visible) return;
+
+    if (dyn.mode === 'xy') {
+      const y = secondary !== undefined && Number.isFinite(secondary) ? secondary : this.cursorWorld.y;
+      this.commitDraftPoint({ x: primary, y });
+      this.logCommand(`DYN (${primary.toFixed(2)}, ${y.toFixed(2)})`, 'cmd');
+      return;
+    }
+
+    if (dyn.mode === 'polar' && this.draftPoints.length > 0) {
+      const anchor = this.draftPoints[this.draftPoints.length - 1];
+      const liveAngleRad = Math.atan2(this.cursorWorld.y - anchor.y, this.cursorWorld.x - anchor.x);
+      const rad = secondary !== undefined && Number.isFinite(secondary) ? (secondary * Math.PI) / 180 : liveAngleRad;
+      const pt = { x: anchor.x + Math.cos(rad) * primary, y: anchor.y + Math.sin(rad) * primary };
+      this.commitDraftPoint(pt);
+      this.logCommand(`DYN @${primary.toFixed(2)}<${((rad * 180) / Math.PI).toFixed(1)}°`, 'cmd');
+      return;
+    }
+
+    if (dyn.mode === 'rect' && this.draftPoints.length === 1) {
+      const anchor = this.draftPoints[0];
+      const sx = this.cursorWorld.x >= anchor.x ? 1 : -1;
+      const sy = this.cursorWorld.y >= anchor.y ? 1 : -1;
+      const w = Math.abs(primary);
+      const h = secondary !== undefined && Number.isFinite(secondary) ? Math.abs(secondary) : w;
+      this.commitDraftPoint({ x: anchor.x + sx * w, y: anchor.y + sy * h });
+      this.logCommand(`DYN Rect ${w.toFixed(2)} × ${h.toFixed(2)}`, 'cmd');
+      return;
+    }
+
+    if (dyn.mode === 'radius' && this.draftPoints.length === 1 && primary > 0) {
+      const c = this.draftPoints[0];
+      const ang = Math.atan2(this.cursorWorld.y - c.y, this.cursorWorld.x - c.x);
+      this.commitDraftPoint({ x: c.x + Math.cos(ang) * primary, y: c.y + Math.sin(ang) * primary });
+      this.logCommand(`DYN R=${primary.toFixed(2)}`, 'cmd');
+      return;
+    }
+
+    if (dyn.mode === 'angle' && this.tool === 'rotate' && this.draftPoints.length === 1) {
+      this.applyRotateSelected(this.draftPoints[0], (primary * Math.PI) / 180);
+      this.logCommand(`ROTATE ${primary.toFixed(1)}°`, 'cmd');
+      return;
+    }
+
+    if (dyn.mode === 'factor' && this.tool === 'scale' && this.draftPoints.length >= 1 && primary > 0) {
+      this.applyScaleSelected(this.draftPoints[0], primary);
+      this.logCommand(`SCALE ×${primary.toFixed(2)}`, 'cmd');
+      return;
+    }
+
+    if (dyn.mode === 'distance' && this.tool === 'offset' && this.offsetSourceId !== null && primary > 0) {
+      this.applyOffsetEntity(this.offsetSourceId, { x: this.cursorWorld.x, y: this.cursorWorld.y }, primary);
+      this.logCommand(`OFFSET ${primary.toFixed(2)}`, 'cmd');
+    }
   }
 
   placeTextAt(worldX: number, worldY: number, text: string, height: number) {
@@ -477,7 +924,7 @@ export class CadCanvasEngine {
     } else {
       for (const entity of this.entities) {
         const layer = this.getLayerById(entity.layerId);
-        if (!layer.isVisible || entity.isVisible === false) continue;
+        if (!this.isLayerRenderable(layer) || entity.isVisible === false) continue;
         const b = this.computeEntityBounds(entity);
         if (!b) continue;
         minX = Math.min(minX, b.minX);
@@ -509,10 +956,12 @@ export class CadCanvasEngine {
   executeCommand(rawInput: string) {
     const input = rawInput.trim();
     if (!input) return;
+    this.callbacks.onCommandLog?.({ text: `> ${input}`, kind: 'cmd' });
     const upper = input.toUpperCase();
 
     const shortcuts: Record<string, CadTool> = {
       V: 'select',
+      SEL: 'select',
       SELECT: 'select',
       L: 'line',
       LINE: 'line',
@@ -522,17 +971,26 @@ export class CadCanvasEngine {
       R: 'rectangle',
       REC: 'rectangle',
       RECT: 'rectangle',
+      RECTANGLE: 'rectangle',
       C: 'circle',
       CIRCLE: 'circle',
       A: 'arc',
       ARC: 'arc',
       E: 'ellipse',
+      EL: 'ellipse',
       ELLIPSE: 'ellipse',
+      POL: 'polygon',
+      POLYGON: 'polygon',
       T: 'text',
+      DT: 'text',
       TEXT: 'text',
       D: 'dimension',
+      DLI: 'dimension',
+      DAL: 'dimension',
       DIM: 'dimension',
+      DIMENSION: 'dimension',
       I: 'measure',
+      DI: 'measure',
       DIST: 'measure',
       MEASURE: 'measure',
       M: 'move',
@@ -548,22 +1006,101 @@ export class CadCanvasEngine {
       OFFSET: 'offset',
       SC: 'scale',
       SCALE: 'scale',
+      TR: 'trim',
+      TRIM: 'trim',
+      EX: 'extend',
+      EXTEND: 'extend',
+      F: 'fillet',
+      FILLET: 'fillet',
+      CHA: 'chamfer',
+      CHAMFER: 'chamfer',
+      MA: 'matchprop',
+      MATCHPROP: 'matchprop',
       CM: 'comment',
       COMMENT: 'comment',
     };
 
+    // Inline radius/distance config while inside fillet / chamfer / polygon
+    const filletRadiusMatch = upper.match(/^R\s+(\d+(?:\.\d+)?)$/);
+    if (filletRadiusMatch && this.tool === 'fillet') {
+      this.filletRadius = Math.max(0, Number(filletRadiusMatch[1]));
+      this.logCommand(`FILLET radius set to ${this.filletRadius}. Pick 2 lines.`, 'info');
+      return;
+    }
+    const chamferDistMatch = upper.match(/^D\s+(\d+(?:\.\d+)?)$/);
+    if (chamferDistMatch && this.tool === 'chamfer') {
+      this.chamferDist = Math.max(0, Number(chamferDistMatch[1]));
+      this.logCommand(`CHAMFER distance set to ${this.chamferDist}. Pick 2 lines.`, 'info');
+      return;
+    }
+
     if (upper === 'C' && this.tool === 'polyline' && this.draftPoints.length >= 3) {
       this.commitPolyline(true);
-      this.callbacks.onCommandMessage?.('Closed polyline.');
+      this.logCommand('Closed polyline.', 'info');
       return;
     }
     if (upper in shortcuts) {
       this.setTool(shortcuts[upper]);
       return;
     }
+    if (upper === 'X' || upper === 'EXPLODE') {
+      this.lastCommand = 'EXPLODE';
+      this.explodeSelected();
+      return;
+    }
+    if (upper === 'J' || upper === 'JOIN') {
+      this.lastCommand = 'JOIN';
+      this.joinSelected();
+      return;
+    }
+    if (upper === 'AR' || upper === 'ARRAY') {
+      this.lastCommand = 'ARRAY';
+      if (this.selectedIds.size === 0) {
+        this.logCommand('ARRAY: Select at least one entity first.', 'warn');
+      } else {
+        this.callbacks.onOpenArrayModal?.();
+      }
+      return;
+    }
+    if (upper === 'LA' || upper === 'LAYER') {
+      this.callbacks.onOpenLayerManager?.();
+      return;
+    }
+    if (upper === 'LI' || upper === 'LAYISO') {
+      this.isolateLayer();
+      return;
+    }
+    if (upper === 'LU' || upper === 'LAYUNISO') {
+      this.unisolateLayers();
+      return;
+    }
+    if (upper === 'ALL' || upper === 'SELECTALL') {
+      this.selectAll();
+      return;
+    }
+    if (upper === 'DYN' || upper === 'DYNMODE') {
+      this.setDynamicInputEnabled(!this.dynamicInputEnabled);
+      this.logCommand(`Dynamic Input ${this.dynamicInputEnabled ? 'ON' : 'OFF'}.`, 'info');
+      return;
+    }
+    if (upper === 'ORTHO' || upper === 'F8') {
+      this.setOrthoEnabled(!this.orthoEnabled);
+      this.logCommand(`Ortho ${this.orthoEnabled ? 'ON' : 'OFF'}.`, 'info');
+      return;
+    }
+    if (upper === 'OS' || upper === 'OSNAP' || upper === 'SNAP') {
+      this.setSnapEnabled(!this.snapEnabled);
+      this.logCommand(`Object Snap ${this.snapEnabled ? 'ON' : 'OFF'}.`, 'info');
+      return;
+    }
+    if (upper === 'GR' || upper === 'GRID') {
+      this.setGridVisible(!this.showGrid);
+      this.logCommand(`Grid ${this.showGrid ? 'ON' : 'OFF'}.`, 'info');
+      return;
+    }
     if (upper === 'FIT' || upper === 'Z' || upper === 'ZE' || upper === 'ZOOM') {
       this.zoomToFit();
-      this.callbacks.onCommandMessage?.('Zoomed to fit extents.');
+      this.logCommand('Zoomed to fit extents.', 'info');
       return;
     }
     if (upper === 'UNDO' || upper === 'U') {
@@ -579,29 +1116,50 @@ export class CadCanvasEngine {
       return;
     }
 
-    // Numeric parameter shortcuts for active tools (circle radius, rotate degrees, scale factor, offset distance)
+    // Numeric parameter shortcuts for active tools
     const singleNum = Number(input);
     if (Number.isFinite(singleNum)) {
+      if (this.tool === 'polygon' && this.draftPoints.length === 0 && singleNum >= 3 && singleNum <= 64) {
+        this.polygonSides = Math.round(singleNum);
+        this.logCommand(`POLYGON sides set to ${this.polygonSides}. Specify center point.`, 'info');
+        return;
+      }
+      if (this.tool === 'polygon' && this.draftPoints.length === 1 && singleNum > 0) {
+        const c = this.draftPoints[0];
+        this.commitDraftPoint({ x: c.x + singleNum, y: c.y });
+        this.logCommand(`Polygon (${this.polygonSides} sides, R=${singleNum})`, 'info');
+        return;
+      }
+      if (this.tool === 'fillet' && singleNum >= 0) {
+        this.filletRadius = singleNum;
+        this.logCommand(`FILLET radius = ${singleNum}. Click two lines.`, 'info');
+        return;
+      }
+      if (this.tool === 'chamfer' && singleNum >= 0) {
+        this.chamferDist = singleNum;
+        this.logCommand(`CHAMFER distance = ${singleNum}. Click two lines.`, 'info');
+        return;
+      }
       if (this.tool === 'circle' && this.draftPoints.length === 1 && singleNum > 0) {
         const c = this.draftPoints[0];
         this.commitDraftPoint({ x: c.x + singleNum, y: c.y });
-        this.callbacks.onCommandMessage?.(`Circle radius ${singleNum}`);
+        this.logCommand(`Circle radius ${singleNum}`, 'info');
         return;
       }
       if (this.tool === 'rotate' && this.draftPoints.length === 1) {
         const rad = (singleNum * Math.PI) / 180;
         this.applyRotateSelected(this.draftPoints[0], rad);
-        this.callbacks.onCommandMessage?.(`Rotated ${singleNum}°`);
+        this.logCommand(`Rotated ${singleNum}°`, 'info');
         return;
       }
       if (this.tool === 'scale' && this.draftPoints.length === 1 && singleNum > 0) {
         this.applyScaleSelected(this.draftPoints[0], singleNum);
-        this.callbacks.onCommandMessage?.(`Scaled ×${singleNum}`);
+        this.logCommand(`Scaled ×${singleNum}`, 'info');
         return;
       }
       if (this.tool === 'offset' && this.offsetSourceId !== null && singleNum > 0) {
         this.applyOffsetEntity(this.offsetSourceId, { x: this.cursorWorld.x, y: this.cursorWorld.y }, singleNum);
-        this.callbacks.onCommandMessage?.(`Offset by ${singleNum}`);
+        this.logCommand(`Offset by ${singleNum}`, 'info');
         return;
       }
     }
@@ -614,24 +1172,24 @@ export class CadCanvasEngine {
       const base = this.draftPoints[this.draftPoints.length - 1] ?? { x: 0, y: 0 };
       const rad = (deg * Math.PI) / 180;
       this.commitDraftPoint({ x: base.x + Math.cos(rad) * dist, y: base.y + Math.sin(rad) * dist });
-      this.callbacks.onCommandMessage?.(`Point @${dist}<${deg}°`);
+      this.logCommand(`Point @${dist}<${deg}°`, 'info');
       return;
     }
     const rel = input.match(/^@\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
     if (rel) {
       const base = this.draftPoints[this.draftPoints.length - 1] ?? { x: 0, y: 0 };
       this.commitDraftPoint({ x: base.x + Number(rel[1]), y: base.y + Number(rel[2]) });
-      this.callbacks.onCommandMessage?.(`Relative point @${rel[1]},${rel[2]}`);
+      this.logCommand(`Relative point @${rel[1]},${rel[2]}`, 'info');
       return;
     }
     const abs = input.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
     if (abs) {
       this.commitDraftPoint({ x: Number(abs[1]), y: Number(abs[2]) });
-      this.callbacks.onCommandMessage?.(`Point (${abs[1]}, ${abs[2]})`);
+      this.logCommand(`Point (${abs[1]}, ${abs[2]})`, 'info');
       return;
     }
 
-    this.callbacks.onCommandMessage?.(`Unknown command: ${input}`);
+    this.logCommand(`Unknown command: ${input}`, 'warn');
   }
 
   dispose() {
@@ -686,22 +1244,9 @@ export class CadCanvasEngine {
       return;
     }
 
-    // Right click finishes polyline or cancels active draft/modify
+    // Right click is handled in onContextMenu (opens CAD context menu!)
     if (e.button === 2) {
       e.preventDefault();
-      if (this.tool === 'polyline' && this.draftPoints.length >= 2) {
-        this.commitPolyline(false);
-      } else if (this.draftPoints.length > 0 || this.offsetSourceId !== null) {
-        this.draftPoints = [];
-        this.offsetSourceId = null;
-      } else if (this.measurePoints.length > 0) {
-        this.measurePoints = [];
-        this.measureSummary = null;
-      } else {
-        this.setTool('select');
-      }
-      this.emitStatus();
-      this.requestRedraw();
       return;
     }
 
@@ -718,6 +1263,141 @@ export class CadCanvasEngine {
 
     const world = this.resolveCursorWorld(pos.x, pos.y);
     this.cursorWorld = world;
+
+    if (this.tool === 'trim' && !this.readOnly) {
+      const hitId = this.hitTestEntity(pos.x, pos.y);
+      if (hitId !== null) {
+        const target = this.entities.find((item) => item.id === hitId);
+        if (target && !this.isEntityLocked(target)) {
+          const visibleEntities = this.entities.filter((e) => this.isLayerRenderable(this.getLayerById(e.layerId)));
+          const trimmed = trimEntityAtPoint(target, visibleEntities, world, () => this.nextLocalId--);
+          if (trimmed !== null) {
+            this.pushUndo();
+            this.entities = this.entities.filter((item) => item.id !== hitId);
+            this.entities.push(...trimmed);
+            this.dirty = true;
+            this.logCommand('TRIM: Trimmed segment.', 'info');
+            this.emitAll();
+            this.requestRedraw();
+          } else {
+            this.logCommand('TRIM: No cutting intersection found on clicked entity.', 'warn');
+          }
+        }
+      }
+      return;
+    }
+
+    if (this.tool === 'extend' && !this.readOnly) {
+      const hitId = this.hitTestEntity(pos.x, pos.y);
+      if (hitId !== null) {
+        const target = this.entities.find((item) => item.id === hitId);
+        if (target && !this.isEntityLocked(target)) {
+          const visibleEntities = this.entities.filter((e) => this.isLayerRenderable(this.getLayerById(e.layerId)));
+          const extended = extendEntityAtPoint(target, visibleEntities, world);
+          if (extended) {
+            this.pushUndo();
+            const idx = this.entities.findIndex((item) => item.id === hitId);
+            if (idx >= 0) this.entities[idx] = extended;
+            this.dirty = true;
+            this.logCommand('EXTEND: Extended line to boundary.', 'info');
+            this.emitAll();
+            this.requestRedraw();
+          } else {
+            this.logCommand('EXTEND: No boundary edge in extension direction.', 'warn');
+          }
+        }
+      }
+      return;
+    }
+
+    if ((this.tool === 'fillet' || this.tool === 'chamfer') && !this.readOnly) {
+      const hitId = this.hitTestEntity(pos.x, pos.y);
+      if (hitId !== null) {
+        const picked = this.entities.find((item) => item.id === hitId);
+        if (!picked || picked.kind !== 'line' || this.isEntityLocked(picked)) {
+          this.logCommand(`${this.tool.toUpperCase()}: Pick an unlocked line entity.`, 'warn');
+          return;
+        }
+        if (this.firstPickEntityId === null || this.firstPickEntityId === hitId) {
+          this.firstPickEntityId = hitId;
+          this.selectedIds = new Set([hitId]);
+          this.emitSelection();
+          this.logCommand(`${this.tool.toUpperCase()}: Pick second line.`, 'info');
+          this.requestRedraw();
+        } else {
+          const lineA = this.entities.find((item) => item.id === this.firstPickEntityId);
+          if (lineA) {
+            const layer = this.getLayerById(lineA.layerId);
+            if (this.tool === 'fillet') {
+              const res = filletTwoLines(lineA, picked, this.filletRadius, layer, () => this.nextLocalId--);
+              if (res) {
+                this.pushUndo();
+                this.entities = this.entities.map((item) =>
+                  item.id === lineA.id ? res.updatedA : item.id === picked.id ? res.updatedB : item,
+                );
+                if (res.arc) this.entities.push(res.arc);
+                this.dirty = true;
+                this.logCommand(`FILLET: Created R=${this.filletRadius} corner.`, 'info');
+                this.emitAll();
+              } else {
+                this.logCommand('FILLET: Radius too large or lines are parallel.', 'warn');
+              }
+            } else {
+              const res = chamferTwoLines(lineA, picked, this.chamferDist, this.chamferDist, layer, () => this.nextLocalId--);
+              if (res) {
+                this.pushUndo();
+                this.entities = this.entities.map((item) =>
+                  item.id === lineA.id ? res.updatedA : item.id === picked.id ? res.updatedB : item,
+                );
+                if (res.bevel) this.entities.push(res.bevel);
+                this.dirty = true;
+                this.logCommand(`CHAMFER: Created D=${this.chamferDist} bevel.`, 'info');
+                this.emitAll();
+              } else {
+                this.logCommand('CHAMFER: Distance too large or lines are parallel.', 'warn');
+              }
+            }
+          }
+          this.firstPickEntityId = null;
+          this.selectedIds.clear();
+          this.emitSelection();
+          this.requestRedraw();
+        }
+      }
+      return;
+    }
+
+    if (this.tool === 'matchprop' && !this.readOnly) {
+      const hitId = this.hitTestEntity(pos.x, pos.y);
+      if (hitId !== null) {
+        const ent = this.entities.find((item) => item.id === hitId);
+        if (!ent) return;
+        if (!this.matchSourceEntity) {
+          this.matchSourceEntity = structuredClone(ent);
+          this.selectedIds = new Set([ent.id]);
+          this.emitSelection();
+          this.logCommand('MATCHPROP: Now click target entities to apply style (Esc to finish).', 'info');
+        } else if (!this.isEntityLocked(ent)) {
+          this.pushUndo();
+          const idx = this.entities.findIndex((item) => item.id === hitId);
+          if (idx >= 0) {
+            this.entities[idx] = {
+              ...this.entities[idx],
+              layerId: this.matchSourceEntity.layerId,
+              colorHex: this.matchSourceEntity.colorHex,
+              useLayerColor: this.matchSourceEntity.useLayerColor,
+              lineType: this.matchSourceEntity.lineType,
+              lineWeight: this.matchSourceEntity.lineWeight,
+            };
+          }
+          this.dirty = true;
+          this.logCommand('MATCHPROP: Applied properties to target entity.', 'info');
+          this.emitAll();
+        }
+        this.requestRedraw();
+      }
+      return;
+    }
 
     if (this.tool === 'comment') {
       this.callbacks.onRequestCommentPlacement?.(world.x, world.y);
@@ -816,6 +1496,8 @@ export class CadCanvasEngine {
 
   private onMouseMove = (e: MouseEvent) => {
     const pos = this.getLocalScreenPos(e);
+    this.cursorScreen = pos;
+    this.cursorInside = pos.x >= 0 && pos.y >= 0 && pos.x <= this.cssWidth && pos.y <= this.cssHeight;
     this.shiftHeld = e.shiftKey;
 
     if (this.isPanning) {
@@ -884,8 +1566,14 @@ export class CadCanvasEngine {
       this.callbacks.onCursorWorldMoved?.(world.x, world.y, this.tool);
     }
 
+    this.emitDynamicInput();
     this.emitStatus();
     this.requestRedraw();
+  };
+
+  private onMouseLeave = () => {
+    this.cursorInside = false;
+    this.emitDynamicInput();
   };
 
   private onMouseUp = (e: MouseEvent) => {
@@ -1022,6 +1710,41 @@ export class CadCanvasEngine {
 
   private onContextMenu = (e: MouseEvent) => {
     e.preventDefault();
+    const pos = this.getLocalScreenPos(e);
+    const world = this.resolveCursorWorld(pos.x, pos.y);
+    const hitId = this.hitTestEntity(pos.x, pos.y);
+    if (hitId !== null && this.tool === 'select' && !this.selectedIds.has(hitId)) {
+      this.selectedIds = new Set([hitId]);
+      this.emitSelection();
+      this.requestRedraw();
+    }
+    const hitEnt = hitId !== null ? this.entities.find((ent) => ent.id === hitId) ?? null : null;
+    const selectedEntities = this.entities.filter((ent) => this.selectedIds.has(ent.id));
+    const canExplode = selectedEntities.some((ent) => ent.kind === 'rectangle' || ent.kind === 'polyline' || ent.kind === 'curve');
+    const canJoin = selectedEntities.filter((ent) => ent.kind === 'line' || (ent.kind === 'polyline' && !ent.closed)).length >= 2;
+    const isDrafting = this.draftPoints.length > 0 || this.offsetSourceId !== null || this.firstPickEntityId !== null || this.matchSourceEntity !== null;
+
+    if (this.callbacks.onContextMenuRequested) {
+      this.callbacks.onContextMenuRequested({
+        clientX: e.clientX,
+        clientY: e.clientY,
+        worldX: world.x,
+        worldY: world.y,
+        hitEntityId: hitId,
+        hitEntityKind: hitEnt?.kind ?? null,
+        selectedCount: this.selectedIds.size,
+        tool: this.tool,
+        isDrafting,
+        lastCommand: this.lastCommand,
+        canExplode,
+        canJoin,
+        isLayerIsolated: this.preIsolateVisibility !== null,
+      });
+    } else if (this.tool === 'polyline' && this.draftPoints.length >= 2) {
+      this.commitPolyline(false);
+    } else if (isDrafting) {
+      this.cancelActiveAction();
+    }
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -1052,10 +1775,17 @@ export class CadCanvasEngine {
       this.duplicateSelected();
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      this.selectAll();
+      return;
+    }
 
     if (e.key === 'Escape') {
       this.draftPoints = [];
       this.offsetSourceId = null;
+      this.firstPickEntityId = null;
+      this.matchSourceEntity = null;
       this.measurePoints = [];
       this.measureSummary = null;
       if (this.tool !== 'select') this.setTool('select');
@@ -1063,6 +1793,7 @@ export class CadCanvasEngine {
         this.selectedIds.clear();
         this.emitSelection();
       }
+      this.emitDynamicInput();
       this.requestRedraw();
       return;
     }
@@ -1075,10 +1806,28 @@ export class CadCanvasEngine {
       this.deleteSelected();
       return;
     }
+    if (e.key === 'F3') {
+      e.preventDefault();
+      this.setSnapEnabled(!this.snapEnabled);
+      this.logCommand(`Object Snap ${this.snapEnabled ? 'ON' : 'OFF'} (F3).`, 'info');
+      return;
+    }
+    if (e.key === 'F7') {
+      e.preventDefault();
+      this.setGridVisible(!this.showGrid);
+      this.logCommand(`Grid ${this.showGrid ? 'ON' : 'OFF'} (F7).`, 'info');
+      return;
+    }
     if (e.key === 'F8') {
       e.preventDefault();
-      this.orthoEnabled = !this.orthoEnabled;
-      this.emitStatus();
+      this.setOrthoEnabled(!this.orthoEnabled);
+      this.logCommand(`Ortho ${this.orthoEnabled ? 'ON' : 'OFF'} (F8).`, 'info');
+      return;
+    }
+    if (e.key === 'F12') {
+      e.preventDefault();
+      this.setDynamicInputEnabled(!this.dynamicInputEnabled);
+      this.logCommand(`Dynamic Input ${this.dynamicInputEnabled ? 'ON' : 'OFF'} (F12).`, 'info');
       return;
     }
 
@@ -1114,6 +1863,7 @@ export class CadCanvasEngine {
 
   private bindEvents() {
     this.canvas.addEventListener('mousedown', this.onMouseDown);
+    this.canvas.addEventListener('mouseleave', this.onMouseLeave);
     window.addEventListener('mousemove', this.onMouseMove);
     window.addEventListener('mouseup', this.onMouseUp);
     this.canvas.addEventListener('touchstart', this.onTouchStart, { passive: false });
@@ -1128,6 +1878,7 @@ export class CadCanvasEngine {
 
   private unbindEvents() {
     this.canvas.removeEventListener('mousedown', this.onMouseDown);
+    this.canvas.removeEventListener('mouseleave', this.onMouseLeave);
     window.removeEventListener('mousemove', this.onMouseMove);
     window.removeEventListener('mouseup', this.onMouseUp);
     this.canvas.removeEventListener('touchstart', this.onTouchStart);
@@ -1246,6 +1997,11 @@ export class CadCanvasEngine {
   // --- Drafting commit logic ---
 
   private commitDraftPoint(pt: CadScenePointDto) {
+    this.commitDraftPointCore(pt);
+    this.emitDynamicInput();
+  }
+
+  private commitDraftPointCore(pt: CadScenePointDto) {
     if (this.readOnly) return;
 
     // Modify tools consume draftPoints first
@@ -1386,6 +2142,24 @@ export class CadCanvasEngine {
           this.emitAll();
         }
       }
+      this.requestRedraw();
+      return;
+    }
+
+    if (this.tool === 'polygon') {
+      if (this.draftPoints.length === 0) {
+        this.draftPoints = [pt];
+      } else {
+        const poly = createRegularPolygonEntity(this.draftPoints[0], pt, this.polygonSides, layer, this.nextLocalId--);
+        if (poly) {
+          this.pushUndo();
+          this.entities.push(poly);
+          this.dirty = true;
+          this.draftPoints = [];
+          this.emitAll();
+        }
+      }
+      this.emitDynamicInput();
       this.requestRedraw();
       return;
     }
@@ -1585,54 +2359,86 @@ export class CadCanvasEngine {
       }
     };
 
+    const visibleEntities: CadSceneEntityDto[] = [];
     for (const ent of this.entities) {
       if (this.activeGripDrag && ent.id === this.activeGripDrag.entityId) continue;
       const layer = this.getLayerById(ent.layerId);
-      if (!layer.isVisible || ent.isVisible === false) continue;
+      if (!this.isLayerRenderable(layer) || ent.isVisible === false) continue;
+      visibleEntities.push(ent);
+
       if (ent.kind === 'line' && ent.x1 !== undefined && ent.y1 !== undefined && ent.x2 !== undefined && ent.y2 !== undefined) {
-        consider(ent.x1, ent.y1, 'endpoint');
-        consider(ent.x2, ent.y2, 'endpoint');
-        consider((ent.x1 + ent.x2) * 0.5, (ent.y1 + ent.y2) * 0.5, 'midpoint');
+        if (this.osnap.endpoint) {
+          consider(ent.x1, ent.y1, 'endpoint');
+          consider(ent.x2, ent.y2, 'endpoint');
+        }
+        if (this.osnap.midpoint) {
+          consider((ent.x1 + ent.x2) * 0.5, (ent.y1 + ent.y2) * 0.5, 'midpoint');
+        }
       } else if (ent.kind === 'circle' && ent.cx !== undefined && ent.cy !== undefined && ent.radius !== undefined) {
-        consider(ent.cx, ent.cy, 'center');
-        consider(ent.cx + ent.radius, ent.cy, 'quadrant');
-        consider(ent.cx - ent.radius, ent.cy, 'quadrant');
-        consider(ent.cx, ent.cy + ent.radius, 'quadrant');
-        consider(ent.cx, ent.cy - ent.radius, 'quadrant');
+        if (this.osnap.center) consider(ent.cx, ent.cy, 'center');
+        if (this.osnap.quadrant) {
+          consider(ent.cx + ent.radius, ent.cy, 'quadrant');
+          consider(ent.cx - ent.radius, ent.cy, 'quadrant');
+          consider(ent.cx, ent.cy + ent.radius, 'quadrant');
+          consider(ent.cx, ent.cy - ent.radius, 'quadrant');
+        }
       } else if (ent.kind === 'arc' && ent.cx !== undefined && ent.cy !== undefined && ent.radius !== undefined && ent.startAngle !== undefined && ent.sweepAngle !== undefined) {
-        consider(ent.cx, ent.cy, 'center');
-        consider(ent.cx + Math.cos(ent.startAngle) * ent.radius, ent.cy + Math.sin(ent.startAngle) * ent.radius, 'endpoint');
-        const end = ent.startAngle + ent.sweepAngle;
-        consider(ent.cx + Math.cos(end) * ent.radius, ent.cy + Math.sin(end) * ent.radius, 'endpoint');
+        if (this.osnap.center) consider(ent.cx, ent.cy, 'center');
+        if (this.osnap.endpoint) {
+          consider(ent.cx + Math.cos(ent.startAngle) * ent.radius, ent.cy + Math.sin(ent.startAngle) * ent.radius, 'endpoint');
+          const end = ent.startAngle + ent.sweepAngle;
+          consider(ent.cx + Math.cos(end) * ent.radius, ent.cy + Math.sin(end) * ent.radius, 'endpoint');
+        }
       } else if (ent.kind === 'rectangle' && ent.x !== undefined && ent.y !== undefined && ent.width !== undefined && ent.height !== undefined) {
         const x1 = ent.x;
         const y1 = ent.y;
         const x2 = x1 + ent.width;
         const y2 = y1 + ent.height;
-        consider(x1, y1, 'endpoint');
-        consider(x2, y1, 'endpoint');
-        consider(x2, y2, 'endpoint');
-        consider(x1, y2, 'endpoint');
-        consider((x1 + x2) * 0.5, (y1 + y2) * 0.5, 'center');
+        if (this.osnap.endpoint) {
+          consider(x1, y1, 'endpoint');
+          consider(x2, y1, 'endpoint');
+          consider(x2, y2, 'endpoint');
+          consider(x1, y2, 'endpoint');
+        }
+        if (this.osnap.midpoint) {
+          consider((x1 + x2) * 0.5, y1, 'midpoint');
+          consider((x1 + x2) * 0.5, y2, 'midpoint');
+          consider(x1, (y1 + y2) * 0.5, 'midpoint');
+          consider(x2, (y1 + y2) * 0.5, 'midpoint');
+        }
+        if (this.osnap.center) consider((x1 + x2) * 0.5, (y1 + y2) * 0.5, 'center');
       } else if ((ent.kind === 'polyline' || ent.kind === 'curve') && ent.points) {
         for (let i = 0; i < ent.points.length; i++) {
           const p = ent.points[i];
-          consider(p.x, p.y, 'endpoint');
-          if (i + 1 < ent.points.length) {
+          if (this.osnap.endpoint) consider(p.x, p.y, 'endpoint');
+          if (this.osnap.midpoint && i + 1 < ent.points.length) {
             const q = ent.points[i + 1];
             consider((p.x + q.x) * 0.5, (p.y + q.y) * 0.5, 'midpoint');
           }
         }
       }
+
+      if (this.osnap.perpendicular && anchor) {
+        const perp = findPerpendicularPoint(anchor, ent);
+        if (perp) consider(perp.x, perp.y, 'perpendicular');
+      }
+    }
+
+    if (this.osnap.intersection) {
+      for (const hit of findNearbyIntersections(visibleEntities, raw.x, raw.y, snapRadiusWorld)) {
+        consider(hit.x, hit.y, 'intersection');
+      }
     }
 
     if (best) return best;
 
-    const step = this.computeGridStep();
-    const gx = Math.round(raw.x / step) * step;
-    const gy = Math.round(raw.y / step) * step;
-    if (Math.hypot(gx - raw.x, gy - raw.y) <= 7 / this.zoom) {
-      return { x: gx, y: gy, kind: 'grid' };
+    if (this.osnap.grid) {
+      const step = this.computeGridStep();
+      const gx = Math.round(raw.x / step) * step;
+      const gy = Math.round(raw.y / step) * step;
+      if (Math.hypot(gx - raw.x, gy - raw.y) <= 7 / this.zoom) {
+        return { x: gx, y: gy, kind: 'grid' };
+      }
     }
 
     return { x: raw.x, y: raw.y, kind: 'none' };
@@ -1674,7 +2480,7 @@ export class CadCanvasEngine {
     for (let i = this.entities.length - 1; i >= 0; i--) {
       const ent = this.entities[i];
       const layer = this.getLayerById(ent.layerId);
-      if (!layer.isVisible || ent.isVisible === false) continue;
+      if (!this.isLayerRenderable(layer) || ent.isVisible === false) continue;
       const d = this.distanceToEntity(ent, world.x, world.y);
       if (d <= bestDist) {
         bestDist = d;
@@ -1792,7 +2598,7 @@ export class CadCanvasEngine {
 
     for (const entity of this.entities) {
       const layer = this.getLayerById(entity.layerId);
-      if (!layer.isVisible || entity.isVisible === false) continue;
+      if (!this.isLayerRenderable(layer) || entity.isVisible === false) continue;
 
       const b = this.computeEntityBounds(entity);
       if (b && (b.maxX < viewMinX || b.minX > viewMaxX || b.maxY < viewMinY || b.minY > viewMaxY)) {
@@ -2277,6 +3083,23 @@ export class CadCanvasEngine {
       const h = Math.abs(cur.y - a.y);
       ctx.strokeRect(tl.x, tl.y, w * this.zoom, h * this.zoom);
       this.drawHudBadge(ctx, tl.x + w * this.zoom * 0.5, tl.y - 14, `${w.toFixed(1)} × ${h.toFixed(1)}`);
+    } else if (this.tool === 'polygon') {
+      const c = this.draftPoints[0];
+      const preview = createRegularPolygonEntity(c, cur, this.polygonSides, this.getLayerById(this.activeLayerId), -1);
+      if (preview && preview.points) {
+        ctx.beginPath();
+        const p0 = this.worldToScreen(preview.points[0].x, preview.points[0].y);
+        ctx.moveTo(p0.x, p0.y);
+        for (let i = 1; i < preview.points.length; i++) {
+          const pi = this.worldToScreen(preview.points[i].x, preview.points[i].y);
+          ctx.lineTo(pi.x, pi.y);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        const r = Math.hypot(cur.x - c.x, cur.y - c.y);
+        const sc = this.worldToScreen(c.x, c.y);
+        this.drawHudBadge(ctx, sc.x, sc.y - 16, `${this.polygonSides}-gon  R ${r.toFixed(1)}`);
+      }
     } else if (this.tool === 'circle') {
       const c = this.draftPoints[0];
       const sc = this.worldToScreen(c.x, c.y);
@@ -2392,6 +3215,25 @@ export class CadCanvasEngine {
       ctx.lineTo(s.x - 6, s.y);
       ctx.closePath();
       ctx.stroke();
+    } else if (this.cursorWorld.kind === 'intersection') {
+      ctx.strokeStyle = '#fb923c';
+      ctx.beginPath();
+      ctx.moveTo(s.x - 5.5, s.y - 5.5);
+      ctx.lineTo(s.x + 5.5, s.y + 5.5);
+      ctx.moveTo(s.x + 5.5, s.y - 5.5);
+      ctx.lineTo(s.x - 5.5, s.y + 5.5);
+      ctx.stroke();
+    } else if (this.cursorWorld.kind === 'perpendicular') {
+      ctx.strokeStyle = '#34d399';
+      ctx.beginPath();
+      ctx.moveTo(s.x - 5, s.y + 5);
+      ctx.lineTo(s.x + 5, s.y + 5);
+      ctx.moveTo(s.x, s.y + 5);
+      ctx.lineTo(s.x, s.y - 5);
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(s.x + 4, s.y);
+      ctx.lineTo(s.x + 4, s.y + 5);
+      ctx.stroke();
     } else if (this.cursorWorld.kind === 'grid' && this.tool !== 'select') {
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
       ctx.beginPath();
@@ -2471,6 +3313,149 @@ export class CadCanvasEngine {
       isVisible: true,
       isLocked: false,
     };
+  }
+
+  private isLayerRenderable(layer: CadSceneLayerDto): boolean {
+    return layer.isVisible !== false && layer.isFrozen !== true;
+  }
+
+  private logCommand(text: string, kind: 'cmd' | 'info' | 'warn' = 'info') {
+    this.callbacks.onCommandMessage?.(text);
+    this.callbacks.onCommandLog?.({ text, kind });
+  }
+
+  private computeDynamicInputState(): DynamicInputState {
+    const hidden: DynamicInputState = {
+      visible: false,
+      screenX: this.cursorScreen.x,
+      screenY: this.cursorScreen.y,
+      prompt: '',
+      mode: 'xy',
+      primaryLabel: 'X',
+      primaryValue: '0',
+      tool: this.tool,
+    };
+
+    if (!this.dynamicInputEnabled || this.readOnly || !this.cursorInside) return hidden;
+    if (this.tool === 'select' || this.tool === 'trim' || this.tool === 'extend' || this.tool === 'fillet' || this.tool === 'chamfer' || this.tool === 'matchprop' || this.tool === 'comment') {
+      return hidden;
+    }
+
+    const cur = this.cursorWorld;
+    const anchor = this.draftPoints[this.draftPoints.length - 1];
+
+    if (this.tool === 'offset' && this.offsetSourceId !== null) {
+      const src = this.entities.find((e) => e.id === this.offsetSourceId);
+      let liveDist = 10;
+      if (src?.kind === 'circle' && src.cx !== undefined && src.cy !== undefined && src.radius !== undefined) {
+        liveDist = Math.abs(Math.hypot(cur.x - src.cx, cur.y - src.cy) - src.radius);
+      } else if (src?.kind === 'line' && src.x1 !== undefined && src.y1 !== undefined && src.x2 !== undefined && src.y2 !== undefined) {
+        liveDist = distPointToSegment(cur.x, cur.y, src.x1, src.y1, src.x2, src.y2);
+      }
+      return {
+        visible: true,
+        screenX: this.cursorScreen.x,
+        screenY: this.cursorScreen.y,
+        prompt: 'OFFSET: Specify distance',
+        mode: 'distance',
+        primaryLabel: 'D',
+        primaryValue: liveDist.toFixed(1),
+        tool: this.tool,
+      };
+    }
+
+    if (this.tool === 'rotate' && anchor) {
+      const deg = (Math.atan2(cur.y - anchor.y, cur.x - anchor.x) * 180) / Math.PI;
+      return {
+        visible: true,
+        screenX: this.cursorScreen.x,
+        screenY: this.cursorScreen.y,
+        prompt: 'ROTATE: Specify angle',
+        mode: 'angle',
+        primaryLabel: '∠°',
+        primaryValue: deg.toFixed(1),
+        tool: this.tool,
+      };
+    }
+
+    if (this.tool === 'scale' && anchor) {
+      const factor = this.draftPoints.length >= 2
+        ? Math.hypot(cur.x - anchor.x, cur.y - anchor.y) / Math.max(1e-3, Math.hypot(this.draftPoints[1].x - anchor.x, this.draftPoints[1].y - anchor.y))
+        : 1.5;
+      return {
+        visible: true,
+        screenX: this.cursorScreen.x,
+        screenY: this.cursorScreen.y,
+        prompt: 'SCALE: Specify factor',
+        mode: 'factor',
+        primaryLabel: '×',
+        primaryValue: factor.toFixed(2),
+        tool: this.tool,
+      };
+    }
+
+    if (this.tool === 'rectangle' && anchor) {
+      return {
+        visible: true,
+        screenX: this.cursorScreen.x,
+        screenY: this.cursorScreen.y,
+        prompt: 'RECTANGLE: Width × Height (Tab)',
+        mode: 'rect',
+        primaryLabel: 'W',
+        primaryValue: Math.abs(cur.x - anchor.x).toFixed(1),
+        secondaryLabel: 'H',
+        secondaryValue: Math.abs(cur.y - anchor.y).toFixed(1),
+        tool: this.tool,
+      };
+    }
+
+    if ((this.tool === 'circle' || this.tool === 'polygon') && anchor) {
+      const r = Math.hypot(cur.x - anchor.x, cur.y - anchor.y);
+      return {
+        visible: true,
+        screenX: this.cursorScreen.x,
+        screenY: this.cursorScreen.y,
+        prompt: this.tool === 'polygon' ? `POLYGON (${this.polygonSides}): Radius` : 'CIRCLE: Specify radius',
+        mode: 'radius',
+        primaryLabel: 'R',
+        primaryValue: r.toFixed(1),
+        tool: this.tool,
+      };
+    }
+
+    if (anchor && (this.tool === 'line' || this.tool === 'polyline' || this.tool === 'move' || this.tool === 'copy' || this.tool === 'mirror' || this.tool === 'measure')) {
+      const len = Math.hypot(cur.x - anchor.x, cur.y - anchor.y);
+      const deg = (Math.atan2(cur.y - anchor.y, cur.x - anchor.x) * 180) / Math.PI;
+      return {
+        visible: true,
+        screenX: this.cursorScreen.x,
+        screenY: this.cursorScreen.y,
+        prompt: `${this.tool.toUpperCase()}: Length & Angle (Tab)`,
+        mode: 'polar',
+        primaryLabel: 'L',
+        primaryValue: len.toFixed(1),
+        secondaryLabel: '∠°',
+        secondaryValue: deg.toFixed(1),
+        tool: this.tool,
+      };
+    }
+
+    return {
+      visible: true,
+      screenX: this.cursorScreen.x,
+      screenY: this.cursorScreen.y,
+      prompt: `${this.tool.toUpperCase()}: Specify point (Tab)`,
+      mode: 'xy',
+      primaryLabel: 'X',
+      primaryValue: cur.x.toFixed(1),
+      secondaryLabel: 'Y',
+      secondaryValue: cur.y.toFixed(1),
+      tool: this.tool,
+    };
+  }
+
+  private emitDynamicInput() {
+    this.callbacks.onDynamicInputChanged?.(this.computeDynamicInputState());
   }
 
   private isEntityLocked(entity: CadSceneEntityDto): boolean {
@@ -2555,6 +3540,11 @@ export class CadCanvasEngine {
       canUndo: this.undoStack.length > 0,
       canRedo: this.redoStack.length > 0,
       measureSummary: this.measureSummary,
+      isLayerIsolated: this.preIsolateVisibility !== null,
+      dynamicInputEnabled: this.dynamicInputEnabled,
+      orthoEnabled: this.orthoEnabled,
+      snapEnabled: this.snapEnabled,
+      gridVisible: this.showGrid,
     });
   }
 

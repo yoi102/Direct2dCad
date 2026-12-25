@@ -1,17 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowUpRight,
   CheckCircle2,
+  ChevronUp,
   Circle,
   Copy as CopyIcon,
+  CornerUpRight,
   Download,
   Expand,
   Eye,
   EyeOff,
   FlipHorizontal2,
+  Grid,
   Grid3X3,
+  Hexagon,
   History,
   Layers as LayersIcon,
+  Link,
   Lock,
   Magnet,
   Maximize2,
@@ -21,6 +27,7 @@ import {
   MousePointer2,
   Move,
   MoveDiagonal2,
+  Paintbrush,
   PencilRuler,
   Plus,
   Redo2,
@@ -28,22 +35,38 @@ import {
   RotateCw,
   Ruler,
   Save,
+  Scissors,
   Share2,
+  Slash,
+  SlidersHorizontal,
+  Snowflake,
   Spline,
   Square,
   Terminal,
   Trash2,
   Type,
   Undo2,
+  Ungroup,
   Unlock,
   Users,
   X,
 } from 'lucide-react';
 import { api, ApiError, SignalRCollabClient } from '../api/client';
+import { ArrayModal } from '../components/ArrayModal';
 import { CadCanvasView, type CadCanvasHandle } from '../components/CadCanvasView';
+import { CanvasContextMenu } from '../components/CanvasContextMenu';
+import { DynamicInputOverlay } from '../components/DynamicInputOverlay';
+import { LayerManagerModal } from '../components/LayerManagerModal';
 import { ShareModal } from '../components/ShareModal';
 import { TopUtilities } from '../components/TopUtilities';
-import type { CadTool, EngineStatusSnapshot } from '../engine/cadEngine';
+import { searchCadCommands } from '../engine/cadCommands';
+import type {
+  CadTool,
+  CanvasContextMenuRequest,
+  DynamicInputState,
+  EngineStatusSnapshot,
+  OsnapConfig,
+} from '../engine/cadEngine';
 import { computeEntityMetrics } from '../engine/cadTransforms';
 import { useI18n } from '../i18n/translations';
 import type {
@@ -78,9 +101,10 @@ export const EditorView: React.FC<EditorViewProps> = ({
   onBack,
   onNotify,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const canvasRef = useRef<CadCanvasHandle | null>(null);
   const collabRef = useRef<SignalRCollabClient | null>(null);
+  const logEndRef = useRef<HTMLDivElement | null>(null);
 
   const [sceneMeta, setSceneMeta] = useState<CadSceneDocumentDto | null>(null);
   const [version, setVersion] = useState(1);
@@ -98,15 +122,35 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const [gridOn, setGridOn] = useState(true);
   const [snapOn, setSnapOn] = useState(true);
   const [orthoOn, setOrthoOn] = useState(false);
+  const [dynOn, setDynOn] = useState(true);
+  const [osnap, setOsnap] = useState<OsnapConfig>({
+    endpoint: true,
+    midpoint: true,
+    center: true,
+    quadrant: true,
+    intersection: true,
+    perpendicular: true,
+    grid: true,
+  });
+  const [showOsnapMenu, setShowOsnapMenu] = useState(false);
+  const [dynState, setDynState] = useState<DynamicInputState | null>(null);
+  const [contextMenu, setContextMenu] = useState<CanvasContextMenuRequest | null>(null);
   const [status, setStatus] = useState<EngineStatusSnapshot | null>(null);
   const [commandInput, setCommandInput] = useState('');
   const [commandHint, setCommandHint] = useState('');
+  const [cmdHistory, setCmdHistory] = useState<string[]>([]);
+  const [cmdHistoryIdx, setCmdHistoryIdx] = useState(-1);
+  const [autoIdx, setAutoIdx] = useState(0);
+  const [cmdLog, setCmdLog] = useState<{ id: number; text: string; kind: 'cmd' | 'info' | 'warn' }[]>([]);
+  const [showCmdLog, setShowCmdLog] = useState(false);
   const [collaborators, setCollaborators] = useState<DrawingPresenceDto[]>([]);
 
   // Modals / Drawers
   const [showShare, setShowShare] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showExport, setShowExport] = useState(false);
+  const [showLayerManager, setShowLayerManager] = useState(false);
+  const [showArrayModal, setShowArrayModal] = useState(false);
   const [revisions, setRevisions] = useState<DrawingRevisionDto[]>([]);
   const [textModal, setTextModal] = useState<{ x: number; y: number; text: string; height: number } | null>(null);
   const [commentPinModal, setCommentPinModal] = useState<{ x: number; y: number; body: string } | null>(null);
@@ -184,11 +228,71 @@ export const EditorView: React.FC<EditorViewProps> = ({
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (canEdit) void handleSave();
+      } else if (e.key === 'F2') {
+        e.preventDefault();
+        setShowCmdLog((v) => !v);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   });
+
+  useEffect(() => {
+    if (showCmdLog) logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [cmdLog, showCmdLog]);
+
+  const suggestions = useMemo(() => searchCadCommands(commandInput, 7), [commandInput]);
+
+  useEffect(() => {
+    setAutoIdx(0);
+  }, [commandInput]);
+
+  const runCommandText = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    setCmdHistory((prev) => [trimmed, ...prev.filter((x) => x !== trimmed)].slice(0, 40));
+    setCmdHistoryIdx(-1);
+    canvasRef.current?.getEngine()?.executeCommand(trimmed);
+    setCommandInput('');
+  };
+
+  const handleContextAction = (action: string) => {
+    const eng = canvasRef.current?.getEngine();
+    if (!eng) return;
+    if (action === 'finish') eng.finishActiveDraft(false);
+    else if (action === 'close-polyline') eng.finishActiveDraft(true);
+    else if (action === 'undo-point') eng.undoLastDraftPoint();
+    else if (action === 'cancel') eng.cancelActiveAction();
+    else if (action === 'move') eng.setTool('move');
+    else if (action === 'copy') eng.setTool('copy');
+    else if (action === 'rotate') eng.setTool('rotate');
+    else if (action === 'mirror') eng.setTool('mirror');
+    else if (action === 'scale') eng.setTool('scale');
+    else if (action === 'offset') eng.setTool('offset');
+    else if (action === 'array') setShowArrayModal(true);
+    else if (action === 'duplicate') eng.duplicateSelected();
+    else if (action === 'explode') eng.explodeSelected();
+    else if (action === 'join') eng.joinSelected();
+    else if (action === 'matchprop') eng.setTool('matchprop');
+    else if (action === 'move-active-layer') eng.moveSelectedToLayer(activeLayerId);
+    else if (action === 'isolate-layer') eng.isolateLayer();
+    else if (action === 'unisolate-layer') eng.unisolateLayers();
+    else if (action === 'zoom-selected') eng.zoomToSelected();
+    else if (action === 'inspect') setRightTab('inspector');
+    else if (action === 'delete') eng.deleteSelected();
+    else if (action === 'repeat') eng.repeatLastCommand();
+    else if (action === 'tool-line') eng.setTool('line');
+    else if (action === 'tool-polyline') eng.setTool('polyline');
+    else if (action === 'tool-rectangle') eng.setTool('rectangle');
+    else if (action === 'tool-trim') eng.setTool('trim');
+    else if (action === 'select-all') eng.selectAll();
+    else if (action === 'zoom-fit') eng.zoomToFit();
+    else if (action === 'layer-manager') setShowLayerManager(true);
+    else if (action === 'add-comment-here' && contextMenu) {
+      setCommentPinModal({ x: contextMenu.worldX, y: contextMenu.worldY, body: '' });
+    } else if (action === 'undo') eng.undo();
+    else if (action === 'redo') eng.redo();
+  };
 
   const handleSave = async () => {
     const engine = canvasRef.current?.getEngine();
@@ -319,6 +423,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
     { id: 'circle', icon: <Circle size={15} />, label: t('tool.circle'), editOnly: true },
     { id: 'arc', icon: <RotateCcw size={15} />, label: t('tool.arc'), editOnly: true },
     { id: 'ellipse', icon: <MoveDiagonal2 size={15} />, label: t('tool.ellipse'), editOnly: true },
+    { id: 'polygon', icon: <Hexagon size={15} />, label: t('tool.polygon'), editOnly: true },
     { id: 'text', icon: <Type size={15} />, label: t('tool.text'), editOnly: true },
     { id: 'dimension', icon: <PencilRuler size={15} />, label: t('tool.dimension'), editOnly: true },
   ];
@@ -330,6 +435,11 @@ export const EditorView: React.FC<EditorViewProps> = ({
     { id: 'mirror', icon: <FlipHorizontal2 size={15} />, label: t('tool.mirror') },
     { id: 'offset', icon: <LayersIcon size={15} />, label: t('tool.offset') },
     { id: 'scale', icon: <Expand size={15} />, label: t('tool.scale') },
+    { id: 'trim', icon: <Scissors size={15} />, label: t('tool.trim') },
+    { id: 'extend', icon: <ArrowUpRight size={15} />, label: t('tool.extend') },
+    { id: 'fillet', icon: <CornerUpRight size={15} />, label: t('tool.fillet') },
+    { id: 'chamfer', icon: <Slash size={15} />, label: t('tool.chamfer') },
+    { id: 'matchprop', icon: <Paintbrush size={15} />, label: t('tool.matchprop') },
   ];
 
   const updateSelectedNumeric = (field: keyof CadSceneEntityDto, raw: string) => {
@@ -514,6 +624,33 @@ export const EditorView: React.FC<EditorViewProps> = ({
               {item.icon}
             </button>
           ))}
+          <button
+            className="tool-btn"
+            disabled={!canEdit || selectedIds.length === 0}
+            onClick={() => setShowArrayModal(true)}
+            title={t('tool.array')}
+            data-testid="tool-array"
+          >
+            <Grid size={15} />
+          </button>
+          <button
+            className="tool-btn"
+            disabled={!canEdit || selectedIds.length === 0}
+            onClick={() => canvasRef.current?.getEngine()?.explodeSelected()}
+            title={t('tool.explode')}
+            data-testid="tool-explode"
+          >
+            <Ungroup size={15} />
+          </button>
+          <button
+            className="tool-btn"
+            disabled={!canEdit || selectedIds.length < 2}
+            onClick={() => canvasRef.current?.getEngine()?.joinSelected()}
+            title={t('tool.join')}
+            data-testid="tool-join"
+          >
+            <Link size={15} />
+          </button>
 
           <div style={{ width: 24, height: 1, background: 'var(--border)', margin: '3px 0', flexShrink: 0 }} />
 
@@ -567,31 +704,53 @@ export const EditorView: React.FC<EditorViewProps> = ({
         {/* Left Sidebar: Layers & Entities */}
         <aside className="editor-side">
           <div className="side-section-header">
-            <span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               {t('editor.layers')} ({layers.length})
+              {status?.isLayerIsolated && (
+                <button
+                  className="pill pill-warning"
+                  style={{ cursor: 'pointer', border: 'none', fontSize: 10, padding: '1px 5px' }}
+                  onClick={() => canvasRef.current?.getEngine()?.unisolateLayers()}
+                  title={t('layers.unisolate')}
+                >
+                  ISO ×
+                </button>
+              )}
             </span>
-            {canEdit && (
+            <div style={{ display: 'inline-flex', gap: 2 }}>
               <button
                 className="btn btn-ghost btn-sm"
-                style={{ padding: '2px 6px' }}
-                onClick={() => {
-                  const palette = ['#38bdf8', '#f472b6', '#fbbf24', '#a78bfa', '#34d399', '#fb7185'];
-                  const created = canvasRef.current
-                    ?.getEngine()
-                    ?.addLayer(`Layer-${layers.length + 1}`, palette[layers.length % palette.length]);
-                  if (created) setActiveLayerId(created.id);
-                }}
-                title={t('editor.addLayer')}
+                style={{ padding: '2px 5px' }}
+                onClick={() => setShowLayerManager(true)}
+                title={`${t('layers.managerTitle')} (LA)`}
+                data-testid="open-layer-manager-btn"
               >
-                <Plus size={13} />
+                <SlidersHorizontal size={12} />
               </button>
-            )}
+              {canEdit && (
+                <button
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: '2px 5px' }}
+                  onClick={() => {
+                    const palette = ['#38bdf8', '#f472b6', '#fbbf24', '#a78bfa', '#34d399', '#fb7185'];
+                    const created = canvasRef.current
+                      ?.getEngine()
+                      ?.addLayer(`Layer-${layers.length + 1}`, palette[layers.length % palette.length]);
+                    if (created) setActiveLayerId(created.id);
+                  }}
+                  title={t('editor.addLayer')}
+                >
+                  <Plus size={13} />
+                </button>
+              )}
+            </div>
           </div>
           <div className="side-scroll" style={{ maxHeight: '42%', borderBottom: '1px solid var(--border)' }}>
             {layers.map((layer) => (
               <div
                 key={layer.id}
                 className={`layer-row ${activeLayerId === layer.id ? 'active' : ''}`}
+                style={{ opacity: layer.isFrozen ? 0.55 : 1 }}
                 onClick={() => {
                   setActiveLayerId(layer.id);
                   canvasRef.current?.getEngine()?.setActiveLayer(layer.id);
@@ -599,13 +758,25 @@ export const EditorView: React.FC<EditorViewProps> = ({
               >
                 <button
                   className="btn btn-ghost btn-icon"
-                  style={{ width: 22, height: 22 }}
+                  style={{ width: 20, height: 20 }}
                   onClick={(e) => {
                     e.stopPropagation();
                     canvasRef.current?.getEngine()?.updateLayer(layer.id, { isVisible: !layer.isVisible });
                   }}
                 >
-                  {layer.isVisible ? <Eye size={12} /> : <EyeOff size={12} />}
+                  {layer.isVisible ? <Eye size={11} /> : <EyeOff size={11} />}
+                </button>
+                <button
+                  className="btn btn-ghost btn-icon"
+                  style={{ width: 20, height: 20 }}
+                  disabled={!canEdit}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    canvasRef.current?.getEngine()?.updateLayer(layer.id, { isFrozen: !layer.isFrozen });
+                  }}
+                  title={t('layers.colFreeze')}
+                >
+                  <Snowflake size={11} color={layer.isFrozen ? 'var(--accent)' : undefined} opacity={layer.isFrozen ? 1 : 0.35} />
                 </button>
                 <input
                   type="color"
@@ -613,21 +784,21 @@ export const EditorView: React.FC<EditorViewProps> = ({
                   disabled={!canEdit}
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => canvasRef.current?.getEngine()?.updateLayer(layer.id, { colorHex: e.target.value })}
-                  style={{ width: 16, height: 16, border: 'none', padding: 0, background: 'none', cursor: 'pointer' }}
+                  style={{ width: 14, height: 14, border: 'none', padding: 0, background: 'none', cursor: 'pointer' }}
                 />
-                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 }}>
                   {layer.name}
                 </span>
                 <button
                   className="btn btn-ghost btn-icon"
-                  style={{ width: 22, height: 22 }}
+                  style={{ width: 20, height: 20 }}
                   disabled={!canEdit}
                   onClick={(e) => {
                     e.stopPropagation();
                     canvasRef.current?.getEngine()?.updateLayer(layer.id, { isLocked: !layer.isLocked });
                   }}
                 >
-                  {layer.isLocked ? <Lock size={11} /> : <Unlock size={11} opacity={0.4} />}
+                  {layer.isLocked ? <Lock size={11} color="var(--warning)" /> : <Unlock size={11} opacity={0.35} />}
                 </button>
               </div>
             ))}
@@ -660,8 +831,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
           </div>
         </aside>
 
-        {/* Center: HTML5 Canvas + HUD + Command Bar */}
-        <div className="canvas-stage">
+        {/* Center: HTML5 Canvas + Dynamic Input + HUD + Command Log + Command Bar */}
+        <div className="canvas-stage" style={{ position: 'relative' }}>
           <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex' }}>
             <CadCanvasView
               ref={canvasRef}
@@ -673,9 +844,22 @@ export const EditorView: React.FC<EditorViewProps> = ({
                   setDirty(isDirty);
                 },
                 onSelectionChanged: setSelectedIds,
-                onStatusChanged: setStatus,
+                onStatusChanged: (st) => {
+                  setStatus(st);
+                  setDynOn(st.dynamicInputEnabled);
+                  setOrthoOn(st.orthoEnabled);
+                  setSnapOn(st.snapEnabled);
+                  setGridOn(st.gridVisible);
+                },
                 onToolChanged: setTool,
                 onCommandMessage: setCommandHint,
+                onCommandLog: (entry) => {
+                  setCmdLog((prev) => [...prev.slice(-79), { id: Date.now() + Math.random(), ...entry }]);
+                },
+                onDynamicInputChanged: setDynState,
+                onContextMenuRequested: setContextMenu,
+                onOpenLayerManager: () => setShowLayerManager(true),
+                onOpenArrayModal: () => setShowArrayModal(true),
                 onCursorWorldMoved: (wx, wy, activeTool) => {
                   collabRef.current?.updateCursor(drawingId, wx, wy, activeTool);
                 },
@@ -690,6 +874,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
                   setRightTab('comments');
                 },
               }}
+            />
+
+            <DynamicInputOverlay
+              state={dynState}
+              enabled={dynOn && canEdit}
+              onCommit={(p, s) => canvasRef.current?.getEngine()?.commitDynamicInput(p, s)}
+              onCancel={() => canvasRef.current?.getEngine()?.cancelActiveAction()}
             />
 
             {status && (
@@ -717,16 +908,107 @@ export const EditorView: React.FC<EditorViewProps> = ({
             )}
           </div>
 
+          {showCmdLog && (
+            <div className="cmd-log-drawer mono" data-testid="cmd-log-drawer">
+              {cmdLog.length === 0 ? (
+                <div style={{ color: 'var(--text-dim)' }}>Command terminal ready. Type any command (L, PL, REC, C, POL, TR, EX, F, CHA, AR, X, J, LA)...</div>
+              ) : (
+                cmdLog.map((line) => (
+                  <div
+                    key={line.id}
+                    style={{
+                      color:
+                        line.kind === 'cmd'
+                          ? 'var(--accent)'
+                          : line.kind === 'warn'
+                            ? 'var(--warning)'
+                            : 'var(--text-muted)',
+                    }}
+                  >
+                    {line.text}
+                  </div>
+                ))
+              )}
+              <div ref={logEndRef} />
+            </div>
+          )}
+
+          {suggestions.length > 0 && (
+            <div className="cmd-autocomplete" data-testid="cmd-autocomplete">
+              {suggestions.map((cmd, idx) => (
+                <button
+                  key={cmd.id}
+                  type="button"
+                  className={`cmd-auto-item ${idx === autoIdx ? 'active' : ''}`}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    runCommandText(cmd.name);
+                  }}
+                  data-testid={`cmd-auto-${cmd.id}`}
+                >
+                  <span>
+                    <strong className="mono" style={{ color: 'var(--accent)', marginRight: 8 }}>
+                      {cmd.name}
+                    </strong>
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      {locale === 'zh-CN' ? cmd.zh : locale === 'ja-JP' ? cmd.ja : cmd.en}
+                    </span>
+                  </span>
+                  <span className="ctx-shortcut mono">{cmd.aliases[0]}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {showOsnapMenu && (
+            <div className="osnap-popover" data-testid="osnap-popover">
+              <div style={{ fontWeight: 700, fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 2 }}>
+                {t('editor.osnap')}
+              </div>
+              {(['endpoint', 'midpoint', 'center', 'quadrant', 'intersection', 'perpendicular', 'grid'] as (keyof OsnapConfig)[]).map((k) => (
+                <label key={k} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', textTransform: 'capitalize' }}>
+                  <input
+                    type="checkbox"
+                    checked={osnap[k]}
+                    onChange={(e) => {
+                      const next = { ...osnap, [k]: e.target.checked };
+                      setOsnap(next);
+                      canvasRef.current?.getEngine()?.setOsnapConfig(next);
+                    }}
+                  />
+                  <span>{k}</span>
+                </label>
+              ))}
+            </div>
+          )}
+
           <form
             className="command-bar"
             onSubmit={(e) => {
               e.preventDefault();
               if (!commandInput.trim()) return;
-              canvasRef.current?.getEngine()?.executeCommand(commandInput);
-              setCommandInput('');
+              if (suggestions.length > 0 && !/^[0-9@.-]/.test(commandInput.trim())) {
+                const exact = suggestions.find(
+                  (s) =>
+                    s.name === commandInput.trim().toUpperCase() ||
+                    s.aliases.includes(commandInput.trim().toUpperCase()),
+                );
+                runCommandText(exact ? exact.name : suggestions[autoIdx]?.name ?? commandInput);
+              } else {
+                runCommandText(commandInput);
+              }
             }}
           >
-            <Terminal size={14} color="var(--accent)" />
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              style={{ width: 24, height: 24 }}
+              onClick={() => setShowCmdLog((v) => !v)}
+              title={t('editor.cmdLog')}
+              data-testid="toggle-cmd-log-btn"
+            >
+              <Terminal size={14} color={showCmdLog ? 'var(--accent)' : 'var(--text-muted)'} />
+            </button>
             <input
               className="mono"
               disabled={!sceneMeta}
@@ -735,17 +1017,68 @@ export const EditorView: React.FC<EditorViewProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
                   setCommandInput('');
-                  canvasRef.current?.getEngine()?.setTool('select');
+                  setShowOsnapMenu(false);
+                  canvasRef.current?.getEngine()?.cancelActiveAction();
+                } else if (e.key === 'Tab' && suggestions.length > 0) {
+                  e.preventDefault();
+                  setCommandInput(suggestions[autoIdx]?.name ?? commandInput);
+                } else if (e.key === 'ArrowDown') {
+                  if (suggestions.length > 0) {
+                    e.preventDefault();
+                    setAutoIdx((i) => (i + 1) % suggestions.length);
+                  } else if (cmdHistory.length > 0) {
+                    e.preventDefault();
+                    const nextIdx = Math.max(-1, cmdHistoryIdx - 1);
+                    setCmdHistoryIdx(nextIdx);
+                    setCommandInput(nextIdx >= 0 ? cmdHistory[nextIdx] : '');
+                  }
+                } else if (e.key === 'ArrowUp') {
+                  if (suggestions.length > 0) {
+                    e.preventDefault();
+                    setAutoIdx((i) => (i - 1 + suggestions.length) % suggestions.length);
+                  } else if (cmdHistory.length > 0) {
+                    e.preventDefault();
+                    const nextIdx = Math.min(cmdHistory.length - 1, cmdHistoryIdx + 1);
+                    setCmdHistoryIdx(nextIdx);
+                    setCommandInput(cmdHistory[nextIdx]);
+                  }
                 }
               }}
               placeholder={t('editor.commandPlaceholder')}
               data-testid="cad-command-input"
             />
             {commandHint && (
-              <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+              <span
+                className="mono"
+                style={{ fontSize: 11, color: 'var(--text-muted)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                title={commandHint}
+              >
                 {commandHint}
               </span>
             )}
+            <button
+              type="button"
+              className={`btn btn-sm ${dynOn ? 'btn-primary' : ''}`}
+              onClick={() => {
+                const next = !dynOn;
+                setDynOn(next);
+                canvasRef.current?.getEngine()?.setDynamicInputEnabled(next);
+              }}
+              title={t('editor.dyn')}
+              data-testid="toggle-dyn-btn"
+            >
+              DYN
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${snapOn ? 'btn-primary' : ''}`}
+              onClick={() => setShowOsnapMenu((v) => !v)}
+              title={t('editor.osnap')}
+              data-testid="osnap-menu-btn"
+            >
+              OSNAP
+              <ChevronUp size={11} />
+            </button>
             <button
               type="button"
               className={`btn btn-sm ${orthoOn ? 'btn-primary' : ''}`}
@@ -1309,6 +1642,51 @@ export const EditorView: React.FC<EditorViewProps> = ({
           onNotify={onNotify}
         />
       )}
+
+      {showLayerManager && (
+        <LayerManagerModal
+          layers={layers}
+          entities={entities}
+          activeLayerId={activeLayerId}
+          selectedCount={selectedIds.length}
+          isIsolated={Boolean(status?.isLayerIsolated)}
+          canEdit={canEdit}
+          onSetActive={(id) => {
+            setActiveLayerId(id);
+            canvasRef.current?.getEngine()?.setActiveLayer(id);
+          }}
+          onAddLayer={(name, color, weight) => {
+            const created = canvasRef.current?.getEngine()?.addLayer(name, color, weight);
+            if (created) setActiveLayerId(created.id);
+          }}
+          onUpdateLayer={(id, patch) => canvasRef.current?.getEngine()?.updateLayer(id, patch)}
+          onRenameLayer={(id, name) => canvasRef.current?.getEngine()?.renameLayer(id, name)}
+          onDeleteLayer={(id) => canvasRef.current?.getEngine()?.deleteLayer(id)}
+          onIsolateLayer={(id) => canvasRef.current?.getEngine()?.isolateLayer(id)}
+          onUnisolate={() => canvasRef.current?.getEngine()?.unisolateLayers()}
+          onSelectOnLayer={(id) => canvasRef.current?.getEngine()?.selectEntitiesOnLayer(id)}
+          onMoveSelectedToLayer={(id) => canvasRef.current?.getEngine()?.moveSelectedToLayer(id)}
+          onClose={() => setShowLayerManager(false)}
+        />
+      )}
+
+      {showArrayModal && (
+        <ArrayModal
+          selectedCount={selectedIds.length}
+          onApplyRectangular={(r, c, sx, sy) => canvasRef.current?.getEngine()?.applyRectangularArray(r, c, sx, sy)}
+          onApplyPolar={(cx, cy, cnt, ang, rot) => canvasRef.current?.getEngine()?.applyPolarArray(cx, cy, cnt, ang, rot)}
+          onClose={() => setShowArrayModal(false)}
+        />
+      )}
+
+      <CanvasContextMenu
+        request={contextMenu}
+        canEdit={canEdit}
+        canUndo={Boolean(status?.canUndo)}
+        canRedo={Boolean(status?.canRedo)}
+        onClose={() => setContextMenu(null)}
+        onAction={handleContextAction}
+      />
     </div>
   );
 };

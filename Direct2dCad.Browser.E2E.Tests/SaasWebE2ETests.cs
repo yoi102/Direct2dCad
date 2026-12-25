@@ -426,6 +426,204 @@ public sealed class SaasWebE2ETests
         Assert.Empty(consoleErrors);
     }
 
+    [Fact]
+    public async Task ReactSaasDynamicInputCommandsLayersAndContextMenuWork()
+    {
+        await using var fixture = new SaasServerE2EFixture();
+        await fixture.StartAsync();
+
+        var screenshotDir = Environment.GetEnvironmentVariable("DIRECT2DCAD_SAAS_E2E_SCREENSHOT_DIR");
+        if (!string.IsNullOrWhiteSpace(screenshotDir))
+            Directory.CreateDirectory(screenshotDir);
+
+        await using var context = await fixture.Browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1440, Height = 920 },
+            Locale = "zh-CN"
+        });
+        var page = await context.NewPageAsync();
+
+        var pageErrors = new List<string>();
+        var consoleErrors = new List<string>();
+        page.PageError += (_, err) => pageErrors.Add(err);
+        page.Console += (_, msg) =>
+        {
+            if (string.Equals(msg.Type, "error", StringComparison.OrdinalIgnoreCase))
+                consoleErrors.Add(msg.Text);
+        };
+
+        // 1. Register & open new drawing editor.
+        await page.GotoAsync(fixture.ServerUrl, new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle, Timeout = 30_000 });
+        await page.GetByTestId("tab-register").ClickAsync();
+        await page.GetByTestId("auth-email").FillAsync("pro-tools@cadcloud.io");
+        await page.GetByTestId("auth-display-name").FillAsync("Wang Architect");
+        await page.GetByTestId("auth-password").FillAsync("StrongPass123!");
+        await page.GetByTestId("auth-submit").ClickAsync();
+        await page.GetByTestId("dashboard-view").WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
+
+        await page.GetByTestId("new-drawing-btn").ClickAsync();
+        await page.GetByTestId("new-drawing-name").FillAsync("Pro-CAD-Workbench");
+        await page.GetByTestId("confirm-create-drawing").ClickAsync();
+        await page.GetByTestId("editor-view").WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
+        await page.WaitForFunctionAsync(
+            "() => !document.querySelector('[data-testid=\"editor-save-btn\"]')?.hasAttribute('disabled')",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 10_000 });
+
+        var canvas = page.GetByTestId("cad-canvas");
+        var box = await canvas.BoundingBoxAsync();
+        Assert.NotNull(box);
+
+        // 2. Dynamic Input (DYN): start Line, click start point, move cursor -> live HUD appears; type 120 <Tab> 30 <Enter>.
+        await page.GetByTestId("tool-line").ClickAsync();
+        await page.Mouse.MoveAsync(box!.X + box.Width * 0.35f, box.Y + box.Height * 0.55f);
+        await page.GetByTestId("dynamic-input-hud").WaitForAsync(new LocatorWaitForOptions { Timeout = 5_000 });
+        await page.Mouse.ClickAsync(box.X + box.Width * 0.35f, box.Y + box.Height * 0.55f);
+        await page.Mouse.MoveAsync(box.X + box.Width * 0.58f, box.Y + box.Height * 0.38f);
+        await page.WaitForTimeoutAsync(150);
+        await SaveShotAsync(page, screenshotDir, "10-saas-dynamic-input.png");
+
+        // Type length=120, Tab to Angle, type 30, Enter to commit polar segment via Dynamic Input!
+        await page.Keyboard.TypeAsync("120");
+        await page.Keyboard.PressAsync("Tab");
+        await page.Keyboard.TypeAsync("30");
+        await page.Keyboard.PressAsync("Enter");
+        await page.Keyboard.PressAsync("Escape");
+
+        await page.WaitForFunctionAsync(
+            "() => document.querySelector('[data-testid=\"hud-entity-count\"]')?.textContent?.includes('1 entities')",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 5_000 });
+
+        // Select the Dynamic-Input-created line and verify exact polar geometry (Length=120.00, Angle=30.0°)!
+        await page.Locator(".entity-row").First.ClickAsync();
+        var inspectorText = await page.Locator(".editor-inspector").InnerTextAsync();
+        Assert.Contains("120.00", inspectorText);
+        Assert.Contains("30.0°", inspectorText);
+
+        // 3. Command Autocomplete + POLYGON + EXPLODE + ARRAY + Command Log (F2).
+        var cmd = page.GetByTestId("cad-command-input");
+        await cmd.FillAsync("POL");
+        await page.GetByTestId("cmd-autocomplete").WaitForAsync(new LocatorWaitForOptions { Timeout = 5_000 });
+        await page.GetByTestId("cmd-auto-polygon").WaitForAsync();
+        await SaveShotAsync(page, screenshotDir, "13-saas-command-autocomplete.png");
+
+        await cmd.PressAsync("Enter");
+        await cmd.FillAsync("-60,0");
+        await cmd.PressAsync("Enter");
+        await cmd.FillAsync("32");
+        await cmd.PressAsync("Enter");
+        await page.WaitForFunctionAsync(
+            "() => document.querySelector('[data-testid=\"hud-entity-count\"]')?.textContent?.includes('2 entities')",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 5_000 });
+
+        // Draw a rectangle and EXPLODE it (2 -> 3 -> 6 entities).
+        await cmd.FillAsync("REC");
+        await cmd.PressAsync("Enter");
+        await cmd.FillAsync("20,-50");
+        await cmd.PressAsync("Enter");
+        await cmd.FillAsync("90,-10");
+        await cmd.PressAsync("Enter");
+        await page.WaitForFunctionAsync(
+            "() => document.querySelector('[data-testid=\"hud-entity-count\"]')?.textContent?.includes('3 entities')",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 5_000 });
+
+        await page.Locator(".entity-row").Nth(2).ClickAsync();
+        await cmd.FillAsync("X");
+        await cmd.PressAsync("Enter");
+        await page.WaitForFunctionAsync(
+            "() => document.querySelector('[data-testid=\"hud-entity-count\"]')?.textContent?.includes('6 entities')",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 5_000 });
+
+        // Rectangular ARRAY (2x2 -> adds 3 copies of selected 4 lines? Select 1 line first -> 6 + 3 = 9 entities).
+        await page.Locator(".entity-row").First.ClickAsync();
+        await cmd.FillAsync("AR");
+        await cmd.PressAsync("Enter");
+        await page.GetByTestId("array-modal").WaitForAsync();
+        await page.GetByTestId("array-rows").FillAsync("2");
+        await page.GetByTestId("array-cols").FillAsync("2");
+        await page.GetByTestId("array-apply-btn").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.querySelector('[data-testid=\"hud-entity-count\"]')?.textContent?.includes('9 entities')",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 5_000 });
+
+        // Open Command Log drawer (F2) and verify echo history.
+        await page.GetByTestId("toggle-cmd-log-btn").ClickAsync();
+        await page.GetByTestId("cmd-log-drawer").WaitForAsync();
+        var logText = await page.GetByTestId("cmd-log-drawer").InnerTextAsync();
+        Assert.Contains("POLYGON", logText);
+        Assert.Contains("EXPLODE", logText);
+        Assert.Contains("ARRAY", logText);
+
+        // 4. Right-Click Context Menu (entity selected -> Duplicate via context menu: 9 -> 10 entities).
+        await page.Locator(".entity-row").First.ClickAsync();
+        await page.Mouse.ClickAsync(
+            box.X + box.Width * 0.55f,
+            box.Y + box.Height * 0.50f,
+            new MouseClickOptions { Button = MouseButton.Right });
+        await page.GetByTestId("cad-context-menu").WaitForAsync(new LocatorWaitForOptions { Timeout = 5_000 });
+        await page.GetByTestId("ctx-item-duplicate").WaitForAsync();
+        await SaveShotAsync(page, screenshotDir, "11-saas-context-menu.png");
+
+        await page.GetByTestId("ctx-item-duplicate").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.querySelector('[data-testid=\"hud-entity-count\"]')?.textContent?.includes('10 entities')",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 5_000 });
+
+        // Right-click empty space to open Layer Manager directly via context menu!
+        await page.Keyboard.PressAsync("Escape");
+        await page.Mouse.ClickAsync(
+            box.X + box.Width * 0.15f,
+            box.Y + box.Height * 0.15f,
+            new MouseClickOptions { Button = MouseButton.Right });
+        await page.GetByTestId("cad-context-menu").WaitForAsync();
+        await page.GetByTestId("ctx-item-layer-manager").ClickAsync();
+
+        // 5. Full Layer Manager (create, rename, freeze, isolate/unisolate, delete temp layer).
+        await page.GetByTestId("layer-manager-modal").WaitForAsync();
+        await page.GetByTestId("layer-new-name").FillAsync("Mech-Walls");
+        await page.GetByTestId("layer-create-btn").ClickAsync();
+        await page.GetByTestId("layer-new-name").FillAsync("Temp-Layer");
+        await page.GetByTestId("layer-create-btn").ClickAsync();
+
+        await page.GetByTestId("layer-mgr-row-2").WaitForAsync();
+        await page.GetByTestId("layer-mgr-row-3").WaitForAsync();
+
+        // Rename Mech-Walls -> Structural-Walls via double click.
+        await page.GetByTestId("layer-mgr-row-2").Locator("strong").DblClickAsync();
+        await page.GetByTestId("layer-rename-input").FillAsync("Structural-Walls");
+        await page.GetByTestId("layer-rename-input").PressAsync("Enter");
+        Assert.Contains("Structural-Walls", await page.GetByTestId("layer-mgr-row-2").InnerTextAsync());
+
+        // Toggle Freeze on Structural-Walls & capture Layer Manager screenshot.
+        await page.GetByTestId("layer-freeze-2").ClickAsync();
+        await SaveShotAsync(page, screenshotDir, "12-saas-layer-manager.png");
+
+        // Delete Temp-Layer & test Isolate + Unisolate.
+        await page.GetByTestId("layer-delete-3").ClickAsync();
+        Assert.Equal(0, await page.GetByTestId("layer-mgr-row-3").CountAsync());
+
+        await page.GetByTestId("layer-isolate-1").ClickAsync();
+        await page.GetByTestId("layer-unisolate-btn").WaitForAsync();
+        await page.GetByTestId("layer-unisolate-btn").ClickAsync();
+        await page.GetByTestId("layer-manager-close").ClickAsync();
+
+        // 6. Save v2 to native C# backend and assert zero errors!
+        await page.GetByTestId("editor-save-btn").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.querySelector('[data-testid=\"editor-version-badge\"]')?.textContent?.trim() === 'v2'",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 10_000 });
+
+        Assert.Empty(pageErrors);
+        Assert.Empty(consoleErrors);
+    }
+
     private static async Task SaveShotAsync(IPage page, string? dir, string fileName)
     {
         if (string.IsNullOrWhiteSpace(dir)) return;
