@@ -5,11 +5,17 @@ namespace Direct2dCad.Server.Data;
 public sealed class CadCloudDbContext(DbContextOptions<CadCloudDbContext> options) : DbContext(options)
 {
     public DbSet<CloudUserEntity> Users => Set<CloudUserEntity>();
+    public DbSet<RefreshTokenEntity> RefreshTokens => Set<RefreshTokenEntity>();
     public DbSet<CloudWorkspaceEntity> Workspaces => Set<CloudWorkspaceEntity>();
     public DbSet<WorkspaceMemberEntity> WorkspaceMembers => Set<WorkspaceMemberEntity>();
+    public DbSet<WorkspaceInvitationEntity> WorkspaceInvitations => Set<WorkspaceInvitationEntity>();
     public DbSet<CloudDrawingEntity> Drawings => Set<CloudDrawingEntity>();
     public DbSet<DrawingRevisionEntity> DrawingRevisions => Set<DrawingRevisionEntity>();
     public DbSet<DrawingLockEntity> DrawingLocks => Set<DrawingLockEntity>();
+    public DbSet<DrawingShareLinkEntity> DrawingShareLinks => Set<DrawingShareLinkEntity>();
+    public DbSet<WorkspaceApiKeyEntity> WorkspaceApiKeys => Set<WorkspaceApiKeyEntity>();
+    public DbSet<DrawingCommentEntity> DrawingComments => Set<DrawingCommentEntity>();
+    public DbSet<AuditLogEntity> AuditLogs => Set<AuditLogEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -21,6 +27,21 @@ public sealed class CadCloudDbContext(DbContextOptions<CadCloudDbContext> option
             entity.Property(u => u.DisplayName).HasMaxLength(128).IsRequired();
             entity.Property(u => u.PasswordHash).HasMaxLength(256).IsRequired();
             entity.HasIndex(u => u.NormalizedEmail).IsUnique();
+        });
+
+        modelBuilder.Entity<RefreshTokenEntity>(entity =>
+        {
+            entity.HasKey(t => t.Id);
+            entity.Property(t => t.TokenHash).HasMaxLength(64).IsRequired();
+            entity.Property(t => t.ReplacedByTokenHash).HasMaxLength(64);
+            entity.Property(t => t.CreatedByIp).HasMaxLength(64);
+            entity.Property(t => t.UserAgent).HasMaxLength(256);
+            entity.HasIndex(t => t.TokenHash).IsUnique();
+            entity.HasIndex(t => t.UserId);
+            entity.HasOne(t => t.User)
+                .WithMany(u => u.RefreshTokens)
+                .HasForeignKey(t => t.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<CloudWorkspaceEntity>(entity =>
@@ -41,6 +62,21 @@ public sealed class CadCloudDbContext(DbContextOptions<CadCloudDbContext> option
             entity.HasOne(m => m.User)
                 .WithMany(u => u.Memberships)
                 .HasForeignKey(m => m.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<WorkspaceInvitationEntity>(entity =>
+        {
+            entity.HasKey(i => i.Id);
+            entity.Property(i => i.Email).HasMaxLength(256).IsRequired();
+            entity.Property(i => i.NormalizedEmail).HasMaxLength(256).IsRequired();
+            entity.Property(i => i.Token).HasMaxLength(96).IsRequired();
+            entity.Property(i => i.InvitedByName).HasMaxLength(128).IsRequired();
+            entity.HasIndex(i => i.Token).IsUnique();
+            entity.HasIndex(i => new { i.WorkspaceId, i.NormalizedEmail });
+            entity.HasOne(i => i.Workspace)
+                .WithMany(w => w.Invitations)
+                .HasForeignKey(i => i.WorkspaceId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
@@ -79,6 +115,62 @@ public sealed class CadCloudDbContext(DbContextOptions<CadCloudDbContext> option
                 .WithOne(d => d.Lock)
                 .HasForeignKey<DrawingLockEntity>(l => l.DrawingId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<DrawingShareLinkEntity>(entity =>
+        {
+            entity.HasKey(s => s.Id);
+            entity.Property(s => s.Token).HasMaxLength(96).IsRequired();
+            entity.Property(s => s.Label).HasMaxLength(160);
+            entity.Property(s => s.PasswordHash).HasMaxLength(256);
+            entity.Property(s => s.CreatedByName).HasMaxLength(128).IsRequired();
+            entity.HasIndex(s => s.Token).IsUnique();
+            entity.HasIndex(s => new { s.WorkspaceId, s.DrawingId });
+            entity.HasOne(s => s.Drawing)
+                .WithMany(d => d.ShareLinks)
+                .HasForeignKey(s => s.DrawingId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<WorkspaceApiKeyEntity>(entity =>
+        {
+            entity.HasKey(k => k.Id);
+            entity.Property(k => k.Name).HasMaxLength(128).IsRequired();
+            entity.Property(k => k.KeyPrefix).HasMaxLength(24).IsRequired();
+            entity.Property(k => k.KeyHash).HasMaxLength(64).IsRequired();
+            entity.Property(k => k.CreatedByName).HasMaxLength(128).IsRequired();
+            entity.HasIndex(k => k.KeyHash).IsUnique();
+            entity.HasIndex(k => k.WorkspaceId);
+            entity.HasOne(k => k.Workspace)
+                .WithMany(w => w.ApiKeys)
+                .HasForeignKey(k => k.WorkspaceId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<DrawingCommentEntity>(entity =>
+        {
+            entity.HasKey(c => c.Id);
+            entity.Property(c => c.AuthorName).HasMaxLength(128).IsRequired();
+            entity.Property(c => c.Body).HasMaxLength(2000).IsRequired();
+            entity.Property(c => c.ResolvedByName).HasMaxLength(128);
+            entity.HasIndex(c => new { c.DrawingId, c.CreatedAtUtc });
+            entity.HasOne(c => c.Drawing)
+                .WithMany(d => d.Comments)
+                .HasForeignKey(c => c.DrawingId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AuditLogEntity>(entity =>
+        {
+            entity.HasKey(a => a.Id);
+            entity.Property(a => a.ActorEmail).HasMaxLength(256).IsRequired();
+            entity.Property(a => a.Action).HasMaxLength(64).IsRequired();
+            entity.Property(a => a.ResourceType).HasMaxLength(64).IsRequired();
+            entity.Property(a => a.ResourceId).HasMaxLength(128);
+            entity.Property(a => a.Summary).HasMaxLength(512).IsRequired();
+            entity.Property(a => a.IpAddress).HasMaxLength(64);
+            entity.HasIndex(a => new { a.WorkspaceId, a.CreatedAtUtc });
+            entity.HasIndex(a => a.Action);
         });
     }
 }

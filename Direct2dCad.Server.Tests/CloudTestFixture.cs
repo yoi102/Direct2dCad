@@ -14,7 +14,7 @@ internal sealed class CloudTestServer : IDisposable
     private readonly string _tempRoot;
     private readonly WebApplicationFactory<Program> _factory;
 
-    public CloudTestServer(string? staticWebRoot = null)
+    public CloudTestServer(string? staticWebRoot = null, IDictionary<string, string?>? extraConfig = null)
     {
         _tempRoot = Path.Combine(Path.GetTempPath(), "d2dcad-cloud-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tempRoot);
@@ -26,15 +26,22 @@ internal sealed class CloudTestServer : IDisposable
             builder.UseEnvironment("Development");
             builder.ConfigureAppConfiguration((_, config) =>
             {
-                config.AddInMemoryCollection(new Dictionary<string, string?>
+                var settings = new Dictionary<string, string?>
                 {
                     ["CadCloud:DatabaseProvider"] = "Sqlite",
                     ["CadCloud:ConnectionString"] = $"Data Source={dbPath}",
                     ["CadCloud:BlobStorageRoot"] = blobPath,
                     ["CadCloud:StaticWebRoot"] = staticWebRoot ?? "",
                     ["CadCloud:JwtSigningKey"] = "Direct2dCad-Integration-Test-Signing-Key-2026-Super-Secret-32Bytes!",
-                    ["CadCloud:AllowSelfRegistration"] = "true"
-                });
+                    ["CadCloud:AllowSelfRegistration"] = "true",
+                    ["CadCloud:SeedDemoAccount"] = "false"
+                };
+                if (extraConfig is not null)
+                {
+                    foreach (var (k, v) in extraConfig)
+                        settings[k] = v;
+                }
+                config.AddInMemoryCollection(settings);
             });
         });
     }

@@ -10,6 +10,15 @@ public enum WorkspaceRole
     Owner = 2
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<WorkspacePlanTier>))]
+public enum WorkspacePlanTier
+{
+    Free = 0,
+    Pro = 1,
+    Team = 2,
+    Enterprise = 3
+}
+
 [JsonConverter(typeof(JsonStringEnumConverter<CloudExportFormat>))]
 public enum CloudExportFormat
 {
@@ -24,6 +33,10 @@ public sealed record RegisterRequest(string Email, string DisplayName, string Pa
 
 public sealed record LoginRequest(string Email, string Password);
 
+public sealed record RefreshTokenRequest(string RefreshToken);
+
+public sealed record LogoutRequest(string? RefreshToken = null, bool RevokeAll = false);
+
 public sealed record UserProfileDto(
     Guid Id,
     string Email,
@@ -35,17 +48,88 @@ public sealed record WorkspaceDto(
     string Slug,
     string Name,
     WorkspaceRole Role,
-    DateTimeOffset CreatedAtUtc);
+    DateTimeOffset CreatedAtUtc,
+    WorkspacePlanTier PlanTier = WorkspacePlanTier.Free);
 
 public sealed record AuthResponse(
     string AccessToken,
     DateTimeOffset ExpiresAtUtc,
     UserProfileDto User,
-    IReadOnlyList<WorkspaceDto> Workspaces);
+    IReadOnlyList<WorkspaceDto> Workspaces,
+    string? RefreshToken = null,
+    DateTimeOffset? RefreshExpiresAtUtc = null);
 
 public sealed record CreateWorkspaceRequest(string Name);
 
+public sealed record UpdateWorkspaceRequest(string Name);
+
+public sealed record UpdateProfileRequest(string DisplayName);
+
+public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword, bool RevokeOtherSessions = true);
+
+public sealed record UserSessionDto(
+    Guid Id,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset ExpiresAtUtc,
+    string? IpAddress,
+    string? UserAgent,
+    bool IsActive);
+
+public sealed record CreateApiKeyRequest(string Name, WorkspaceRole Role = WorkspaceRole.Editor, int? ExpiresInDays = null);
+
+public sealed record WorkspaceApiKeyDto(
+    Guid Id,
+    Guid WorkspaceId,
+    string Name,
+    string KeyPrefix,
+    WorkspaceRole Role,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset? ExpiresAtUtc,
+    DateTimeOffset? LastUsedAtUtc,
+    string CreatedByName);
+
+public sealed record CreatedWorkspaceApiKeyDto(
+    WorkspaceApiKeyDto Key,
+    string SecretKey);
+
+public sealed record UpdateDrawingRequest(string Name, string? Description = null);
+
+public sealed record DuplicateDrawingRequest(string? Name = null);
+
+public sealed record CreateDrawingCommentRequest(string Body, double? WorldX = null, double? WorldY = null);
+
+public sealed record UpdateDrawingCommentRequest(string? Body = null, bool? IsResolved = null);
+
+public sealed record DrawingCommentDto(
+    Guid Id,
+    Guid DrawingId,
+    Guid AuthorUserId,
+    string AuthorName,
+    string Body,
+    double? WorldX,
+    double? WorldY,
+    bool IsResolved,
+    string? ResolvedByName,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc);
+
+public sealed record UpdateWorkspacePlanRequest(WorkspacePlanTier PlanTier);
+
+public sealed record WorkspaceUsageDto(
+    Guid WorkspaceId,
+    WorkspacePlanTier PlanTier,
+    int DrawingCount,
+    int MaxDrawings,
+    long StorageBytes,
+    long MaxStorageBytes,
+    int MemberCount,
+    int MaxMembers,
+    int ActiveShareLinkCount,
+    int MaxShareLinks);
+
 public sealed record AddWorkspaceMemberRequest(string Email, WorkspaceRole Role);
+
+public sealed record UpdateMemberRoleRequest(WorkspaceRole Role);
 
 public sealed record WorkspaceMemberDto(
     Guid UserId,
@@ -53,6 +137,75 @@ public sealed record WorkspaceMemberDto(
     string DisplayName,
     WorkspaceRole Role,
     DateTimeOffset JoinedAtUtc);
+
+public sealed record CreateInvitationRequest(string Email, WorkspaceRole Role, int ExpiresInHours = 168);
+
+public sealed record WorkspaceInvitationDto(
+    Guid Id,
+    Guid WorkspaceId,
+    string WorkspaceName,
+    string Email,
+    WorkspaceRole Role,
+    string Token,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset ExpiresAtUtc,
+    string InvitedByName,
+    DateTimeOffset? AcceptedAtUtc = null);
+
+public sealed record CreateShareLinkRequest(
+    string? Label = null,
+    string? Password = null,
+    int? ExpiresInHours = null,
+    bool AllowExport = true);
+
+public sealed record DrawingShareLinkDto(
+    Guid Id,
+    Guid DrawingId,
+    string Token,
+    string SharePath,
+    string? Label,
+    bool RequiresPassword,
+    bool AllowExport,
+    int ViewCount,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset? ExpiresAtUtc,
+    DateTimeOffset? LastAccessedAtUtc,
+    string CreatedByName);
+
+public sealed record PublicShareInfoDto(
+    string Token,
+    string DrawingName,
+    string WorkspaceName,
+    int Version,
+    int EntityCount,
+    string? Label,
+    bool RequiresPassword,
+    bool AllowExport,
+    DateTimeOffset UpdatedAtUtc,
+    DateTimeOffset? ExpiresAtUtc);
+
+public sealed record UnlockShareRequest(string Password);
+
+public sealed record UnlockShareResponse(string AccessToken, DateTimeOffset ExpiresAtUtc);
+
+public sealed record AuditLogEntryDto(
+    Guid Id,
+    Guid? WorkspaceId,
+    Guid? ActorUserId,
+    string ActorEmail,
+    string Action,
+    string ResourceType,
+    string? ResourceId,
+    string Summary,
+    string? IpAddress,
+    DateTimeOffset CreatedAtUtc);
+
+public sealed record ReadinessCheckDto(string Status, long DurationMs, string? Detail = null);
+
+public sealed record ServerReadinessDto(
+    string Status,
+    DateTimeOffset Utc,
+    IReadOnlyDictionary<string, ReadinessCheckDto> Checks);
 
 public sealed record DrawingLockDto(
     Guid DrawingId,
@@ -135,7 +288,9 @@ public sealed record ServerCapabilitiesDto(
     string DatabaseProvider,
     bool AllowsSelfRegistration,
     bool RealtimeEnabled,
-    IReadOnlyList<string> ExportFormats);
+    IReadOnlyList<string> ExportFormats,
+    string? DemoAccountEmail = null,
+    string? DemoAccountPassword = null);
 
 public sealed class CloudApiException : Exception
 {

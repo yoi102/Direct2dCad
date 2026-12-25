@@ -1,3 +1,5 @@
+using Direct2dCad.Cloud.Contracts;
+
 namespace Direct2dCad.Server.Configuration;
 
 public sealed class CloudServerOptions
@@ -13,9 +15,22 @@ public sealed class CloudServerOptions
     /// <summary>Root directory for content-addressed drawing blobs and cached thumbnails.</summary>
     public string BlobStorageRoot { get; set; } = "data/blobs";
 
+    /// <summary>Blob storage backend: <c>Local</c> (default filesystem) or <c>S3</c> (AWS S3 / MinIO / Cloudflare R2).</summary>
+    public string BlobStorageProvider { get; set; } = "Local";
+    public string? S3Endpoint { get; set; }
+    public string S3Bucket { get; set; } = "direct2dcad-blobs";
+    public string S3Region { get; set; } = "us-east-1";
+    public string? S3AccessKey { get; set; }
+    public string? S3SecretKey { get; set; }
+    public bool S3ForcePathStyle { get; set; } = true;
+    public string S3KeyPrefix { get; set; } = "direct2dcad";
+
+    /// <summary>Allows external sites to embed public share pages (<c>/s/{token}?embed=1</c>) in iframes.</summary>
+    public bool AllowPublicShareEmbedding { get; set; } = true;
+
     /// <summary>
-    /// Optional path to the published <c>Direct2dCad.Browser</c> <c>wwwroot</c> folder. When present,
-    /// the server hosts the WebAssembly CAD frontend and the Cloud API from a single origin.
+    /// Optional path to a custom static web root folder. When omitted, the built-in native SaaS web
+    /// portal in <c>Direct2dCad.Server/wwwroot</c> is served automatically from the same origin.
     /// </summary>
     public string? StaticWebRoot { get; set; }
 
@@ -28,10 +43,55 @@ public sealed class CloudServerOptions
     /// </summary>
     public string? JwtSigningKey { get; set; }
 
-    public int JwtExpirationMinutes { get; set; } = 720;
+    public int JwtExpirationMinutes { get; set; } = 60;
+    public int RefreshTokenExpirationDays { get; set; } = 30;
     public int DefaultLockTtlSeconds { get; set; } = 300;
     public int MaxLockTtlSeconds { get; set; } = 3600;
     public long MaxUploadBytes { get; set; } = 100L * 1024 * 1024;
     public bool AllowSelfRegistration { get; set; } = true;
     public string[] CorsAllowedOrigins { get; set; } = [];
+
+    /// <summary>
+    /// When enabled (e.g. local single-node quick-start), seeds a default demo user and sample CAD drawing
+    /// if the email does not already exist, and exposes the demo login hint on the sign-in screen.
+    /// Keep <c>false</c> in commercial production deployments.
+    /// </summary>
+    public bool SeedDemoAccount { get; set; }
+    public string DemoAccountEmail { get; set; } = "demo@direct2dcad.local";
+    public string DemoAccountPassword { get; set; } = "demo1234";
+    public string DemoAccountDisplayName { get; set; } = "Demo Engineer";
+
+    /// <summary>Enables ASP.NET Core fixed-window API rate limiting for auth, API, and export endpoints.</summary>
+    public bool EnableRateLimiting { get; set; } = true;
+    public int AuthRequestsPerMinute { get; set; } = 40;
+    public int ApiRequestsPerMinute { get; set; } = 600;
+    public int ExportRequestsPerMinute { get; set; } = 60;
+
+    /// <summary>Enables strict HTTP security headers (CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy).</summary>
+    public bool EnableSecurityHeaders { get; set; } = true;
+
+    /// <summary>Default Free plan quota overrides (mostly useful for custom deployments and automated tests).</summary>
+    public int FreeMaxDrawings { get; set; } = 25;
+    public long FreeMaxStorageBytes { get; set; } = 100L * 1024 * 1024;
+    public int FreeMaxMembers { get; set; } = 3;
+    public int FreeMaxShareLinks { get; set; } = 5;
+
+    public WorkspaceQuotaLimits GetQuotaForPlan(WorkspacePlanTier tier) => tier switch
+    {
+        WorkspacePlanTier.Free => new WorkspaceQuotaLimits(
+            Math.Max(1, FreeMaxDrawings),
+            Math.Max(1024, FreeMaxStorageBytes),
+            Math.Max(1, FreeMaxMembers),
+            Math.Max(1, FreeMaxShareLinks)),
+        WorkspacePlanTier.Pro => new WorkspaceQuotaLimits(500, 2L * 1024 * 1024 * 1024, 10, 50),
+        WorkspacePlanTier.Team => new WorkspaceQuotaLimits(5_000, 20L * 1024 * 1024 * 1024, 50, 500),
+        WorkspacePlanTier.Enterprise => new WorkspaceQuotaLimits(100_000, 500L * 1024 * 1024 * 1024, 1_000, 10_000),
+        _ => new WorkspaceQuotaLimits(25, 100L * 1024 * 1024, 3, 5)
+    };
 }
+
+public readonly record struct WorkspaceQuotaLimits(
+    int MaxDrawings,
+    long MaxStorageBytes,
+    int MaxMembers,
+    int MaxShareLinks);

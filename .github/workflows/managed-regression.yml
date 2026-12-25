@@ -24,6 +24,12 @@ jobs:
           global-json-file: global.json
           cache: true
           cache-dependency-path: '**/packages.lock.json'
+      - name: Build React + TypeScript SaaS frontend
+        shell: pwsh
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
       # Scale and Perf tests run weekly in scheduled-extended.yml. A test that hangs for 5 minutes or a crashing
       # test host fails with a mini dump in the results artifact.
       - name: Build and run managed regression

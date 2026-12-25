@@ -11,6 +11,10 @@ namespace Direct2dCad.Server.Security;
 
 public sealed class JwtTokenService
 {
+    private const string ShareAudience = "Direct2dCad.ShareViewer";
+    private const string ShareIdClaim = "share_id";
+    private const string DrawingIdClaim = "drawing_id";
+
     private readonly CloudServerOptions _options;
     private readonly SymmetricSecurityKey _signingKey;
 
@@ -58,6 +62,71 @@ public sealed class JwtTokenService
 
         return (new JwtSecurityTokenHandler().WriteToken(token), expires);
     }
+
+    public (string Token, DateTimeOffset ExpiresAtUtc) IssueShareToken(Guid shareId, Guid drawingId, TimeSpan? lifetime = null)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var expires = now.Add(lifetime ?? TimeSpan.FromHours(12));
+        var claims = new[]
+        {
+            new Claim(ShareIdClaim, shareId.ToString("D")),
+            new Claim(DrawingIdClaim, drawingId.ToString("D")),
+            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N"))
+        };
+
+        var credentials = new SigningCredentials(_signingKey, SecurityAlgorithms.HmacSha256);
+        var token = new JwtSecurityToken(
+            issuer: _options.JwtIssuer,
+            audience: ShareAudience,
+            claims: claims,
+            notBefore: now.UtcDateTime,
+            expires: expires.UtcDateTime,
+            signingCredentials: credentials);
+
+        return (new JwtSecurityTokenHandler().WriteToken(token), expires);
+    }
+
+    public bool TryValidateShareToken(string? rawToken, Guid expectedShareId, Guid expectedDrawingId)
+    {
+        if (string.IsNullOrWhiteSpace(rawToken))
+            return false;
+
+        try
+        {
+            var validation = new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidIssuer = _options.JwtIssuer,
+                ValidateAudience = true,
+                ValidAudience = ShareAudience,
+                ValidateIssuerSigningKey = true,
+                IssuerSigningKey = _signingKey,
+                ValidateLifetime = true,
+                ClockSkew = TimeSpan.FromMinutes(1)
+            };
+            var principal = new JwtSecurityTokenHandler().ValidateToken(rawToken.Trim(), validation, out _);
+            var shareClaim = principal.FindFirstValue(ShareIdClaim);
+            var drawingClaim = principal.FindFirstValue(DrawingIdClaim);
+            return Guid.TryParse(shareClaim, out var sid) && sid == expectedShareId &&
+                   Guid.TryParse(drawingClaim, out var did) && did == expectedDrawingId;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static string GenerateOpaqueToken(int byteLength = 32)
+    {
+        var bytes = RandomNumberGenerator.GetBytes(byteLength);
+        return Convert.ToBase64String(bytes)
+            .Replace('+', '-')
+            .Replace('/', '_')
+            .TrimEnd('=');
+    }
+
+    public static string HashToken(string rawToken) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)));
 
     private static byte[] ResolveKeyBytes(CloudServerOptions options, IHostEnvironment environment)
     {

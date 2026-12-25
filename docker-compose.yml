@@ -1,5 +1,8 @@
 services:
-  # Default personal/intranet all-in-one deployment (SQLite + local content-addressed blob storage + WebAssembly client)
+  # All-in-one External SaaS Web CAD (React + TypeScript SPA + ASP.NET Core Cloud API + SignalR + Skia)
+  # Default mode uses SQLite + local content-addressed blob storage.
+  # Commercial multi-tenant SaaS profiles:
+  #   docker compose --profile postgres --profile s3 --profile edge up --build -d
   direct2dcad-cloud:
     build:
       context: .
@@ -8,32 +11,81 @@ services:
       - "5290:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
-      CadCloud__DatabaseProvider: Sqlite
-      CadCloud__ConnectionString: "Data Source=/data/direct2dcad-cloud.db"
+      CadCloud__DatabaseProvider: ${CAD_DB_PROVIDER:-Sqlite}
+      CadCloud__ConnectionString: ${CAD_CONNECTION_STRING:-Data Source=/data/direct2dcad-cloud.db}
+      CadCloud__BlobStorageProvider: ${CAD_BLOB_PROVIDER:-Local}
       CadCloud__BlobStorageRoot: "/data/blobs"
+      # Optional S3 / MinIO / Cloudflare R2 object storage (set CAD_BLOB_PROVIDER=S3):
+      CadCloud__S3Endpoint: ${CAD_S3_ENDPOINT:-http://minio:9000}
+      CadCloud__S3Bucket: ${CAD_S3_BUCKET:-direct2dcad}
+      CadCloud__S3Region: ${CAD_S3_REGION:-us-east-1}
+      CadCloud__S3AccessKey: ${CAD_S3_ACCESS_KEY:-}
+      CadCloud__S3SecretKey: ${CAD_S3_SECRET_KEY:-}
+      CadCloud__S3ForcePathStyle: ${CAD_S3_FORCE_PATH_STYLE:-true}
       CadCloud__StaticWebRoot: "/app/wwwroot"
-      CadCloud__AllowSelfRegistration: "true"
-      # Set a strong secret in production:
+      CadCloud__AllowSelfRegistration: ${CAD_ALLOW_SELF_REGISTRATION:-true}
+      CadCloud__SeedDemoAccount: ${CAD_SEED_DEMO_ACCOUNT:-false}
+      CadCloud__EnableRateLimiting: "true"
+      CadCloud__AllowPublicShareEmbedding: "true"
+      # Set a strong >=32 char random secret in production:
       # CadCloud__JwtSigningKey: "replace-with-32-plus-char-random-secret"
     volumes:
       - cad_cloud_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/readyz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     restart: unless-stopped
 
-  # Optional PostgreSQL database for commercial/multi-tenant SaaS deployments:
-  #   docker compose --profile postgres up -d
+  # Optional PostgreSQL 17 database for commercial multi-tenant SaaS deployments
   postgres:
     image: postgres:17-alpine
     profiles: ["postgres"]
     environment:
       POSTGRES_DB: direct2dcad
       POSTGRES_USER: direct2dcad
-      POSTGRES_PASSWORD: change_me_in_production
+      POSTGRES_PASSWORD: ${CAD_PG_PASSWORD:-change_me_in_production}
     ports:
       - "5432:5432"
     volumes:
       - cad_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U direct2dcad -d direct2dcad"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # Optional MinIO S3-compatible object storage for drawing blobs & Skia thumbnail caches
+  minio:
+    image: minio/minio:latest
+    profiles: ["s3"]
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${CAD_S3_ACCESS_KEY:-direct2dcad}
+      MINIO_ROOT_PASSWORD: ${CAD_S3_SECRET_KEY:-change_me_minio_secret}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - cad_minio_data:/data
+    restart: unless-stopped
+
+  # Optional Nginx edge reverse proxy with WebSocket /hubs/ upgrade, gzip, and 100 MB CAD upload support
+  nginx:
+    image: nginx:1.27-alpine
+    profiles: ["edge"]
+    depends_on:
+      - direct2dcad-cloud
+    ports:
+      - "80:80"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
     restart: unless-stopped
 
 volumes:
   cad_cloud_data:
   cad_pg_data:
+  cad_minio_data:

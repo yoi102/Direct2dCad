@@ -1,3 +1,4 @@
+using System.Threading.RateLimiting;
 using Direct2dCad.Cloud.Contracts;
 using Direct2dCad.Server.Configuration;
 using Direct2dCad.Server.Data;
@@ -38,13 +39,34 @@ builder.Services.AddDbContext<CadCloudDbContext>((sp, dbOptions) =>
     }
 });
 
-builder.Services.AddSingleton<ICadBlobStore, LocalFileBlobStore>();
+builder.Services.AddSingleton<ICadBlobStore>(sp =>
+{
+    var opts = sp.GetRequiredService<IOptions<CloudServerOptions>>();
+    if (string.Equals(opts.Value.BlobStorageProvider, "S3", StringComparison.OrdinalIgnoreCase))
+        return new S3CompatibleBlobStore(opts);
+    return new LocalFileBlobStore(opts, sp.GetRequiredService<IHostEnvironment>());
+});
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<ServerCadRenderService>();
+builder.Services.AddSingleton<ServerCadSceneService>();
 builder.Services.AddSingleton<DrawingPresenceTracker>();
 
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer();
+const string compositeAuthScheme = "JwtOrApiKey";
+builder.Services.AddAuthentication(options =>
+    {
+        options.DefaultAuthenticateScheme = compositeAuthScheme;
+        options.DefaultChallengeScheme = compositeAuthScheme;
+    })
+    .AddPolicyScheme(compositeAuthScheme, "JWT Bearer or Workspace API Key", policy =>
+    {
+        policy.ForwardDefaultSelector = context =>
+            context.Request.Headers.ContainsKey(ApiKeyAuthDefaults.HeaderName)
+                ? ApiKeyAuthDefaults.Scheme
+                : JwtBearerDefaults.AuthenticationScheme;
+    })
+    .AddJwtBearer()
+    .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
+        ApiKeyAuthDefaults.Scheme, _ => { });
 
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
     .Configure<JwtTokenService>((jwtOptions, tokenService) =>
@@ -68,6 +90,45 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
 builder.Services.AddAuthorization();
 builder.Services.AddSignalR();
 
+builder.Services.AddRateLimiter(limiter =>
+{
+    limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    limiter.OnRejected = async (context, ct) =>
+    {
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+        {
+            context.HttpContext.Response.Headers.RetryAfter =
+                Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString();
+        }
+        else
+        {
+            context.HttpContext.Response.Headers.RetryAfter = "60";
+        }
+        context.HttpContext.Response.ContentType = "application/json; charset=utf-8";
+        await context.HttpContext.Response.WriteAsJsonAsync(
+            new CloudApiErrorDto("rate_limited", "Too many requests. Please retry shortly."),
+            ct);
+    };
+
+    limiter.AddPolicy("auth", httpContext =>
+    {
+        var opts = httpContext.RequestServices.GetRequiredService<IOptions<CloudServerOptions>>().Value;
+        return CreateRateLimitPartition(httpContext, "auth", opts.EnableRateLimiting, opts.AuthRequestsPerMinute);
+    });
+
+    limiter.AddPolicy("api", httpContext =>
+    {
+        var opts = httpContext.RequestServices.GetRequiredService<IOptions<CloudServerOptions>>().Value;
+        return CreateRateLimitPartition(httpContext, "api", opts.EnableRateLimiting, opts.ApiRequestsPerMinute);
+    });
+
+    limiter.AddPolicy("export", httpContext =>
+    {
+        var opts = httpContext.RequestServices.GetRequiredService<IOptions<CloudServerOptions>>().Value;
+        return CreateRateLimitPartition(httpContext, "export", opts.EnableRateLimiting, opts.ExportRequestsPerMinute);
+    });
+});
+
 builder.Services.AddCors(cors =>
 {
     cors.AddDefaultPolicy(policy =>
@@ -90,23 +151,75 @@ builder.Services.AddCors(cors =>
 });
 
 var app = builder.Build();
+var resolvedOptions = app.Services.GetRequiredService<IOptions<CloudServerOptions>>().Value;
 
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<CadCloudDbContext>();
-    db.Database.EnsureCreated();
+    var blobStore = scope.ServiceProvider.GetRequiredService<ICadBlobStore>();
+    var initLogger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Direct2dCad.Server.Startup");
+    await CloudDatabaseInitializer.InitializeAsync(db, blobStore, resolvedOptions, initLogger);
+}
+
+if (resolvedOptions.EnableSecurityHeaders)
+{
+    app.Use(async (context, next) =>
+    {
+        context.Response.OnStarting(() =>
+        {
+            var headers = context.Response.Headers;
+            var isEmbeddableShare = resolvedOptions.AllowPublicShareEmbedding &&
+                                    context.Request.Path.StartsWithSegments("/s", StringComparison.OrdinalIgnoreCase);
+
+            headers.TryAdd("X-Content-Type-Options", "nosniff");
+            if (!isEmbeddableShare)
+                headers.TryAdd("X-Frame-Options", "SAMEORIGIN");
+            headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
+            headers.TryAdd("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+            var frameAncestors = isEmbeddableShare ? "*" : "'self'";
+            headers.TryAdd(
+                "Content-Security-Policy",
+                $"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors {frameAncestors}");
+            return Task.CompletedTask;
+        });
+        await next();
+    });
 }
 
 app.UseCors();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapCloudApiEndpoints();
+app.MapSaasEndpoints();
 app.MapHub<CollaborationHub>(CloudHubEvents.HubPath);
 
 ConfigureStaticWebClient(app);
 
 app.Run();
+
+static RateLimitPartition<string> CreateRateLimitPartition(
+    HttpContext context,
+    string bucket,
+    bool enabled,
+    int permitLimit)
+{
+    if (!enabled || permitLimit <= 0)
+        return RateLimitPartition.GetNoLimiter("disabled");
+
+    var identity = context.User.Identity?.IsAuthenticated == true
+        ? context.User.GetUserId().ToString("N")
+        : context.Connection.RemoteIpAddress?.ToString() ?? "local";
+    var key = $"{bucket}:{identity}";
+    return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+    {
+        PermitLimit = permitLimit,
+        Window = TimeSpan.FromMinutes(1),
+        QueueLimit = 0,
+        AutoReplenishment = true
+    });
+}
 
 static string ResolveSqliteConnectionString(string connectionString, string contentRoot)
 {
@@ -150,8 +263,8 @@ static void ConfigureStaticWebClient(WebApplication app)
     var fileProvider = new PhysicalFileProvider(staticRoot);
     app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = fileProvider });
 
-    // Serve pre-compressed Brotli (.br) and Gzip (.gz) static assets produced by dotnet publish
-    // with zero runtime CPU compression cost while preserving the original asset MIME type.
+    // Serve pre-compressed Brotli (.br) and Gzip (.gz) static assets with zero runtime CPU
+    // compression cost while preserving the original asset MIME type.
     const string originalContentTypeKey = "CadStaticOriginalContentType";
     const string contentEncodingKey = "CadStaticContentEncoding";
     const string originalPathKey = "CadStaticOriginalPath";
@@ -218,7 +331,8 @@ static void ConfigureStaticWebClient(WebApplication app)
                 : http.Request.Path.Value ?? string.Empty;
 
             if (effectivePath.StartsWith("/_framework/", StringComparison.OrdinalIgnoreCase) ||
-                effectivePath.StartsWith("/fonts/", StringComparison.OrdinalIgnoreCase))
+                effectivePath.StartsWith("/fonts/", StringComparison.OrdinalIgnoreCase) ||
+                effectivePath.StartsWith("/assets/", StringComparison.OrdinalIgnoreCase))
             {
                 http.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
             }
@@ -234,7 +348,9 @@ static void ConfigureStaticWebClient(WebApplication app)
     app.MapFallback(async context =>
     {
         if (context.Request.Path.StartsWithSegments("/api") ||
-            context.Request.Path.StartsWithSegments("/hubs"))
+            context.Request.Path.StartsWithSegments("/hubs") ||
+            context.Request.Path.StartsWithSegments("/healthz") ||
+            context.Request.Path.StartsWithSegments("/readyz"))
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
@@ -245,6 +361,7 @@ static void ConfigureStaticWebClient(WebApplication app)
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
         }
+        context.Response.Headers.CacheControl = "no-cache";
         context.Response.ContentType = "text/html; charset=utf-8";
         await context.Response.SendFileAsync(indexPath);
     });
@@ -264,6 +381,10 @@ static string? ResolveStaticWebRoot(string? configured, string contentRoot)
     var localWwwroot = Path.Combine(contentRoot, "wwwroot");
     if (Directory.Exists(localWwwroot) && File.Exists(Path.Combine(localWwwroot, "index.html")))
         return localWwwroot;
+
+    var siblingWebDist = Path.GetFullPath(Path.Combine(contentRoot, "..", "web", "dist"));
+    if (Directory.Exists(siblingWebDist) && File.Exists(Path.Combine(siblingWebDist, "index.html")))
+        return siblingWebDist;
 
     return null;
 }
