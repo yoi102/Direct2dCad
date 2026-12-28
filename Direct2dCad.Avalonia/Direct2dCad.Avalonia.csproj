@@ -22,6 +22,7 @@
     <Compile Remove="Diagnostics/**" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Avalonia.Fonts.Inter" />
     <ProjectReference Include="../Direct2dCad.Avalonia.UI/Direct2dCad.Avalonia.UI.csproj" />
     <ProjectReference Include="../Direct2dCad.Desktop/Direct2dCad.Desktop.csproj" />
     <ProjectReference Include="../Direct2dCad.Mcp/Direct2dCad.Mcp.csproj" />
