@@ -83,9 +83,9 @@
       },
       "MessagePipe": {
         "type": "Direct",
-        "requested": "[1.8.2, )",
-        "resolved": "1.8.2",
-        "contentHash": "ZTQERiwXB0ev/3TWDsKmzXOkxQ1a0fwcTljghSRZQq2hLUJ16SNw/gcjEjvyeKOX90DPkbV2sSv86aGb+2ryxQ=="
+        "requested": "[2.1.0, )",
+        "resolved": "2.1.0",
+        "contentHash": "vNjO/hT7vfmctMfdXTQP1l+XtfXXoiYZ3Oy1NRfI8qzLntJmUp8C62EBUcIrjt5fHJ+8SY+NvZFNy48VRY6yMQ=="
       },
       "Microsoft.Extensions.DependencyInjection": {
         "type": "Direct",
@@ -223,7 +223,7 @@
           "Direct2dCad.Editor": "[0.2.2, )",
           "Direct2dCad.IO": "[0.2.2, )",
           "Direct2dCad.Lang": "[0.2.2, )",
-          "MessagePipe": "[1.8.2, )"
+          "MessagePipe": "[2.1.0, )"
         }
       },
       "direct2dcad.changetracking": {
@@ -369,7 +369,7 @@
           "Dirkster.AvalonDock.Core": "[5.1.0, )",
           "Dirkster.AvalonDock.Mvvm": "[5.1.0, )",
           "Dirkster.AvalonDock.Mvvm.CommunityToolkit": "[5.1.0, )",
-          "MessagePipe": "[1.8.2, )"
+          "MessagePipe": "[2.1.0, )"
         }
       },
       "direct2dcad.viewmodels.abstractions": {
@@ -395,7 +395,7 @@
           "Direct2dCad.Rendering.Handles": "[0.2.2, )",
           "Direct2dCad.Rendering.Transient": "[0.2.2, )",
           "Direct2dCad.ViewModels.Abstractions": "[0.2.2, )",
-          "MessagePipe": "[1.8.2, )"
+          "MessagePipe": "[2.1.0, )"
         }
       },
       "direct2dcad.windows.interop": {

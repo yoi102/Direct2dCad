@@ -4,9 +4,9 @@
     "net11.0": {
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Direct",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "ip8/LkbVXCEuHXMQnySmDfEk0ggxwmpE91sv5gyiDr0V9YHocO2Sy0GqrT6RYunyuIMpIjse5To5t3mom8NtSg=="
+        "requested": "[11.0.0, )",
+        "resolved": "11.0.0",
+        "contentHash": "gK2aq4XvChj5kvozpPHrkfKkr7zc5Z4xoTrJb4GPZzDEPMlCk0TX632bwY3LsWcX2UVcVRQBBGzsBGC2lq6YhA=="
       },
       "ModelContextProtocol.AspNetCore": {
         "type": "Direct",
@@ -64,7 +64,7 @@
           "Direct2dCad.Editor": "[0.2.2, )",
           "Direct2dCad.IO": "[0.2.2, )",
           "Direct2dCad.Lang": "[0.2.2, )",
-          "MessagePipe": "[1.8.2, )"
+          "MessagePipe": "[2.1.0, )"
         }
       },
       "direct2dcad.changetracking": {
@@ -169,9 +169,9 @@
       },
       "MessagePipe": {
         "type": "CentralTransitive",
-        "requested": "[1.8.2, )",
-        "resolved": "1.8.2",
-        "contentHash": "ZTQERiwXB0ev/3TWDsKmzXOkxQ1a0fwcTljghSRZQq2hLUJ16SNw/gcjEjvyeKOX90DPkbV2sSv86aGb+2ryxQ=="
+        "requested": "[2.1.0, )",
+        "resolved": "2.1.0",
+        "contentHash": "vNjO/hT7vfmctMfdXTQP1l+XtfXXoiYZ3Oy1NRfI8qzLntJmUp8C62EBUcIrjt5fHJ+8SY+NvZFNy48VRY6yMQ=="
       },
       "StronglyTypedId": {
         "type": "CentralTransitive",
